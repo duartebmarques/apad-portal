@@ -1,0 +1,181 @@
+// Usage capture (M3): every APAD-launched session gets a status-line wrapper (server/statusline.ts)
+// injected with `claude --settings`. The wrapper saves Claude Code's status JSON to
+// PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
+// The server polls those files (cheap stat) and keeps per-session + account-level summaries.
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { APAD_DIR, type Config } from "./config";
+import { checkWrite } from "./layout";
+
+export const WRAPPER = join(APAD_DIR, "server", "statusline.ts");
+const WIN = process.platform === "win32";
+
+/** Claude's config dir as the child will see it. */
+export function claudeDir(cfg: Config): string {
+  return cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+function readStatusLine(file: string): Record<string, unknown> | null | undefined {
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8"));
+    if (!j || typeof j !== "object" || !("statusLine" in j)) return undefined; // not set here
+    const sl = j.statusLine;
+    return sl && typeof sl === "object" ? sl : null; // null = explicitly unset
+  } catch { return undefined; }
+}
+
+/** The status line the session would have without APAD: local > project > user settings
+ *  (same precedence as Claude Code; managed settings would override ours anyway). */
+export function originalStatusLine(cfg: Config, projectDir: string, projectSettings = true): Record<string, unknown> | null {
+  // projectSettings false (QJ-01): a project of someone else — its own settings are switched off for the session
+  // (`--setting-sources user`), so its status-line command must not come back in through APAD's wrapper
+  for (const f of [...(projectSettings ? [join(projectDir, ".claude", "settings.local.json"), join(projectDir, ".claude", "settings.json")] : []),
+    join(claudeDir(cfg), "settings.json")]) {
+    const sl = readStatusLine(f);
+    if (sl !== undefined) return sl;
+  }
+  return null;
+}
+
+/** The status-line command APAD injects (R11: one wrapper, server/statusline.ts, on both systems).
+ *  Linux: sh reads it — full, quoted paths. Windows: Claude Code runs it through Git Bash OR PowerShell, which
+ *  agree only on a bare program name followed by single-quoted words: `bun '<C:/…/statusline.ts>' <id> <b64>`
+ *  (`bun` = the user's own, else APAD's, appended to the session's PATH by childEnv). The session id and the
+ *  original command travel as [A-Za-z0-9_-] only; null = this folder's path cannot be written that way. */
+export function wrapperCommand(usageFile: string, origCmd: string): string | null {
+  const id = basename(usageFile).replace(/\.json$/, ""), b64 = origCmd ? Buffer.from(origCmd, "utf8").toString("base64url") : "-";
+  if (!WIN) return `${shq(process.execPath)} ${shq(WRAPPER)} ${id} ${b64}`;
+  const script = WRAPPER.replace(/\\/g, "/");
+  if (script.includes("'")) return null; // a ' in the folder path: neither shell's quoting covers both
+  return `bun '${script}' ${id} ${b64}`;
+}
+
+/** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
+export function statusLineSettings(cfg: Config, projectDir: string, usageFile: string, projectSettings = true): string {
+  const orig = originalStatusLine(cfg, projectDir, projectSettings);
+  const origCmd = orig && orig.type === "command" && typeof orig.command === "string" ? orig.command : "";
+  const command = wrapperCommand(usageFile, origCmd);
+  if (!command) return JSON.stringify({}); // usage strip unavailable for this folder; the user's own status line stays
+  const sl: Record<string, unknown> = { ...(orig ?? {}), type: "command", command };
+  return JSON.stringify({ statusLine: sl });
+}
+
+export interface Window { pct: number; resetsAt: number | null } // resetsAt: epoch ms
+export interface SessionUsage {
+  at: number; // capture time (file mtime, epoch ms)
+  claudeSessionId: string | null;
+  transcriptPath: string | null;
+  model: string | null;
+  modelId: string | null;
+  ctxPct: number | null;
+  costUsd: number | null;
+}
+export interface ModelWindow extends Window { name: string }
+/** from: an APAD session id, "native" (D71 `/usage`) or "machine" (D70 HUD heartbeat, the fallback).
+ *  models: the per-model weekly windows, only `/usage` reports them; kept (with their own time) when a status line
+ *  brings newer 5h/week numbers. */
+export interface AccountUsage { at: number; fiveHour: Window | null; sevenDay: Window | null; from: string; models?: ModelWindow[]; modelsAt?: number }
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+function win(w: any): Window | null {
+  const pct = num(w?.used_percentage);
+  if (pct === null) return null;
+  const r = num(w?.resets_at);
+  return { pct, resetsAt: r === null ? null : r * 1000 }; // Claude Code sends epoch seconds
+}
+
+export function summarize(j: any, at: number): { session: SessionUsage; account: Omit<AccountUsage, "from"> | null } {
+  const session: SessionUsage = {
+    at,
+    claudeSessionId: str(j?.session_id),
+    transcriptPath: str(j?.transcript_path),
+    model: str(j?.model?.display_name),
+    modelId: str(j?.model?.id),
+    ctxPct: num(j?.context_window?.used_percentage),
+    costUsd: num(j?.cost?.total_cost_usd),
+  };
+  const fh = win(j?.rate_limits?.five_hour), sd = win(j?.rate_limits?.seven_day);
+  return { session, account: fh || sd ? { at, fiveHour: fh, sevenDay: sd } : null };
+}
+
+export class UsageStore {
+  readonly dir: string;
+  private accountFile: string;
+  private mtimes = new Map<string, number>();
+  readonly sessions = new Map<string, SessionUsage>();
+  account: AccountUsage | null = null;
+
+  constructor(state: string, private billingOf: () => "subscription" | "api") {
+    checkWrite(state, "usage");
+    this.dir = join(state, "usage");
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.accountFile = join(state, "usage-account.json");
+    try { this.account = JSON.parse(readFileSync(this.accountFile, "utf8")); } catch {}
+  }
+
+  file(id: string) { return join(this.dir, `${id}.json`); }
+
+  /** Re-read the capture file of a session if it changed. Returns true if anything changed. */
+  poll(id: string): boolean {
+    const f = this.file(id);
+    let m: number;
+    try { m = statSync(f).mtimeMs; } catch { return false; }
+    if (this.mtimes.get(id) === m) return false;
+    this.mtimes.set(id, m);
+    let j: any;
+    try { j = JSON.parse(readFileSync(f, "utf8")); } catch { return false; } // partial file: next poll
+    const { session, account } = summarize(j, Math.round(m));
+    this.sessions.set(id, session);
+    if (account && (!this.account || account.at >= this.account.at)) this.setAccount({ ...account, from: id });
+    return true;
+  }
+
+  /** Keeps the per-model windows of `/usage` across newer status-line numbers; persisted atomically. */
+  private setAccount(a: AccountUsage) {
+    const prev = this.account;
+    if (!a.models && prev?.models) { a.models = prev.models; a.modelsAt = prev.modelsAt; }
+    this.account = a;
+    try { const t = this.accountFile + ".tmp"; writeFileSync(t, JSON.stringify(this.account)); renameSync(t, this.accountFile); } catch {}
+  }
+
+  /** D71 the primary source: Claude Code's own `/usage` answer. */
+  native: Record<string, unknown> | null = null;
+  setNative(u: { fiveHour: Window | null; sevenDay: Window | null; models: ModelWindow[] }, at: number) {
+    this.setAccount({ at, fiveHour: u.fiveHour, sevenDay: u.sevenDay, models: u.models, modelsAt: at, from: "native" });
+  }
+
+  /** D70 Plan limits from any Claude Code session on this computer, not only APAD's: the Claude HUD (R14, the
+   *  status line APAD guarantees) keeps the last status JSON it got in <config dir>/plugins/claude-hud/heartbeat.json.
+   *  Only its rate_limits are taken, and only when newer than what APAD has. Missing / other shape → nothing.
+   *  D71: only a fallback — not read while `/usage` works (`nativeWorks`). */
+  private hudMtime = 0;
+  pollMachine(claudeConfigDir: string, nativeWorks = false): boolean {
+    if (nativeWorks) return false;
+    const f = join(claudeConfigDir, "plugins", "claude-hud", "heartbeat.json");
+    let m: number;
+    try { m = Math.round(statSync(f).mtimeMs); } catch { return false; }
+    if (m === this.hudMtime) return false;
+    this.hudMtime = m;
+    if (this.account && this.account.at >= m) return false;
+    let j: any;
+    try { j = JSON.parse(readFileSync(f, "utf8")); } catch { return false; }
+    const { account } = summarize({ rate_limits: j?.stdin?.rate_limits }, m);
+    if (!account) return false;
+    this.setAccount({ ...account, from: "machine" });
+    return true;
+  }
+
+  forget(id: string) {
+    this.sessions.delete(id); this.mtimes.delete(id);
+    rmSync(this.file(id), { force: true });
+  }
+
+  snapshot() {
+    return { billing: this.billingOf(), now: Date.now(), account: this.account, native: this.native,
+      sessions: Object.fromEntries(this.sessions) };
+  }
+}

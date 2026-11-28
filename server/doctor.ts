@@ -1,0 +1,136 @@
+// ./apad check-config [--config FILE]  — the same validation as start; one line per problem; exit 1 on errors.
+// ./apad doctor [--config FILE]        — one line per dependency + a verdict; run this first on a new machine.
+// Never prints a secret in full (at most a token's last 4 characters, when it has 12 or more; no key, no account e-mail).
+import { existsSync, readdirSync } from "node:fs";
+import { join, sep } from "node:path";
+import { canWriteIn, NO_PERMISSIONS_FS, privacyReport, pythonArgv, WIN as WINOS } from "./os";
+import { APAD_DIR, loadConfig, resolvePath } from "./config";
+import { where } from "./layout";
+import { PY_MIN_TEXT, pythonAutoMarker, pythonVersion } from "./python";
+import { playbookDir, playbookMissingMsg } from "./playbook";
+import { featuresLine, probeClaude } from "./claude";
+import { childEnv } from "./sessions";
+import { probeHud } from "./hud";
+import { claudeDir } from "./usage";
+import { tail4 } from "./redact";
+
+const args = process.argv.slice(2);
+const mode = args[0];
+const ci = args.indexOf("--config");
+const file = ci >= 0 ? resolvePath(args[ci + 1], process.cwd()) : undefined;
+const cfg = loadConfig(file);
+const W = where(); // D60: the owner's files are in PERSONAL/ (an old folder: in the root until they move)
+const si = args.indexOf("--state"), stateDir = si >= 0 ? resolvePath(args[si + 1], process.cwd()) : W.state; // the server's own (--state)
+const cfgName = cfg.source ?cfg.source.replace(APAD_DIR + sep, "").split(sep).join("/") : "settings (none saved yet — defaults)";
+const cfgPath = cfg.source || W.config;
+
+if (mode === "check-config") {
+  for (const e of cfg.errors) console.log(`error: ${e}`);
+  for (const w of cfg.warnings) console.log(`warning: ${w}`);
+  const restartHint = "a running portal picks up roots/new_projects_root/command/api_key/config_dir by itself; bind/port/access_token need a restart";
+  if (cfg.errors.length) { console.log(`check-config: FAIL — ${cfg.errors.length} error(s) in ${cfgName}; the portal will not start until they are fixed`); process.exit(1); }
+  console.log(`check-config: OK — ${cfgName}${cfg.warnings.length ? ` (${cfg.warnings.length} warning(s))` : ""}; ${restartHint}`);
+  process.exit(0);
+}
+
+// ---- doctor ----
+// Each line may carry a `fix`: a portal task id ("task:install-claude"), "form:git-identity:<scope>",
+// "helper" (settings helper) — the portal's Health list turns it into a button (R10). Texts never tell the
+// user to type a command.
+let problems = 0;
+let runtimeReport: unknown = null; // D79: versions for Health → Advanced
+const JSON_OUT = args.includes("--json");
+const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string }[] = [];
+const line = (ok: boolean | "warn", name: string, detail: string, fix?: string) => {
+  if (ok === false) problems++;
+  results.push({ ok, name, detail, ...(fix ? { fix } : {}) });
+  if (!JSON_OUT) console.log(`${ok === true ? "ok  " : ok === "warn" ? "warn" : "FAIL"} ${name.padEnd(10)} ${detail}`);
+};
+const run = (argv: string[], env?: Record<string, string>) => {
+  try {
+    // a check that hangs must not hang the health list: 6 s, then a plain line
+    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, timeout: 6000, windowsHide: true } as any);
+    return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.exitCode === null || (r as any).signalCode ? `${argv[0].split("/").pop()} did not answer within 6 seconds` : r.stderr.toString().trim() };
+  } catch { return { ok: false, out: "", err: "not found" }; }
+};
+const which = (c: string) => Bun.which(c);
+
+const vendored = process.execPath.startsWith(join(APAD_DIR, "runtime"));
+line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runtime", process.platform === "win32" ? "bun.exe" : "bun")}` : process.execPath.replace(process.env.HOME ?? "\0", "~")})`);
+{ // D77: the folder starts on both systems (quiet when it does: one passed check)
+  const R = await import("./runtimes"), st = R.runtimeState(), miss = (["linux", "windows"] as const).filter((x) => !st[x].present).map(R.SYS_NAME);
+  if (!miss.length) line(true, "systems", "Ready for Linux and Windows: a copy of this folder starts on either, also without internet");
+  else line("warn", "systems", `Not ready for ${miss.join(" and ")} yet. APAD adds the files ${miss.join(" and ")} needs (about 55 MB) by itself the next time this computer is online`, miss.includes(R.SYS_NAME(R.OTHER)) ? "task:runtime-keep" : undefined);
+  runtimeReport = R.report();
+  if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude");
+}
+// Claude Code (R12): found? runs? which options? signed in? — no model tokens spent
+const pr = await probeClaude(cfg, childEnv(cfg));
+const home = (x: string) => x.replace(process.env.HOME ?? "\0", "~");
+if (pr.state === "missing") line(false, "claude", pr.detail, pr.candidates.length ? `claude-use:${pr.candidates[0]}` : "task:install-claude");
+else if (pr.state === "not-runnable" || pr.state === "hangs" || pr.state === "error") line(false, "claude", `${pr.detail} (${home(pr.path ?? "")})`, "task:install-claude");
+else {
+  line(pr.state === "ok" ? true : "warn", "claude", `${pr.state === "ok" ? `Claude Code ${pr.version}` : pr.detail} (${home(pr.path!)})`, pr.state === "ok" ? undefined : "helper-settings");
+  if (pr.reduced.length) line("warn", "features", featuresLine(pr, cfg.command), pr.rejected.length ? "helper-settings" : "task:install-claude");
+  const si = pr.signIn;
+  if (si.state === "api_key") line("warn", "sign-in", "API key from APAD's settings — pay per token, billed to that key (not your subscription)", "form:secrets");
+  else if (si.state === "token") line(true, "sign-in", `portable sign-in token from APAD's settings (your subscription${tail4(cfg.oauthToken) ? `; ends …${tail4(cfg.oauthToken)}` : ""}); its validity shows only on the first request`);
+  else if (si.state === "machine") line(true, "sign-in", `this computer's Claude login (${si.method === "claude.ai" ? "subscription" : si.method ?? "?"})${cfg.configDir ? " — kept in " + cfg.configDir : ""}`);
+  else if (si.state === "expired") line(false, "sign-in", "the Claude sign-in on this computer has expired — sign in again", "task:claude-login");
+  else if (si.state === "none") line(false, "sign-in", `not signed in${cfg.configDir ? ` (login kept in ${cfg.configDir})` : ""} — sign in on this computer, or add a portable sign-in token`, "task:claude-login");
+  else line("warn", "sign-in", `unknown: ${si.note}`);
+  if (pr.onboardingPending && (si.state === "token" || si.state === "api_key")) line("warn", "first run", "Claude Code will first show its theme and login-method screens in every session (fresh login folder); APAD can mark them as done", "claude-skip-onboarding");
+}
+if (pr.settingsIssue) line("warn", "claude cfg", pr.settingsIssue);
+if (pr.statusLineBlocked) line("warn", "usage", `usage strip unavailable: ${pr.statusLineBlocked}`);
+if (pr.configDirIssue) line(false, "login dir", pr.configDirIssue, existsSync(cfg.configDir) ? "helper-settings" : "claude-config-dir");
+// R14: Claude HUD (status bar with your usage) — file reads only; the fix opens its own dialog in the portal
+{ const hp = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: W.state, claudeUsable: ["ok", "rejects-flags"].includes(pr.state) });
+  if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" ? undefined : "hud"); }
+const git = which("git");
+// R11: git is optional — without it new projects are plain folders and there is no project status
+line(git ? true : "warn", "git", git ? run(["git", "--version"]).out : `not installed (optional: new projects become plain folders without version history; no project status)${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined);
+const gh = which("gh");
+if (!gh) line("warn", "gh", "not installed (optional: only needed to publish projects to GitHub from a session)", WINOS ? "task:install-gh" : undefined);
+else { const ghOk = run(["gh", "auth", "status"]).ok; line(ghOk ? true : "warn", "gh", ghOk ? "logged in" : "installed, not signed in (optional)", ghOk ? undefined : "task:gh-login"); }
+// D105: the playbook's tools are Python scripts that sessions run all the time — no longer optional
+{ const py = pythonArgv(), canInstall = WINOS || process.platform === "linux", tried = existsSync(pythonAutoMarker(stateDir));
+  line(py ? true : "warn", "python", py ? `Python ${pythonVersion(py)}` : `not installed: the playbook's tools that sessions run need Python ${PY_MIN_TEXT} or newer.${!canInstall ? " Install it with your system's own installer." : tried ? " APAD's own install did not finish; Install Python tries again." : " APAD installs it by itself when this computer is online; Install Python does it now."}`, !py && canInstall ? "task:install-python" : undefined); }
+const pb = playbookDir();
+const pbOk = existsSync(join(pb, "bin", "new-project"));
+// a copy without its history works for reading, but is not "all good": said as a warning with its way out (UX-02)
+if (pbOk && !existsSync(join(pb, ".git"))) line("warn", "playbook", "read-only: this copy came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared. Update APAD, or copy a whole APAD folder that has the full playbook", "form:update");
+else line(pbOk, "playbook", pbOk ? "in place" : playbookMissingMsg(), pbOk ? undefined : existsSync(join(APAD_DIR, ".git")) ? "task:playbook-fetch" : undefined);
+if (pbOk && git && existsSync(join(pb, ".git"))) {
+  // commits to the playbook (projects distilling lessons, the sync session) need an identity
+  const id = run(["git", "-C", pb, "config", "--get", "user.email"]).out && run(["git", "-C", pb, "config", "--get", "user.name"]).out;
+  line(id ? true : "warn", "git id", id ? "set for saving playbook lessons" : "no name and e-mail for saving playbook lessons yet: lessons cannot be saved", id ? undefined : "form:git-identity:playbook");
+}
+if (git && existsSync(join(APAD_DIR, ".git"))) { // APAD's own commits (recording the playbook version)
+  const id = run(["git", "-C", APAD_DIR, "config", "--get", "user.email"]).out && run(["git", "-C", APAD_DIR, "config", "--get", "user.name"]).out;
+  line(id ? true : "warn", "git id", id ? "set for saving changes to APAD itself" : "no name and e-mail for saving changes to APAD itself (developers only)", id ? undefined : "form:git-identity:apad");
+}
+// QG-17: offer the guided helper only when it can run (a working Claude Code); else the Settings form
+const fixCfg = pr.state === "ok" ? "helper" : "form:settings";
+if (cfg.errors.length) line(false, "config", `${cfgName}: ${cfg.errors.join("; ")}`, fixCfg);
+else line(cfg.warnings.length ? "warn" : true, "config", `${cfgName}${cfg.warnings.length ? ": " + cfg.warnings.join("; ") : " valid"}`, cfg.warnings.length ? fixCfg : undefined);
+const roots = cfg.roots.map((r) => { try { const n = readdirSync(r).filter((x) => !x.startsWith(".")).length; return `${r.replace(process.env.HOME ?? "\0", "~")} (${n} project${n === 1 ? "" : "s"})`; } catch { return `${r} (missing)`; } });
+line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable root");
+const state = W.state, personal = W.personal;
+// D60: it never creates a folder (APAD's start does); a missing one counts when the folder that would hold it takes
+// new files. A real write probe (os.canWriteIn): fs.access cannot see a Windows deny ACL
+if (canWriteIn(existsSync(state) ? state : existsSync(personal) ? personal : APAD_DIR)) line(true, "state", "APAD can save your settings and sessions in its private folder");
+else { line(false, "state", "APAD cannot save your settings and sessions: its private folder (PERSONAL, inside the APAD folder) cannot be written (a read-only drive? copy the APAD folder to a place where you can save files)"); }
+// R11: can this drive keep the sign-in token and settings private? (FAT/exFAT sticks cannot, on either system)
+{
+  const privPaths = [...new Set([personal, cfgPath, state])].filter((p) => existsSync(p));
+  const priv = privacyReport(APAD_DIR, privPaths), fsT = priv.fsType;
+  if (fsT && NO_PERMISSIONS_FS.has(fsT)) line("warn", "secrets", `this drive (${fsT === "fuseblk" ? "a Windows-formatted drive" : fsT}) cannot keep files private: anyone using this computer could read APAD's PERSONAL folder (sign-in link, settings, sessions). Keep this APAD folder on the computer's own drive if others use it.`);
+  else {
+    const leaks = privPaths.flatMap((p, i) => (priv.others[i] ?? []).map((w) => `${p === personal ? "PERSONAL" : p === state ? "PERSONAL/state" : cfgName}: ${w}`));
+    line(leaks.length ? "warn" : true, "secrets", leaks.length ? `other users of this computer can open APAD's private files (${leaks.join("; ")}) — APAD makes them private again at its next start` : "only you can open APAD's private folder (settings, sign-in, sessions)");
+  }
+}
+if (JSON_OUT) { console.log(JSON.stringify({ problems, results, runtime: runtimeReport })); process.exit(0); }
+console.log(problems ? `doctor: ${problems} problem(s) — fix the FAIL lines above (or use Health in the portal's APAD menu)` : "doctor: OK — ready");
+process.exit(problems ? 1 : 0);

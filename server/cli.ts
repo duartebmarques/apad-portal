@@ -1,0 +1,306 @@
+// APAD command line, one code base for Linux and Windows (R11). `apad` (bash) and `apad.cmd` only find Bun
+// and run this file; everything else happens here. Run without arguments for the list of commands.
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join, relative, sep } from "node:path";
+import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
+import { APAD_DIR, ensurePersonal, PERSONAL_NAME, where } from "./layout";
+import { migrateLegacy } from "./migrate";
+import { maskUrls, redact } from "./redact";
+
+// D60: the owner's files are in PERSONAL/ (where(): an old folder's root state/ and config until they move);
+// the launcher's own scratch files (lock, messages) in PERSONAL/launch, outside the state folder
+const W = () => where(APAD_DIR);
+const RUNTIME = join(APAD_DIR, "runtime"); // E1: the Bun binaries for both systems (D77)
+const BUN = process.execPath;
+const MAIN = join(APAD_DIR, "server", "main.ts");
+const say = (s: string) => console.log(s);
+const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } };
+
+// claude's usual install location, appended so the user's own PATH order wins (D77: an old runtime/claude is never used)
+const PSEP = WIN ? ";" : ":";
+const userBin = join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".local", "bin");
+if (existsSync(userBin) && !(process.env.PATH ?? "").split(PSEP).includes(userBin)) process.env.PATH = `${process.env.PATH}${PSEP}${userBin}`;
+
+/** Windows: ask the server who it is (no /proc there); it answers with its own folder. */
+async function whoami(state: string): Promise<{ pid: number; dirKey: string } | null> {
+  const u = read(join(state, "url")).replace(/\?.*$/, "").replace(/\/$/, "");
+  if (!u) return null;
+  try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2500) }); return r.ok ? await r.json() as any : null; } catch { return null; }
+}
+/** pid of the server running from THIS folder with `state` as its state folder, or 0. A copied apad.pid that
+ *  names another folder's server — or any other process — is stale (QC-08). A folder renamed while running is
+ *  still this one (QF-05). */
+async function serverIn(state: string): Promise<number> {
+  const pid = Number(read(join(state, "apad.pid")).split(/\s/)[0]);
+  if (!pid || !alive(pid)) return 0;
+  const linux = procIsServerIn(pid, APAD_DIR);
+  if (linux !== null) return linux ? pid : 0;
+  const w = await whoami(state);
+  if (!w || w.pid !== pid) return 0;
+  const { dirKey } = await import("./os");
+  return w.dirKey === dirKey(APAD_DIR) ? pid : 0;
+}
+/** The server of this folder, wherever its state folder is: PERSONAL/state, or the root state/ of an old folder —
+ *  a server of the old program (or the new one started on the old layout) is still this folder's server. */
+async function running(): Promise<{ pid: number; state: string } | null> {
+  for (const st of [...new Set([W().state, join(APAD_DIR, PERSONAL_NAME, "state"), join(APAD_DIR, "state")])]) {
+    const pid = await serverIn(st); if (pid) return { pid, state: st };
+  }
+  return null;
+}
+const rel = (p: string) => relative(APAD_DIR, p).split(sep).join("/");
+
+/** D79: a newer runtime that passed its self-check waits in runtime/next/ — taken now, while no server runs. One that
+ *  does not even start here is put back at once. Returns the switch when the server about to start runs on it. */
+function switchRuntime(): { from: string; to: string } | null {
+  const R = require("./runtimes") as typeof import("./runtimes");
+  const mine = join(RUNTIME, BUN_NAME), fromRuntime = existsSync(mine) && samePath(BUN, mine);
+  const sw = R.applyStaged(); if (!sw) return null;
+  let ok = false; try { ok = Bun.spawnSync([mine, "--version"], { stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true } as any).exitCode === 0; } catch {}
+  if (!ok) { R.rollback(APAD_DIR, "it does not start on this computer"); return null; }
+  return fromRuntime ? sw : null;
+}
+/** D79: the server did not come up on the runtime just switched to → the previous one is back (true = try the start
+ *  again). `runtimeVerdict` after that try: it started → the new version is at fault and is not tried again. */
+function runtimeBack(sw: { from: string; to: string } | null): boolean {
+  if (!sw) return false;
+  const R = require("./runtimes") as typeof import("./runtimes");
+  return !!R.rollback(APAD_DIR, "", false);
+}
+function runtimeVerdict(sw: { from: string; to: string } | null, startedOnPrevious: boolean) {
+  if (sw && startedOnPrevious) (require("./runtimes") as typeof import("./runtimes")).reject(APAD_DIR, sw.to, `APAD did not start on it, and did on Bun ${sw.from || "the version before"}`);
+}
+
+function startDetached(extra: string[]): number {
+  const st = W().state; try { mkdirSync(st, { recursive: true, mode: 0o700 }); } catch {}
+  try { rmSync(join(st, "url"), { force: true }); } catch {}
+  // log private by explicit mode — no umask here: sessions must keep the user's umask (QC-10)
+  writeFileSync(W().log, "", { mode: 0o600 }); try { require("node:fs").chmodSync(W().log, 0o600); } catch {}
+  return spawnDetached([BUN, MAIN, "--daemon", ...extra], W().log, process.env, APAD_DIR);
+}
+async function waitUrl(pid: number, ms: number): Promise<boolean> {
+  const u = join(W().state, "url");
+  for (let i = 0; i < ms / 100; i++) {
+    if (read(u)) return true;
+    if (!alive(pid)) return false;
+    await Bun.sleep(100);
+  }
+  return !!read(u);
+}
+const failReason = () => {
+  const l = read(W().log).split("\n").filter((x) => x.includes("FAIL —")).pop() ?? "";
+  return l.replace(/^apad: FAIL — /, "").replace(/ — fix the file, or run .*$/, "");
+};
+
+/** D60: an old folder's personal files move into PERSONAL/ — only here (open / start), only with the
+ *  launcher lock held and only when no server of this folder runs. Never stops the start: whatever could not
+ *  move stays usable where it is (where()), the next start continues. */
+function migrate(): void {
+  try {
+    const r = migrateLegacy(APAD_DIR);
+    if (r.moved.length || r.aside.length || r.strays || r.pending.length) console.error(`apad: personal files → PERSONAL: moved ${r.moved.join(", ") || "nothing"}${r.aside.length ? `; kept aside ${r.aside.join(", ")}` : ""}${r.strays ? `; ${r.strays} loose settings copies` : ""}${r.pending.length ? `; in use, moved next time: ${r.pending.join(", ")}` : ""}`);
+  } catch (e) { console.error(`apad: the move into the PERSONAL folder stopped (${(e as Error).message}); the files are used where they are`); }
+  where.fresh(APAD_DIR);
+}
+/** D60: a daily APAD whose handover from the development folder was interrupted finishes it first. */
+/** D60 update core: an update or undo that was cut off (no swapper runs any more) is put back before anything starts. */
+async function recoverUpdate(): Promise<void> {
+  try { const m = (await import("../tools/swap")).recover(APAD_DIR); if (m) console.error(`apad: ${m}`); } catch (e) { console.error(`apad: the interrupted update could not be checked (${(e as Error).message})`); }
+}
+async function finishHandover(): Promise<void> {
+  const H = await import("../tools/handover");
+  const h = H.readHandover(APAD_DIR);
+  if (h && !h.finished) { try { if (await H.runHandover(APAD_DIR, 20000)) console.error("apad: the handover from the development folder is finished"); } catch (e) { console.error(`apad: the handover from the development folder stopped (${(e as Error).message}); it continues at the next start`); } where.fresh(APAD_DIR); }
+}
+/** The launcher lock (QE-15): taken, or waited for up to `ms` while another launcher holds it. */
+async function takeLock(ms = 30000): Promise<(() => void) | null> {
+  const lock = join(W().launch, "open.lock");
+  for (const t = Date.now(); ;) {
+    const r = tryLock(lock); if (r) return r;
+    if (Date.now() - t >= ms) return null;
+    await Bun.sleep(100);
+  }
+}
+
+async function cmdStart(a: string[]): Promise<number> {
+  const r0 = await running();
+  if (r0) { say(`apad: already running (pid ${r0.pid}) — login URL in ${rel(join(r0.state, "url"))}`); return 0; }
+  const bad = ensurePersonal(APAD_DIR); if (bad) { say(`apad: FAIL — ${bad}`); return 1; }
+  const release = await takeLock();
+  if (!release) { const r = await running(); if (r) { say(`apad: already running (pid ${r.pid})`); return 0; } say("apad: FAIL — another APAD launcher keeps this folder busy; try again in a minute"); return 1; }
+  let fg: Bun.Subprocess | null = null;
+  try {
+    const r = await running(); // another launcher started it while this one waited
+    if (r) { say(`apad: already running (pid ${r.pid}) — login URL in ${rel(join(r.state, "url"))}`); return 0; }
+    await recoverUpdate(); await finishHandover(); migrate();
+    const sw = switchRuntime();
+    if (a[0] === "-d") {
+      let p = startDetached(a.slice(1)), up = await waitUrl(p, 5000);
+      if (!up && !/already in use/.test(failReason()) && runtimeBack(sw)) { p = startDetached(a.slice(1)); up = await waitUrl(p, 5000); runtimeVerdict(sw, !!up); }
+      if (up) { say(`apad: started in background (pid ${read(join(W().state, "apad.pid")).split(/\s/)[0]}) — open ${read(join(W().state, "url"))}`); return 0; }
+      say(`apad: FAIL — server did not start; see ${rel(W().log)}`); say(maskUrls(redact(read(W().log).split("\n").slice(-5).join("\n")))); return 1;
+    }
+    fg = Bun.spawn([BUN, MAIN, ...a], { stdio: ["inherit", "inherit", "inherit"], cwd: APAD_DIR });
+  } finally { release(); } // a foreground server runs on without the lock (its pid file now answers "running")
+  const p = fg!;
+  const fwd = () => { try { p.kill("SIGTERM"); } catch {} };
+  process.on("SIGINT", fwd); process.on("SIGTERM", fwd);
+  return await p.exited;
+}
+
+async function cmdStop(): Promise<number> {
+  const r = await running();
+  if (!r) { say("apad: not running"); return 0; }
+  const pid = r.pid;
+  if (WIN) { // no SIGTERM on Windows: ask the server to stop itself (it ends its sessions cleanly)
+    const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
+    try { await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(3000) }); } catch {}
+  } else try { process.kill(pid, "SIGTERM"); } catch {}
+  for (let i = 0; i < 70; i++) { if (!alive(pid)) { say(`apad: stopped (pid ${pid})`); return 0; } await Bun.sleep(100); }
+  killTree(pid, true); say(`apad: killed (pid ${pid} did not stop in 7s)`); return 1;
+}
+
+async function cmdStatus(): Promise<number> {
+  const r = await running();
+  if (r) { say(`apad: running (pid ${r.pid}) at ${read(join(r.state, "url")).replace(/\?.*$/, "")}`); return 0; }
+  say("apad: not running"); return 3;
+}
+
+// ---- double-click entry point (R10): graphical feedback only ----
+async function openBrowser(state = W().state): Promise<boolean> {
+  const url = read(join(state, "url"));
+  if (!url) { await gui("error", "APAD", "APAD is running but its address is unknown. Use Stop in the APAD menu (or restart this computer) and double-click APAD again.", W().launch); return false; }
+  if (!(await openUrl(url))) await gui("info", "APAD is running", `APAD could not open your browser. Open this address in your browser (it signs you in): ${url}`, W().launch);
+  return true;
+}
+async function cmdOpen(): Promise<number> {
+  const bad = ensurePersonal(APAD_DIR);
+  if (bad) { await gui("error", "APAD cannot start", bad); return 1; }
+  const lock = join(W().launch, "open.lock");
+  const release = tryLock(lock);
+  if (!release) { // QE-15: another double-click is already starting APAD — that one opens the tab
+    for (let i = 0; i < 300 && existsSync(lock); i++) await Bun.sleep(100);
+    return 0;
+  }
+  try {
+    const r = await running(); // a server of the old program (root state/) or of this one: opened, nothing moves
+    if (r) return (await openBrowser(r.state)) ? 0 : 1;
+    if (noexecAt(APAD_DIR)) {
+      await gui("error", "APAD cannot run from here", "Programs cannot run from the drive this APAD folder is on (it is mounted without permission to run programs). Copy the APAD folder onto this computer, for example into your home folder, and double-click APAD there.", W().launch); return 1;
+    }
+    await recoverUpdate(); await finishHandover(); migrate();
+    // an invalid config → the portal opens in safe mode and shows the repair path
+    const sw = switchRuntime();
+    const modeNow = () => Bun.spawnSync([BUN, join(APAD_DIR, "server", "doctor.ts"), "check-config"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0 ? [] : ["--safe"];
+    let mode = modeNow();
+    let p = startDetached(mode);
+    if (await waitUrl(p, 8000)) return (await openBrowser()) ? 0 : 1;
+    let why = failReason();
+    if (!/already in use/.test(why) && runtimeBack(sw)) { // D79: not on the new runtime → once more on the previous one
+      mode = modeNow(); p = startDetached(mode);
+      if (await waitUrl(p, 8000)) { runtimeVerdict(sw, true); return (await openBrowser()) ? 0 : 1; }
+      why = failReason();
+    }
+    if (/already in use/.test(why)) { // another program holds APAD's port: use a free one this time, and say so
+      p = startDetached(["--port", "0", ...mode]);
+      if (await waitUrl(p, 8000)) { notify("APAD", "Another program uses APAD's usual port, so APAD started on a different one this time."); return (await openBrowser()) ? 0 : 1; }
+      why = `Another program is using APAD's port and no free port could be used. (${why})`;
+    }
+    if (!why) {
+      const tail = read(W().log).split("\n").slice(-4).join(" ").replace(/token=\S*/g, "token=…").trim();
+      why = tail ? `The APAD server stopped right after starting. Last lines of its log: ${tail}`
+        : "The APAD server stopped right after starting without saying why. Double-click APAD again; if it happens again, copy the APAD folder to another place (for example your home folder) and start it there."; // QF-01
+    }
+    await gui("error", "APAD could not start", why, W().launch); return 1;
+  } finally { release(); }
+}
+
+// ---- the runtimes (D77: the folder always carries Bun for Linux and Windows; server/runtimes.ts) ----
+export { fetchBun } from "./runtimes";
+
+async function cmdVendor(a: string[]): Promise<number> {
+  if (a.includes("--with-claude")) { say("apad: Claude Code is no longer carried in the APAD folder (D77): a computer without it gets Anthropic's official installer on the first start."); return 2; }
+  const R = await import("./runtimes");
+  const e = await R.vendorThis(); if (e) { say(`apad: FAIL — ${e}`); return 1; }
+  say(`apad: runtime/${BUN_NAME} = Bun ${Bun.version} (${Math.round(statSync(join(RUNTIME, BUN_NAME)).size / 1e6)} MB), ${OS_NAME} ${process.arch}`);
+  return 0;
+}
+
+async function cmdPrepare(a: string[]): Promise<number> {
+  const os = (a[0] ?? "").toLowerCase();
+  if (os !== "windows" && os !== "linux") { say("usage: prepare windows|linux   (downloads Bun for that system into runtime/, checksum verified)"); return 2; }
+  const err = await (await import("./runtimes")).fetchBun(os as any);
+  if (err) { say(`apad: FAIL — ${err}`); return 1; }
+  say(`apad: this folder now also starts on ${os === "windows" ? "Windows" : "Linux"}; each computer keeps its own sessions and sign-in link in the PERSONAL folder`);
+  return 0;
+}
+
+const sub = async (file: string, a: string[]) => Bun.spawn([BUN, join(APAD_DIR, file), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+
+const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
+  open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
+  start [-d] [--port N] [--bind ADDR] [--safe]   start the portal (-d = in the background; --safe = defaults, loopback, to repair a broken config)
+  stop | status                                  stop the portal (sessions become resumable) / show whether it runs
+  doctor | check-config                          check dependencies / validate the settings (PERSONAL/APAD.config.md)
+  config show | set <key> <value…>               redacted view / set one non-secret key (the Settings helper uses these)
+  playbook status | repoint [--dry-run] | mark <run> | bump | fetch
+  notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
+  agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
+  vendor-runtime                                 copy this system's Bun into runtime/ (the server keeps both systems' by itself)
+  prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
+  runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
+  update [--check | --stash]                     fast-forward a git checkout of APAD (+ playbook submodule)
+  release [--dry-run] [--notes FILE] [--out DIR] publish HEAD as a GitHub release (clean, pushed, tested)
+  integrate status|autostart on|off|menu on|off|repair   per-machine integration (also in the portal menu)
+  selftest [-v] | uicheck [-v] [--shots DIR] | launchtest [-v] | sticktest [--keep] | ui-shot <url> <out-prefix> [--phone] | ui-tour [--out DIR] [--only desktop|phone] [--coverage]`;
+
+/** D60, development checkout only: the PreToolUse hook of `.claude/settings.json` for Bash. A command that
+ *  names the PERSONAL folder, an old folder's root `state/` or an `APAD.config.md` is blocked (exit 2, reason on
+ *  stderr — Claude Code shows it to the session); everything else passes. Defence in depth next to the deny rules. */
+export const GUARD_PATTERNS = [/(^|[^\w.-])PERSONAL[\\/]/, /(^|[\s'"=;&|(<>`])(\.[\\/])?state[\\/]/, /APAD\.config\.md/i];
+export function guardBlocks(command: string): boolean { return GUARD_PATTERNS.some((re) => re.test(command)); }
+async function cmdGuard(): Promise<number> {
+  let cmd = "";
+  try { cmd = String(JSON.parse(await new Response(Bun.stdin.stream()).text())?.tool_input?.command ?? ""); } catch { return 0; }
+  if (!guardBlocks(cmd)) return 0;
+  console.error("Blocked: this command names the PERSONAL folder, the old state/ folder or APAD.config.md — they hold the owner's settings and secrets, and sessions in the development folder never touch them. Search the code with the Grep tool, or leave those files out of the command.");
+  return 2;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [cmd = "", ...a] = argv;
+  switch (cmd) {
+    case "open": return cmdOpen();
+    case "start": return cmdStart(a);
+    case "stop": return cmdStop();
+    case "status": return cmdStatus();
+    case "selftest": return sub("server/selftest.ts", a);
+    case "ui-shot": return sub("tools/ui-shot.ts", a);
+    case "config": return sub("server/config-cli.ts", a);
+    case "copy": return sub("server/copy.ts", a);
+    case "check-config": case "doctor": return sub("server/doctor.ts", [cmd, ...a]);
+    case "vendor-runtime": return cmdVendor(a);
+    case "prepare": return cmdPrepare(a);
+    case "runtime": return sub("server/runtimes.ts", a);
+    case "update": return sub("tools/update.ts", a);
+    case "release": return sub("tools/release.ts", a);
+    case "integrate": return sub("server/integration.ts", a);
+    case "playbook": return sub("server/playbook-cli.ts", a);
+    case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)
+    case "agents": return sub("server/agents-cli.ts", a); // D104 the playbook's roles as agent types (developer command)
+    case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
+    case "uicheck": return sub("tools/ui-check.ts", a);
+    case "ui-tour": return sub("tools/ui-tour.ts", a);
+    case "launchtest": return sub("tools/launch-test.ts", a);
+    case "__guard": return cmdGuard();
+    default: say(USAGE); return 2;
+  }
+}
+
+if (import.meta.main) {
+  // QC-15: a missing home is reported plainly
+  if (!process.env.HOME && !process.env.USERPROFILE) { say("apad: FAIL — no home folder is set for this user (start APAD from a normal login)"); process.exit(1); }
+  process.exit(await main(process.argv.slice(2)));
+}

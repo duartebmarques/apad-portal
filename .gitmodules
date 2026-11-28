@@ -1,0 +1,5 @@
+[submodule "agentic-pipeline-playbook"]
+	path = agentic-pipeline-playbook
+	url = https://github.com/duartebmarques/apad-playbook.git
+	branch = master
+	ignore = all

@@ -1,0 +1,1853 @@
+// APAD web UI: thin chrome around an xterm.js terminal wired raw to a server PTY.
+// Terminal bytes are never interpreted here: PTY output -> term.write, keyboard -> ws.send.
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const enc = new TextEncoder();
+
+  // ---- token: ?token= once, then localStorage — stored only once the server accepted it ----
+  let token = "", tokenSaved = false;
+  try { token = localStorage.getItem("apad.token") || ""; tokenSaved = !!token; } catch {}
+  const qs = new URLSearchParams(location.search);
+  if (qs.get("token")) {
+    token = qs.get("token");
+    tokenSaved = false;
+    qs.delete("token");
+    history.replaceState(null, "", location.pathname + (qs.toString() ? "?" + qs : "") + location.hash);
+  }
+
+  function showLogin(msg) {
+    $("login").hidden = false;
+    let changed = false; try { changed = localStorage.getItem("apad.tokenChanged") === "1"; } catch {}
+    // QC-13: after a restart that changed the token, say so and where the new login URL is
+    $("login-error").textContent = changed ? "The access token changed with the restart. Double-click APAD in the APAD folder — it opens this page signed in with the new token — or paste the access token you set in APAD menu → Sign-in & secrets." : msg || "";
+    $("login-token").focus();
+  }
+  $("login-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    token = $("login-token").value.trim();
+    tokenSaved = false;
+    refresh();
+  });
+
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { ...opts, headers: { "authorization": "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } });
+    if (r.status === 401) {
+      try { if (tokenSaved) localStorage.removeItem("apad.token"); } catch {}
+      tokenSaved = false;
+      document.body.classList.add("locked");
+      showLogin(token ? "Token rejected." : "");
+      throw new Error("unauthorized");
+    }
+    if (!tokenSaved) { try { localStorage.setItem("apad.token", token); localStorage.removeItem("apad.tokenChanged"); } catch {} tokenSaved = true; }
+    if (document.body.classList.contains("locked")) { document.body.classList.remove("locked"); $("login").hidden = true; doFit(); }
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(body.error || r.statusText), { body, status: r.status });
+    return body;
+  }
+
+  // ---- terminal ----
+  const term = new Terminal({
+    allowProposedApi: true, // unicode11
+    cursorBlink: false,
+    fontFamily: '"JetBrains Mono", "Fira Code", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace',
+    fontSize: matchMedia("(max-width: 720px)").matches ? 12 : 14,
+    scrollback: 10000,
+    theme: {
+      background: "#0d1117", foreground: "#d6dde6", cursor: "#d6dde6", cursorAccent: "#0d1117",
+      selectionBackground: "#3b4a63",
+      black: "#1c2128", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff",
+      magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
+      brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
+      brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
+    },
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new Unicode11Addon.Unicode11Addon());
+  term.unicode.activeVersion = "11";
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
+  term.open($("term"));
+  // Renderer: DOM by default. The WebGL renderer (addon 0.19) can paint blank or garbled at devicePixelRatio 2 in
+  // a headless Chromium-family browser, so it is opt-in: ?renderer=webgl (remembered; ?renderer=dom reverts).
+  let renderer = "dom";
+  try { renderer = qs.get("renderer") || localStorage.getItem("apad.renderer") || "dom"; localStorage.setItem("apad.renderer", renderer); } catch {}
+  if (renderer === "webgl") {
+    try {
+      const gl = new WebglAddon.WebglAddon();
+      gl.onContextLoss(() => gl.dispose());
+      term.loadAddon(gl);
+    } catch { /* DOM renderer fallback */ }
+  }
+  window.apad = { term }; // console/debug handle
+
+  let ws = null, current = null, wantOpen = false, retry = null;
+
+  const send = (bytes) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(bytes); };
+
+  // ---- terminal query replies (QA-01) ----
+  // xterm.js answers queries (DA, DSR/CPR, DECRQM, OSC colour, DECRQSS, size reports) by "typing" the
+  // reply. Replies must reach the program exactly once per query: never for queries inside a replay
+  // (asked long ago), and only from the one viewer the server names responder (several tabs).
+  let replaying = false, responder = true;
+  const suppress = () => replaying || !responder;
+  const P = term.parser;
+  for (const id of [{ final: "c" }, { prefix: ">", final: "c" }, { prefix: "=", final: "c" }, { final: "n" }, { prefix: "?", final: "n" },
+    { intermediates: "$", final: "p" }, { prefix: "?", intermediates: "$", final: "p" }])
+    P.registerCsiHandler(id, () => suppress());
+  P.registerCsiHandler({ final: "t" }, (params) => suppress() && [11, 13, 14, 15, 16, 18, 19, 20, 21].includes(+params[0]));
+  for (const n of [4, 10, 11, 12]) P.registerOscHandler(n, (data) => suppress() && data.includes("?"));
+  P.registerDcsHandler({ intermediates: "$", final: "q" }, () => suppress());
+  const sendSize = () => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows })); };
+
+  term.onData((d) => send(enc.encode(ctrlArmed && d.length === 1 ? ctrlOf(d) : d)));
+  // onBinary: non-UTF-8 bytes (e.g. some mouse reports) arrive as a binary string, one char per byte
+  term.onBinary((d) => { const b = new Uint8Array(d.length); for (let i = 0; i < d.length; i++) b[i] = d.charCodeAt(i) & 255; send(b); });
+  term.onResize(() => { sendSize(); sizeHint(); });
+  // Shift+Enter: xterm.js sends plain CR; send ESC CR (what `claude /terminal-setup` configures) so
+  // Claude Code inserts a newline as it does in a set-up host terminal. Everything else passes untouched.
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.type === "keydown") send(enc.encode("\x1b\r"));
+      return false;
+    }
+    return true;
+  });
+
+  // ---- touch scrolling (D89) ----
+  // xterm.js 6.0 has no touch scrolling of its own (a finger drag over the terminal did nothing). A drag
+  // means what the wheel means: the screen history when the terminal keeps one; when the program takes
+  // the mouse or draws full-screen, wheel events through xterm.js, which reports them (or sends arrow
+  // keys) exactly as for a real wheel — nothing here decides what the program gets.
+  (() => {
+    const el = $("term");
+    let tid = null, x = 0, y = 0, startY = 0, lastT = 0, acc = 0, v = 0, moved = false, raf = 0;
+    const screen = () => el.querySelector(".xterm-screen");
+    const cellH = () => { const s = screen(); return (s && s.clientHeight / term.rows) || 17; };
+    const scrollPx = (px) => { // px > 0: the finger went down = towards older lines
+      acc += px / cellH();
+      let n = Math.trunc(acc); if (!n) return; acc -= n;
+      if (term.modes.mouseTrackingMode === "none" && term.buffer.active.type !== "alternate") { term.scrollLines(-n); return; }
+      const s = screen(); if (!s) return;
+      const dir = n > 0 ? -1 : 1; n = Math.min(Math.abs(n), 30);
+      while (n--) s.dispatchEvent(new WheelEvent("wheel", { deltaY: dir, deltaMode: 1, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    };
+    const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; v = 0; };
+    const find = (list) => { for (const t of list) if (t.identifier === tid) return t; return null; };
+    let hold = 0; const noHold = () => { clearTimeout(hold); hold = 0; }; // D92: press and hold = select + copy
+    el.addEventListener("contextmenu", (e) => { if (matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
+    el.addEventListener("touchstart", (e) => {
+      stop();
+      if (e.touches.length !== 1) { tid = null; noHold(); return; }
+      const t = e.touches[0]; tid = t.identifier; x = t.clientX; y = startY = t.clientY; lastT = e.timeStamp; acc = 0; moved = false;
+      noHold(); hold = setTimeout(() => { hold = 0; if (tid !== null && !moved) { tid = null; openSelect({ x, y }); } }, 550);
+    }, { passive: true });
+    el.addEventListener("touchmove", (e) => {
+      const t = tid === null ? null : find(e.touches); if (!t) return;
+      if (e.touches.length !== 1) { tid = null; noHold(); return; } // a second finger: pinch, not a scroll
+      if (!moved && Math.abs(t.clientY - startY) < 8 && Math.abs(t.clientX - x) < 8) return; // still a tap or a hold (focus, soft keyboard)
+      noHold(); // the finger moved: a scroll, not a hold
+      if (e.cancelable) e.preventDefault();
+      const dy = t.clientY - y, dt = Math.max(1, e.timeStamp - lastT);
+      if (!moved) { moved = true; v = 0; } else v = 0.6 * (dy / dt) + 0.4 * v;
+      x = t.clientX; y = t.clientY; lastT = e.timeStamp;
+      scrollPx(dy);
+    }, { passive: false });
+    const end = (e) => {
+      noHold();
+      if (tid === null || find(e.touches)) return;
+      tid = null;
+      if (!moved || e.type === "touchcancel" || e.timeStamp - lastT > 80 || Math.abs(v) < 0.3) { v = 0; return; }
+      let prev = performance.now(); // a flick keeps going and slows down
+      const step = (now) => {
+        const dt = Math.min(50, now - prev); prev = now;
+        scrollPx(v * dt); v *= Math.exp(-dt / 325);
+        raf = Math.abs(v) > 0.03 ? requestAnimationFrame(step) : 0;
+      };
+      raf = requestAnimationFrame(step);
+    };
+    el.addEventListener("touchend", end, { passive: true });
+    el.addEventListener("touchcancel", end, { passive: true });
+  })();
+
+  // ---- phone keyboards (D91) ----
+  // Android on-screen keyboards send no key presses for letters: they rewrite the current word in
+  // xterm.js's hidden text box at every letter, suggestion and autocorrection. xterm.js 6.0 guesses keystrokes
+  // from those rewrites and sends pieces twice or out of order ("sometimes ometimes"). On Android APAD keeps the
+  // books itself instead: what the box held when it last sent, and on every change exactly the backspaces and
+  // new characters that turn the old text into the new. Real key presses (Enter, Backspace on an empty box, a
+  // hardware keyboard, paste) stay with xterm.js. ?ime=apad / ?ime=xterm switch it (remembered), for tests.
+  let imeReset = () => {};
+  (() => {
+    let pref = qs.get("ime"); try { if (pref) localStorage.setItem("apad.ime", pref); else pref = localStorage.getItem("apad.ime"); } catch {}
+    window.apad.imeOwn = pref ? pref === "apad" : /Android/i.test(navigator.userAgent);
+    const ta = term.textarea; if (!ta) return;
+    let sent = "";
+    const on = (e) => window.apad.imeOwn && e.target === ta;
+    const reset = () => { ta.value = ""; sent = ""; };
+    const sync = () => {
+      const v = ta.value; if (v === sent) return;
+      let i = 0; const n = Math.min(v.length, sent.length);
+      while (i < n && v[i] === sent[i]) i++;
+      if (i > 0 && /[\ud800-\udbff]/.test(v[i - 1])) i--; // never split a character made of two code units
+      const gone = [...sent.slice(i)].length, add = v.slice(i);
+      sent = v;
+      const out = "\x7f".repeat(gone) + add.replace(/\r?\n/g, "\r");
+      if (out) term.input(out, true); // through onData, as typed keys go (sticky Ctrl too)
+      if (add.includes("\n") || (sent.length > 4000 && !composing)) reset();
+    };
+    let composing = false;
+    const box = $("term");
+    for (const t of ["compositionstart", "compositionupdate", "compositionend"]) box.addEventListener(t, (e) => {
+      if (!on(e)) return;
+      e.stopPropagation(); // capture phase at the parent: xterm.js's own composition handling never runs
+      composing = t !== "compositionend"; if (!composing) sync();
+    }, true);
+    box.addEventListener("input", (e) => { if (!on(e)) return; e.stopPropagation(); sync(); }, true);
+    box.addEventListener("keydown", (e) => {
+      if (!on(e)) return;
+      if (e.keyCode === 229 || e.isComposing) { e.stopPropagation(); return; } // the keyboard is editing the box: the input event follows
+      sync(); // a real key: what the box gained first, then the key itself through xterm.js, then a fresh box
+      setTimeout(() => { if (!composing) reset(); }, 0);
+    }, true);
+    ta.addEventListener("blur", () => { sent = ""; }); // xterm.js empties the box on blur
+    imeReset = () => { if (window.apad.imeOwn) { sync(); reset(); } };
+  })();
+
+  // ---- select + copy (D92) ----
+  // xterm.js 6.0 selects only with a mouse drag (and only with Shift while the program takes the mouse, as Claude
+  // Code does), so a phone could not select at all. "Select" (key bar) or a press-and-hold on the terminal shows the
+  // session's text as plain page text at the same place, where the phone's own handles and Copy menu work.
+  // A snapshot: the session keeps running behind it; Done (or Esc) goes back.
+  function openSelect(at) {
+    const b = term.buffer.active; if (!b) return;
+    let v = $("selview");
+    if (!v) {
+      v = document.createElement("div"); v.id = "selview"; v.hidden = true;
+      v.innerHTML = '<div class="sv-bar"><span></span><button type="button" class="sv-all">All</button><button type="button" class="sv-copy primary">Copy</button><button type="button" class="sv-done">Done</button></div><pre tabindex="-1"></pre>';
+      $("main").append(v);
+      const pre = v.querySelector("pre");
+      v.querySelector(".sv-done").onclick = closeSelect;
+      v.querySelector(".sv-all").onclick = () => { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+      v.querySelector(".sv-copy").onclick = () => copySelection();
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !v.hidden) closeSelect(); }); // focus stays where it was
+    }
+    // a press-and-hold: the terminal cell under the finger, taken BEFORE anything opens or moves
+    const scr = term.element.querySelector(".xterm-screen"), sr = scr.getBoundingClientRect(), cellH = scr.clientHeight / term.rows, cellW = sr.width / term.cols;
+    const cell = at ? { row: b.viewportY + Math.floor((at.y - sr.top) / cellH), col: Math.floor((at.x - sr.left) / cellW) } : null;
+    selWasFocused = document.activeElement === term.textarea;
+    const pre = v.querySelector("pre"), lines = [], wrapped = [];
+    for (let i = 0; i < b.length; i++) { const l = b.getLine(i); lines.push(l ? l.translateToString(true) : ""); wrapped.push(!!(l && l.isWrapped)); }
+    while (lines.length > b.viewportY + term.rows && !lines[lines.length - 1]) { lines.pop(); wrapped.pop(); }
+    selRows = { lines, wrapped }; selHay = null;
+    const sid = current && current.id; // D94: the session's own text, for what is copied (asked once per opening)
+    if (sid) api("/api/session-text?id=" + encodeURIComponent(sid)).then((r) => { if (current && current.id === sid && !$("selview").hidden) selHay = hayOf(r.texts || []); }).catch(() => {});
+    const cs = getComputedStyle(term.element.querySelector(".xterm-rows") || term.element);
+    // the text sits exactly where the terminal's does (the bar is at the bottom), so nothing moves under the finger
+    const tb = $("term"), bar = v.querySelector(".sv-bar");
+    pre.style.padding = `${tb.offsetTop + (sr.top - tb.getBoundingClientRect().top)}px 0 0 ${tb.offsetLeft + (sr.left - tb.getBoundingClientRect().left)}px`;
+    pre.style.fontFamily = term.options.fontFamily; pre.style.fontSize = term.options.fontSize + "px"; pre.style.lineHeight = cellH + "px"; pre.style.letterSpacing = cs.letterSpacing;
+    pre.textContent = lines.join("\n");
+    // the key bar's Copy does the copying (it is on screen anyway); the view has its own only when the bar is hidden
+    const barShown = getComputedStyle($("keys")).display !== "none";
+    v.querySelector(".sv-copy").hidden = barShown;
+    v.querySelector(".sv-bar span").textContent = barShown ? "Select text, then Copy below" : "Select text, then Copy";
+    $("keys").querySelector('[data-k="select"]').classList.add("on");
+    v.classList.remove("bar-top"); v.hidden = false; document.body.classList.add("selecting");
+    // a word held where the bar would sit (the terminal's last rows) must not end up behind it: the bar goes to the top then
+    const barTop = !!at && at.y > bar.getBoundingClientRect().top - cellH;
+    v.classList.toggle("bar-top", barTop);
+    if (barTop) pre.style.paddingTop = parseFloat(pre.style.paddingTop) + bar.offsetHeight + "px"; // the first lines stay reachable below it
+    pre.style.paddingBottom = bar.offsetHeight + "px"; // room to scroll: the last lines above a bottom bar, the same place under a top one
+    pre.scrollTop = b.viewportY * cellH + (barTop ? bar.offsetHeight : 0);
+    if (cell && cell.row >= 0 && cell.row < lines.length && cell.col >= 0) { // start with the word in that cell
+      const line = lines[cell.row], col = Math.min(cell.col, Math.max(0, line.length - 1));
+      if (line && /\S/.test(line[col] ?? "")) {
+        let a = col, z = col + 1;
+        while (a > 0 && /\S/.test(line[a - 1])) a--;
+        while (z < line.length && /\S/.test(line[z])) z++;
+        let off = 0; for (let i = 0; i < cell.row; i++) off += lines[i].length + 1;
+        const node = pre.firstChild, r = document.createRange();
+        if (node) { r.setStart(node, off + a); r.setEnd(node, off + z); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      }
+    }
+  }
+  let selWasFocused = false;
+  // ---- D94: what Copy puts on the clipboard (the key bar's Copy and the phone's own Copy alike) ----
+  // The view shows one line per terminal row. A row the terminal itself wrapped joins the next with nothing (exact).
+  // Claude Code breaks its own lines (real line breaks, indented), so those are taken from the session's transcript:
+  // the selection is looked up there ignoring spaces, line breaks and markdown marks, and the original text (its true
+  // spaces and line breaks) is copied. Rows not found there stay as they are: never a guess.
+  let selRows = null, selHay = null;
+  const IGN = /[\s`*_#>●⎿❯✻│─•·⏺]/;
+  function squash(t) { let q = ""; const map = []; for (let i = 0; i < t.length; i++) if (!IGN.test(t[i])) { q += t[i]; map.push(i); } return { q, map }; }
+  function hayOf(texts) { const all = texts.join("\u0001"), sq = squash(all); return { all, ...sq }; }
+  /** The original text behind rows `rows` (joined), or null when they are not one piece of one message. */
+  function fromTranscript(rows) {
+    const want = squash(rows.join("\n")).q;
+    if (!selHay || !want) return null;
+    // R10-06: every place it occurs; places that would give different text (the same words once on two lines,
+    // once on one) make it ambiguous → not mended (copied as shown)
+    let res = null;
+    for (let at = selHay.q.indexOf(want), n = 0; at >= 0 && n < 50; at = selHay.q.indexOf(want, at + 1), n++) {
+      const t = originalAt(at, want.length, rows); if (t === null) continue;
+      if (res !== null && t !== res) return null;
+      res = t;
+    }
+    return res;
+  }
+  function originalAt(at, len, rows) {
+    let a = selHay.map[at]; const z = selHay.map[at + len - 1] + 1, all = selHay.all;
+    if (all.slice(a, z).includes("\u0001")) return null;
+    if (/^\s/.test(rows[0])) { let b = a; while (b > 0 && /[ \t]/.test(all[b - 1])) b--; if (b === 0 || all[b - 1] === "\n" || all[b - 1] === "\u0001") a = b; } // the row's own indentation was selected: the true one (only at a line's start)
+    let fence = (all.slice(Math.max(0, all.lastIndexOf("\u0001", a) + 1), a).match(/^\s*```/gm) || []).length % 2 === 1;
+    const out = [];
+    for (const line of all.slice(a, z).split("\n")) {
+      if (/^\s*```[\w+.-]*\s*$/.test(line)) { fence = !fence; continue; } // the screen shows no fences
+      out.push(fence ? line : line.replace(/\*\*/g, "").replace(/`([^`\n]+)`/g, "$1"));
+    }
+    return out.join("\n");
+  }
+  /** The view's selection as it should be copied ("" = nothing selected in the view). */
+  function selectedText() {
+    const v = $("selview"), pre = v && v.querySelector("pre"), s = getSelection();
+    if (!pre || v.hidden || !s || !s.rangeCount || !pre.contains(s.anchorNode)) return "";
+    const r = s.getRangeAt(0), raw = s.toString(); if (!raw) return "";
+    if (!selRows || !raw.includes("\n")) return raw;
+    const pr = document.createRange(); pr.selectNodeContents(pre); pr.setEnd(r.startContainer, r.startOffset);
+    let row = (pr.toString().match(/\n/g) || []).length;
+    const rows = []; // logical rows: the terminal's own wraps joined
+    raw.split("\n").forEach((t, i) => { if (i && selRows.wrapped[row + i]) rows[rows.length - 1] += t; else rows.push(t); });
+    const out = [];
+    for (let i = 0; i < rows.length;) { // the longest run of rows that is one piece of one message, else the row as it is
+      if (!/\S/.test(rows[i])) { out.push(rows[i]); i++; continue; } // a blank row stays (between messages too)
+      let j = i, best = null;
+      // a blank row never ends a run (R10-09: the blank row between two messages was swallowed)
+      for (let k = i; k < rows.length; k++) { if (!/\S/.test(rows[k])) continue; const t = fromTranscript(rows.slice(i, k + 1)); if (t === null) break; best = t; j = k; }
+      // a row alone is taken as written (without the screen's glyphs) only when it is long enough not to be found by chance
+      if (best === null || (j === i && squash(rows[i]).q.length < 12)) { out.push(rows[i]); i++; } else { out.push(best); i = j + 1; }
+    }
+    const t = out.join("\n");
+    return squash(t).q === squash(rows.join("\n")).q ? t : rows.join("\n"); // the same characters as selected, or no change
+  }
+  document.addEventListener("copy", (e) => { // the phone's own Copy menu, Ctrl+C, the browser's copy command
+    const t = selectedText(); if (!t || !e.clipboardData) return;
+    e.clipboardData.setData("text/plain", t); e.preventDefault();
+  });
+  /** Copy what is selected in the view and close it; nothing selected: say so (key bar: just close). */
+  async function copySelection(fromBar = false) {
+    const v = $("selview"), pre = v && v.querySelector("pre"); if (!pre) return;
+    const t = selectedText();
+    const say = (m) => { v.querySelector(".sv-bar span").textContent = m; };
+    if (!t) { if (fromBar) closeSelect(); else say("Select some text first (press and hold a word), or All"); return; }
+    try { await navigator.clipboard.writeText(t); } catch { if (!document.execCommand("copy")) { say("This browser did not allow copying: use its own Copy"); return; } }
+    closeSelect();
+    const k = $("keys").querySelector('[data-k="select"]'), was = k.textContent; // a short ✓ where the finger is
+    k.textContent = "\u2713"; k.title = `Copied ${t.length} characters`; setTimeout(() => { k.textContent = was; k.title = "Select and copy text (or press and hold on the terminal)"; }, 1500);
+  }
+  function closeSelect() { const v = $("selview"); if (!v || v.hidden) return; v.hidden = true; document.body.classList.remove("selecting"); $("keys").querySelector('[data-k="select"]').classList.remove("on"); getSelection().removeAllRanges(); if (selWasFocused) term.focus(); }
+  window.apad.openSelect = openSelect; window.apad.closeSelect = closeSelect;
+  window.apad.attachId = (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); return !!s; }; // tests
+
+  // ---- touch key bar (QA-03): sends exactly the bytes the hardware key would ----
+  let ctrlArmed = false;
+  function ctrlOf(d) {
+    setCtrl(false);
+    const c = d.charCodeAt(0);
+    if (/[a-z]/i.test(d)) return String.fromCharCode(d.toUpperCase().charCodeAt(0) & 31);
+    const map = { "@": 0, " ": 0, "[": 27, "\\": 28, "]": 29, "^": 30, "_": 31, "?": 127, "2": 0, "3": 27, "4": 28, "5": 29, "6": 30, "7": 31, "8": 127 };
+    return d in map ? String.fromCharCode(map[d]) : String.fromCharCode(c);
+  }
+  function setCtrl(on) { ctrlArmed = on; $("key-ctrl").classList.toggle("on", on); $("key-ctrl").setAttribute("aria-pressed", String(on)); }
+  const ARROW = { up: "A", down: "B", right: "C", left: "D" };
+  function barKey(k) {
+    imeReset(); // the keyboard's word is done: a key from the bar starts a fresh one
+    if (k === "ctrl") { setCtrl(!ctrlArmed); return; }
+    if (k === "paste") {
+      setCtrl(false);
+      const done = (t) => { if (t) term.paste(t); }; // bracketed paste exactly as a real paste
+      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, () => done(prompt("Paste text")));
+      else done(prompt("Paste text"));
+      return;
+    }
+    if (k === "hide") { setKeysPref(false); return; }
+    if (k === "select") { setCtrl(false); const v = $("selview"); if (v && !v.hidden) copySelection(true); else openSelect(); return; }
+    let b;
+    if (ARROW[k]) b = ctrlArmed ? `\x1b[1;5${ARROW[k]}` : (term.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + ARROW[k];
+    else b = { esc: "\x1b", tab: "\t", stab: "\x1b[Z", enter: "\r" }[k];
+    setCtrl(false);
+    if (b) send(enc.encode(b));
+  }
+  // pointerdown default = focus change → would steal focus from xterm and close the soft keyboard
+  $("keys").addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  $("keys").addEventListener("mousedown", (e) => e.preventDefault());
+  $("keys").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) barKey(b.dataset.k); });
+  const autoKeys = () => matchMedia("(pointer: coarse), (max-width: 720px)").matches;
+  function setKeysPref(on) { try { localStorage.setItem("apad.keys", on ? "1" : "0"); } catch {} applyKeys(); }
+  function applyKeys() {
+    let pref = null; try { pref = localStorage.getItem("apad.keys"); } catch {}
+    const show = pref === null ? autoKeys() : pref === "1";
+    document.body.classList.toggle("keys-on", show);
+    $("keys-toggle").setAttribute("aria-pressed", String(show));
+    doFit();
+  }
+  $("keys-toggle").onclick = () => setKeysPref(!document.body.classList.contains("keys-on"));
+  matchMedia("(pointer: coarse), (max-width: 720px)").addEventListener("change", applyKeys);
+
+  let fitTimer = null;
+  const doFit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { try { fit.fit(); } catch {} }, 30); };
+  new ResizeObserver(doFit).observe($("main"));
+  applyKeys();
+
+  // ---- banner (ended / interrupted / reconnecting) ----
+  function banner(text, action) {
+    const b = $("banner");
+    b.replaceChildren();
+    if (!text) { b.hidden = true; return; }
+    const span = document.createElement("span"); span.textContent = text; b.append(span);
+    if (action) b.append(btn("banner-act", esc(action.label), action.label, action.run));
+    b.hidden = false;
+  }
+  // QC-13: a human reason where it can be known (the code stays in the row tooltip)
+  function exitReason(s) { // the server words it (QC-13): closed by you / stopped (SIGTERM) / finished / exited with code N
+    return `ended — ${s.endReason || (s.exitCode == null ? "ended" : `exited with code ${s.exitCode}`)}`;
+  }
+  function endedBanner(s) {
+    if (s && s.mode === "task") { // QE-05/09/14: tasks are worded as tasks, failures offer "check again"
+      if (s.running) { banner(`task running: ${s.name}`, { label: "Cancel task", run: async () => { try { await api(`/api/sessions/${s.id}/kill`, { method: "POST" }); } catch {} } }); return; }
+      const ok = s.exitCode === 0 && !s.closedByUser && s.endReason === "finished";
+      // QG-16: an installer that "succeeds" without leaving a working Claude Code says so, with the next step
+      const noClaude = ok && s.taskId === "install-claude" && info.claude && !["ok", "rejects-flags"].includes(info.claude.state);
+      banner(noClaude ? `The installer finished, but APAD still cannot use Claude Code (${info.claude.detail || info.claude.state}). Open APAD menu → Health: it shows where Claude Code was installed, and "Use this one" if APAD can see it.` : ok ? `task finished: ${s.name}` : `task ${s.endReason === "closed by you" ? "cancelled" : "failed"}: ${s.name}${s.endReason && s.endReason !== "closed by you" ? ` (${s.endReason})` : ""}`,
+        { label: "Check again", run: () => { openMenu(); } });
+      return;
+    }
+    if (!s || s.running) { banner(""); return; }
+    if (s.quickExit && s.state === "ended") { // R12: Claude Code stopped right away
+      // QG-15: point to Health only when Health has something to say; otherwise say what APAD knows
+      const c = info.claude || {}, healthSays = c.state !== "ok" || (c.reduced || []).length || c.settingsIssue || c.configDirIssue || c.statusLineBlocked;
+      banner(`Claude Code stopped right away${s.reduced ? " (even without APAD's extras)" : ""} (${exitReason(s)}) — its last output is above.${healthSays ? " APAD menu → Health shows what is wrong." : ""}`,
+        s.reduced ? { label: "Health", run: () => openMenu() } : { label: "Retry without APAD's extras", run: async () => { try { fit.fit(); const r = await api(`/api/sessions/${s.id}/retry-reduced`, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); } catch (e) { alert(e.message); } } });
+      return;
+    }
+    const what = s.state === "interrupted" ? "interrupted (APAD restarted)" : `${exitReason(s)}`;
+    banner(`session ${what}${s.hasScreen === false ? " — no saved screen" : ""}${!s.canResume && s.resumeWhy ? ` — ${s.resumeWhy}` : ""}`,
+      s.canResume ? { label: "Resume", run: () => resumeSession(s) } : null);
+  }
+
+  const sessionTitle = (s) => s.label || s.name;
+  // ---- D95-D97: the session's chips (Remote Control, git, other sessions); a tap says more, with what can be done ----
+  function chip(id, show, text, cls, title, run) {
+    const c = $(id); c.hidden = !show; if (!show) return;
+    c.textContent = text; c.className = "chip" + (cls ? " " + cls : ""); c.title = title; c.setAttribute("aria-label", title); c.onclick = run;
+  }
+  function renderChips() {
+    const s = current, rc = s && s.running ? s.rc : null;
+    chip("rc-chip", !!rc, rc && rc.on ? "RC" : "RC off", rc && rc.on && rc.link ? "ok" : "",
+      !rc ? "" : rc.own ? "Remote Control: chosen by this session's own options" : rc.on ? (rc.link ? `Remote Control is on, as "${rc.name}": open this session in the Claude app or at claude.ai/code` : `Remote Control was asked for, as "${rc.name}", and is not connected (yet); Claude Code says why in the session`) : `Remote Control is off for this session: ${rc.why}`,
+      () => { if (!rc) return; if (rc.on && rc.link) { if (/^https:\/\//.test(rc.link)) window.open(rc.link, "_blank", "noopener"); return; }
+        actionTopnote(esc($("rc-chip").title) + ".", rc.on ? [] : [{ label: "Settings", run: () => openMenu("settings") }]); });
+    if (typeof renderGitChips === "function") renderGitChips();
+  }
+  // D96: each project's git state (pushed by the server), the chip for the open session's project, the launch dialog's line
+  const gitStates = new Map();
+  const pkey = (p) => String(p || "").replace(/[\\/]+$/, "");
+  function setGit(g) { if (!g || !g.path) return; gitStates.set(pkey(g.path), g); renderGitChips(); renderParallel(); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(g.path)) renderLaunchGit(g); }
+  function gitActions(g, after) {
+    const a = []; if (g.canUpdate) a.push({ label: "Bring up to date", run: () => gitUpdate(g.path, false, after) });
+    a.push({ label: "Check again", quiet: true, run: () => gitRecheck(g.path) }); return a;
+  }
+  async function gitRecheck(path) { // the fresh answer arrives as a `git` event (the chip updates)
+    try { const r = await api("/api/git?force=1&path=" + encodeURIComponent(path)); if (r.git) setGit(r.git); actionTopnote(r.checking ? "Asking the project's server again… the git chip shows the answer." : esc(r.git ? r.git.text : ""), r.git && !r.checking ? gitActions(r.git) : []); }
+    catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message)); } }
+  async function gitUpdate(path, confirm = false, after) {
+    try {
+      const r = await api("/api/git/update", { method: "POST", body: JSON.stringify({ path, confirm }) });
+      if (r.git) setGit(r.git); if (after) after(r.git); else actionTopnote("Brought up to date. " + esc(r.git ? r.git.text : ""), []);
+    } catch (e) {
+      if (e.message === "unauthorized") return;
+      if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Bring up to date anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
+      if (e.body && e.body.git) setGit(e.body.git);
+      actionTopnote(esc(e.message), []);
+    }
+  }
+  function renderGitChips() {
+    const g = current && current.running ? gitStates.get(pkey(current.path)) : null;
+    chip("git-chip", !!(g && g.short), g ? g.short : "", !g ? "" : g.state === "up-to-date" && !g.reach && !g.movedElsewhere ? "ok" : (g.state === "behind" || g.state === "diverged" || g.reach || g.movedElsewhere ? "warn" : ""),
+      g ? g.text : "", () => { if (g) actionTopnote(esc(g.text), gitActions(g)); });
+  }
+  function renderLaunchGit(g) {
+    const el = $("launch-gitstate");
+    if (!g || !g.text || g.state === "not-git") { el.hidden = true; return; }
+    el.hidden = false; el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + g.text; el.append(t);
+    if (g.canUpdate) el.append(" ", btn("banner-act", "Bring up to date", "Fast-forward this folder to the server's version (only when nothing here is uncommitted)", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
+  }
+  // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
+  // start, and another device or person (the project's git server moved, not by a push from here)
+  let foreignSessions = [];
+  const agoText = (t) => { const m = Math.round((Date.now() - new Date(t).getTime()) / 60000); return !isFinite(m) ? "" : m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  function othersFor(path, exceptId) {
+    const here = lastSessions.filter((s) => s.running && s.mode !== "task" && s.id !== exceptId && pkey(s.path) === pkey(path));
+    const machine = foreignSessions.filter((f) => pkey(f.project) === pkey(path));
+    const g = gitStates.get(pkey(path)), moved = g && g.movedElsewhere ? { ...g.movedElsewhere, up: g.upstream || "its server" } : null;
+    return { here, machine, moved, n: here.length + machine.length + (moved ? 1 : 0) };
+  }
+  function othersLines(o) {
+    const L = [];
+    for (const s of o.here) L.push({ text: `Another session in this APAD is working in this project: "${sessionTitle(s)}" (started ${agoText(s.startedAt)}).`, open: s });
+    for (const f of o.machine) L.push({ text: `A Claude Code session that this APAD did not start is working in this project on this computer (started ${f.startedAt ? agoText(f.startedAt) : "earlier"}${f.status ? `, ${f.status}` : ""}). APAD can neither show nor stop it.` });
+    if (o.moved) L.push({ text: `${o.moved.count} new commit${o.moved.count === 1 ? "" : "s"} by ${o.moved.author} reached ${o.moved.up} while a session was open here (the newest: "${o.moved.subject}", ${agoText(o.moved.at)}), not pushed from this computer — another device or person is working on this project.` });
+    return L;
+  }
+  function renderParallel() {
+    const s = current && current.running && current.mode !== "task" ? current : null, o = s ? othersFor(s.path, s.id) : null, L = o ? othersLines(o) : [];
+    chip("par-chip", !!o && o.n > 0, o ? `⚠ ${o.n}` : "", "warn", L.map((x) => x.text).join(" "), () => {
+      const first = L.find((x) => x.open);
+      actionTopnote(L.map((x) => esc(x.text)).join("<br>"), [...(first ? [{ label: "Open it", run: () => attach(first.open) }] : []), ...(o.moved ? gitActions(gitStates.get(pkey(s.path))).filter((a) => a.label === "Bring up to date") : [])]);
+    });
+    if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
+  }
+  function renderLaunchOthers(p) {
+    const el = $("launch-others"), L = othersLines(othersFor(p.path, null));
+    el.hidden = !L.length; el.replaceChildren();
+    for (const x of L) { const r = document.createElement("p"); r.className = "warn-line"; r.textContent = "⚠ " + x.text; if (x.open) r.append(" ", btn("banner-act", "Open it", "Show that session instead of starting another", () => { $("launch").close(); attach(x.open); })); el.append(r); }
+  }
+  function setCurrentTitle() {
+    renderChips(); renderParallel();
+    document.body.classList.toggle("has-session", !!current);
+    if (!current) { $("current").textContent = "no session"; $("current").title = ""; return; }
+    $("current").textContent = sessionTitle(current) + (current.label && current.name ? " — " + current.name : "");
+    $("current").title = current.path;
+  }
+
+  function attach(s) {
+    detach();
+    closeSelect(); current = s; gsOpen = false; try { renderGetStarted(); } catch {}
+    wantOpen = true;
+    $("placeholder").hidden = true;
+    setCurrentTitle();
+    document.body.classList.remove("rail-open");
+    banner("");
+    connect();
+    renderSessions();
+    renderUsage();
+    term.focus();
+  }
+
+  function connect() {
+    if (!current) return;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sock = new WebSocket(`${proto}//${location.host}/ws/${current.id}?token=${encodeURIComponent(token)}`);
+    sock.binaryType = "arraybuffer";
+    ws = sock;
+    let gotAttached = false;
+    // Watchdog: an open socket that never says "attached" must not look like a working terminal.
+    const dog = setTimeout(() => { if (ws === sock && !gotAttached) { stale(true); banner("session not responding — retrying…"); sock.close(); } }, 4000);
+    sock.onopen = () => { fit.fit(); sendSize(); };
+    sock.onmessage = (ev) => {
+      if (ws !== sock) return;
+      if (typeof ev.data !== "string") { term.write(new Uint8Array(ev.data)); return; }
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "attached") {
+        if (current && current.mode === "task" && m.running) endedBanner(current);
+        gotAttached = true; clearTimeout(dog);
+        replaying = true; responder = !!m.responder;
+        term.reset(); stale(!m.running); ptySize = { cols: m.cols, rows: m.rows }; sizeHint();
+        if (m.running) banner("");
+      } // scrollback replay follows, then "replayed"
+      else if (m.type === "replayed") term.write("", () => { if (ws === sock) replaying = false; });
+      else if (m.type === "role") responder = !!m.responder;
+      else if (m.type === "size") { ptySize = { cols: m.cols, rows: m.rows }; sizeHint(); }
+      else if (m.type === "exit") { wantOpen = false; stale(true); if (current) { current.state = m.state; current.exitCode = m.code; current.running = false; endedBanner(current); } try { renderGetStarted(); } catch {} } // QG-16: the folded chip unfolds once nothing runs
+    };
+    sock.onclose = (e) => {
+      clearTimeout(dog);
+      if (ws !== sock) return;
+      ws = null;
+      if (!wantOpen) return;
+      // QA-02: a dead connection never looks live — dim the terminal and say so
+      stale(true);
+      banner(e.code === 4404 ? "session no longer exists" : "connection lost — reconnecting…");
+      clearTimeout(retry);
+      if (e.code === 4404) { wantOpen = false; return; }
+      retry = setTimeout(async () => {
+        // after a server restart the session may be gone (dismissed / other state dir): stop retrying
+        try {
+          const se = await api("/api/sessions");
+          setSessions(se.sessions); // fresh state (e.g. interrupted + resumable) before reattaching
+          if (current && !se.sessions.some((x) => x.id === current.id)) { wantOpen = false; banner("session no longer exists (APAD restarted)"); return; }
+        } catch {}
+        if (wantOpen) connect();
+      }, 1500);
+    };
+  }
+
+  // dim the terminal whenever it is not a live, connected session
+  function stale(on) { $("term").classList.toggle("stale", !!on); }
+
+  // ---- size hint (QA-08): last resize wins; a viewer sized differently can take the size back ----
+  let ptySize = null;
+  function sizeHint() {
+    const h = $("size-hint");
+    const off = !ptySize || !current || !current.running || (ptySize.cols === term.cols && ptySize.rows === term.rows);
+    h.hidden = off;
+    if (!off) $("size-text").textContent = "Another screen set this session's size";
+  }
+  $("size-fit").onclick = () => { fit.fit(); sendSize(); term.focus(); };
+
+  function detach() {
+    wantOpen = false;
+    clearTimeout(retry);
+    if (ws) { const s = ws; ws = null; s.close(); }
+  }
+
+  function clearCurrent() {
+    closeSelect(); detach(); current = null; term.reset(); stale(false); ptySize = null; sizeHint();
+    $("placeholder").hidden = false; setCurrentTitle(); banner(""); renderUsage();
+  }
+
+  // ---- helpers ----
+  function li(cls) { const l = document.createElement("li"); if (cls) l.className = cls; return l; }
+  function btn(cls, html, title, onclick) {
+    const b = document.createElement("button"); b.type = "button"; b.className = cls; b.innerHTML = html;
+    if (title) { b.title = title; b.setAttribute("aria-label", title); }
+    b.onclick = onclick; return b;
+  }
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pct = (n) => (n == null ? "–" : `${Math.round(n)}%`);
+  const level = (n) => (n == null ? "" : n >= 100 ? " bad" : n >= 75 ? " warn" : ""); // red only when reached
+  function dur(ms) {
+    if (ms <= 0) return "now";
+    const m = Math.round(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    if (d >= 1) return `${d}d ${h % 24}h`;
+    if (h >= 1) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+    return `${Math.max(1, m)}m`;
+  }
+  // compact (QB-07): <$0.01 · $0.42 · $12.30 · $123 · $1.2k · $12k
+  const money = (n) => (n == null || !isFinite(n) || n < 0 ? "–" : n > 0 && n < 0.01 ? "<$0.01" : n < 100 ? `$${n.toFixed(2)}` : n < 1000 ? `$${Math.round(n)}` : n < 10000 ? `$${(n / 1000).toFixed(1)}k` : `$${Math.round(n / 1000)}k`);
+
+  // ---- usage strip (R7: always on screen) ----
+  let usage = null, clockSkew = 0;
+  const now = () => Date.now() + clockSkew;
+  const billingNote = () => (usage && usage.billing === "api" ? "real API spend" : "API-equivalent, not billed");
+
+  // D72 meters: one per window (5h, week, each model's week) — a bar, the number, the time to its reset; colour as the
+  // limit nears (75 % amber, 90 % red); "updated … ago" says how current they are, and a click asks for fresh ones (D71)
+  const SPAN = { "5h": 5 * 3600e3, week: 7 * 86400e3 };
+  let oldData = false; // numbers older than an hour: their countdowns are not shown (they would be wrong)
+  function meter(label, x, span, full) {
+    const name = `<b class="m-name">${label}</b>`;
+    if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
+    const left = x.resetsAt ? x.resetsAt - now() : null;
+    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
+    if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return `<span class="meter warn" title="${esc(full)}: implausible value from Claude Code (${esc(String(x.pct))}%)">${name}<span class="m-bar"><i></i></span><span class="m-pct">?</span></span>`;
+    const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
+    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${lim ? `<small class="m-reset m-lim">limit · back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
+  }
+  // D74d: the strip is rendered often (usage pushes); its DOM is replaced only when the markup changed, so the
+  // element under the mouse and its tooltip stay put
+  const htmlSink = (el) => ({ classList: el.classList, set innerHTML(v) { if (el._apadHtml !== v) { el.innerHTML = v; el._apadHtml = v; } } });
+  function renderUsage() {
+    const acc = htmlSink($("u-account")), ses = htmlSink($("u-session"));
+    const a = usage && usage.account, nat = (usage && usage.native) || {};
+    const api = usage && usage.billing === "api";
+    const busy = nat.state === "running";
+    const tipOf = () => noplan ? `${nat.why || ""}. Numbers come from Claude Code sessions on this computer when there are any. Click to ask again.` : why ? `${why}: ${nat.why || "no reason given"}. Click to ask Claude Code again (no model request, free).` : "Ask Claude Code for fresh numbers (no model request, free)";
+    const refresh = (label, cls = "") => `<button type="button" class="u-upd${cls}${/ · |Try again|not reachable|updating/.test(label) || / stale/.test(cls) ? " u-long" : ""}" data-refresh title="${esc(tipOf())}"><span aria-hidden="true">&#8635;</span> ${label}</button>`;
+    const help = `<button type="button" class="u-upd u-help" data-help title="What to do when it keeps failing">Still failing?</button>`;
+    const noplan = nat.state === "noplan"; // D74b: this sign-in has no plan view — said plainly, not an error to retry
+    const why = noplan ? "this sign-in doesn't report plan usage" : nat.state === "unavailable" ? "couldn't read Claude Code's answer" : nat.state === "failed" ? (/did not answer/.test(nat.why || "") ? "Claude Code did not answer" : "couldn't ask Claude Code") : "";
+    acc.classList.remove("u-old");
+    if (api && !a) {
+      acc.innerHTML = `<span class="u-msg" title="API-key billing has no plan windows; cost per session is real spend">API-key billing: no plan limits — cost per session below</span>`;
+    } else if (!a && info.claude && (info.claude.statusLineBlocked || (info.claude.missingCaps || []).includes("settings") || info.claude.state === "rejects-flags") && nat.state !== "ok") {
+      acc.innerHTML = `<span class="u-msg">Plan usage unavailable: ${esc(info.claude.statusLineBlocked || (info.claude.state === "rejects-flags" ? "the Claude command does not accept APAD's options" : "this Claude Code is too old to report it to APAD"))}</span>`;
+    } else if (!a) {
+      acc.innerHTML = busy || nat.state === "idle" || !nat.state ? `<span class="u-msg">Plan usage: asking Claude Code…</span>`
+        : noplan ? `<span class="u-msg" title="${esc(tipOf())}">Plan usage: ${esc(why)} — shown here once a Claude Code session on this computer reports it<span class="u-ok">. Sessions work as usual.</span></span>`
+        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn")}${help}`;
+    } else {
+      const age = now() - a.at, old = age > 3600e3; oldData = old;
+      acc.classList.toggle("u-old", old); // D70: numbers older than an hour are history, not now
+      const models = (a.models || []).map((m) => meter(`${esc(m.name)}<span class="m-wk"> week</span>`, m, SPAN.week, `${m.name}, this week`)).join("");
+      const ageTxt = document.body.classList.contains("offline") ? `APAD not reachable · numbers from ${dur(Math.max(age, 60000))} ago` : busy ? "updating…" : old ? "Try again" : why && a.from !== "native" ? `<span class="u-ul">from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, </span>${age < 60000 ? "just now" : dur(age) + " ago"}` : `<span class="u-ul">updated </span>${age < 60000 ? "just now" : dur(age) + " ago"}`; // old: the age is already said first. D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
+      const until = (x) => `${new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
+      const hit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now();
+      const near = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
+      const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
+        hit(a.sevenDay) && `Weekly limit reached — Claude Code can't answer until ${until(a.sevenDay)}`,
+        ...(a.models || []).filter(hit).map((m) => `${esc(m.name)} week limit reached — no ${esc(m.name)} until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
+        near(a.sevenDay) && `<i class="u-near">Week ${Math.round(a.sevenDay.pct)}% — every model stops at 100%; resets ${until(a.sevenDay)}</i>`,
+        near(a.fiveHour) && `<i class="u-near">5h ${Math.round(a.fiveHour.pct)}% — Claude Code stops at 100%; resets ${until(a.fiveHour)}</i>`].filter(Boolean);
+      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof">as of ${dur(age)} ago</span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
+        + refresh(`${ageTxt}${why && !busy ? ` · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : "") + (why && !busy && old && !noplan ? help : "");
+      oldData = false;
+    }
+    const su = current && usage && usage.sessions[current.id];
+    if (!current) ses.innerHTML = "";
+    else if (!su || (su.model == null && su.ctxPct == null && su.costUsd == null)) ses.innerHTML = `<span class="u-msg">This session: no numbers yet</span>`;
+    else {
+      // QB-09: numbers of a session that is not running are its final ones
+      const fin = current.running ? "" : `<span class="u-item u-final" title="final numbers of a session that is no longer running">${current.state === "interrupted" ? "interrupted" : "ended"}</span>`;
+      ses.innerHTML = fin + `<span class="u-item u-model">${esc(su.model || "model ?")}</span>` +
+        `<span class="u-item${level(su.ctxPct)}" title="context window used"><b>context</b> ${pct(su.ctxPct)}</span>` +
+        `<span class="u-item" title="session cost — ${billingNote()}"><b>cost</b> ${money(su.costUsd)} <small class="u-bill">${usage.billing === "api" ? "real API spend" : `<span class="u-ae">API-equivalent, </span>not billed`}</small></span>`;
+    }
+  }
+
+  // ---- sessions rail ----
+  let lastSessions = [];
+  let releaseAsked = false; // D68: the release check of the portal opening, once per page
+  let updateOffered = ""; const seenEnded = new Set();
+  function setSessions(list) {
+    lastSessions = list;
+    // R10: a finished "Update APAD" task → offer the restart right away
+    const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
+    for (const s of list) if (s.mode === "task" && !s.running && !seenEnded.has(s.id)) {
+      seenEnded.add(s.id); if ($("menu").open) loadHealth(); // QE-05: health refreshes when a fix ends
+      // E2E-21: a token task that ended before printing its token leaves a dead sign-in page in the browser — say so
+      if (s.tokenTask === "unfinished" && (!info.startedAt || s.endedAt > info.startedAt)) actionTopnote("The token task ended before a token was printed, so the sign-in page in your browser is no longer valid — close it. Start again to get a new one.", [{ label: "Start again", run: () => $("token-go").click() }]);
+    }
+    if (upd && updateOffered !== upd.id) { updateOffered = upd.id; topnote("APAD was updated — restart it to use the new version.", [{ label: "Restart APAD", run: restartApad }, { label: "Later", quiet: true, run: () => topnote("") }]); }
+    if (current) {
+      const fresh = list.find((s) => s.id === current.id);
+      const again = !fresh && list.find((s) => s.retryOf === current.id); // R10-01: started again without Remote Control
+      if (again) attach(again);
+      if (fresh) { const was = current.running; current = fresh; setCurrentTitle(); if (!fresh.running) endedBanner(fresh); if (was !== fresh.running) try { renderGetStarted(); } catch {} }
+    }
+    renderSessions();
+    renderProjects();
+    renderParallel();
+  }
+
+  async function resumeSession(s) {
+    try {
+      fit.fit();
+      const r = await api(`/api/sessions/${s.id}/resume`, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) });
+      attach(r.session);
+    } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+  }
+
+  function renderSessions() {
+    const ul = $("sessions"); ul.replaceChildren();
+    $("clear-ended").hidden = !lastSessions.some((s) => s.state === "ended");
+    if (!lastSessions.length) { const l = li("empty"); l.textContent = "none yet"; ul.append(l); return; }
+    const order = { live: 0, interrupted: 1, ended: 2 };
+    const all = [...lastSessions].sort((a, b) => order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt));
+    // one scroll container (QB-10): beyond 8 entries show the first 6 (+ the focused one) and a toggle
+    const COLLAPSE = 8, SHOW = 6;
+    const list = all.length > COLLAPSE && !sessionsExpanded ? all.filter((s, i) => i < SHOW || (current && current.id === s.id)) : all;
+    for (const s of list) {
+      const l = li((current && current.id === s.id ? "active " : "") + "sess");
+      const t = new Date(s.startedAt), today = t.toDateString() === new Date().toDateString();
+      const when = today ? t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : t.toLocaleDateString([], { month: "short", day: "numeric" });
+      const su = usage && usage.sessions[s.id];
+      const mini = su && (su.ctxPct != null || su.costUsd != null) ? ` · <span class="mini" title="context used · cost (${billingNote()})">${pct(su.ctxPct)} context · ${money(su.costUsd)}</span>` : "";
+      const state = s.state === "live" ? "" : ` · <span class="st-${esc(s.state)}">${s.state === "ended" ? esc(s.endReason || "ended") : esc(s.state)}</span>`;
+      const sub = s.label ? `${esc(s.name)} · ` : "";
+      const modeTag = s.mode && s.mode !== "new" ? ` · ${s.mode === "pick" ? "resume picker" : esc(s.mode)}` : "";
+      const tip = `${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const sb = btn("item", `<span class="dot ${esc(s.state)}"></span><span class="nm">${esc(sessionTitle(s))}</span><br><small>${sub}${when}${modeTag}${state}${mini}</small>`, tip, () => attach(s));
+      sb.setAttribute("aria-label", `${sessionTitle(s)} — ${s.state}`); // accessible name = label/project (QB-10)
+      l.append(sb);
+      l.append(btn("act", "&#9998;&#xFE0E;", "Rename session", async () => {
+        const label = prompt("Session label — leave empty and OK to clear it (shows the project name)", s.label || "");
+        if (label === null) return;
+        try { await api(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label }) }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+      }));
+      if (s.canResume) l.append(btn("act", "&#8635;", "Resume this conversation (claude --resume)", () => resumeSession(s)));
+      l.append(btn("act", "&times;", s.running ? "Kill session" : "Dismiss session", async () => {
+        if (s.running) {
+          // kill keeps the entry (ended, final screen viewable); a second × dismisses it
+          if (!(await ask(`Close the running session "${sessionTitle(s)}"? Claude Code stops in it; once it has answered, the conversation can be continued later with Resume.`, "Close the session", true))) return;
+          try { await api(`/api/sessions/${s.id}/kill`, { method: "POST" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+          return;
+        }
+        try { await api(`/api/sessions/${s.id}`, { method: "DELETE" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+        if (current && current.id === s.id) clearCurrent();
+      }));
+      ul.append(l);
+    }
+    if (all.length > COLLAPSE) {
+      const l = li("more");
+      l.append(btn("item", sessionsExpanded ? "show fewer" : `show all ${all.length} sessions`, "", () => { sessionsExpanded = !sessionsExpanded; renderSessions(); }));
+      ul.append(l);
+    }
+  }
+  let sessionsExpanded = false;
+
+  // ---- projects rail ----
+  let lastProjects = { roots: [], projects: [] };
+  async function startSession(p, opts = {}) {
+    try {
+      fit.fit();
+      const r = await api("/api/sessions", { method: "POST", body: JSON.stringify({ path: p.path, cols: term.cols, rows: term.rows, ...opts }) });
+      attach(r.session);
+    } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+  }
+
+  // D72: the main area with no session open — the next things to do, not an empty page
+  function renderHome() {
+    const hs = $("home-sessions"), hp = $("home-projects");
+    if (!hs || !hp) return;
+    const order = { live: 0, interrupted: 1, ended: 2 };
+    const recent = [...lastSessions].filter((s) => s.mode !== "task").sort((a, b) => order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
+    hs.replaceChildren();
+    if (recent.length) {
+      const h = document.createElement("h3"); h.textContent = "Sessions"; hs.append(h);
+      for (const s of recent) {
+        const row = document.createElement("div"); row.className = "home-row";
+        const t = document.createElement("span"); t.className = "home-name";
+        t.innerHTML = `<span class="dot ${esc(s.state)}"></span>${esc(sessionTitle(s))} <small>${s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : esc(s.endReason || "ended")}</small>`;
+        row.append(t);
+        row.append(btn("home-btn" + (s.state === "live" ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
+        if (s.canResume && !s.running) row.append(btn("home-btn", "Resume", "Resume this conversation", () => resumeSession(s)));
+        hs.append(row);
+      }
+    }
+    hp.replaceChildren();
+    const ps = lastProjects.projects.slice().sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8);
+    if (ps.length) {
+      const h = document.createElement("h3"); h.textContent = "New session in"; hp.append(h);
+      const wrap = document.createElement("div"); wrap.className = "home-chips";
+      for (const p of ps) wrap.append(btn("home-chip", `+ ${esc(p.name)}`, `New Claude Code session in ${p.path}`, () => startSession(p)));
+      if (lastProjects.projects.length > ps.length) { const m = document.createElement("small"); m.textContent = `${lastProjects.projects.length - ps.length} more in the sidebar`; wrap.append(m); }
+      hp.append(wrap);
+    }
+  }
+
+  function renderProjects() {
+    renderHome();
+    const ul = $("projects"); ul.replaceChildren();
+    const f = $("filter").value.trim().toLowerCase();
+    const live = new Map();
+    // keyed by path + listed name: an alias and its target are separate rows (QB-10)
+    for (const s of lastSessions) if (s.running) live.set(s.path + "\0" + s.name, (live.get(s.path + "\0" + s.name) || 0) + 1);
+    const shown = lastProjects.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || (p.git && (p.git.branch || "").toLowerCase().includes(f)));
+    if (!shown.length) { const l = li("empty"); l.textContent = lastProjects.projects.length ? `no projects match “${$("filter").value.trim()}” (name or branch)` : "no projects in the configured roots"; ul.append(l); return; }
+    const multi = lastProjects.roots.length > 1;
+    for (const root of lastProjects.roots) {
+      const group = shown.filter((p) => p.root === root).sort((a, b) => a.name.localeCompare(b.name)); // stable: no jumping rows (QB-10)
+      if (!group.length) continue;
+      if (multi) { const h = li("root"); h.textContent = root.split("/").filter(Boolean).slice(-2).join("/"); h.title = root; ul.append(h); }
+      for (const p of group) {
+        const l = li("proj");
+        const n = live.get(p.path + "\0" + p.name) || 0;
+        let meta = "";
+        // dirty: true = "*", false = clean, null = not checked yet → "…" (QB-01)
+        if (p.git) meta += `<span class="br${p.git.dirty ? " dirty" : p.git.dirty == null ? " unknown" : ""}" title="git branch ${esc(p.git.branch || "?")}${p.git.dirty ? " — uncommitted changes" : p.git.dirty === false ? " — clean" : " — checking for changes…"}">${esc(p.git.branch || "?")}${p.git.dirty ? "*" : p.git.dirty == null ? "…" : ""}</span>`;
+        // one plain tag (was "brain" + "CLAUDE.md"): set up for Claude = its instructions file and its notes folder
+        if (p.brain && p.claudeMd) meta += `<span class="tag" title="Set up for Claude: it has its instructions (CLAUDE.md) and a notes folder where sessions keep status and lessons (agent/)">set up</span>`;
+        else if (p.brain || p.claudeMd) meta += `<span class="tag" title="Partly set up for Claude: it has ${p.claudeMd ? "its instructions (CLAUDE.md) but no notes folder (agent/)" : "a notes folder (agent/) but no instructions (CLAUDE.md)"}. Click the project to finish it.">partly set up</span>`;
+        if (n) meta += `<span class="live" title="${n} live session(s)">● ${n}</span>`;
+        const ib = btn("item", `<span class="nm">${esc(p.name)}</span> ${meta}`, p.path + " — click for launch options", () => openLaunch(p));
+        ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
+        l.append(ib);
+        l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
+        ul.append(l);
+      }
+    }
+  }
+  $("filter").addEventListener("input", renderProjects);
+  // QB-01: git info stays fresh on a visible page (server re-checks "dirty" older than 5 s when asked)
+  function refreshProjects() {
+    if (document.hidden || !$("login").hidden) return;
+    api("/api/projects?fresh=1").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {});
+  }
+  setInterval(refreshProjects, 10000);
+  document.addEventListener("visibilitychange", refreshProjects);
+  window.addEventListener("focus", refreshProjects);
+
+  // ---- launch options dialog ----
+  let launchProject = null;
+  async function openLaunch(p) {
+    launchProject = p;
+    $("launch-title").textContent = p.name;
+    const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
+    $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
+    $("launch-folder").textContent = `Folder: ${p.path}`; // D88: where the files are, in words, and one click to open it
+    $("launch-open-folder").onclick = async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: p.path }) }); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
+    $("launch-args").value = ""; $("launch-label").value = ""; $("launch-err").textContent = "";
+    previewLaunch();
+    renderLaunchOthers(p); // D97: who else works on this project, before a second session starts
+    { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
+      if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
+        api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
+        // R10-05: the answer comes as an event; a server that never answers is said, not "checking…" forever
+        setTimeout(() => { if ($("launch").open && launchProject === p && !gitStates.has(pkey(p.path))) $("launch-gitstate").textContent = "Git: its server has not answered yet; APAD keeps trying in the background."; }, 20000); } }
+    $("launch-brain").hidden = !!p.brain; $("launch-addbrain").hidden = false; $("launch-brain-msg").textContent = "";
+    $("launch-brain-text").textContent = "This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.";
+    if (!p.brain) brainPreview(p);
+    $("launch-git-wrap").hidden = !!p.git; $("launch-git").checked = false;
+    const ul = $("launch-convs"); ul.replaceChildren();
+    const l0 = li("empty"); l0.textContent = "loading…"; ul.append(l0);
+    $("launch").showModal();
+    try {
+      const r = await api("/api/conversations?path=" + encodeURIComponent(p.path));
+      ul.replaceChildren();
+      if (!r.conversations.length) { const l = li("empty"); l.textContent = "No earlier conversations in this project yet."; ul.append(l); }
+      launchNoPast = !r.conversations.length; launchButtons();
+      for (const c of r.conversations.slice(0, 12)) {
+        const l = li();
+        const d = new Date(c.mtime).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        l.append(btn("item", `${esc(c.title || c.id.slice(0, 8))} <small>${d}</small>`, "claude --resume " + c.id, () => launch("resume", c.id)));
+        ul.append(l);
+      }
+    } catch (e) { ul.replaceChildren(); const l = li("empty"); l.textContent = "could not list conversations"; ul.append(l); }
+  }
+  async function launch(mode, resumeId) {
+    const p = launchProject;
+    const opts = { path: p.path, mode, args: $("launch-args").value, label: $("launch-label").value, cols: term.cols, rows: term.rows };
+    if (resumeId) opts.resumeId = resumeId;
+    try {
+      fit.fit(); opts.cols = term.cols; opts.rows = term.rows;
+      const r = await api("/api/sessions", { method: "POST", body: JSON.stringify(opts) });
+      $("launch").close();
+      attach(r.session);
+    } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } // QB-02: inline, dialog stays open
+  }
+  // QB-02: the exact command line, shown before anything runs (positional words = Claude's initial prompt)
+  // Continue / Choose need an earlier conversation in this project; without one they are off and say why
+  let launchNoPast = false, launchRefused = false;
+  function launchButtons() {
+    $("launch-new").disabled = launchRefused;
+    for (const id of ["launch-continue", "launch-pick"]) { const b = $(id); b.disabled = launchRefused; b.hidden = launchNoPast; }
+  }
+  let previewTimer = null;
+  function previewLaunch() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      const p = launchProject; if (!p) return;
+      try {
+        const r = await api("/api/sessions/preview", { method: "POST", body: JSON.stringify({ path: p.path, mode: "new", args: $("launch-args").value }) });
+        $("launch-cmd").textContent = r.short || r.line; $("launch-cmd").title = r.line; $("launch-err").textContent = "";
+        launchRefused = false; launchButtons();
+      } catch (e) {
+        $("launch-cmd").textContent = ""; $("launch-err").textContent = e.message;
+        launchRefused = true; launchButtons();
+      }
+    }, 200);
+  }
+  $("launch-args").addEventListener("input", previewLaunch);
+  $("launch-new").onclick = () => launch("new");
+  $("launch-continue").onclick = () => launch("continue");
+  $("launch-pick").onclick = () => launch("pick");
+  $("launch-cancel").onclick = () => $("launch").close();
+
+  // ---- settings helper, first launch, restart notice (M4) ----
+  let info = {}, autoHelperTried = false, knownOs = "";
+  async function openHelper() {
+    try { fit.fit(); const r = await api("/api/helper", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
+    catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+  }
+  $("settings-helper").onclick = () => openMenu("settings");
+  $("settings-ai").onclick = () => { $("menu").close(); openHelper(); };
+  // E2E-07: a note asked for by the user's own action (a task's next step) outranks older pending notices until answered
+  let actionNote = null;
+  const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
+  function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
+  function topnote(html, actions) {
+    const n = $("topnote");
+    if (!html) { n.hidden = true; n.replaceChildren(); placeGetStarted(); return; }
+    n.innerHTML = `<span>${html}</span>`;
+    for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
+    n.hidden = false;
+    placeGetStarted();
+  }
+  // ---- R12: Get started checklist (Claude Code installed → signed in → settings), live, re-checks itself ----
+  function renderGetStarted() {
+    const g = $("getstarted"), c = info.claude || {}, chip = $("gs-chip");
+    chip.hidden = true;
+    const hud = c.hud, hudNeeds = !!hud && (c.state === "ok" || c.state === "rejects-flags") && (hud.running || hud.state === "adjust" || (hud.state === "blocked" && !hud.reasons.includes("choice")));
+    const show = c.state && (!c.usable || (c.onboardingPending && ["token", "api_key"].includes((c.signIn || {}).state)) || (c.reduced || []).length || c.configDirIssue || hudNeeds);
+    if (!show || getStartedDismissed === JSON.stringify([c.state, (c.signIn || {}).state, c.reduced, hud && hud.state])) { g.hidden = true; return; }
+    g.replaceChildren();
+    const gsTitle = c.usable && ((c.reduced || []).length || c.state === "rejects-flags") ? "Claude Code — reduced" : "Get started"; // E2E-04: only a reduced Claude Code is called reduced
+    const h = document.createElement("b"); h.textContent = gsTitle; g.append(h);
+    const ul = document.createElement("ol"); g.append(ul);
+    const step = (ok, text, actions) => { const l = li(ok ? "gs-ok" : "gs-todo"); const t = document.createElement("span"); t.textContent = (ok ? "✓ " : "○ ") + text; l.append(t); for (const a of actions || []) l.append(btn("fix", esc(a[0]), a[0], a[1])); ul.append(l); };
+    const installed = c.state === "ok" || c.state === "rejects-flags";
+    // QG-16: one click → the confirmation with the exact command, in view
+    const install = ["Install Claude Code…", () => confirmTask("install-claude")];
+    if (installed) step(true, `Claude Code ${c.version || ""} installed${c.state === "rejects-flags" ? " — but its command does not accept APAD's options (sessions start without them)" : ""}`, c.state === "rejects-flags" ? [["Settings", () => openMenu("settings")]] : []);
+    else if (c.state === "missing" && (c.candidates || []).length) step(false, `${c.detail}.`, [[`Use ${c.candidates[0]}`, async () => { try { await api("/api/claude/use", { method: "POST", body: JSON.stringify({ path: c.candidates[0] }) }); } catch (e) { alert(e.message); } }], install]);
+    else if (c.installing) step(false, "Installing Claude Code (Anthropic's official installer)…", [["Watch", () => { const s = lastSessions.find((x) => x.taskId === "install-claude" && x.running); if (s) attach(s); }]]); // E2E-09
+    else step(false, c.state === "missing" ? "Claude Code is not installed yet." : `${c.detail}.`, [c.state === "missing" ? install : ["Reinstall Claude Code…", install[1]]]);
+    const si = c.signIn || {};
+    // QG-01: a sign-in state that cannot be read must not trap the user: "I am signed in — continue" (remembered here
+    // until Claude Code answers clearly again)
+    let assumed = false; try { assumed = si.state === "unknown" && localStorage.getItem("apad-assume-signed-in") === "1"; if (si.state !== "unknown") localStorage.removeItem("apad-assume-signed-in"); } catch {}
+    const signedIn = ["machine", "token", "api_key"].includes(si.state) || assumed;
+    const signIn = [["Sign in…", () => confirmTask("claude-login")], ["Use a portable token / API key", () => openMenu("signin")]];
+    step(signedIn, assumed ? "Signed in (your word — APAD could not check it)." : signedIn ? (si.state === "machine" ? "Signed in on this computer." : si.state === "token" ? "Signed in with a portable token (checked on the first request)." : "Using an API key (pay per token; checked on the first request).")
+      : si.state === "expired" ? "The Claude sign-in has expired." : si.state === "none" ? "Not signed in to Claude yet." : installed ? `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).` : "Sign in (after installing).",
+      signedIn || !installed ? [] : si.state === "unknown" ? [...signIn, ["I am signed in — continue", () => { try { localStorage.setItem("apad-assume-signed-in", "1"); } catch {} renderGetStarted(); }]] : signIn);
+    if (c.onboardingPending && ["token", "api_key"].includes(si.state)) step(false, "Claude Code's first-run screens (theme, login choice) would appear in every session on this fresh login folder.", [["Mark them as done", async () => { if (!(await ask(`Mark Claude Code's first-run screens as done? This sets only "hasCompletedOnboarding" in ${c.claudeJson || "Claude Code's settings file"}; APAD first copies that file to a backup next to it.`, "Mark them done"))) return;
+        try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Done.${r.backup ? " A backup was kept." : " (The file did not exist before.)"} Undo it now?`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
+    if (c.configDirIssue) step(false, c.configDirIssue + ".", [["Create it", async () => { try { await api("/api/claude/config-dir", { method: "POST" }); } catch (e) { alert(e.message); } }], ["Settings", () => openMenu("settings")]]);
+    step(!info.firstLaunch, info.firstLaunch ? "Settings: choose your project folders." : "Settings saved.", [...(installed && signedIn ? [["Guided (Settings helper)", openHelper]] : []), ["Settings form", () => openMenu("settings")]]);
+    // R14: Claude HUD (status bar with your usage) — the same sentence as the Health row
+    if (hud && hud.state !== "wait") step(hud.state === "ok", hud.running ? "Claude HUD (status bar with your usage): APAD is installing it for your Claude Code…" : `Claude HUD (status bar with your usage): ${hud.text}`,
+      hud.running ? [["Watch", watchHud]] : hud.state === "ok" ? [] : [[hud.state === "adjust" ? "See changes…" : "Claude HUD…", openHud]]);
+    for (const r of c.reduced || []) { const l = li("gs-note"); l.textContent = "• " + r; ul.append(l); }
+    if (installed && (c.reduced || []).length) { const l = li("gs-note"); l.append(btn("fix", "Update Claude Code…", "Update Claude Code", () => confirmTask("install-claude"))); ul.append(l); }
+    g.append(btn("act", "&times;", "Hide (comes back when something changes)", () => { getStartedDismissed = JSON.stringify([c.state, (c.signIn || {}).state, c.reduced, hud && hud.state]); g.hidden = true; }));
+    // QG-01/QG-16: never over a running session — it folds into a chip in the top strip (the terminal keeps every row)
+    if (current && current.running && !gsOpen) {
+      g.hidden = true;
+      chip.textContent = `${gsTitle} ▸`;
+      chip.onclick = () => { gsOpen = true; renderGetStarted(); };
+      chip.hidden = false;
+      return;
+    }
+    g.hidden = false;
+    placeGetStarted();
+  }
+  let gsOpen = false;
+  function placeGetStarted() { const t = $("topnote"); $("getstarted").style.top = (t.hidden ? 6 : t.offsetTop + t.offsetHeight + 8) + "px"; } // stack under the top note
+  let getStartedDismissed = "";
+  function setInfo(i) {
+    info = i || {};
+    if (info.os) knownOs = info.os; else info.os = knownOs; // a pushed update may carry no system name: keep the one we know (D76)
+    $("dev-chip").hidden = !info.devFolder; $("daily-box").hidden = !info.devFolder; // D60
+    if (info.os === "windows") { // R11: Windows words for Windows users
+      $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
+      $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
+    }
+    renderGetStarted();
+    showNotice(info.warnings, info.stateWarnings);
+    if (info.restartFailed) {
+      topnote(esc(info.restartFailed), []);
+    } else if (info.safe) {
+      // QC-11: safe mode — defaults, loopback, generated token; repair the file with the helper
+      topnote(info.configErrors && info.configErrors.length
+        ? `<b>Safe mode</b> on ${esc(info.address || "")} — your settings have errors (${esc(info.configErrors.join("; "))}); running with defaults (valid port kept) on this machine only.`
+        : "<b>Safe mode</b> — your settings are valid now; restart to use them.",
+        info.configErrors && info.configErrors.length ? [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }] : [{ label: "Restart APAD", run: restartApad }]);
+    } else if (info.configErrors && info.configErrors.length) {
+      topnote(`Your settings have errors — still running with the previous settings: ${esc(info.configErrors.join("; "))}`, [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }]);
+    } else if (info.restartNeeded && info.restartNeeded.length) {
+      topnote(`Config changed — a restart is needed for: ${esc(info.restartNeeded.join(", "))}.`, [{ label: "Restart APAD", run: restartApad }]);
+    } else if (actionNote) {
+      topnote(actionNote.html, actionNoteButtons());
+    } else if (info.claude && info.claude.hud && info.claude.hud.running && !hudBannerHidden) {
+      topnote("Installing Claude HUD (the status bar that shows your usage) for your Claude Code…", [{ label: "Watch", run: watchHud }, { label: "Hide", quiet: true, run: () => { hudBannerHidden = true; setInfo(info); } }]);
+    } else if (info.claude && info.claude.hud && info.claude.hud.installedNote && info.claude.hud.state === "ok") {
+      const seen = async () => { try { await api("/api/hud/seen", { method: "POST" }); } catch {} info.claude.hud.installedNote = false; setInfo(info); };
+      topnote("APAD installed Claude HUD, the status bar that shows your usage. New sessions show it.", [{ label: "OK", run: seen }, { label: "Undo", quiet: true, run: async () => { await seen(); hudAction("undo"); } }]);
+    } else if (info.update) {
+      // D60 update core: the result of the last update / undo, said once, until OK
+      const u = info.update, seen = async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; setInfo(info); };
+      if (u.state === "done") topnote(`APAD was updated to version ${esc(u.version)}.`, [{ label: "OK", run: seen }, { label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }]);
+      else if (u.state === "undone") topnote(`The last update was undone: APAD is back on version ${esc(u.version)}.`, [{ label: "OK", run: seen }]);
+      else topnote(esc(u.error || "Update failed; the previous version is back."), [{ label: "OK", quiet: true, run: seen }, ...(u.file ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : [])]);
+    } else if (info.migration && info.migration.length) {
+      // D60: an old folder's personal files were moved into PERSONAL by the launcher — said once, until OK
+      topnote(info.migration.map(esc).join("<br>"), [{ label: "OK", run: async () => { try { await api("/api/migration/seen", { method: "POST" }); } catch {} info.migration = null; setInfo(info); } }]);
+    } else if (info.firstLaunch && !(info.claude && info.claude.usable)) {
+      topnote(""); // R12: Claude Code missing/unusable → the Get started checklist is what the user sees
+    } else if (info.firstLaunch) {
+      topnote("First launch: the Settings helper sets up your settings with you. Claude Code first asks whether you trust the folder it works in (its own folder inside your PERSONAL folder) — choose <b>Yes, I trust this folder</b> to continue (it is Claude's own safety check).", [{ label: "Skip — keep defaults", quiet: true, run: async () => {
+        try { await api("/api/setup/skip", { method: "POST" }); } catch {}
+        // what "defaults" means, and where to change it later
+        topnote("Using defaults: projects from ~/Projects, this machine only (127.0.0.1), your existing Claude login (no API key). Change any of it later with <b>Settings helper</b> in the rail.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
+      } }]);
+      const live = lastSessions.find((s) => s.mode === "helper" && s.running);
+      if (!autoHelperTried) { autoHelperTried = true; if (live) attach(live); else openHelper(); }
+    } else if (info.rcNotice) { // D95, once: what switching it on by default means, and where to turn it off
+      const seen = async () => { try { await api("/api/remote-control/seen", { method: "POST" }); } catch {} info.rcNotice = false; setInfo(info); };
+      topnote("New: sessions now start with <b>Remote Control</b>, so you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account. This page itself stays on this computer.",
+        [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
+    } else topnote("");
+  }
+  async function restartApad() {
+    const live = lastSessions.filter((s) => s.running).length;
+    if (!(await ask(`Restart APAD now?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, "Restart APAD"))) return;
+    try {
+      const r = await api("/api/restart", { method: "POST" });
+      topnote("Restarting…");
+      if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
+      const target = new URL(r.url);
+      setTimeout(() => { if (target.host !== location.host) location.href = target.href; else location.reload(); }, 2500);
+    } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }]); } // QC-01: refused → portal keeps running
+  }
+
+  // ---- new project (M5) ----
+  $("new-project").onclick = () => {
+    const sel = $("newproj-root"); sel.replaceChildren();
+    for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
+    $("newproj-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
+    $("newproj-name").value = ""; $("newproj-create").disabled = true; newprojWhere();
+    $("newproj-error").textContent = info.playbook === false
+      ? "The playbook folder is missing — APAD menu → Health shows how to get it back"
+      : !(info.newProjectsRoots || []).length ? "No new_projects_root configured (Settings helper)." : "";
+    $("newproj").showModal();
+    $("newproj-name").focus();
+  };
+  // D88: the folder the project will be made in, said in full before it is made
+  function newprojWhere() {
+    const root = $("newproj-root").value || (info.newProjectsRoots || [])[0] || "", n = $("newproj-name").value.trim();
+    const sep = root.includes("\\") ? "\\" : "/";
+    $("newproj-where").textContent = root ? `It will be made in: ${root.replace(/[\\/]+$/, "")}${sep}${n || "‹name›"}` : "";
+  }
+  $("newproj-root").addEventListener("change", newprojWhere);
+  $("newproj-cancel").onclick = () => $("newproj").close();
+  // QC-14: the rules, checked as you type (the server checks the same)
+  const projNameError = (n) => !n ? "" : !/^[A-Za-z0-9]/.test(n) ? "must start with a letter or digit" : /[^A-Za-z0-9._-]/.test(n) ? "only letters, digits, '.', '_' and '-' (no spaces or slashes)"
+    : n.length > 64 ? "at most 64 characters" : n.endsWith(".") ? "must not end with '.'" : n.endsWith(".git") ? "must not end with .git" : (lastProjects.projects || []).some((p) => p.name === n && p.root === ($("newproj-root").value || (info.newProjectsRoots || [])[0])) ? "a project with that name already exists" : "";
+  $("newproj-name").addEventListener("input", () => {
+    const n = $("newproj-name").value.trim(), e = projNameError(n); newprojWhere();
+    $("newproj-error").textContent = e; $("newproj-create").disabled = !n || !!e; $("newproj-create").title = !n ? "Type a name first" : e ? "The name needs a change (see above)" : "";
+  });
+  $("newproj-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("newproj-error").textContent = "";
+    try {
+      fit.fit();
+      const r = await api("/api/projects", { method: "POST", body: JSON.stringify({ name: $("newproj-name").value.trim(), root: $("newproj-root").value || undefined, cols: term.cols, rows: term.rows }) });
+      $("newproj").close();
+      api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {});
+      attach(r.session);
+    } catch (err) {
+      if (err.message !== "unauthorized") $("newproj-error").textContent = err.message;
+      api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}); // the project may have been made (its session did not start)
+    }
+  });
+
+  // ---- R15 Integrate a project: plain steps as a visible task, then the AI helper session in the project ----
+  let integAddRoot = false;
+  const integSrc = () => ($("integ-src-github").checked ? "github" : "local");
+  function integMode() {
+    $("integ-local").hidden = integSrc() !== "local"; $("integ-github").hidden = integSrc() !== "github";
+    integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = "Prepare the project"; $("integ-error").textContent = "";
+  }
+  function openInteg(path) {
+    const dl = $("integ-projects"); dl.replaceChildren();
+    for (const p of lastProjects.projects || []) { const o = document.createElement("option"); o.value = p.path; o.label = p.name; dl.append(o); }
+    const sel = $("integ-root"); sel.replaceChildren();
+    for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
+    $("integ-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
+    $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false;
+    integMode();
+    if (info.playbook === false) $("integ-error").textContent = "The playbook folder is missing — APAD menu → Health shows how to get it back";
+    if (!$("integ").open) $("integ").showModal();
+    loadInteg();
+  }
+  $("integrate-project").onclick = () => openInteg("");
+  $("launch-integrate").onclick = () => { const p = launchProject; $("launch").close(); openInteg(p ? p.path : ""); };
+  $("integ-cancel").onclick = () => $("integ").close();
+  for (const id of ["integ-src-local", "integ-src-github"]) $(id).addEventListener("change", integMode);
+  $("integ-path").addEventListener("input", () => { integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = "Prepare the project"; });
+  let linkTimer = null;
+  $("integ-link").addEventListener("input", () => { // checked as you type (the server checks the same again)
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(async () => {
+      const v = $("integ-link").value.trim(); $("integ-dest").textContent = ""; $("integ-error").textContent = "";
+      if (!v) return;
+      try { const r = await api("/api/integrate/link", { method: "POST", body: JSON.stringify({ link: v, root: $("integ-root").value || undefined }) }); $("integ-dest").textContent = `${r.owner}/${r.repo} → ${r.dest || "no free folder name"}`; }
+      catch (e) { if (e.message !== "unauthorized") $("integ-error").textContent = e.message; }
+    }, 250);
+  });
+  $("integ-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("integ-error").textContent = "";
+    const b = integSrc() === "github" ? { source: "github", link: $("integ-link").value.trim(), root: $("integ-root").value || undefined }
+      : { source: "local", path: $("integ-path").value.trim(), untrusted: $("integ-untrusted").checked, addRoot: integAddRoot };
+    try {
+      fit.fit();
+      const r = await api("/api/integrate", { method: "POST", body: JSON.stringify({ ...b, cols: term.cols, rows: term.rows }) });
+      integMode(); attach(r.session); loadInteg();
+    } catch (err) {
+      if (err.message === "unauthorized") return;
+      if (err.body && err.body.needsRoot) { // asked first: a folder outside the project folders
+        integAddRoot = true; $("integ-ask").hidden = false; $("integ-go").textContent = "Add the folder and prepare";
+        $("integ-ask").textContent = `${err.body.needsRoot.folder} is not in your project folders. APAD can add its folder ${err.body.needsRoot.parent} to your project folders, so this project (and the other folders in it) appear in the list.`;
+      } else $("integ-error").textContent = err.message;
+    }
+  });
+  async function integAct(path, body) {
+    try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ ...body, cols: term.cols, rows: term.rows }) }); if (r.session) { $("integ").close(); attach(r.session); } loadInteg(); }
+    catch (e) { if (e.message !== "unauthorized") $("integ-error").textContent = e.message; }
+  }
+  async function loadInteg() {
+    let r; try { r = await api("/api/integrations"); } catch { return; }
+    api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}); // a downloaded project is listed now
+    const ul = $("integ-list"); ul.replaceChildren();
+    if (!r.integrations.length) { const l = li("empty"); l.textContent = "none yet"; ul.append(l); }
+    for (const x of r.integrations) {
+      const l = li("integ"), s = x.steps || {};
+      const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : "ready for the helper";
+      const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `playbook stamp ${s.stamp.committed ? "committed" : "done"}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
+        s.check && (s.check.line || s.check.why), x.state === "failed" && x.error].filter(Boolean);
+      l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("");
+      const row = document.createElement("div"); row.className = "row";
+      const add = (label, run, primary) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (primary) b.className = "primary"; b.onclick = run; row.append(b); };
+      if (x.task && x.task.running) add("Watch", () => { const t = lastSessions.find((q) => q.id === x.task.id); if (t) { $("integ").close(); attach(t); } }, true);
+      if (x.state === "ready" && x.helper && x.helper.running) add("Open the helper", () => { const t = lastSessions.find((q) => q.id === x.helper.id); if (t) { $("integ").close(); attach(t); } }, true);
+      else if (x.state === "ready" && x.helper && x.helper.canResume) add("Continue the helper", () => integAct(`/api/sessions/${x.helper.id}/resume`, {}), !x.done);
+      if (x.state === "ready" && !(x.helper && x.helper.running)) add(x.helper ? "New helper session" : "Start the integration helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done);
+      if (x.state === "ready") add("Check again", () => integAct("/api/integrate/check", { id: x.id }));
+      if (!(x.task && x.task.running)) add("Remove from this list", () => integAct("/api/integrate/forget", { id: x.id }));
+      l.append(row); ul.append(l);
+    }
+  }
+
+  // ---- playbook (M6): rail entry, sync, stale-pointer notice + repoint preview ----
+  let pb = {};
+  function setPlaybook(p) {
+    pb = p || {};
+    const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?";
+    $("pb-state").textContent = pbTag(st, (pb.changed || []).length);
+    $("pb-state").className = "tag pb-" + st;
+    const pbWho = (pb.changed || []).length ? `New lessons to collect from: ${pb.changed.map((c) => c.name).join(", ")}. ` : "";
+    $("pb-state").title = pb.state ? pbWho + `${pb.state.path}${pb.state.branch ? " · " + pb.state.branch : ""}${pb.state.dirty ? ` · ${pb.state.dirty} uncommitted` : ""}${pb.state.ahead ? ` · ${pb.state.ahead} unpushed` : ""}${pb.state.behind ? ` · ${pb.state.behind} behind` : ""}${pb.state.offline ? " · offline" : ""}${pb.state.fetchedAt ? ` · ahead/behind as of ${dur(Date.now() - pb.state.fetchedAt)} ago` : pb.state.state !== "no-git" && pb.state.state !== "missing" ? " · remote not fetched yet" : ""}${pb.state.state === "no-git" ? " · a plain copy: lessons cannot be committed or pushed" : ""}${pb.state.identity === false ? " · no git identity: commits will fail" : ""}` : "";
+    const n = (pb.changed || []).length;
+    $("pb-new").hidden = true; // the tag says the state; which projects wait is in its tooltip and on the Playbook page
+    $("pb-new").textContent = `${n} project${n === 1 ? "" : "s"}`;
+    $("pb-new").title = n ? `${n} project(s) have new learnings since the last playbook sync: ${pb.changed.map((c) => c.name).join(", ")}` : "";
+    // QH-02: pointers at another APAD folder's (valid) playbook — one calm info line, switching is opt-in
+    const others = pb.other || [], info = $("pb-info"), parts = [];
+    const line = (txt, cls = "") => { const t = document.createElement("span"); t.textContent = txt; if (cls) t.className = cls; parts.push(t); return t; };
+    // D75: the playbook keeps itself current; a short note when it did, the plain reason when it could not
+    if (pb.updated) line(`Playbook updated to ${pb.updated.to} (${dur(Date.now() - pb.updated.at)} ago).`, "pb-upd");
+    if (pb.notAuto) line(`Playbook: ${pb.notAuto}.`, "pb-why");
+    if (others.length) {
+      const np = new Set(others.filter((o) => o.project).map((o) => o.project)).size, og = others.some((o) => !o.project);
+      const who = [np ? `${np} project${np > 1 ? "s" : ""}` : "", og ? "your global Claude instructions" : ""].filter(Boolean).join(" and ");
+      // D75d: which copy is used is the path in each project's own CLAUDE.md; this folder's playbook is not involved
+      line(`${who} use${np === 1 && !og ? "s" : ""} the playbook copy in another APAD folder (${[...new Set(others.map((o) => o.target))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`);
+      parts.push(btn("banner-act quiet", "Switch to this folder&#39;s playbook…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)));
+    }
+    if (parts.length) { info.replaceChildren(...parts); info.hidden = false; } else info.hidden = true;
+    renderPbPage();
+    const stale = (pb.stale || []).length, gl = (pb.global || []).length;
+    const note = $("pb-notice");
+    if (!stale && !gl) { note.hidden = true; return; }
+    // QF-06: only the global config (typical for a copy of APAD) → quiet: dismissable until it changes
+    const gkey = "apad-pb-global-dismissed", gsig = JSON.stringify(pb.global);
+    let dismissed = ""; try { dismissed = localStorage.getItem(gkey) || ""; } catch {}
+    if (!stale && dismissed === gsig) { note.hidden = true; return; }
+    note.replaceChildren();
+    const t = document.createElement("span");
+    t.textContent = stale && gl ? `${stale} project file(s) and your global Claude config point to an old playbook location.`
+      : stale ? `${stale} project file(s) point to an old playbook location.` : "Your global Claude config points to an old playbook location.";
+    note.append(t, btn("banner-act", "Review &amp; repoint", "Review & repoint", openRepoint));
+    if (!stale) note.append(btn("banner-act", "Not now", "Hide this until it changes", () => { try { localStorage.setItem(gkey, gsig); } catch {} note.hidden = true; }));
+    note.hidden = false;
+  }
+  let repointAdopt = false;
+  async function openRepoint(adopt) {
+    repointAdopt = adopt === true;
+    $("repoint-why").hidden = false; $("repoint-why").textContent = repointAdopt ? "These files use the playbook of another APAD folder (that works as it is). Switching makes them use this folder's playbook instead." : "These files point at an old playbook location.";
+    $("repoint-go").textContent = repointAdopt ? "Switch these files" : "Update these files";
+    $("repoint-target").textContent = pb.target || "";
+    const ul = $("repoint-list"); ul.replaceChildren(); $("repoint-msg").textContent = "checking…";
+    $("repoint-go").disabled = true;
+    $("repoint").showModal();
+    try {
+      const r = await api("/api/playbook/repoint", { method: "POST", body: JSON.stringify({ dryRun: true, adopt: repointAdopt }) });
+      renderRepoint(r);
+      const n = r.files.filter((f) => f.status !== "skipped").length;
+      $("repoint-msg").textContent = n ? `${n} file${n > 1 ? "s" : ""} will change.` : r.files.length || (r.global.stale || []).length ? "Nothing here that APAD can change by itself; the list says what to do." : "Every project file already points to this playbook. Nothing to do.";
+      $("repoint-go").disabled = !n; $("repoint-go").hidden = !n; $("repoint-note").hidden = !n; $("repoint-why").hidden = !n && !r.files.length; $("repoint-list").hidden = !$("repoint-list").children.length;
+    } catch (e) { $("repoint-msg").textContent = e.message; }
+  }
+  // one renderer for preview and result: each file with its outcome + reason (QC-04)
+  function renderRepoint(r) {
+    const ul = $("repoint-list"); ul.replaceChildren();
+    const word = { "would-change": "will change", changed: "changed", skipped: "skipped" };
+    for (const f of r.files) { const l = li(f.status); l.textContent = `${word[f.status] || f.status}: ${f.project}/${f.file}${f.reason ? " — " + f.reason : ""} · ${f.changes.map((c) => `L${c.line} ${c.from} → ${c.to}`).join("; ")}`; ul.append(l); }
+    for (const c of r.commits || []) { const l = li("changed"); l.textContent = `committed: ${c.project} ${c.commit} (only these files)`; ul.append(l); }
+    for (const g of [...r.global.stale, ...(repointAdopt ? r.global.other || [] : [])]) { const l = li("manual"); l.textContent = `your own Claude instructions (APAD never changes them): ${r.global.file}, line ${g.line} should read: ${g.fix.trim()} — a Claude session can make that change for you`; ul.append(l); }
+  }
+  $("repoint-go").onclick = async () => {
+    $("repoint-go").disabled = true;
+    try {
+      const r = await api("/api/playbook/repoint", { method: "POST", body: JSON.stringify({ dryRun: false, adopt: repointAdopt }) });
+      renderRepoint(r);
+      $("repoint-msg").textContent = `Done: ${r.files.filter((f) => f.status === "changed").length} file(s) changed${r.commits.length ? ", commits: " + r.commits.map((c) => `${c.project} ${c.commit}`).join(", ") : ""}${r.files.some((f) => f.status === "skipped") ? `; ${r.files.filter((f) => f.status === "skipped").length} skipped (reasons above)` : ""}.`;
+    } catch (e) { $("repoint-msg").textContent = e.message; }
+  };
+  $("repoint-cancel").onclick = () => $("repoint").close();
+  function refreshPlaybook() { if (!document.hidden && $("login").hidden) api("/api/playbook?fresh=1").then(setPlaybook).catch(() => {}); }
+  setInterval(refreshPlaybook, 20000); // QC-02: state + "N new" current within ~30 s on a visible page
+  document.addEventListener("visibilitychange", refreshPlaybook);
+  window.addEventListener("focus", refreshPlaybook);
+  const openSpecial = (path) => async () => {
+    try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
+    catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+  };
+  $("pb-open").onclick = () => openMenu("playbook");
+  // D76: the Playbook page says the state in plain words; sessions only on a button press
+  const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet. Open the playbook and ask the session to save them.",
+    unpushed: "Has saved lessons that are not shared yet (not on GitHub). Open the playbook and ask the session to share them.", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",
+    diverged: "Has its own lessons and newer ones exist elsewhere. Open the playbook and ask the session to combine them.",
+    "no-git": "Read-only: this copy of the playbook came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared from here. To change that, update APAD (APAD menu → Update), or copy a whole APAD folder that has the full playbook.", missing: "The playbook folder is missing. APAD menu → Health shows how to get it back." };
+  // one name per state, the same in the sidebar, the menu list and on the page; one primary action that matches the text
+  const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved lessons", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
+  const pbTag = (st, n) => (n && st === "clean" ? "lessons waiting" : PB_TAG[st] || (st === "…" || st === "?" ? "checking…" : st));
+  function renderPbPage() {
+    const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;
+    const words = PB_WORDS[st] || (st === "…" || st === "?" ? "Checking…" : `State: ${st}.`);
+    const canCollect = st !== "no-git" && st !== "missing", own = st === "uncommitted" || st === "unpushed" || st === "diverged"; // its own lessons come first
+    const many = `${n} project${n > 1 ? "s have" : " has"} new lessons`;
+    $("pbm-state").textContent = !canCollect ? words
+      : n && st === "clean" ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`
+      : n && own ? `${words} After that, collect the new lessons of ${n} project${n > 1 ? "s" : ""}.` : n ? `${words} ${many} to collect.` : words;
+    $("pbm-state").className = "m-state " + (st === "clean" && !n ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : "h-sum-warn");
+    const collectFirst = n && canCollect && !own;
+    $("pbm-sync").className = collectFirst ? "primary" : ""; $("pbm-open").className = collectFirst ? "" : "primary"; $("pbm-sync").hidden = !canCollect;
+    $("nav-playbook").textContent = pbTag(st, n);
+    $("pbm-hint").textContent = canCollect ? "Both open a Claude Code session you can watch." : "It opens a Claude Code session you can watch.";
+    $("pbm-sync").textContent = n ? `Collect ${n} project${n > 1 ? "s'" : "'s"} new lessons` : "Collect new lessons now";
+    $("pbm-bump").hidden = !info.devFolder;
+  }
+  $("pbm-open").onclick = () => { $("menu").close(); openSpecial("/api/playbook/session")(); };
+  $("pbm-sync").onclick = () => { $("menu").close(); openSpecial("/api/playbook/sync")(); };
+  $("pbm-repoint").onclick = () => openRepoint(false);
+  async function brainPreview(p) {
+    $("launch-append-wrap").hidden = true; $("launch-append").checked = false; $("launch-block").textContent = "";
+    try {
+      const r = await api("/api/projects/brain/preview", { method: "POST", body: JSON.stringify({ path: p.path }) });
+      if (r.hasClaudeMd && r.block) { $("launch-block").textContent = r.block; $("launch-append-wrap").hidden = false; }
+    } catch {}
+  }
+  $("launch-addbrain").onclick = async () => {
+    const p = launchProject;
+    $("launch-brain-msg").textContent = "stamping…";
+    try {
+      const r = await api("/api/projects/brain", { method: "POST", body: JSON.stringify({ path: p.path, git: $("launch-git").checked, appendClaudeMd: $("launch-append").checked }) });
+      $("launch-brain-text").textContent = "Set up: sessions in this project now keep its status and lessons."; // QC-07: the dialog no longer claims there is none
+      $("launch-append-wrap").hidden = true; $("launch-git-wrap").hidden = true;
+      $("launch-brain-msg").textContent = r.output.split("\n").join(" · ");
+      $("launch-addbrain").hidden = true;
+    } catch (e) { $("launch-brain-msg").textContent = e.message; }
+  };
+
+  // ---- APAD menu (R10, D76): one page per user goal (Health, Update, This computer, Copy, Playbook, Settings, Sign-in);
+  // a list on the left (a phone: the list, then the page with Back); developer and rare things under "Advanced" ----
+  let tasks = [], pendingTask = null, menuPage = "health";
+  function menuGo(page) {
+    menuPage = page || "health";
+    for (const sec of document.querySelectorAll("#menu .m-page")) sec.hidden = sec.dataset.page !== menuPage;
+    for (const b of document.querySelectorAll("#menu .m-go")) { const on = b.dataset.page === menuPage; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+    $("menu").classList.add("m-paged"); // a phone shows the page (Back returns to the list)
+    const b = document.querySelector(`#menu .m-go[data-page="${menuPage}"] .m-n`); $("menu-where").textContent = b ? b.textContent : "";
+    const pg = document.querySelector(`#menu .m-page[data-page="${menuPage}"]`); if (pg) pg.scrollTop = 0;
+    const pages = document.querySelector("#menu .m-pages"); if (pages) pages.scrollTop = 0;
+    if (menuPage === "playbook") renderPbPage();
+  }
+  for (const b of document.querySelectorAll("#menu .m-go")) b.onclick = () => menuGo(b.dataset.page);
+  $("menu-back").onclick = () => { $("menu").classList.remove("m-paged"); $("menu-where").textContent = ""; const b = document.querySelector(`#menu .m-go[data-page="${menuPage}"]`); if (b) b.focus(); };
+  async function openMenu(page) {
+    if (!$("menu").open) $("menu").showModal();
+    $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-release").hidden = true; $("upd-apply").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true;
+    menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
+    api("/api/update/core").then((c) => { $("upd-ver").textContent = c.version ? `This APAD is version ${c.version}.${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}` : `This APAD has no version number (a development copy).${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}`; }).catch(() => {});
+    if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
+    await loadTasks();
+  }
+  async function loadTasks() { try { tasks = (await api("/api/tasks")).tasks; } catch {} }
+  // a short, plain message for a dialog — a proper focused modal, never the browser's own box
+  function ask(text, yes = "OK", danger = false) {
+    return new Promise((done) => {
+      const d = $("ask"); $("ask-text").textContent = text; $("ask-yes").textContent = yes; $("ask-yes").className = danger ? "primary danger" : "primary";
+      const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
+      $("ask-yes").onclick = () => end(true); $("ask-no").onclick = () => end(false); d.onclose = () => end(false);
+      d.showModal(); (danger ? $("ask-no") : $("ask-yes")).focus();
+    });
+  }
+  // D60: what a copy of the whole folder would carry (counts only)
+  let personalParts = {};
+  async function loadPersonal() { try { const r = await api("/api/personal"); $("personal-statement").textContent = r.text; personalParts = r.parts || {}; } catch (e) { $("personal-statement").textContent = ""; } copyUi(); }
+  // ---- D82 folder chooser: a browser cannot browse this computer's folders, but APAD runs on it and can list them ----
+  let browseDone = null, browseAt = null;
+  async function browseTo(path, drives) {
+    const ul = $("browse-list"); $("browse-msg").textContent = "";
+    let r; try { r = await api("/api/browse?" + (drives ? "drives=1&path=" : "path=" + encodeURIComponent(path || ""))); } catch (e) { $("browse-msg").textContent = e.message; return; }
+    browseAt = r; ul.replaceChildren();
+    // where you are: the folder names from the top down (the full path is the tooltip)
+    const parts = r.path ? r.path.split(/[\\/]+/).filter(Boolean) : [];
+    $("browse-where").textContent = r.path ? "In: " + (parts.length > 3 ? "… › " : "") + parts.slice(-3).join(" › ") : "This computer"; $("browse-where").title = r.path || "";
+    const row = (label, cls, go) => { const l = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "b-row " + cls; b.textContent = label; b.onclick = go; l.append(b); ul.append(l); };
+    if (r.parent !== null && r.parent !== undefined) row("↑ Up one folder", "b-up", () => browseTo(r.parent, r.parent === ""));
+    if (r.path && r.home && r.path !== r.home) row("⌂ My home folder", "b-up", () => browseTo(r.home));
+    for (const d of r.dirs) row(d.name, "b-dir", () => browseTo(d.path));
+    if (!r.dirs.length) { const l = document.createElement("li"); l.className = "empty"; l.textContent = "no folders in here"; ul.append(l); }
+    if (r.more) $("browse-msg").textContent = `${r.more} more folders are not listed; type the folder's name into the field instead.`;
+    $("browse-ok").disabled = !r.path; ul.scrollTop = 0;
+  }
+  function browseFolder(start) { return new Promise((res) => { browseDone = res; const d = $("browse"); if (!d.open) d.showModal(); browseTo(start || ""); }); }
+  $("browse-cancel").onclick = () => { $("browse").close(); };
+  $("browse").addEventListener("close", () => { if (browseDone) { const f = browseDone; browseDone = null; f(null); } });
+  $("browse-ok").onclick = () => { const f = browseDone, r = browseAt; browseDone = null; $("browse").close(); if (f) f(r && r.path ? r : null); };
+  // a Browse… button beside a folder field: data-browse = the field; data-browse-add = a folder name added to the choice; a
+  // field of several lines gets the choice as one more line
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-browse]"); if (!b) return;
+    const inp = $(b.dataset.browse); if (!inp) return;
+    const cur = inp.tagName === "TEXTAREA" ? "" : inp.value.trim();
+    const r = await browseFolder(/^([A-Za-z]:[\\/]|\/)/.test(cur) ? cur : ""); if (!r) return;
+    const sep = r.sep || "/", chosen = b.dataset.browseAdd ? r.path.replace(/[\\/]+$/, "") + sep + b.dataset.browseAdd : r.path;
+    if (inp.tagName === "TEXTAREA") inp.value = (inp.value.trim() ? inp.value.replace(/\s+$/, "") + "\n" : "") + chosen; else inp.value = chosen;
+    inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); inp.focus();
+  });
+
+  // ---- Settings (non-secret keys) ----
+  const SETTING_UI = [ // D76: plain labels; the rare ones under "More settings"
+    ["root", "Project folders (one per line)", "multi"], ["new_projects_root", "Where new projects go", "multi"], ["playbook_sync", "Collect new lessons for the playbook", "sync"], ["user", "GitHub user name (optional)", "text"],
+    ["remote_control", "Remote Control for new sessions (Yes: you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account; this page itself stays on this computer)", "noyes"],
+    ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
+    ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
+    ["update_prereleases", "Updates: also offer pre-releases (versions checked on Linux only, not yet on Windows)", "yesno", 1],
+    ["device_name", "This computer's name in Remote Control's session list (blank: its own name)", "text", 1],
+    ["project_git_check", "When a session starts, compare the project with its git server (reads only, changes nothing)", "noyes", 1],
+    ["parallel_check", "Warn about other sessions working on the same project (on this computer, and other devices through git)", "noyes", 1],
+  ];
+  async function loadSettings() {
+    const box = $("settings-form"); box.replaceChildren();
+    let r; try { r = await api("/api/settings"); } catch (e) { $("settings-msg").textContent = e.message; return; }
+    const more = document.createElement("details"); more.className = "set-more"; more.innerHTML = "<summary>More settings (port, who can open this page, Claude Code command…)</summary>";
+    for (const [k, label, kind, rare] of SETTING_UI) {
+      const row = document.createElement("div"); row.className = "set-row";
+      const lab = document.createElement("label"); lab.textContent = label; lab.htmlFor = "set-" + k;
+      let inp;
+      if (kind === "bind") { inp = document.createElement("select"); for (const [v, t] of [["", "this computer (default)"], ["127.0.0.1", "this computer (127.0.0.1)"], ["::1", "this computer (::1)"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
+      else if (kind === "yesno" || kind === "noyes") { inp = document.createElement("select"); for (const [v, t] of kind === "noyes" ? [["", "Yes"], ["no", "No"]] : [["", "No"], ["yes", "Yes"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
+      else if (kind === "sync") { inp = document.createElement("select"); for (const [v, t] of [["", "When I start it"], ["auto", "By itself"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
+      else if (kind === "multi") { inp = document.createElement("textarea"); inp.rows = Math.max(2, Math.min(10, (r.values[k] || []).reduce((n, v) => n + Math.ceil((String(v).length + 1) / (innerWidth < 720 ? 22 : 44)), 1))); }
+      else { inp = document.createElement("input"); inp.type = "text"; }
+      inp.id = "set-" + k; const vals = r.values[k] || [];
+      inp.value = kind === "multi" ? vals.join("\n") : (vals[vals.length - 1] || "");
+      if (kind === "yesno" && inp.value !== "yes") inp.value = ""; // "no" is the default
+      if (kind === "noyes" && inp.value !== "no") inp.value = ""; // "yes" is the default
+      if (kind === "sync" && inp.value !== "auto") inp.value = ""; // "notify" is the default said in words
+      if (!vals.length && kind !== "bind" && kind !== "sync" && kind !== "yesno" && kind !== "noyes") inp.placeholder = k === "root" ? (r.effective.roots || []).join(", ") + " (default)" : k === "port" ? `${r.effective.port} (default)` : k === "command" ? "claude (default)" : "default";
+      const save = btn("fix", "Save", "Save " + label, async () => {
+        const values = kind === "multi" ? inp.value.split("\n").map((x) => x.trim()).filter(Boolean) : [inp.value.trim()].filter(Boolean);
+        try { const s = await api("/api/settings", { method: "POST", body: JSON.stringify({ key: k, values }) }); $("settings-msg").textContent = `${label}: saved.${s.restartNeeded ? " Restart APAD to use it." : " Applies within a few seconds."}${s.warnings && s.warnings.length ? " Note: " + s.warnings.join("; ") : ""}`; row.querySelector(".set-ok").textContent = s.restartNeeded ? "✓ Saved — restart to use it" : "✓ Saved"; }
+        catch (e) { if (e.message !== "unauthorized") { $("settings-msg").textContent = `${label}: ${e.message}`; row.querySelector(".set-ok").textContent = "✗ Not saved: " + e.message; } }
+      });
+      const ok = document.createElement("span"); ok.className = "set-ok"; ok.setAttribute("role", "status");
+      const acts = document.createElement("span"); acts.className = "set-acts";
+      if (k === "root" || k === "new_projects_root" || k === "config_dir") { const bb = btn("fix browse-btn", "Browse…", "Choose a folder on this computer", () => {}); bb.dataset.browse = inp.id; acts.append(bb); }
+      acts.append(save);
+      row.append(lab, inp, acts, ok); (rare ? more : box).append(row);
+    }
+    box.append(more);
+  }
+  $("settings-reset").onclick = async () => {
+    if (!(await ask("Reset all settings to their defaults? A dated backup of your current settings is kept, and your sign-in and keys stay.", "Reset settings", true))) return;
+    try { const r = await api("/api/settings/reset", { method: "POST" }); $("settings-msg").textContent = `Settings reset to defaults${r.backup ? ` (backup: ${r.backup})` : ""}.`; loadSettings(); }
+    catch (e) { $("settings-msg").textContent = e.message; }
+  };
+  $("menu-link").onclick = async () => {
+    try { const r = await api("/api/login-link"); await navigator.clipboard.writeText(r.url).then(() => { $("link-msg").textContent = "Login link copied — paste it into another browser on this computer. It contains your access token: do not share it."; }, () => { $("link-msg").textContent = `Login link (contains your access token — do not share it): ${r.url}`; }); }
+    catch (e) { $("link-msg").textContent = e.message; }
+  };
+  async function loadLog() { try { const r = await api("/api/log"); $("log-text").textContent = r.text; $("log-box").hidden = false; $("log-text").scrollTop = 1e9; } catch (e) { $("link-msg").textContent = e.message; } }
+  $("menu-log").onclick = loadLog; $("log-refresh").onclick = loadLog;
+  $("log-copy").onclick = () => navigator.clipboard.writeText($("log-text").textContent).catch(() => {});
+  $("upd-session").onclick = async () => { try { fit.fit(); const r = await api("/api/apad-session", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("menu").close(); attach(r.session); } catch (e) { alert(e.message); } };
+  // ---- Sign-in & secrets (write-only) ----
+  const SECRET_LABEL = { oauth_token: "Portable sign-in token", api_key: "Claude API key", github_token: "GitHub token", access_token: "Password for this page" };
+  const SECRET_WHY = { oauth_token: "Signs in to your Claude plan on any computer a copy of this APAD folder runs on. To make one, use Create a portable sign-in token… below.", api_key: "Only if you pay Claude per use instead of a plan (billed for each request).",
+    github_token: "Only for private GitHub projects you bring in.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
+  const SECRET_GONE = { oauth_token: "This APAD then signs in the way this computer does; a copy on another computer has to sign in there.", api_key: "Sessions then use your Claude plan again.",
+    github_token: "Private GitHub projects can then no longer be downloaded.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
+  async function loadSecrets() {
+    const ul = $("secrets"); ul.replaceChildren();
+    try {
+      const r = await api("/api/secrets");
+      for (const k of Object.keys(SECRET_LABEL)) {
+        const l = li("secret"); l.dataset.key = k;
+        const st = document.createElement("span"); st.className = "s-label";
+        st.innerHTML = `<b>${esc(SECRET_LABEL[k])}</b>: ${r[k].set ? (r[k].last4 ? `set (…${esc(r[k].last4)})` : "set") : "not set"}<br><small>${esc(SECRET_WHY[k])}</small>`;
+        const inp = document.createElement("input"); inp.type = "password"; inp.autocomplete = "off"; inp.placeholder = k === "access_token" ? (r[k].set ? "type a new password…" : "type a password…") : r[k].set ? "replace…" : "paste…"; inp.id = "secret-" + k;
+        l.append(st, inp, btn("fix", "Save", "Save " + SECRET_LABEL[k], () => saveSecret(k, inp.value)));
+        if (r[k].set) l.append(btn("fix", "Remove", "Remove " + SECRET_LABEL[k], async () => { if (await ask(`Remove the ${SECRET_LABEL[k]}? ${SECRET_GONE[k]}`, "Remove it", true)) saveSecret(k, null); }));
+        ul.append(l);
+      }
+    } catch (e) { $("secrets-msg").textContent = e.message; }
+  }
+  async function saveSecret(key, value) {
+    if (value !== null && !String(value).trim()) return;
+    try {
+      const r = await api("/api/secrets", { method: "POST", body: JSON.stringify({ key, value }) });
+      $("secrets-msg").textContent = `${SECRET_LABEL[key]} ${r.set ? "saved" : "removed"}.${r.restartNeeded ? " Restart APAD to use it." : " New sessions use it."}`;
+      loadSecrets(); loadHealth();
+    } catch (e) { if (e.message !== "unauthorized") { $("secrets-msg").textContent = e.message; if (info.devFolder) { $("daily-box").hidden = false; menuGo("computer"); $("daily-box").scrollIntoView({ block: "nearest" }); } } }
+  }
+  // D60: Create my daily APAD (development folder only)
+  $("daily-tests").onclick = async () => { // E2E-02: the tests as a visible task, never a command for the user
+    try { fit.fit(); const r = await api("/api/tasks/selftest", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("menu").close(); attach(r.session);
+      actionTopnote("APAD's own tests are running. When the last line says PASS, open the APAD menu and press Create my daily APAD again.", [{ label: "Open the APAD menu", run: () => { openMenu(); setInfo(info); } }]);
+    } catch (e) { if (e.message !== "unauthorized") $("daily-msg").textContent = e.message; }
+  };
+  $("daily-go").onclick = async () => {
+    $("daily-msg").textContent = "Checking…"; $("daily-go").disabled = true;
+    try {
+      const body = { target: $("daily-target").value };
+      const c = await api("/api/daily", { method: "POST", body: JSON.stringify({ ...body, check: true }) });
+      if (!(await ask(`Create the daily APAD in ${c.target} and move your settings, sign-in and sessions there? This APAD stops while they move.${c.warnings.length ? " " + c.warnings.join(" ") : ""}`, "Create my daily APAD"))) { $("daily-msg").textContent = ""; return; }
+      const r = await api("/api/daily", { method: "POST", body: JSON.stringify(body) });
+      $("daily-msg").textContent = `Your daily APAD is being set up in ${r.target}. This page stops working in a moment; the daily APAD opens in a new tab by itself.`;
+    } catch (e) { $("daily-msg").textContent = e.message; $("daily-tests").hidden = !e.body?.runTests; } finally { $("daily-go").disabled = false; }
+  };
+  // D77: Share APAD without my data — a clean copy (program + both runtimes, never PERSONAL); copying for yourself is a
+  // plain copy of the folder. How a copy signs in on another computer is told in Sign-in & secrets.
+  function copyUi() {
+    const sec = personalParts.secrets || [], tok = sec.includes("Claude sign-in token"), key = sec.includes("Claude API key");
+    $("copy-signin-text").textContent = tok ? "A copy of this folder signs in there by itself: it holds your portable sign-in token." : key ? "A copy of this folder uses your Claude API key there (billed per use)."
+      : personalParts.claudeLogin ? "A copy of this folder signs in there by itself: your Claude sign-in is kept in this APAD folder." : "A copy of this folder asks you to sign in once there (a browser page). With a portable sign-in token it signs in by itself.";
+    $("token-new").hidden = tok || key; if (!$("copy-msg").classList.contains("m-done")) { $("copy-go").textContent = "Make the copy"; $("copy-go").className = "primary"; }
+  }
+  async function loadPlaces() { // removable drives, one click each (the field stays editable)
+    const row = $("copy-places"); row.replaceChildren(); let r; try { r = await api("/api/copy/places"); } catch { row.hidden = true; return; }
+    for (const pl of r.places || []) row.append(btn("fix", `Use the drive “${esc(pl.label)}”`, "Puts the copy in a folder named APAD on this drive", () => { $("copy-target").value = pl.path; $("copy-target").dispatchEvent(new Event("change")); }));
+    row.hidden = !(r.places || []).length;
+  }
+  const lastPart = (t) => String(t).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t;
+  $("copy-target").onchange = async () => { const v = $("copy-target").value.trim(); $("copy-where").textContent = ""; if (!v) return;
+    try { const r = await api("/api/copy", { method: "POST", body: JSON.stringify({ target: v, check: true }) }); $("copy-where").textContent = r.warnings.join(" "); } catch (e) { $("copy-where").textContent = e.message; } };
+  $("copy-go").onclick = async () => {
+    if (!$("copy-target").value.trim()) { $("copy-msg").textContent = "Choose a folder for the copy first."; $("copy-target").focus(); return; }
+    $("copy-msg").className = "dim"; $("copy-msg").textContent = "Making the copy…"; $("copy-go").disabled = true;
+    try {
+      const r = await api("/api/copy", { method: "POST", body: JSON.stringify({ target: $("copy-target").value.trim() }) });
+      const parts = String(r.target).replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean), where2 = parts.slice(-2).join(" › ");
+      $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>✓ The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
+      $("copy-open").onclick = async () => { try { await api("/api/copy/open", { method: "POST" }); } catch (e) { $("copy-where").textContent = e.message; } };
+      $("copy-places").hidden = true;
+      $("copy-msg").title = r.target; $("copy-go").textContent = "Make another copy"; $("copy-go").className = ""; $("copy-msg").scrollIntoView({ block: "nearest" });
+    } catch (e) { $("copy-msg").className = "err"; $("copy-msg").textContent = e.message; } finally { $("copy-go").disabled = false; }
+  };
+  $("token-new").onclick = () => { $("token-explain").hidden = false; $("token-new").hidden = true; $("token-go").focus(); };
+  $("token-cancel").onclick = () => { $("token-explain").hidden = true; copyUi(); };
+  $("token-save").onclick = async () => { const v = $("token-paste").value.trim(); if (!v) { $("token-msg").textContent = "Paste the token first."; return; }
+    try { await api("/api/secrets", { method: "POST", body: JSON.stringify({ key: "oauth_token", value: v }) }); $("token-paste").value = ""; $("token-msg").textContent = "✓ Saved. A copy of this folder now signs in by itself."; loadSecrets(); await loadPersonal(); }
+    catch (e) { if (e.message !== "unauthorized") $("token-msg").textContent = e.message; } };
+  $("token-go").onclick = async () => {
+    // a visible task session (Claude Code's own setup-token); the token is pasted by the user — never scraped
+    try { fit.fit(); const r = await api("/api/tasks/setup-token", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("menu").close(); attach(r.session);
+      actionTopnote("Finish the sign-in page in your browser (press Authorize). It works only while this session runs — leave it running. If the page then shows a code instead of coming back here, copy the code, paste it into this terminal and press Enter. When the token is printed, copy it, then paste it in APAD menu → Sign-in &amp; secrets → Portable sign-in token.", [{ label: "Open Sign-in & secrets", run: () => { openMenu("signin").then(() => setTimeout(() => { const i = $("secret-oauth_token"); if (i) i.focus(); }, 300)); setInfo(info); } }]);
+    } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+  };
+  $("apad-menu").onclick = () => openMenu();
+  $("menu-close").onclick = () => $("menu").close();
+  // D76: plain names for the checks; problems first with their fix, the passed ones folded away; long paths shortened
+  const HEALTH_NAME = { bun: "APAD's runtime", claude: "Claude Code", features: "Claude Code features", "sign-in": "Claude sign-in", "first run": "Claude Code first start", "claude cfg": "Claude Code settings",
+    usage: "Plan usage", "login dir": "Claude login folder", "claude hud": "Claude HUD", git: "Git", gh: "GitHub tools", python: "Python", playbook: "Playbook", "git id": "Your name on saved work",
+    config: "Settings", projects: "Project folders", state: "Saved sessions", secrets: "Privacy of your secrets", systems: "Linux and Windows", "old claude": "Old Claude Code copy" };
+  const pathTail = (m) => "…" + (m.match(/[\\/][^\\/]+[\\/]?$/) || [m])[0];
+  const shortPaths = (t) => String(t).replace(/\((?:[A-Za-z]:[\\/]|~?\/)[^)]*\)/g, (m) => "(" + pathTail(m.slice(1, -1)) + ")").replace(/(?:[A-Za-z]:[\\/]|~?\/)[^\s,;:()"']*(?:[\\/][^\s,;:()"']+)+/g, pathTail);
+  // a settings problem as one plain sentence: no file name, no line number, no "change it in the menu you are in"
+  const plainDetail = (t) => shortPaths(String(t).replace(/^.*?\.md: (?:\S*\.md )?line \d+: /, "").replace(/ — change or remove it in APAD menu → Settings$/, "").replace(/^the /, "The "));
+  // D79 Health → Advanced: which Bun runs, what the folder carries for each system, what waits for the next start
+  function runtimeLine(rt) {
+    const el = $("health-rt"); if (!rt || !rt.running) { el.hidden = true; return; }
+    const t = [`APAD's runtime (the program APAD itself runs on, called Bun): version ${rt.running} is running.`];
+    const vv = (x) => (x === "?" ? "a copy (its version is not noted yet)" : "version " + x);
+    if (rt.linux && rt.windows) t.push(rt.linux === rt.windows && rt.linux !== "?" ? `This folder carries version ${rt.linux} for Linux and for Windows.` : `This folder carries ${vv(rt.linux)} for Linux and ${vv(rt.windows)} for Windows.`);
+    else t.push(`This folder carries ${rt.linux ? vv(rt.linux) + " for Linux" : rt.windows ? vv(rt.windows) + " for Windows" : "no runtime of its own yet"}.`);
+    if (rt.next) t.push(`Version ${rt.next} is downloaded and checked; APAD switches to it the next time it starts.`);
+    else if (rt.rejected && rt.rejected === rt.pinned) t.push(`Version ${rt.rejected} did not pass APAD's own check on this computer, so APAD stays on ${rt.running}. Nothing to do: a later APAD update brings another one.`);
+    else if (rt.pinned && rt.pinned !== rt.running) t.push(`This APAD was tested with version ${rt.pinned}; it gets it by itself when this computer is online, and uses it from the start after that.`);
+    if (rt.previous) t.push(`The version before (${rt.previous}) is kept in this folder: if a newer one ever fails to start, APAD goes back to it by itself.`);
+    el.textContent = t.join(" "); el.hidden = false;
+  }
+  let healthAt = 0; // the list stays between openings for a minute (a check takes seconds, on Windows longer)
+  let healthGen = 0;
+  async function loadHealth() {
+    const gen = ++healthGen; // a second check started meanwhile (Check again, a reopening) owns the list
+    const ul = $("health"), okUl = $("health-ok"); ul.replaceChildren(); okUl.replaceChildren(); const l0 = li("empty"); l0.textContent = "checking…"; ul.append(l0);
+    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = true;
+    try {
+      const r = await api("/api/health");
+      if (gen !== healthGen) return;
+      ul.replaceChildren(); okUl.replaceChildren();
+      let bad = 0, warn = 0, ok = 0;
+      for (const x of r.results) {
+        const l = li("h-" + (x.ok === true ? "ok" : x.ok === "warn" ? "warn" : "fail")); l.dataset.check = x.name;
+        const t = document.createElement("span"); const name = HEALTH_NAME[x.name] || x.name;
+        const det = plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " ", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
+        t.innerHTML = `<b>${x.ok === true ? "✓" : x.ok === "warn" ? "!" : "✗"} ${esc(name)}</b> <span class="h-d">${esc(det.charAt(0).toUpperCase() + det.slice(1))}</span>`; t.title = x.detail; l.append(t);
+        if (x.fix && x.ok !== true) {
+          const ix = x.fix.indexOf(":"), kind = ix < 0 ? x.fix : x.fix.slice(0, ix), rest = ix < 0 ? "" : x.fix.slice(ix + 1), [a, b] = rest.split(":");
+          if (kind === "claude-use") l.append(btn("fix", "Use this one", "Use the Claude Code found at " + rest, async () => { try { await api("/api/claude/use", { method: "POST", body: JSON.stringify({ path: rest }) }); setTimeout(loadHealth, 3000); } catch (e) { alert(e.message); } }));
+          else if (kind === "claude-skip-onboarding") l.append(btn("fix", "Mark first-run screens done", "Backed up first", async () => { if (!(await ask("Mark Claude Code's first-run screens as done? A backup of its settings file is kept.", "Mark them done"))) return; try { await api("/api/claude/skip-onboarding", { method: "POST" }); loadHealth(); } catch (e) { alert(e.message); } }));
+          else if (kind === "claude-config-dir") l.append(btn("fix", "Create the folder", "Create the Claude login folder", async () => { try { await api("/api/claude/config-dir", { method: "POST" }); loadHealth(); } catch (e) { alert(e.message); } }));
+          else if (kind === "hud") l.append(btn("fix", "Set up Claude HUD…", "Claude HUD: see what APAD would change, then let it", () => openHud()));
+          else if (kind === "helper-settings") l.append(btn("fix", "Go to Settings", "Open Settings", () => menuGo("settings")));
+          else if (kind === "task") { const tk = tasks.find((q) => q.id === a); l.append(btn("fix", tk ? esc(tk.action || tk.title) + "…" : "Fix…", tk ? tk.title : "Fix: " + a, () => confirmTask(a))); }
+          else if (kind === "form" && a === "git-identity") l.append(btn("fix", "Set name and e-mail…", "Set the name and e-mail for commits", () => showGitId(b)));
+          else if (kind === "form" && a === "settings") l.append(btn("fix", "Go to Settings", "Open the Settings form", () => menuGo("settings")));
+          else if (kind === "form" && a === "update") l.append(btn("fix", "Go to Update", "Open Update", () => menuGo("update")));
+          else if (kind === "form" && a === "secrets") l.append(btn("fix", "Go to Sign-in & secrets", "Open Sign-in & secrets", () => menuGo("signin")));
+          else if (kind === "helper") l.append(btn("fix", "Go to Settings", "The Settings page (the Settings helper is there too)", () => menuGo("settings")));
+        }
+        if (x.ok === true) { ok++; okUl.append(l); } else { if (x.ok === false) bad++; else warn++; ul.append(l); }
+      }
+      runtimeLine(r.runtime);
+      const n = bad + warn;
+      $("health-sum").textContent = !n ? "✓ Everything works." : bad ? `${bad} thing${bad > 1 ? "s" : ""} not working${warn ? `, ${warn} optional` : ""}. Each has its fix next to it.` : `✓ Everything needed works. ${n} optional thing${n > 1 ? "s" : ""} below.`;
+      const notBoth = !bad && r.results.find((x) => x.name === "systems" && x.ok !== true); // D77: a folder meant for both systems is not "all fine" while one is missing
+      if (notBoth) $("health-sum").textContent = `Everything needed works here. ${String(notBoth.detail).split(":")[0].split(".")[0]}; see below.`;
+      $("health-sum").className = "m-lead " + (bad ? "h-sum-bad" : notBoth ? "h-sum-warn" : "h-sum-ok");
+      $("nav-health").textContent = !n ? "everything works" : bad ? `${n} need${n > 1 ? "" : "s"} a look` : `${n} optional`;
+      $("nav-health").className = bad ? "h-sum-bad" : "h-sum-ok"; healthAt = Date.now();
+      $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
+      if (!n) { const l = li("empty"); l.textContent = "No problems found."; ul.append(l); }
+    } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
+    finally { if (gen === healthGen) $("health-recheck").disabled = false; } // D100: no second run while one runs
+  }
+  $("health-recheck").onclick = () => loadHealth();
+  // a task (a fixed command run as a visible session): a focused modal says what it does; the command only under "Show details"
+  async function confirmTask(id) {
+    if (!tasks.length) await loadTasks();
+    const t = tasks.find((x) => x.id === id); if (!t) return;
+    pendingTask = t;
+    $("task-title").textContent = t.title; $("task-desc").textContent = t.description; $("task-line").textContent = t.line; // exactly what will run
+    $("task-run").textContent = t.action || "Start"; $("task-run").className = /^remove-/.test(t.id) ? "primary danger" : "primary"; /* a deletion looks like every other deletion */ $("task-confirm").querySelector("details").open = false;
+    if (!$("task-confirm").open) $("task-confirm").showModal();
+    $("task-run").focus();
+  }
+  $("task-cancel").onclick = () => { $("task-confirm").close(); pendingTask = null; };
+  $("task-run").onclick = async () => {
+    if (!pendingTask) return;
+    try { fit.fit(); const r = await api(`/api/tasks/${pendingTask.id}`, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("task-confirm").close(); if ($("menu").open) $("menu").close(); attach(r.session); }
+    catch (e) { if (e.message !== "unauthorized") $("task-desc").textContent = e.message; }
+  };
+  for (const b of document.querySelectorAll("#menu [data-task]")) b.addEventListener("click", () => confirmTask(b.dataset.task));
+  let gitScope = "playbook";
+  function showGitId(scope) {
+    gitScope = scope || "playbook";
+    $("gitid-scope").textContent = gitScope === "playbook" ? "Name and e-mail for commits in the playbook (this repository only, unless you tick the box)." : "Name and e-mail for commits in the APAD folder.";
+    $("gitid").hidden = false; $("gitid-msg").textContent = ""; $("gitid-name").focus();
+  }
+  $("gitid-cancel").onclick = () => { $("gitid").hidden = true; };
+  $("gitid").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/git-identity", { method: "POST", body: JSON.stringify({ scope: $("gitid-global").checked ? "global" : gitScope, name: $("gitid-name").value, email: $("gitid-email").value }) });
+      $("gitid").hidden = true; loadHealth();
+    } catch (err) { if (err.message !== "unauthorized") $("gitid-msg").textContent = err.message; }
+  });
+  $("menu-restart").onclick = () => restartApad();
+  $("menu-stop").onclick = async () => {
+    const live = lastSessions.filter((s) => s.running).length;
+    if (!(await ask(`Stop APAD?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} after the next start.` : ""} After this it can be started again only at the computer that runs APAD: ${$("stopped-how").textContent.replace(/^To start it again, /, "")}`, "Stop APAD", true))) return;
+    try { await api("/api/stop", { method: "POST" }); } catch {}
+    $("menu").close(); stoppedOnPurpose = true; detach();
+    $("stopped").hidden = false;
+  };
+  let stoppedOnPurpose = false;
+  async function loadIntegration() {
+    try {
+      const r = await api("/api/integration");
+      $("int-autostart").checked = r.autostart; $("int-menu").checked = r.menu;
+      $("int-kind").textContent = r.autostartKind === "startup" ? "when you sign in to Windows; it waits in the background" : "when you log in; it waits in the background, ready for the browser";
+      $("int-msg").replaceChildren();
+      if (r.moved || r.broken) {
+        const t = document.createElement("span");
+        t.textContent = r.moved ? `This APAD folder moved (it was at ${r.moved.from}); its start/menu entries still point there. ` : "Some APAD entries on this computer are missing. ";
+        $("int-msg").append(t, btn("fix", "Repair", "Point the entries at this folder", async () => { try { await api("/api/integration", { method: "POST", body: JSON.stringify({ repair: true }) }); } catch (e) { alert(e.message); } loadIntegration(); }));
+      }
+    } catch {}
+  }
+  for (const [id, feature] of [["int-autostart", "autostart"], ["int-menu", "menu"]]) {
+    $(id).addEventListener("change", async () => {
+      try { await api("/api/integration", { method: "POST", body: JSON.stringify({ feature, on: $(id).checked }) }); $("int-msg").textContent = $(id).checked ? "Added." : "Removed."; }
+      catch (e) { $("int-msg").textContent = e.message; $(id).checked = !$(id).checked; }
+    });
+  }
+  // ---- R14 Claude HUD: dialog (changes listed before anything happens), Watch, Undo ----
+  let hudBannerHidden = false, hudShown = null;
+  function watchHud() { const t = lastSessions.find((s) => s.mode === "task" && s.taskId === "hud" && s.running); if (t) attach(t); }
+  async function hudAction(what, body) {
+    try { const r = await api(`/api/hud/${what}`, { method: "POST", body: JSON.stringify(body || {}) }); if ($("hud").open) $("hud").close(); if (r.session) { const t = lastSessions.find((s) => s.id === r.session.id) || r.session; attach(t); } else refresh(); }
+    catch (e) { if (e.message !== "unauthorized") { $("hud-msg").textContent = e.message; if (/situation changed/.test(e.message)) openHud(); } }
+  }
+  async function openHud() {
+    let h; try { h = await api("/api/hud"); } catch (e) { alert(e.message); return; }
+    hudShown = h; $("hud-msg").textContent = ""; $("hud-text").textContent = h.text || "";
+    const changes = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice")) || (h.state === "blocked" && h.changes.length) || h.state === "install" ? h.changes : [];
+    $("hud-changes").replaceChildren(...changes.map((t) => { const l = li(); l.textContent = t; return l; })); $("hud-changes-box").hidden = !changes.length;
+    const choiceOff = h.state === "blocked" && h.reasons[0] === "choice";
+    $("hud-go").hidden = !changes.length || h.running;
+    $("hud-go").textContent = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice") && !choiceOff) ? "Adjust now" : h.state === "install" || choiceOff ? "Install Claude HUD" : "Try again";
+    $("hud-leave").hidden = h.state !== "adjust"; $("hud-undo").hidden = !h.undo;
+    if (!$("hud").open) $("hud").showModal();
+  }
+  $("hud-close").onclick = () => $("hud").close();
+  $("hud-leave").onclick = () => hudAction("leave");
+  $("hud-undo").onclick = async () => { if (await ask("Undo the last Claude HUD change? APAD puts back what it changed.", "Undo the change")) hudAction("undo"); };
+  $("hud-go").onclick = () => { const h = hudShown; if (!h) return; const adjust = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice") && h.reasons[0] !== "choice"); hudAction(adjust ? "adjust" : "install", adjust ? { plan: h.plan } : {}); };
+  // D60 update core: Update from a folder… → the new version is copied and checked → Restart to update; Undo last update
+  async function updateCoreGo(what) {
+    const live = lastSessions.filter((s) => s.running).length;
+    const q = what === "undo" ? "Undo the last update? APAD puts the previous program files back and restarts." : "Restart APAD now to put the new version in place?";
+    if (!(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, what === "undo" ? "Go back" : "Restart to update"))) return;
+    try { await api(`/api/update/${what}`, { method: "POST" }); topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment."); setTimeout(() => location.reload(), 6000); }
+    catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }]); }
+  }
+  async function loadUpdateCore() {
+    try {
+      const c = await api("/api/update/core");
+      if (c.source && !$("updf-source").value) $("updf-source").value = c.source;
+      $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = `Version ${c.staged.version} is ready (${c.staged.changed} changed, ${c.staged.added} new, ${c.staged.removed} removed files). Restart to update.`;
+      $("upd-undo").hidden = !c.canUndo; $("upd-apply").hidden = !c.staged;
+    } catch {}
+  }
+  $("upd-folder").onclick = () => { $("updf-form").hidden = false; $("updf-msg").textContent = ""; loadUpdateCore(); $("updf-form").scrollIntoView({ block: "nearest" }); };
+  $("updf-cancel").onclick = () => { $("updf-form").hidden = true; };
+  $("updf-check").onclick = async () => {
+    $("updf-msg").textContent = "Copying and checking the new version…"; $("updf-check").disabled = true;
+    try { const r = await api("/api/update/stage", { method: "POST", body: JSON.stringify({ source: $("updf-source").value }) }); $("updf-msg").textContent = ""; await loadUpdateCore(); }
+    catch (e) { $("updf-msg").textContent = e.message; } finally { $("updf-check").disabled = false; }
+  };
+  $("updf-go").onclick = () => updateCoreGo("apply");
+  $("upd-undo").onclick = () => updateCoreGo("undo");
+  // D68: an install asks GitHub for its latest release; the notes are shown as plain text (textContent)
+  const releaseText = (r) => r.text + (r.release && r.release.state === "available" && r.release.notes ? `\n\nWhat is new:\n${r.release.notes}` : "");
+  $("upd-check").onclick = async () => {
+    $("upd-text").hidden = false; $("upd-text").textContent = "checking…"; $("upd-release").hidden = true;
+    $("upd-text").className = "m-out";
+    try { const r = await api("/api/update"); $("upd-text").textContent = String(r.checkout ? r.text : releaseText(r)).replace(/^Checking for updates…\s*/, ""); if (!/could not|failed|offline|no internet|not reach|switched off/i.test($("upd-text").textContent)) updCheckedAt = Date.now(); if (/could not|failed|offline|no internet|not reach|switched off/i.test($("upd-text").textContent)) $("upd-text").className = "m-out m-err";
+      $("upd-go").hidden = !r.incoming || r.localChanges || r.diverged; $("upd-stash").hidden = !r.localChanges || r.diverged; $("upd-session").hidden = !r.diverged;
+      $("upd-release").hidden = !(r.release && r.release.state === "available"); }
+    catch (e) { $("upd-text").textContent = e.message; $("upd-text").className = "m-out m-err"; }
+  };
+  let updCheckedAt = 0;
+  async function releaseGo() {
+    $("upd-text").hidden = false; $("upd-text").textContent = "Downloading and checking the new version…"; $("upd-release").disabled = true;
+    try { const r = await api("/api/update/release", { method: "POST" }); $("upd-text").textContent = r.text; $("upd-release").hidden = true; await loadUpdateCore(); return r; }
+    catch (e) { $("upd-text").textContent = e.message; return null; } finally { $("upd-release").disabled = false; }
+  }
+  $("upd-release").onclick = releaseGo;
+  $("upd-apply").onclick = () => updateCoreGo("apply");
+  // the portal opening: at most once a day (the server keeps the last answer), only when a release is newer
+  async function releaseAuto() {
+    try {
+      const r = await api("/api/update?auto=1");
+      if (r.release && r.release.state === "available") actionTopnote(`Version ${esc(r.release.version)} of APAD is available.`, [{ label: "Download and check", run: async () => {
+        topnote("Downloading and checking the new version…");
+        try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); }
+        catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); }
+      } }]);
+    } catch {}
+  }
+
+  // ---- data + events channel ----
+  async function refresh() {
+    if (!token) { showLogin(); return; }
+    try {
+      const [pr, se, us, info] = await Promise.all([api("/api/projects"), api("/api/sessions"), api("/api/usage"), api("/api/info")]);
+      setInfo(info);
+      api("/api/playbook").then(setPlaybook).catch(() => {});
+      $("stopped").hidden = true; // APAD was started again (double-click): the page is live again
+      lastProjects = pr;
+      setUsage(us);
+      setSessions(se.sessions);
+      if (!events) openEvents();
+      if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); } // D68: once per page; the server answers at most once a day
+    } catch (e) {
+      // server down (e.g. restarting): keep trying so the events channel comes back (QA-02); 401 shows login
+      if (e.message !== "unauthorized" && !events) { clearTimeout(eventsRetry); eventsRetry = setTimeout(refresh, 2500); }
+    }
+  }
+  // D71: a click on the plan numbers asks Claude Code for fresh ones (`/usage`, no model request)
+  $("u-account").addEventListener("click", (e) => { if (e.target.closest("[data-help]")) { usageHelp(); return; } if (usage && usage.native && usage.native.state === "running") return; usage && (usage.native = { ...(usage.native || {}), state: "running" }); renderUsage(); api("/api/usage/refresh", { method: "POST" }).then(setUsage).catch(() => {}); });
+  // what to do when reading the plan numbers keeps failing — said in place, with the two ways out
+  function usageHelp(show = $("usage-help").hidden) {
+    const h = $("usage-help");
+    if (!show) { h.hidden = true; return; }
+    h.innerHTML = `<p><b>Plan usage keeps failing?</b> Sessions work as usual meanwhile.</p><ol class="u-steps"><li>APAD menu → <b>Health</b> checks Claude Code and its sign-in.</li><li>APAD menu → <b>Update</b>: a newer Claude Code may need a newer APAD.</li></ol><div class="row"><button type="button" class="banner-act" data-help-menu>Open APAD menu</button> <button type="button" class="banner-act quiet" data-help-close>Close</button></div>`;
+    h.hidden = false;
+    // right above its button (a phone: the whole width above the bar)
+    const b = document.querySelector("#u-account [data-help]"), f = $("usage").getBoundingClientRect();
+    h.style.left = Math.max(8, Math.min((b ? b.getBoundingClientRect().left : 8) - f.left, f.width - h.offsetWidth - 8)) + "px";
+  }
+  $("usage-help").addEventListener("click", (e) => { if (e.target.closest("[data-help-menu]")) { usageHelp(false); openMenu(); } else if (e.target.closest("[data-help-close]")) usageHelp(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("usage-help").hidden) usageHelp(false); });
+  document.addEventListener("click", (e) => { if (!$("usage-help").hidden && !e.target.closest("#usage-help") && !e.target.closest("[data-help]")) usageHelp(false); });
+  // the footer's height (key bar + usage) for what sits above it on a phone: the sidebar ends where the footer starts
+  { const fh = () => document.documentElement.style.setProperty("--foot-h", ($("usage").offsetHeight + $("keys").offsetHeight) + "px");
+    if (window.ResizeObserver) { const ro = new ResizeObserver(fh); ro.observe($("usage")); ro.observe($("keys")); } fh(); }
+  function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); renderSessions(); }
+
+  let offlineHelp = null, offlineNote = false;
+  let events = null, eventsRetry = null, projTimer = null, integTimer = null;
+  function openEvents() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sock = new WebSocket(`${proto}//${location.host}/ws/events?token=${encodeURIComponent(token)}`);
+    events = sock;
+    sock.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); foreignSessions = m.foreign || []; renderParallel(); }
+      else if (m.type === "git") setGit(m.git);
+      else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
+      else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
+      else if (m.type === "usage") setUsage(m.usage);
+      else if (m.type === "config") setInfo(m.info);
+      else if (m.type === "playbook") setPlaybook(m.playbook);
+      else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}), 200); }
+    };
+    sock.onclose = () => {
+      if (events !== sock) return;
+      events = null;
+      $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage();
+      clearTimeout(offlineHelp); offlineHelp = setTimeout(() => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return; offlineNote = true;
+        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`); }, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
+      clearTimeout(eventsRetry);
+      eventsRetry = setTimeout(() => refresh(), 2000);
+    };
+    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); };
+  }
+
+  $("refresh").onclick = refresh;
+  $("clear-ended").onclick = async () => {
+    for (const s of lastSessions.filter((x) => x.state === "ended")) {
+      try { await api(`/api/sessions/${s.id}`, { method: "DELETE" }); } catch {}
+      if (current && current.id === s.id) clearCurrent();
+    }
+  };
+  // config warnings (QA-04): visible, dismissible until they change
+  // config warnings + session-state warnings (QB-03/04). "cannot write" stays until fixed (not dismissible).
+  function showNotice(warnings, stateWarnings) {
+    const n = $("notice");
+    const persistent = (stateWarnings || []).filter((w) => /cannot write/.test(w));
+    const rest = [...(warnings || []), ...(stateWarnings || []).filter((w) => !/cannot write/.test(w))];
+    const key = JSON.stringify(rest);
+    let dismissed = ""; try { dismissed = localStorage.getItem("apad.notice") || ""; } catch {}
+    const showRest = rest.length && dismissed !== key;
+    if (!persistent.length && !showRest) { n.hidden = true; noticeShown(false); return; }
+    n.replaceChildren();
+    const h = document.createElement("b"); h.textContent = persistent.length ? "Session state not saved" : "Check your settings"; n.append(h);
+    const ul = document.createElement("ul"); let toSettings = false;
+    for (const w of [...persistent, ...(showRest ? rest : [])]) {
+      // the settings file and line go to the tooltip; a folder shows by its name (full path on hover and in Settings)
+      const m = /^(\S+ lines? [\d, ]+): ([^]*)$/.exec(w), where = m ? m[1] : "", text = m ? m[2] : w;
+      const l = li(); l.title = where ? `${w}` : "";
+      const miss = /^the projects folder (.+) does not exist — /.exec(text);
+      if (miss) { const nm = miss[1].split(/[\\/]/).filter(Boolean).pop() || miss[1]; l.innerHTML = `Projects folder not found: <b>${esc(nm)}</b>`; toSettings = true; }
+      else { const t = text.replace(/ — change or remove it in APAD menu → Settings$/, ""); if (t !== text || /APAD menu → Settings/.test(t)) toSettings = true; l.textContent = t; }
+      ul.append(l);
+    }
+    n.append(ul);
+    if (toSettings) n.append(btn("n-fix", "Open Settings", "APAD menu → Settings: change or remove it", () => openMenu("settings")));
+    if (showRest && !persistent.length) n.append(btn("act", "&times;", "Dismiss warnings", () => { try { localStorage.setItem("apad.notice", key); } catch {} n.hidden = true; noticeShown(false); }));
+    n.classList.toggle("persistent", !!persistent.length);
+    n.hidden = false; noticeShown(true);
+  }
+  // on a phone the notice sits in the hidden sidebar — a dot on ☰ and a line on the home panel lead to it
+  function noticeShown(on) { document.body.classList.toggle("has-notice", on); $("home-warn").hidden = !on; $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (a warning is waiting)" : "Toggle sidebar"); }
+  $("home-warn").onclick = () => { document.body.classList.add("rail-open"); $("rail-toggle").setAttribute("aria-expanded", "true"); $("notice").scrollIntoView({ block: "nearest" }); };
+  $("rail-toggle").onclick = () => {
+    const open = document.body.classList.toggle("rail-open");
+    $("rail-toggle").setAttribute("aria-expanded", String(open));
+  };
+  setInterval(() => { if (!document.hidden) renderUsage(); }, 30000); // countdowns + staleness age
+  refresh();
+})();

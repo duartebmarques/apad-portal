@@ -1,0 +1,376 @@
+// ./apad ui-tour [--out DIR] [--only desktop|phone] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
+// D76: also every dialog, every page of the APAD menu and each confirmation open, scrolled to the end (`-partNofM`).
+// Headless (no window on the desktop, no model request): its own server on a free port with temp state, a stand-in
+// Claude Code that answers `--version`, `--help`, `auth status` and `-p /usage` (D71) and shows a still screen as a
+// session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
+// and tour.txt (what each shot shows). On Windows the same run gives the Windows rendering (fonts, scaling).
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { launchBrowser, type Page } from "./ui-shot";
+import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
+process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
+process.env.APAD_HUD_AUTO ??= "off";
+
+const APAD_DIR = resolve(import.meta.dir, "..");
+const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
+const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uitour-")));
+const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`));
+const only = arg("--only");
+mkdirSync(out, { recursive: true });
+const WIN = process.platform === "win32";
+
+// ---- fixture: projects, a missing root (a sidebar notice), the stand-in Claude Code ----
+const root = join(tmp, "Projects"), cfgDir = join(tmp, "claudecfg"), scen = join(tmp, "usage.txt");
+for (const n of ["apad", "website", "data-tools", "a-project-with-a-rather-long-folder-name", "notes-app"]) mkdirSync(join(root, n, "agent"), { recursive: true });
+writeFileSync(join(root, "apad", "CLAUDE.md"), "# x\n"); writeFileSync(join(root, "apad", "agent", "STATUS.md"), "# S\n");
+// D96: apad up to date with its server, data-tools 2 commits behind (the server is a local bare repository)
+{ const G = (cwd: string, ...x: string[]) => { try { Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=Sample User", "-c", "user.email=sample@example.invalid", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "ignore", stderr: "ignore" }); } catch {} };
+  for (const n of ["apad", "data-tools"]) {
+    const up = join(tmp, "servers", `${n}.git`), other = join(tmp, "servers", `${n}-other`); mkdirSync(join(tmp, "servers"), { recursive: true });
+    G(tmp, "init", "-q", "--bare", up); writeFileSync(join(root, n, "README.md"), `# ${n}\n`); G(join(root, n), "init", "-q"); G(join(root, n), "add", "-A"); G(join(root, n), "commit", "-qm", "start");
+    G(join(root, n), "remote", "add", "origin", up); G(join(root, n), "push", "-q", "-u", "origin", "HEAD:main"); G(join(root, n), "branch", "-q", "--set-upstream-to=origin/main");
+    if (n === "data-tools") { G(tmp, "clone", "-q", up, other); for (const m of ["Update the README", "Add a changelog"]) { writeFileSync(join(other, "changes.txt"), m); G(other, "add", "-A"); G(other, "commit", "-qm", m); } G(other, "push", "-q"); }
+  } }
+mkdirSync(cfgDir, { recursive: true });
+writeFileSync(join(cfgDir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
+const fmt = (t: number, tz = "America/New_York") => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return `${p.month} ${p.day}, ${p.hour}${p.minute === "00" ? "" : ":" + p.minute}${String(p.dayPeriod).toLowerCase()} (${tz})`;
+};
+const usageText = (s: number, w: number, m: number) => { const n = Date.now();
+  return `Current session: ${s}% used · resets ${fmt(n + 2.2 * 3600e3)}\nCurrent week (all models): ${w}% used · resets ${fmt(n + 3.4 * 86400e3)}\nCurrent week (Fable): ${m}% used · resets ${fmt(n + 1.1 * 86400e3)}\n`; };
+const fake = join(tmp, "claude.ts");
+writeFileSync(fake, `const a = process.argv.slice(2);
+if (a.includes("--version")) { console.log("2.1.328 (Claude Code)"); process.exit(0); }
+if (a[0] === "--help") { console.log("Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --remote-control [name]\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\nCommands:\\n  setup-token\\n  auth\\n"); process.exit(0); }
+if (a[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exit(0); }
+if (a[0] === "-p") { const t = require("node:fs").readFileSync(${JSON.stringify(scen)}, "utf8"); console.log(JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0, result: t })); process.exit(0); }
+{ const i = a.indexOf("--settings"); const c = i >= 0 ? JSON.parse(a[i + 1]).statusLine?.command : null; // the session's status line → the strip's session numbers
+  if (c) Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", c] : ["sh", "-c", c], { stdin: new TextEncoder().encode(JSON.stringify({ session_id: "00000000-0000-4000-8000-000000000001", model: { display_name: "Opus" }, context_window: { used_percentage: 23 }, cost: { total_cost_usd: 1.84 } })), stdout: "ignore" }); }
+// like Claude Code: redrawn for the terminal's width whenever it changes (box fitted, text wrapped at word boundaries)
+const wrap = (t, w, ind) => { const out = []; let l = ""; for (const x of t.split(" ")) { if (l && (l + " " + x).length > w) { out.push(l); l = ind + x; } else l = l ? l + " " + x : x; } out.push(l); return out; };
+let lastCols = 0;
+const draw = () => { const c = Math.max(20, process.stdout.columns || 80); if (c === lastCols) return; lastCols = c;
+  const bw = Math.min(45, c - 1), title = " ✻ Welcome to Claude Code (stand-in)".slice(0, bw - 2);
+  const body = [...wrap("> Summarise the open tasks in agent/STATUS.md", c - 1, "  "), "", ...wrap("● Three tasks are open: the usage meters, the rail header, and the release notes.", c - 1, "  "), "", "\\x1b[2m? for shortcuts\\x1b[0m"];
+  process.stdout.write("\\x1b[2J\\x1b[H\\x1b[38;5;173m╭" + "─".repeat(bw - 2) + "╮\\r\\n│" + title.padEnd(bw - 2) + "│\\r\\n╰" + "─".repeat(bw - 2) + "╯\\x1b[0m\\r\\n\\r\\n" + body.join("\\r\\n") + "\\r\\n"); };
+draw(); try { process.on("SIGWINCH", draw); } catch {} setInterval(draw, 200);
+for await (const _ of console) {}`);
+const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
+const cfg = join(tmp, "cfg.md");
+writeFileSync(cfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n- root: ${join(tmp, "Old Projects", "moved-away-last-month", "no-longer-here")}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${cfgDir}\n`);
+const home = join(tmp, "home"); mkdirSync(home, { recursive: true });
+// the playbook of the tour: a copy with a history of its own (saved, nothing waiting in it) — never the live one, whose
+// state of the moment (unsaved work, a newer version) would show in the shots; `pbPlain` is the same without history
+const pbDir = join(tmp, "agentic-pipeline-playbook"), pbPlain = join(tmp, "plain", "agentic-pipeline-playbook");
+for (const d of [pbDir, pbPlain]) cpSync(join(APAD_DIR, "agentic-pipeline-playbook"), d, { recursive: true, filter: (f) => !/[\\/]\.git([\\/]|$)/.test(f) });
+{ const g = (...a: string[]) => { try { Bun.spawnSync(["git", "-C", pbDir, "-c", "user.name=Sample User", "-c", "user.email=sample@example.invalid", ...a], { stdout: "ignore", stderr: "ignore" }); } catch {} };
+  g("init", "-q"); g("config", "user.name", "Sample User"); g("config", "user.email", "sample@example.invalid"); g("add", "-A"); g("commit", "-qm", "playbook"); }
+mkdirSync(join(tmp, "drives", "USB STICK"), { recursive: true }); // a stand-in removable drive: never this computer's own in a shot
+const env = { ...process.env, APAD_TEST_RC: "on", APAD_TEST_COPY_PLACES: join(tmp, "drives"), APAD_NO_FETCH: "1", APAD_TEST_GITHUB_API: "http://127.0.0.1:9", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "500",
+  APAD_PLAYBOOK_DIR: pbDir, HOME: home, ...(WIN ? { USERPROFILE: home } : {}) } as Record<string, string>;
+
+const procs: Bun.Subprocess[] = []; // every server this tour started, ended in `finally` whatever happens
+async function startServer(state: string, more: Record<string, string> = {}, config = cfg) {
+  // D95's one-time Remote Control note is shot once on its own ("home-remote-control-notice"), not over every screen
+  mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n");
+  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", config, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...env, ...more } });
+  procs.push(proc);
+  const reader = proc.stdout.getReader(); let txt = ""; const end = Date.now() + 15000; let pend: Promise<any> | null = null;
+  while (!/open (http:\S+)/.test(txt) && Date.now() < end) { pend ??= reader.read(); const r = await Promise.race([pend, Bun.sleep(300).then(() => null)]); if (r === null) continue; pend = null; if (r.done) break; txt += new TextDecoder().decode(r.value); }
+  void (async () => { try { if (pend) await pend; for (;;) { if ((await reader.read()).done) break; } } catch {} })();
+  // stdout is a pipe, not a terminal: the login URL is in the state folder's url file
+  const m = /open (http:\S+)/.test(txt) ? readFileSync(join(state, "url"), "utf8").trim().match(/^(http:\/\/([^/]+)\/\?token=(\S+))$/) : null;
+  if (!m) throw new Error("server did not start: " + txt.slice(0, 300));
+  const base = `http://${m[2]}`, token = decodeURIComponent(m[3]);
+  const api = (p: string, o: RequestInit = {}) => fetch(base + p, { ...o, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
+  return { proc, base, token, api, url: `${base}/?token=${encodeURIComponent(token)}` };
+}
+const stop = async (s: { proc: Bun.Subprocess; api: (p: string, o?: RequestInit) => Promise<any> }) => { try { await s.api("/api/stop", { method: "POST" }); } catch {} await Promise.race([s.proc.exited, Bun.sleep(6000)]); s.proc.kill("SIGKILL"); };
+
+const notes: string[] = [], overflow: string[] = [];
+let cov: { missing: CovEntry[]; text: string } | null = null;
+const b0 = await launchBrowser(join(tmp, "browser"));
+const b = { page: (url: string) => b0.page(url, COVERAGE_INIT), close: () => b0.close() }; // every page traces where its controls come from (D99)
+// D99: every control the page can show, and the shots each one was seen in (visible and enabled)
+let covEntries: CovEntry[] = []; const covSeen = new Map<string, string[]>();
+async function covNote(p: Page, shot: string) {
+  await p.ev(COVERAGE_SCAN);
+  if (!covEntries.length) covEntries = JSON.parse(String(await p.ev(`JSON.stringify(window.__cov ? window.__cov.entries : [])`) || "[]"));
+  const keys = await p.ev(COVERAGE_COLLECT) as string[] | null;
+  for (const k of Array.isArray(keys) ? keys : []) { const l = covSeen.get(k) ?? []; l.push(shot.replace(/\.png$/, "")); covSeen.set(k, l); }
+}
+let failed = "";
+const sizes: [string, number, number, number, boolean][] = ([["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as [string, number, number, number, boolean][]).filter(([n]) => !only || n === only);
+// the Get started list (here: only "Claude HUD is not installed", which the stand-in lacks) closed, as a user who has it never sees it
+const hideGetStarted = async (p: Page) => { await Bun.sleep(1500); await p.ev(`(()=>{const g=document.getElementById('getstarted');const x=g&&!g.hidden&&g.querySelector('button[title^="Hide"]');if(x)x.click();return !!x})()`); };
+const OVER_SEL = "'#usage *, #home *, #strip > *, dialog[open] *'";
+// a shot of the screen; with `scroller` (a selector, or one per size) the scrolling part is shot from its top to its end,
+// one picture per screenful (`-part1of3`), so a critic sees every dialog completely (D76: every dialog is shown completely)
+const helpBad: string[] = [];
+async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size: string) => Promise<void>, scroller?: string | ((size: string) => string)) {
+  for (const [size, w, h, dpr, mobile] of sizes) {
+    await p.viewport(w, h, dpr, mobile); await Bun.sleep(400);
+    if (prep) await prep(p, size);
+    await Bun.sleep(500);
+    const sel = typeof scroller === "function" ? scroller(size) : scroller;
+    const find = `[...document.querySelectorAll(${JSON.stringify(sel ?? "")})].find((x)=>x.getClientRects().length)`;
+    const geo = sel ? await p.ev(`(()=>{const e=${find};if(!e)return null;e.scrollTop=0;return [e.scrollHeight,e.clientHeight]})()`) as [number, number] | null : null;
+    const step = geo ? Math.max(80, geo[1] - 48) : 0, parts = geo && geo[0] > geo[1] + 4 ? Math.min(8, Math.ceil((geo[0] - geo[1]) / step) + 1) : 1;
+    let f = "";
+    for (let i = 0; i < parts; i++) {
+      if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await Bun.sleep(250); }
+      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
+    }
+    if (geo) await p.ev(`(()=>{const e=${find};if(e)e.scrollTop=0;return 1})()`);
+    await p.ev(`window.__vr = (e) => { let r = e.getBoundingClientRect().right; for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { if (getComputedStyle(a).overflowX !== "visible") r = Math.min(r, a.getBoundingClientRect().right); } return r; }; 1`); // the visible right edge (a clipping parent hides the rest)
+    const over = await p.ev(`Math.max(document.documentElement.scrollWidth - ${w}, ...[...document.querySelectorAll(${OVER_SEL})].filter((e) => e.getClientRects().length).map((e) => Math.ceil(__vr(e) - ${w})))`); // nothing may run past the screen's edge (a phone browser widens its layout to fit content: compare with the device width)
+    if (typeof over === "number" && over > 0) overflow.push(`${name}-${size} (+${over}px: ${await p.ev(`[...document.querySelectorAll(${OVER_SEL})].filter((e) => e.getClientRects().length && __vr(e) > ${w}).map((e) => (e.id || e.className || e.tagName) + ':' + (e.textContent || '').slice(0, 30)).slice(0, 3).join(' | ')`)})`);
+  }
+}
+// ---- D76: every dialog, every page of the APAD menu, each confirmation open — scrolled to the end, both sizes ----
+const J = JSON.stringify;
+const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.body.classList.remove('rail-open');return 1})()`;
+// the menu on one page (desktop: the list and the page; a phone: the page with Back); `adv` opens its Advanced and "Show …" parts
+const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
+  await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await Bun.sleep(500);
+  await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); // the health list is done (it stays for a minute between openings)
+  await pg.ev(COPY_RESET); // each shot starts from the copy form's defaults (choices otherwise stay between openings)
+  await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=${J(page)}]').click();for(const d of document.querySelectorAll('#menu details'))d.open=false;${adv ? `for(const d of document.querySelectorAll('#menu .m-page:not([hidden]) details'))d.open=true;` : ""}${extra};return 1})()`);
+  await Bun.sleep(700);
+};
+const PAGES = "#menu .m-pages";
+const COPY_RESET = `(()=>{document.getElementById('copy-target').value='';const m=document.getElementById('copy-msg');m.textContent='';m.className='dim';document.getElementById('copy-go').textContent='Make the copy';document.getElementById('copy-go').className='primary';document.getElementById('token-explain').hidden=true;return 1})()`;
+const confirmOf = (page: string, click: string, adv = false) => async (pg: Page) => { await menuAt(page, adv)(pg); await pg.ev(`(()=>{const b=document.querySelector(${J(click)});if(b)b.click();return !!b})()`); await Bun.sleep(700); };
+async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
+  await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) }); // a saved key, for its Remove confirmation
+  await shoot(p, "menu-checking", "APAD menu in the first seconds after opening: the health check is still running", async (pg) => { await pg.ev(closeAll); await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);document.getElementById('health-recheck').click();document.getElementById('apad-menu').click();setTimeout(()=>{window.fetch=f},500);return 1})()`); await Bun.sleep(300); }); // the check held for 6 s, so its running state is what the shot shows
+  await shoot(p, "menu-open", "APAD menu opened from the sidebar, the health check done (a phone shows the list of sections first)", async (pg) => { await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, (z) => (z === "phone" ? "#menu .m-nav" : PAGES));
+  const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
+  for (const [pg, what] of pages) {
+    await shoot(p, `menu-${pg}`, `APAD menu → ${what}`, menuAt(pg), PAGES);
+    if (await p.ev(`!!document.querySelector('#menu .m-page[data-page=${J(pg)}] details')`)) await shoot(p, `menu-${pg}-advanced`, `APAD menu → ${what}, with "Advanced" and every "Show …" part opened`, menuAt(pg, true), PAGES);
+  }
+  await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
+  // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
+  const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
+  const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
+  const rel = { version: "2026.12.02-1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is" };
+  await shoot(p, "menu-update-found", "APAD menu → Update in an installed APAD after Check for updates found a newer version (it can also go back to the version before)", async (pg) => {
+    await pg.ev(fake({ "/api/update": { checkout: false, release: { state: "available", ...rel }, text: `Version ${rel.version} is available.` }, "/api/update/core": { version: "2026.01.20-0a1b2c3", canUndo: true } }));
+    await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 10000); }, PAGES);
+  await shoot(p, "menu-update-staged", "APAD menu → Update → Advanced → Update from another APAD folder, once a newer version from there is ready", async (pg) => {
+    await pg.ev(fake({ "/api/update/core": { version: "2026.01.20-0a1b2c3", staged: { version: rel.version, changed: 12, added: 2, removed: 0 } } }));
+    await menuAt("update", true, "document.getElementById('upd-folder').click()")(pg); await Bun.sleep(600); }, PAGES);
+  await p.ev(unfake);
+  await shoot(p, "menu-health-log", "APAD menu → Health → Advanced → Show the log", async (pg) => { await menuAt("health", true)(pg); await pg.ev(`document.getElementById('menu-log').click(); 1`); await pg.waitFor(`!document.getElementById('log-box').hidden`, 8000); await pg.ev(`document.getElementById('log-box').scrollIntoView({block:'end'}); 1`); }, PAGES);
+  // every kind of fix Health can offer, on sample rows (the real failures are shot on their own: menu-health-broken)
+  const fixRows = [{ ok: false, name: "claude", detail: `Claude Code was found at ${join(home, ".local", "bin", "claude")}, but APAD's command does not reach it`, fix: `claude-use:${join(home, ".local", "bin", "claude")}` },
+    { ok: "warn", name: "first run", detail: "Claude Code will first show its theme and login-method screens in every session (fresh login folder)", fix: "claude-skip-onboarding" },
+    { ok: "warn", name: "git id", detail: "no name and e-mail for saving playbook lessons yet: lessons cannot be saved", fix: "form:git-identity:playbook" },
+    { ok: "warn", name: "settings", detail: "a setting is not understood — change or remove it in APAD menu → Settings", fix: "form:settings" },
+    { ok: "warn", name: "sign-in", detail: "API key from APAD's settings — pay per token, billed to that key (not your subscription)", fix: "form:secrets" },
+    { ok: "warn", name: "features", detail: "Claude Code refuses an option APAD passes", fix: "helper-settings" }];
+  const healthFake = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!String(u).includes('/api/health'))return r;const j=await r.clone().json();const add=${J(fixRows)};j.results=(j.results||[]).filter((x)=>!add.some((a)=>a.name===x.name)).concat(add);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+  await shoot(p, "menu-health-fixes", "APAD menu → Health with one sample row for each kind of fix it can offer (Claude Code found elsewhere, first-run screens, no name for commits, a setting, an API key, a refused option)", async (pg) => {
+    await pg.ev(healthFake); await menuAt("health")(pg); await pg.ev(`document.getElementById('health-recheck').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, PAGES);
+  await shoot(p, "gitid-dialog", "Health → Set name and e-mail… (the name and e-mail saved with lessons)", async (pg) => { await pg.ev(`(()=>{const b=[...document.querySelectorAll('#health button.fix')].find((x)=>/Set name/.test(x.textContent));if(b)b.click();return !!b})()`); await Bun.sleep(600); await pg.ev(`document.getElementById('gitid').scrollIntoView({block:'end'}); 1`); await Bun.sleep(300); });
+  await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('health-recheck').click();return 1})()`); await Bun.sleep(1500);
+  await shoot(p, "menu-update-folder", "APAD menu → Update → Advanced → Update from another APAD folder…", menuAt("update", true, "document.getElementById('upd-folder').click()"), PAGES);
+  await shoot(p, "menu-signin-token", "Sign-in & secrets → Signing in on another computer → Create a portable sign-in token… (its steps)", menuAt("signin", false, "document.getElementById('token-new').click()"), PAGES);
+  // D77: Health when this folder is not ready for the other system yet (offline) and still holds an old Claude Code copy
+  // (two result lines added to the real answer, as a folder from before D77 on an offline computer gets them)
+  await shoot(p, "menu-health-d77", "APAD menu → Health on an offline computer, in an APAD folder from before D77: the other system's runtime is not there yet, and an old copy of Claude Code is", async (pg) => {
+    await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!String(u).includes('/api/health'))return r;const j=await r.clone().json();j.results=(j.results||[]).filter((x)=>x.name!=='systems').concat([{ok:'warn',name:'systems',detail:'Not ready for ${WIN ? "Linux" : "Windows"} yet. APAD adds the files ${WIN ? "Linux" : "Windows"} needs (about 55 MB) by itself the next time this computer is online',fix:'task:runtime-keep'},{ok:'warn',name:'old claude',detail:"This folder still holds an old copy of Claude Code (about 230 MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space",fix:'task:remove-old-claude'}]);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};document.getElementById('health-recheck').click();return 1})()`);
+    await menuAt("health")(pg); await pg.ev(`document.getElementById('health-recheck').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000);
+  }, PAGES);
+  await shoot(p, "confirm-oldclaude", "APAD menu → Health → Remove the old Claude Code copy… (the confirmation)", async (pg) => { await pg.ev(`(()=>{const b=document.querySelector('#health li[data-check="old claude"] button.fix');if(b)b.click();return !!b})()`); await Bun.sleep(700); });
+  await p.ev(`(()=>{if(window.__realFetch){window.fetch=window.__realFetch;}document.getElementById('task-confirm').close();return 1})()`);
+  const copyTo = join(tmp, "USB stick", "APAD");
+  await shoot(p, "menu-copy-done", "Share APAD after Make the copy (a clean copy, both systems)", async (pg) => {
+    rmSync(join(tmp, "USB stick"), { recursive: true, force: true }); await menuAt("copy")(pg);
+    await pg.ev(`(()=>{const t=document.getElementById('copy-target');t.value=${J(copyTo)};document.getElementById('copy-go').click();return 1})()`);
+    await pg.waitFor(`/ready|not made|could not|Choose/.test(document.getElementById('copy-msg').textContent)`, 90000);
+    await pg.ev(`(()=>{const m=document.getElementById('copy-msg');m.scrollIntoView({block:'center'});return 1})()`);
+  });
+  // each confirmation, opened where it appears
+  await shoot(p, "confirm-stop", "APAD menu → Stop APAD: the confirmation (one session is running)", confirmOf("health", "#menu-stop"));
+  await shoot(p, "confirm-restart", "APAD menu → Restart APAD: the confirmation", confirmOf("health", "#menu-restart"));
+  await p.ev(closeAll); await menuAt("health")(p);
+  const fixes = JSON.parse(String(await p.ev(`JSON.stringify([...document.querySelectorAll('#health li')].map((l)=>[l.dataset.check,l.querySelector('button.fix')&&l.querySelector('button.fix').textContent,l.querySelector('b')&&l.querySelector('b').textContent.replace(/^\\W+/,'')]).filter((x)=>x[1]))`) || "[]")) as [string, string, string][];
+  let fixN = 0;
+  for (const [check, label, row] of fixes) await shoot(p, `confirm-healthfix${++fixN}`, `APAD menu → Health → the row "${row}" → its button "${label}" (what it opens)`, confirmOf("health", `#health li[data-check=${J(check)}] button.fix`));
+  const tasks = JSON.parse(String(await p.ev(`JSON.stringify([...document.querySelectorAll('#menu .m-page [data-task]')].filter((b)=>!b.hidden&&!/upd-(go|stash)/.test(b.id)).map((b)=>[b.closest('.m-page').dataset.page,b.dataset.task,b.textContent]))`) || "[]")) as [string, string, string][];
+  for (const [pg, id, label] of tasks) await shoot(p, `confirm-task-${id}`, `APAD menu → ${pg} → Advanced → "${label}": its confirmation`, confirmOf(pg, `#menu [data-task=${J(id)}]`, true));
+  await shoot(p, "confirm-task-details", "a task confirmation with \"Show details\" opened", async (q) => { await confirmOf("health", "#menu [data-task=doctor]", true)(q); await q.ev(`document.querySelector('#task-confirm details').open=true; 1`); });
+  await shoot(p, "confirm-reset-settings", "APAD menu → Settings → Advanced → Reset all settings to defaults…: the confirmation", confirmOf("settings", "#settings-reset", true));
+  await shoot(p, "confirm-remove-key", "APAD menu → Sign-in & secrets → Remove (a saved GitHub token): the confirmation", async (q) => { await menuAt("signin")(q); await q.waitFor(`[...document.querySelectorAll('#secrets li[data-key=github_token] button')].some((b)=>b.textContent==='Remove')`, 5000); await q.ev(`[...document.querySelectorAll('#secrets li[data-key=github_token] button')].find((b)=>b.textContent==='Remove').click(); 1`); await Bun.sleep(600); });
+  await shoot(p, "playbook-repoint", "APAD menu → Playbook → Advanced → Find project files that point to an old playbook…", async (q) => { await confirmOf("playbook", "#pbm-repoint", true)(q); await q.waitFor(`!/checking/.test(document.getElementById('repoint-msg').textContent)`, 10000); }, "#repoint");
+  if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Health → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health li[data-check="claude hud"] button.fix`)(q); await Bun.sleep(1200); }, "#hud");
+  // the other dialogs
+  const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('data-tools')).click(); 1`); await Bun.sleep(1000); if (sub) { await q.ev(sub); await Bun.sleep(400); } };
+  await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): two past conversations to continue or pick", (q) => proj(q), "#launch");
+  await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('#launch details'))d.open=true;return 1})()`), "#launch");
+  await shoot(p, "browse-dialog", "APAD menu → Share APAD → Browse… beside the folder field, the field holding a folder on the USB stick: the folder chooser there (the same one opens beside every folder field)", async (q) => { await menuAt("copy")(q); mkdirSync(join(tmp, "drives", "USB STICK", "Photos"), { recursive: true }); mkdirSync(join(tmp, "drives", "USB STICK", "Backups"), { recursive: true });
+    await q.ev(`(()=>{document.getElementById('copy-target').value=${J(join(tmp, "drives", "USB STICK"))};document.querySelector('[data-browse=copy-target]').click();return 1})()`); await q.waitFor(`document.getElementById('browse').open && document.querySelectorAll('#browse-list li').length > 0`, 8000); }, "#browse-list");
+  await shoot(p, "newproject-dialog", "the sidebar's + new: New project", async (q) => { await q.ev(closeAll); await q.ev(`document.getElementById('new-project').click(); 1`); await Bun.sleep(500); }, "#newproj");
+  await shoot(p, "newproject-dialog-named", "New project with a name typed: where it will be made, Create enabled", async (q) => { await q.ev(closeAll); await q.ev(`document.getElementById('new-project').click(); 1`); await Bun.sleep(400); await q.ev(`(()=>{const i=document.getElementById('newproj-name');i.value='sample-project';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`); await Bun.sleep(300); }, "#newproj");
+  await shoot(p, "integrate-dialog-github", "+ existing with \"A GitHub link\" chosen", async (q) => { await q.ev(closeAll); await q.ev(`document.getElementById('integrate-project').click(); 1`); await Bun.sleep(800); await q.ev(`(()=>{const r=document.getElementById('integ-src-github');r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`); await Bun.sleep(300); }, "#integ");
+  await shoot(p, "integrate-dialog", "the sidebar's + existing: add a project you already have and bring it up to the playbook", async (q) => { await q.ev(closeAll); await q.ev(`document.getElementById('integrate-project').click(); 1`); await Bun.sleep(1000); }, "#integ");
+  await shoot(p, "confirm-close-session", "the sidebar's × on the running session: the confirmation", async (q) => {
+    await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) { await q.ev(`document.getElementById('rail-toggle').click(); 1`); await Bun.sleep(300); }
+    await q.ev(`(()=>{const l=[...document.querySelectorAll('#sessions li.sess')].find((x)=>x.querySelector('.dot.live'));const b=l&&l.querySelector('.act[aria-label^="Kill"]');if(b)b.click();return !!b})()`); await Bun.sleep(600);
+  });
+  await p.ev(closeAll);
+}
+
+try {
+  // 1) a normal day: usage fresh, a few sessions (one live, one closed by the user, one with a long label)
+  writeFileSync(scen, usageText(34, 62, 81));
+  const s = await startServer(join(tmp, "state1"));
+  const P = (n: string) => join(root, n);
+  const live = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("apad"), cols: 100, rows: 30 }) })).session;
+  const k = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("website"), label: "login form validation for the sign-up page" }) })).session;
+  await Bun.sleep(600); await s.api(`/api/sessions/${k.id}/kill`, { method: "POST" });
+  const t = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("data-tools") }) })).session;
+  await Bun.sleep(600); await s.api(`/api/sessions/${t.id}/kill`, { method: "POST" });
+  // D99: the data-tools session closed by the user CAN be resumed — its conversation is on disk where
+  // Claude Code keeps it — and the project has an older conversation too; the website one has none (not resumable)
+  { const tNow = (await s.api("/api/sessions")).sessions.find((x: any) => x.id === t.id);
+    const tdir = join(cfgDir, "projects", P("data-tools").replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(tdir, { recursive: true });
+    const conv = (id: string, prompt: string, ago: number) => { const f = join(tdir, `${id}.jsonl`);
+      writeFileSync(f, [{ type: "user", cwd: P("data-tools"), sessionId: id, message: { role: "user", content: prompt } }, { type: "last-prompt", lastPrompt: prompt, sessionId: id }].map((x) => JSON.stringify(x)).join("\n") + "\n");
+      const at = (Date.now() - ago) / 1000; utimesSync(f, at, at); };
+    conv("00000000-0000-4000-8000-000000000002", "Add input validation to the form", 2 * 86400e3);
+    if (tNow?.claudeSessionId) conv(tNow.claudeSessionId, "Rename the config keys", 20 * 60e3);
+    if (!(await s.api("/api/sessions")).sessions.find((x: any) => x.id === t.id)?.canResume) throw new Error("the sample's closed data-tools session is not resumable"); }
+  const p = await b.page(s.url);
+  await p.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
+  await p.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${JSON.stringify(s.token)}}})`);
+  await hideGetStarted(p);
+  await p.waitFor(`/62/.test(document.getElementById('u-account').textContent)`, 8000);
+  await shoot(p, "home-normal", "no session open; usage fresh (5h 34%, week 62%, Fable week 81%); 3 sessions (1 live; 2 closed by the user, of which data-tools can be resumed); a configured project folder that does not exist (sidebar warning)");
+  rmSync(join(tmp, "state1", "remote-control-notice-seen"), { force: true }); await p.ev(`location.reload(); 0`);
+  await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
+  await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
+  await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
+  if (sizes.some(([n]) => n === "phone")) { const keep = sizes.splice(0); sizes.push(...keep.filter(([n]) => n === "phone"));
+    await shoot(p, "rail-open", "phone: the sidebar opened from ☰", async (pg) => { await pg.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click()`); });
+    sizes.splice(0, sizes.length, ...keep); }
+  await p.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click()`);
+  await dialogTour(p, s);
+  await p.ev(`[...document.querySelectorAll('#sessions .item')].find((e) => e.textContent.includes('apad')).click()`);
+  await p.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
+  await shoot(p, "session-normal", "a live session open (Claude Code's screen in the terminal area); top bar: the Remote Control chip, asked for and not connected yet (D95)");
+  // D92 select view: its bar, after All, after Copy
+  const selOpen = async (q: Page) => { await q.ev(`(()=>{const v=document.getElementById('selview');if(!v||v.hidden)document.querySelector('#keys [data-k=select]').click();return 1})()`); await q.waitFor(`document.getElementById('selview') && !document.getElementById('selview').hidden`, 5000); };
+  await shoot(p, "session-select", "the session's Select (key bar): its text as page text to select, with All, Copy and Done", selOpen);
+  await shoot(p, "session-select-copied", "the select view after All, then Copy", async (q) => { await selOpen(q); await q.ev(`document.querySelector('#selview .sv-all').click(); 1`); await Bun.sleep(200); await q.ev(`document.querySelector('#selview .sv-copy').click(); 1`); await Bun.sleep(500); });
+  await p.ev(`document.querySelector('#selview .sv-done')?.click(); 1`); await Bun.sleep(300);
+  { const pl = await b0.page(s.base + "/", COVERAGE_INIT + "try{localStorage.removeItem('apad.token')}catch(e){}"); await pl.waitFor(`document.body && document.body.classList.contains('locked') && !!document.getElementById('login-token') && document.getElementById('login-token').getClientRects().length > 0`, 10000);
+    await shoot(pl, "login", "the page opened without its login link (another device): it asks for the password or login link"); await pl.close(); }
+  mkdirSync(join(cfgDir, "sessions"), { recursive: true }); const liveNow = (await s.api("/api/sessions")).sessions.find((x: any) => x.id === live.id); writeFileSync(join(cfgDir, "sessions", "4242.json"), JSON.stringify({ pid: 4242, sessionId: liveNow?.claudeSessionId ?? live.claudeSessionId, bridgeSessionId: "session_01TourSample" }));
+  if (!(await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`, 12000))) throw new Error("the Remote Control chip did not light up");
+  await shoot(p, "session-rc-connected", "the same session once Remote Control is connected: the chip lit, a tap opens the session's claude.ai page (D95)");
+  // D97: a second session of this APAD in the same project, and a Claude Code session on this computer that APAD did not start
+  writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: P("apad"), kind: "interactive", sessionId: "terminal-one", startedAt: Date.now() - 50 * 60e3, status: "busy" }));
+  const second = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("apad"), label: "release notes" }) })).session;
+  await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
+  if (!(await p.waitFor(`document.getElementById('par-chip').textContent==='⚠ 2'`, 15000))) throw new Error("the parallel chip did not show");
+  await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the ⚠ 2 chip (D97)");
+  await shoot(p, "session-parallel-note", "the ⚠ 2 chip tapped: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`document.getElementById('par-chip').click(); 0`); await Bun.sleep(300); });
+  await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
+  await shoot(p, "project-dialog-parallel", "the project's dialog when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
+    await q.ev(`document.getElementById('launch').open || [...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='apad').click(); 0`); await Bun.sleep(600); }, "#launch");
+  await p.ev(`document.getElementById('launch').close(); 0`);
+  await s.api(`/api/sessions/${second.id}`, { method: "DELETE" }); rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
+  await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
+  // 2) near the limits
+  writeFileSync(scen, usageText(92, 97, 100));
+  await p.ev(`document.getElementById('u-account').click()`);
+  await p.waitFor(`/97/.test(document.getElementById('u-account').textContent)`, 8000);
+  await shoot(p, "session-nearlimit", "a session open; 5h 92%, week 97%, Fable week 100% (limit reached)");
+  // offline: the server is gone (killed, not stopped from the menu) while the page stays open
+  s.proc.kill("SIGKILL"); await s.proc.exited;
+  await p.waitFor(`document.body.classList.contains('offline')`, 8000);
+  await p.waitFor(`!document.getElementById('topnote').hidden`, 20000); // after a while it says what to do
+  await shoot(p, "session-offline", "the same session page 15 s after APAD stopped answering (server gone, the page keeps trying to reconnect)");
+  await p.close();
+  // 3) stale: the last good numbers are 3 hours old and Claude Code's answer is no longer understood
+  const st2 = join(tmp, "state2"); mkdirSync(st2, { recursive: true });
+  const old = Date.now() - 3 * 3600e3;
+  writeFileSync(join(st2, "usage-account.json"), JSON.stringify({ at: old, from: "native", fiveHour: { pct: 41, resetsAt: old + 1.5 * 3600e3 }, sevenDay: { pct: 70, resetsAt: old + 2 * 86400e3 }, models: [{ name: "Fable", pct: 88, resetsAt: old + 86400e3 }], modelsAt: old }));
+  writeFileSync(scen, "Usage is shown on the web now.\n");
+  const s2 = await startServer(st2);
+  const p2 = await b.page(s2.url);
+  await p2.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
+  await p2.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${JSON.stringify(s2.token)}}})`);
+  await hideGetStarted(p2); await Bun.sleep(1000);
+  await shoot(p2, "home-stale", "usage last known 3 hours ago (the 5h window has reset since); Claude Code's answer was not understood");
+  await p2.close(); await stop(s2);
+  // 3b) a playbook that came without its history (a plain copy): read-only, said as a warning with its way out
+  { const sR = await startServer(join(tmp, "stateR"), { APAD_PLAYBOOK_DIR: pbPlain });
+    const pR = await b.page(sR.url);
+    await pR.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pR);
+    await shoot(pR, "menu-playbook-readonly", "APAD menu → Playbook when the playbook folder came without its history (a plain copy)", menuAt("playbook"), PAGES);
+    await shoot(pR, "menu-health-readonly", "APAD menu → Health in that same state", menuAt("health"), PAGES);
+    await pR.close(); await stop(sR); }
+  // 4) never any data, the answer not understood
+  const s3 = await startServer(join(tmp, "state3"));
+  const p3 = await b.page(s3.url);
+  await p3.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
+  await p3.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${JSON.stringify(s3.token)}}})`);
+  await hideGetStarted(p3); await Bun.sleep(1000);
+  await shoot(p3, "home-unavailable", "first use: no usage numbers yet and Claude Code's answer was not understood");
+  await shoot(p3, "usagehelp-open", "first use as above, after a click on \"Still failing?\" in the bottom bar", async (pg, size) => { await pg.ev(`document.getElementById('usage-help').hidden && document.querySelector('[data-help]').click()`); await Bun.sleep(200);
+    // D81: the help sits right above the bar its button is in, on screen, and never over the page's heading
+    const hp = JSON.parse(await pg.ev(`(()=>{const h=document.getElementById('usage-help').getBoundingClientRect(),u=document.getElementById('usage').getBoundingClientRect(),t=document.querySelector('#home h2').getBoundingClientRect();return JSON.stringify({gap:Math.round(u.top-h.bottom),overHeading:!(h.bottom<=t.top||h.top>=t.bottom||h.right<=t.left||h.left>=t.right),on:h.left>=0&&h.right<=innerWidth+1&&h.top>=0})})()`) as string);
+    if (hp.gap < 0 || hp.gap > 16 || hp.overHeading || !hp.on) helpBad.push(`${size}: ${JSON.stringify(hp)}`); });
+  await p3.close(); await stop(s3);
+  // 5) D99: Health with real failures — Claude Code's command leads nowhere, its login folder does not exist
+  { const cfgB = join(tmp, "cfg-broken.md");
+    writeFileSync(cfgB, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n## Claude\n- command: ${join(tmp, "no-claude-here", WIN ? "claude.exe" : "claude")}\n- config_dir: ${join(tmp, "no-login-folder")}\n`);
+    const sB = await startServer(join(tmp, "stateB"), {}, cfgB); const pB = await b.page(sB.url);
+    await pB.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await Bun.sleep(1500);
+    await shoot(pB, "home-broken", "Claude Code not reachable by APAD's command and its login folder missing: the home page");
+    await shoot(pB, "menu-health-broken", "APAD menu → Health in that state (real failures)", menuAt("health"), PAGES);
+    await pB.close(); await stop(sB); }
+  // 5b) D99: the Get started list (here: Claude Code's login folder is missing; the stand-in itself works), and the
+  // chip it folds into while a session runs
+  { const cfgG = join(tmp, "cfg-getstarted.md");
+    writeFileSync(cfgG, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${join(tmp, "no-login-folder")}\n`);
+    const sG = await startServer(join(tmp, "stateG"), {}, cfgG); const pG = await b.page(sG.url);
+    await pG.waitFor(`document.body && !document.body.classList.contains('locked') && !document.getElementById('getstarted').hidden`, 15000);
+    await shoot(pG, "home-getstarted", "the Get started list (Claude Code's login folder is missing), before it is hidden with ×");
+    const g = (await sG.api("/api/sessions", { method: "POST", body: J({ path: P("notes-app") }) })).session;
+    await pG.waitFor(`document.querySelectorAll('#sessions li.sess').length > 0`, 8000); await pG.ev(`window.apad.attachId(${J(g.id)}); 0`); await pG.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
+    await pG.waitFor(`!document.getElementById('gs-chip').hidden`, 8000);
+    await shoot(pG, "session-getstarted-chip", "the same with a session open: the Get started list folded into a chip in the top bar");
+    await pG.close(); await stop(sG); }
+  // 6) D99: no projects at all (an empty projects folder), and a full home (many sessions)
+  { const cfgE = join(tmp, "cfg-empty.md"), emptyRoot = join(tmp, "Empty Projects"); mkdirSync(emptyRoot, { recursive: true });
+    writeFileSync(cfgE, `## Portal\n- port: ${port}\n## Projects\n- root: ${emptyRoot}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${cfgDir}\n`);
+    const sE = await startServer(join(tmp, "stateE"), {}, cfgE); const pE = await b.page(sE.url);
+    await pE.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pE);
+    await shoot(pE, "home-noprojects", "a projects folder with no projects in it yet: the home page");
+    await pE.close(); await stop(sE); }
+  { const sF = await startServer(join(tmp, "stateF"));
+    for (let i = 0; i < 10; i++) { const x = (await sF.api("/api/sessions", { method: "POST", body: J({ path: P(["apad", "data-tools", "notes-app", "website"][i % 4]), label: `sample session ${i + 1}` }) })).session; await Bun.sleep(150); await sF.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); }
+    const pF = await b.page(sF.url); await pF.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pF);
+    await shoot(pF, "home-full", "ten sessions closed by the user: the lists fold after six (show all)");
+    await shoot(pF, "home-full-expanded", "the same after \"show all 10 sessions\"", async (q) => { await q.ev(`(()=>{const b=[...document.querySelectorAll('#sessions li.more button, #home-sessions li.more button')].find((x)=>x.getClientRects().length);if(b&&/show all/.test(b.textContent))b.click();return 1})()`); await Bun.sleep(300); });
+    await pF.close(); await stop(sF); }
+  if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
+  cov = coverageReport(covEntries, covSeen);
+  if (!covEntries.length) failed = "coverage: no controls found in the served page";
+  else if (failed) {} else if (cov.missing.length && !only) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
+  if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
+} catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
+finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
+writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
+if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
+rmSync(tmp, { recursive: true, force: true });
+const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only ? " (one size only: not enforced)" : ""}` : "";
+console.log(failed ? `apad ui-tour: FAIL — ${failed} (${notes.length} shots in ${out}${covLine})` : `apad ui-tour: ${notes.length} shots in ${out}${covLine}`);
+process.exit(failed ? 1 : 0);

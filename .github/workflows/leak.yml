@@ -1,0 +1,25 @@
+name: leak
+# D60 leak guard by hand: every tracked file plus the added lines and messages of the last 50 commits.
+# The same check runs before every commit and push (tools/githooks) and on each pull request and push to
+# main (pr.yml), which is what keeps a secret from reaching GitHub; a hit here would mean it already did.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BUN_VERSION: "1.4.5"
+jobs:
+  leak-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: leak check (tracked files + the last 50 commits; a hand start has no push range)
+        run: bun tools/leak-check.ts -v --tracked --range "${GITHUB_SHA}"

@@ -1,0 +1,183 @@
+// Update core, step 3-4: the swap (SPEC D60 update core). Imports node:* only: a copy of this file runs from
+// PERSONAL/update/ while the program files around it are replaced, so it never depends on them.
+//   bun <APAD>/PERSONAL/update/swap.ts <APAD folder>
+// Reads PERSONAL/update/journal.json (written by server/update-core.ts) and waits until the old server (pid) is gone.
+//  kind "update": per file of the staged manifest that differs, current → previous/<rel>, staged → place (bytes, exec
+//    bit), each step journaled before it is made; files the OLD manifest lists and the new one does not are moved to
+//    previous/ too (no old manifest → nothing is removed); the new manifest is written last. A file still locked after
+//    the retry window (10 s) → everything is put back and the journal names the file. Then the server is started; no
+//    pid + url + /api/alive within 10 s → reversed, the previous version started, the journal says so.
+//  kind "undo": the steps of the last update reversed (previous/ back in place, added files removed).
+// Reversal is idempotent and crash-safe: it only looks at what exists. The launcher reverses a journal that is
+// still "swapping" when no swapper runs (recover()).
+// Test hooks: APAD_TEST_SWAP_RETRY_MS (lock retry window), APAD_TEST_SWAP_START_MS (start check window),
+// APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program).
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+
+const WIN = process.platform === "win32";
+export const MANIFEST = "program-manifest.json";
+export interface Step { rel: string; had: boolean; removed?: boolean }
+export interface Journal {
+  state: "swapping" | "placed" | "undoing" | "done" | "undone" | "rolledback";
+  kind: "update" | "undo"; version: string; fromVersion: string;
+  pid: number; swapPid?: number; argv: string[]; bun: string; stateDir: string;
+  steps: Step[]; error?: string; file?: string; at: string; seen?: boolean;
+}
+export const upd = (apad: string) => join(apad, "PERSONAL", "update");
+const jfile = (apad: string) => join(upd(apad), "journal.json");
+const P = (root: string, rel: string) => join(root, ...rel.split("/"));
+export function readJournal(apad: string): Journal | null { try { return JSON.parse(readFileSync(jfile(apad), "utf8")); } catch { return null; } }
+export function saveJournal(apad: string, j: Journal) {
+  mkdirSync(upd(apad), { recursive: true, mode: 0o700 });
+  const f = jfile(apad), t = `${f}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(j, null, 1) + "\n", { mode: 0o600 }); renameSync(t, f);
+}
+export const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return (e as any)?.code === "EPERM"; } };
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const exists = (p: string) => { try { statSync(p); return true; } catch { return false; } };
+
+/** A program file another program holds open (Windows refuses the rename): retried, then reported by name. */
+class Locked extends Error { constructor(public rel: string) { super(`${rel} is in use`); } }
+function testLocked(rel: string): boolean {
+  const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
+  try { return readFileSync(f, "utf8").trim() === rel; } catch { return false; }
+}
+function move(src: string, dst: string, rel: string) {
+  mkdirSync(dirname(dst), { recursive: true });
+  const ms = Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 10000;
+  for (const t = Date.now(); ;) {
+    try { if (testLocked(rel)) throw Object.assign(new Error("test lock"), { code: "EBUSY" }); renameSync(src, dst); return; }
+    catch (e) { const c = (e as any)?.code; if (!["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; if (Date.now() - t >= ms) throw new Locked(rel); sleep(200); }
+  }
+}
+function remove(p: string, rel: string) {
+  if (!exists(p)) return;
+  const ms = Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 10000;
+  for (const t = Date.now(); ;) {
+    try { rmSync(p, { force: true }); return; }
+    catch (e) { const c = (e as any)?.code; if (!["EPERM", "EBUSY", "EACCES"].includes(c) || Date.now() - t >= ms) throw new Locked(rel); sleep(200); }
+  }
+}
+
+/** The file already holds these bytes. One another program holds without sharing cannot be read: it counts as
+ *  different, so the move below names it as in use. */
+function same(f: string, want: string): boolean {
+  try { return sha(f) === want; } catch (e) { if (["EPERM", "EBUSY", "EACCES"].includes((e as any)?.code)) return false; throw e; }
+}
+/** Put the staged version in place (journal kind "update"). Throws Locked. */
+export function place(apad: string, j: Journal) {
+  const U = upd(apad), S = join(U, "staging"), prev = join(U, "previous");
+  const next = JSON.parse(readFileSync(join(S, MANIFEST), "utf8")) as { files: Record<string, { sha256: string; exec?: boolean }> };
+  let old: { files: Record<string, unknown> } | null = null; try { old = JSON.parse(readFileSync(join(apad, MANIFEST), "utf8")); } catch {}
+  if (!j.steps.length) rmSync(prev, { recursive: true, force: true }); // a fresh update replaces the earlier undo point
+  const step = (s: Step) => { j.steps.push(s); saveJournal(apad, j); };
+  for (const rel of Object.keys(next.files).sort()) {
+    if (rel === MANIFEST) continue;
+    const cur = P(apad, rel);
+    if (exists(cur) && same(cur, next.files[rel].sha256)) continue;
+    const had = exists(cur), wasExec = had && !WIN && (statSync(cur).mode & 0o111) !== 0;
+    step({ rel, had });
+    if (had) move(cur, P(prev, rel), rel);
+    mkdirSync(dirname(cur), { recursive: true });
+    writeFileSync(cur, readFileSync(P(S, rel))); // bytes only: no mark of the web, no alternate streams travel
+    if (!WIN) chmodSync(cur, next.files[rel].exec || wasExec ? 0o755 : 0o644);
+  }
+  // removed: only what the OLD manifest lists and the new one does not (no old manifest → nothing)
+  if (old) for (const rel of Object.keys(old.files ?? {}).sort()) {
+    if (rel === MANIFEST || next.files[rel] || !exists(P(apad, rel))) continue;
+    step({ rel, had: true, removed: true }); move(P(apad, rel), P(prev, rel), rel);
+  }
+  step({ rel: MANIFEST, had: exists(join(apad, MANIFEST)) }); // the manifest last
+  if (exists(join(apad, MANIFEST))) move(join(apad, MANIFEST), join(prev, MANIFEST), MANIFEST);
+  writeFileSync(join(apad, MANIFEST), readFileSync(join(S, MANIFEST)));
+  j.state = "placed"; saveJournal(apad, j);
+}
+
+/** Put back what the steps changed, newest first; looks only at what exists, so it can run again after a crash. */
+export function reverse(apad: string, j: Journal) {
+  const prev = join(upd(apad), "previous");
+  for (const s of [...j.steps].reverse()) {
+    const cur = P(apad, s.rel), old = P(prev, s.rel);
+    if (exists(old)) { remove(cur, s.rel); move(old, cur, s.rel); }
+    else if (!s.had) remove(cur, s.rel);
+  }
+}
+
+function killTree(pid: number) {
+  if (!alive(pid)) return;
+  if (WIN) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
+}
+/** Start the server as the restart does; true when it answers within the window. */
+export async function startServer(apad: string, j: Journal): Promise<boolean> {
+  mkdirSync(j.stateDir, { recursive: true });
+  for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
+  const fd = openSync(join(j.stateDir, "server.log"), "a", 0o600);
+  let pid = 0;
+  try {
+    const c = spawn(j.bun, [join(apad, "server", "main.ts"), ...j.argv, "--daemon"], { detached: true, stdio: ["ignore", fd, fd], windowsHide: true, cwd: apad, env: process.env });
+    c.on("error", () => {}); c.unref(); pid = c.pid ?? 0;
+  } finally { closeSync(fd); }
+  const read = (f: string) => { try { return readFileSync(join(j.stateDir, f), "utf8").trim(); } catch { return ""; } };
+  const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 10000);
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (!alive(pid)) break;
+    const p = Number(read("apad.pid").split(/\s/)[0]), u = read("url").replace(/\?.*$/, "").replace(/\/$/, "");
+    if (p !== pid || !u) continue;
+    try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2000) }); if (r.ok && (await r.json() as any).pid === pid) return true; } catch {}
+  }
+  killTree(pid);
+  for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
+  return false;
+}
+
+/** The launcher, before it starts anything: an update that was cut off (no swapper runs) is reversed. */
+export function recover(apad: string): string | null {
+  const j = readJournal(apad);
+  if (!j || !["swapping", "placed", "undoing"].includes(j.state) || alive(j.swapPid ?? 0)) return null;
+  try { reverse(apad, j); } catch (e) { return `the interrupted update could not be put back yet (${(e as Error).message}); APAD tries again at the next start`; }
+  if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
+  else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; }
+  j.seen = false; saveJournal(apad, j);
+  return j.kind === "undo" ? "the interrupted undo was finished" : "the interrupted update was put back";
+}
+
+export async function run(apad: string): Promise<number> {
+  const j = readJournal(apad); if (!j || !["swapping", "undoing"].includes(j.state)) return 1;
+  j.swapPid = process.pid; saveJournal(apad, j);
+  for (const t = Date.now(); alive(j.pid) && Date.now() - t < 60000;) await new Promise((r) => setTimeout(r, 200));
+  // the folder's own record of its server, not only the pid handed over: a server of this folder still running would
+  // keep the port, the new server could not start, and the old one would be left without its pid file — nothing changes
+  const own = () => { try { return Number(readFileSync(join(j.stateDir, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
+  for (const t = Date.now(); j.kind === "update" && own() && alive(own()) && Date.now() - t < (Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 15000);) await new Promise((r) => setTimeout(r, 200));
+  if (j.kind === "update" && own() && alive(own())) {
+    j.state = "rolledback"; j.steps = [];
+    j.error = "Another APAD server of this folder was still running, so nothing was changed. Stop it, then try again."; j.seen = false; saveJournal(apad, j); return 1;
+  }
+  const U = upd(apad);
+  const fail = async (msg: string, file?: string) => {
+    try { reverse(apad, j); } catch (e) { msg += ` Some files could not be put back yet (${(e as Error).message}); APAD finishes that at its next start.`; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    j.state = "rolledback"; j.error = msg; j.file = file; j.seen = false; saveJournal(apad, j);
+    await startServer(apad, j); return 1;
+  };
+  if (j.kind === "undo") {
+    try { reverse(apad, j); } catch (e) { j.error = e instanceof Locked ? `${e.rel} is in use by another program. Close it, then choose Undo last update again.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    j.state = "undone"; j.seen = false; rmSync(join(U, "previous"), { recursive: true, force: true }); saveJournal(apad, j);
+    await startServer(apad, j); return 0;
+  }
+  try { place(apad, j); }
+  catch (e) {
+    if (e instanceof Locked) return fail(`${e.rel} is in use by another program. Close it, then choose Retry.`, e.rel);
+    return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`);
+  }
+  if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
+  j.state = "done"; j.seen = false; saveJournal(apad, j);
+  rmSync(join(U, "staging"), { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true });
+  return 0;
+}
+
+if (import.meta.main) void run(process.argv[2] ?? join(import.meta.dir, "..", "..")).then((c) => process.exit(c)); // no top-level await: update-core.ts require()s this file

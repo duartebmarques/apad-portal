@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# APAD on Linux — run ./apad without arguments for the list of commands. This file only finds Bun (or, for a
+# double-click, offers to download it); everything else is server/cli.ts, the same on Linux and Windows (R11).
+set -u
+# QC-15: a missing HOME is reported plainly instead of "unbound variable"
+if [ -z "${HOME:-}" ]; then echo "apad: FAIL — HOME is not set (run from a normal login shell, or: HOME=/path/to/home ./apad …)"; exit 1; fi
+APAD_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# D60: the launcher's own files (lock, offer, message page) go into PERSONAL/launch — never the program part
+PERSONAL="$APAD_DIR/PERSONAL"; STATE="$PERSONAL/launch"
+
+find_bun() {
+  # D77: a runtime copied without its permission bit (a zip, a sync folder, a Windows drive) is made runnable again
+  # (the folder's own start files too: a hand copy from Windows carries none of the bits; D78a)
+  local f; for f in runtime/bun apad "Start APAD" APAD.desktop; do
+    if [ -f "$APAD_DIR/$f" ] && [ ! -x "$APAD_DIR/$f" ]; then chmod +x "$APAD_DIR/$f" 2>/dev/null; fi
+  done
+  if [ -x "$APAD_DIR/runtime/bun" ] && [ ! -d "$APAD_DIR/runtime/bun" ]; then echo "$APAD_DIR/runtime/bun"
+  elif [ -f "$APAD_DIR/runtime/bun.exe" ] && [ -n "${WINDIR:-}" ]; then echo "$APAD_DIR/runtime/bun.exe" # Git Bash on Windows
+  elif command -v bun >/dev/null 2>&1; then command -v bun
+  elif [ -x "$HOME/.bun/bin/bun" ]; then echo "$HOME/.bun/bin/bun"
+  else return 1; fi
+}
+
+if ! BUN="$(find_bun)"; then
+  if [ "${1:-}" = open ]; then # double-click entry point (R10): graphical feedback only, Bun fetched on request
+    . "$APAD_DIR/tools/open.sh"; bun_bootstrap || exit 1; BUN="$APAD_DIR/runtime/bun"
+  else
+    echo "apad: FAIL — Bun not found (looked in runtime/bun, PATH, ~/.bun/bin/bun). Double-click APAD to download it, or install it from https://bun.sh — or copy a bun binary to runtime/bun"; exit 1
+  fi
+fi
+exec "$BUN" "$APAD_DIR/server/cli.ts" "$@"

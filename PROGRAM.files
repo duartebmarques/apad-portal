@@ -1,0 +1,29 @@
+# APAD program files (SPEC D60): every top-level entry of an APAD folder that belongs to the program.
+# One entry per line; a trailing "/" = a folder. "dev " = development checkout only (never in a copy or
+# install), "exc " = an exception the program may write into (the playbook, its own git repository).
+# Anything else in the folder is personal (or a stray): never tracked, never copied, never packaged.
+# The .gitignore is generated from this list: bun server/layout.ts --gitignore
+server/
+web/
+prompts/
+tools/
+docs/
+apad
+apad.cmd
+APAD.desktop
+Start APAD
+Start APAD (Windows).vbs
+APAD.config.example.md
+README.md
+PROGRAM.files
+dev agent/
+dev .github/
+dev CLAUDE.md
+dev CONTRIBUTING.md
+dev SECURITY.md
+dev .claude/settings.json
+dev .claude/agents/
+dev .gitignore
+dev .gitattributes
+dev .gitmodules
+exc agentic-pipeline-playbook/

@@ -1,0 +1,138 @@
+// Update core, steps 1-2 and the portal's side of 3-4 (SPEC D60 update core). Delivery-independent: a
+// candidate tree reaches PERSONAL/update/staging/ by "Update from a folder…" (the development folder with its green
+// record, or any newer APAD folder) or by the latest GitHub release (server/release.ts, D68: unpacked into a temp
+// folder, then staged from there like any folder); the swap itself is tools/swap.ts, run detached from PERSONAL/update/.
+//  1 stage: byte copy of the source's program files (its manifest, or its program list) — never a rename, so no
+//    mark of the web travels; then the mark is cleared anyway. Staging is never served.
+//  2 verify: server/main.ts present; every hash equals the staged manifest (and the source's own manifest, when it
+//    has one); leak-check --tree clean; nothing of PERSONAL/, runtime/ or the playbook inside.
+//  3 apply / undo: journal, the staged (undo: current) swap.ts copied into PERSONAL/update/, spawned detached; the
+//    caller stops the server as Restart does.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { APAD_DIR, kind, MANIFEST_NAME, programFiles, where } from "./layout";
+import { manifest } from "./copy";
+import { spawnDetached, WIN } from "./os";
+import { leavesFolder, inside, key, real } from "./paths";
+import { repoGuardSync } from "./gitsafe";
+import type { Journal } from "../tools/swap";
+// the swapper's journal helpers, loaded on use: a server copied without tools/ still starts
+const SW = () => require("../tools/swap") as typeof import("../tools/swap");
+const upd = (dir: string) => join(dir, "PERSONAL", "update");
+const readJournal = (dir: string) => SW().readJournal(dir), saveJournal = (dir: string, j: Journal) => SW().saveJournal(dir, j);
+
+export const FORBIDDEN = /^(personal|runtime|agentic-pipeline-playbook|state|\.git)(\/|$)/i;
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const readJson = (f: string) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+const P = (root: string, rel: string) => join(root, ...rel.split("/"));
+export interface Staged { version: string; source: string; at: string; changed: number; added: number; removed: number }
+
+/** Why `src` cannot be the source of an update of `dir`, or null. A development checkout needs its green record. */
+export function sourceProblem(src: string, dir = APAD_DIR): string | null {
+  if (!src || !isAbsolute(src)) return "Choose the full path of a newer APAD folder.";
+  if (!existsSync(src) || !statSync(src).isDirectory()) return "That folder does not exist.";
+  if (!existsSync(join(src, "server", "main.ts")) || !existsSync(join(src, "PROGRAM.files"))) return "That folder is not an APAD folder (it has no APAD program in it).";
+  const r = real(src) ?? src, d = real(dir) ?? dir;
+  if (key(r) === key(d)) return "That is this APAD folder itself. Choose the newer APAD folder to take the program from.";
+  if (inside(r, d) || inside(d, r)) return "Choose an APAD folder outside this one.";
+  if (existsSync(join(src, ".git"))) {
+    if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version of that folder is tested.";
+    const guard = repoGuardSync(src); // R10-11: that folder's own git settings name no program that runs here
+    const g = (...a: string[]) => { const x = Bun.spawnSync(["git", ...guard, "-C", src, ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.stdout.toString().trim(); };
+    if (g("status", "--porcelain", "--untracked-files=normal")) return "That development folder has changes that are not committed. Commit them and run the tests there, then try again.";
+    let green = ""; try { green = readFileSync(resolve(src, g("rev-parse", "--git-dir"), "apad-green"), "utf8").trim(); } catch {}
+    if (!green || green !== g("rev-parse", "HEAD^{tree}")) return "That version has not passed the tests yet. Run the tests in that development folder, then try again.";
+  }
+  return null;
+}
+
+/** Steps 1 + 2. On any problem the staging folder is removed again. `from`: a source that is not a folder the user
+ *  chose (D68: a release unpacked into a temp folder) — shown instead of the path, not remembered for next time. */
+export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): { ok: boolean; error?: string; staged?: Staged } {
+  if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
+  src = resolve(src);
+  const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
+  const U = upd(dir), S = join(U, "staging");
+  const j = readJournal(dir); if (j && ["swapping", "placed", "undoing"].includes(j.state)) return { ok: false, error: "An update is being put in place right now. Wait until APAD has restarted." };
+  const fail = (error: string) => { rmSync(S, { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true }); return { ok: false, error }; };
+  let files: string[]; try { files = programFiles(src, "install"); } catch (e) { return { ok: false, error: `That APAD folder's program list cannot be read (${(e as Error).message}).` }; }
+  const odd = files.find((f) => FORBIDDEN.test(f) || f.split("/").includes("..")); if (odd) return { ok: false, error: `That folder's program list names ${odd}, which is never part of the program. Nothing was changed.` };
+  if (!files.includes("server/main.ts")) return { ok: false, error: "That folder's program has no server. Nothing was changed." };
+  const out = files.find((f) => leavesFolder(src, f)); // QJ-05: a program file that is a link out of the source would bring in a file from anywhere
+  if (out) return { ok: false, error: `In that folder ${out} is a link to a place outside it, so it is not part of that APAD's program. Nothing was changed.` };
+  const own = readJson(join(src, MANIFEST_NAME)); // a plain copy or install carries its manifest: its hashes must match
+  try {
+    rmSync(S, { recursive: true, force: true }); mkdirSync(S, { recursive: true, mode: 0o700 });
+    for (const f of files) { const d = P(S, f); mkdirSync(dirname(d), { recursive: true }); writeFileSync(d, readFileSync(P(src, f))); clearMark(d); }
+    const m = manifest(src, S, files);
+    if (!existsSync(join(src, ".git")) && own?.files) {
+      const off = files.find((f) => own.files[f]?.sha256 !== m.files[f].sha256);
+      if (off) return fail(`That folder's files do not match its own list (${off} differs): it may be incomplete. Copy it again, then retry.`);
+      if (own.version) m.version = own.version; if (own.commit) m.commit = own.commit;
+      for (const f of files) if (own.files[f]?.exec === true) m.files[f].exec = true; // the staged bytes carry no mode: the list's exec bit travels (swap.ts sets it)
+    }
+    writeFileSync(join(S, MANIFEST_NAME), JSON.stringify(m, null, 1) + "\n");
+    const v = verify(dir); if (v) return fail(v);
+  } catch (e) { return fail(`The new version could not be copied (${(e as Error).message.split("\n")[0]}). Nothing was changed.`); }
+  const cur = readJson(join(dir, MANIFEST_NAME))?.files ?? null, next = readJson(join(S, MANIFEST_NAME)).files;
+  let changed = 0, added = 0, removed = 0;
+  for (const f of Object.keys(next)) { const p = P(dir, f); if (!existsSync(p)) added++; else if (sha(p) !== next[f].sha256) changed++; }
+  if (cur) for (const f of Object.keys(cur)) if (!next[f] && existsSync(P(dir, f))) removed++;
+  const st: Staged = { version: readJson(join(S, MANIFEST_NAME)).version, source: o.from ?? src, at: new Date().toISOString(), changed, added, removed };
+  writeFileSync(join(U, "staged.json"), JSON.stringify(st, null, 1) + "\n", { mode: 0o600 });
+  if (!o.from) writeFileSync(join(U, "source.txt"), src + "\n", { mode: 0o600 }); // remembered for next time (not secret)
+  return { ok: true, staged: st };
+}
+
+/** Step 2 on the staging folder; null = good. */
+export function verify(dir = APAD_DIR): string | null {
+  const S = join(upd(dir), "staging"), m = readJson(join(S, MANIFEST_NAME));
+  if (!m?.files) return "The new version has no file list.";
+  if (!existsSync(join(S, "server", "main.ts"))) return "The new version has no server.";
+  for (const n of readdirSync(S)) if (FORBIDDEN.test(n)) return `The new version carries ${n}, which never belongs to the program.`;
+  for (const [f, e] of Object.entries<any>(m.files)) if (!existsSync(P(S, f)) || sha(P(S, f)) !== e.sha256) return `The copied file ${f} does not match; nothing was changed. Try again.`;
+  const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", S], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+  if (lc.exitCode !== 0) return "The new version did not pass the leak check (it carries something that must not travel), so it was not used.";
+  return null;
+}
+
+/** Windows: a downloaded file's "came from the internet" mark (an alternate stream); bytes written here have none, removed anyway. */
+export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
+
+export function status(dir = APAD_DIR) {
+  const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
+  const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
+  let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
+  return {
+    version, source, staged: staged && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
+    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at } : null,
+    canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
+    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state),
+  };
+}
+export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen) { j.seen = true; saveJournal(dir, j); } }
+
+function launch(dir: string, j: Journal, swapSrc: string): void {
+  const U = upd(dir); mkdirSync(U, { recursive: true, mode: 0o700 });
+  saveJournal(dir, j);
+  copyFileSync(swapSrc, join(U, "swap.ts"));
+  spawnDetached([process.execPath, join(U, "swap.ts"), dir], join(U, "swap.log"), process.env, U);
+}
+const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.filter((a) => a !== "--daemon" && a !== "--safe"), bun: process.execPath, stateDir: where(dir).state, at: new Date().toISOString(), steps: [] });
+
+/** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). */
+export function apply(argv: string[], pid: number, dir = APAD_DIR): string | null {
+  const s = status(dir); if (s.busy) return "An update is being put in place right now.";
+  if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
+  const v = verify(dir); if (v) return v;
+  launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown" }, join(upd(dir), "staging", "tools", "swap.ts"));
+  return null;
+}
+/** Undo last update: the previous files go back after this server stops. */
+export function undo(argv: string[], pid: number, dir = APAD_DIR): string | null {
+  const j = readJournal(dir);
+  if (!j || !status(dir).canUndo) return "There is no update to undo.";
+  launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: j.fromVersion, fromVersion: j.version }, join(dir, "tools", "swap.ts"));
+  return null;
+}

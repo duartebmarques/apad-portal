@@ -1,0 +1,7 @@
+#!/bin/sh
+# APAD leak guard before every commit (SPEC D60): no personal file, no secret in what is staged.
+# Installed by the selftest (git config core.hooksPath tools/githooks) and by the server for the playbook.
+# Fails closed: without Bun the commit is refused.
+here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/find-bun.sh" || exit 1
+exec "$BUN" "$here/../leak-check.ts" -C "$(git rev-parse --show-toplevel)" --staged

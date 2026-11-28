@@ -1,0 +1,6 @@
+# The private history before publication (SPEC D102): its root commits, and the repositories that are its home.
+# The pre-push guard (rule H1) refuses a push of a history that contains one of these roots to any other repository.
+root 460f0fb4bdd641e3b8564e7cef7550bad6330e9b
+root 2bbab013a0428481aec0d4e8432ed69e8c5e6846
+home duartebmarques/apad
+home duartebmarques/agentic-pipeline-playbook

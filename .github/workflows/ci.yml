@@ -1,0 +1,98 @@
+name: ci
+# Started by hand only: every suite on hosted Linux and Windows runners. pr.yml runs the leak guard and the
+# selftest by itself on each pull request and push to main.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BUN_VERSION: "1.4.5"
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: leak check (D60; before anything is uploaded)
+        run: bun tools/leak-check.ts --tracked
+      - name: selftest
+        run: bun server/selftest.ts -v
+      - name: launcher (double-click path)
+        if: always()
+        run: bun tools/launch-test.ts -v
+      - name: program intact (D60; old layout migrated, then nothing written outside PERSONAL/ — pass 1 + locked pass 2)
+        if: always()
+        run: bun tools/program-intact-test.ts -v
+      - name: browser checks (headless Chrome)
+        if: always()
+        run: APAD_BROWSER="google-chrome --no-sandbox" bun tools/ui-check.ts
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Bun (official installer)
+        shell: pwsh
+        run: |
+          iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
+          "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: leak check (D60; before anything is uploaded)
+        shell: pwsh
+        run: bun tools/leak-check.ts --tracked
+      - name: selftest
+        shell: pwsh
+        run: bun server/selftest.ts -v
+      - name: launcher (bootstrap in Windows PowerShell 5.1, Start APAD (Windows).vbs, apad.cmd)
+        if: always()
+        shell: pwsh
+        run: bun tools/launch-test.ts -v
+      - name: program intact (D60; old layout migrated, then nothing written outside PERSONAL/ — pass 1 + locked pass 2)
+        if: always()
+        shell: pwsh
+        run: bun tools/program-intact-test.ts -v
+      - name: browser checks (headless Edge)
+        if: always()
+        shell: pwsh
+        run: bun tools/ui-check.ts -v --shots "$env:RUNNER_TEMP\shots"
+      - name: real Claude Code (official PowerShell installer; not signed in, no model request)
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          irm https://claude.ai/install.ps1 | iex
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          claude.exe --version
+          bun tools/real-claude-test.ts --out "$env:RUNNER_TEMP\real-claude"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }
+      - name: screens and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-screens-logs
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/real-claude
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,6 @@
+#!/bin/sh
+# APAD leak guard on every commit message (SPEC D60, D101): no secret, private term, session link or trailer, and no
+# person next to a date. Installed with the other hooks (core.hooksPath tools/githooks). Fails closed without Bun.
+here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/find-bun.sh" || exit 1
+exec "$BUN" "$here/../leak-check.ts" -C "$(git rev-parse --show-toplevel)" --message "$1"

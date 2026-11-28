@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Stamp templates/project (agent/ state files + CLAUDE.md) into a folder. Never overwrites.
+# Usage: new-project <folder> [--no-git] [--adopt]   (options in any order)
+# The contract is templates/README.md; every other stamper follows it, and the output lines are stable.
+# --adopt (existing project): no git init; also inserts or replaces the playbook block of an existing CLAUDE.md.
+set -euo pipefail
+usage() { echo "usage: new-project <folder> [--no-git] [--adopt]" >&2; exit 2; }
+d=; git=1; adopt=0
+for a in "$@"; do
+  case $a in
+    --no-git) git=0 ;;
+    --adopt) adopt=1; git=0 ;;
+    -*) usage ;;
+    *) [[ -z $d ]] || usage; d=$a ;;
+  esac
+done
+[[ -n $d ]] || usage
+((adopt)) && [[ ! -d $d ]] && { echo "new-project: --adopt needs an existing folder: $d" >&2; exit 2; }
+pb=$(cd "$(dirname "$0")/.." && pwd); command -v cygpath >/dev/null 2>&1 && pb=$(cygpath -m "$pb"); today=$(date +%F); name=$(basename "$(realpath -m "$d")"); tpl=$pb/templates/project
+[[ -d $tpl ]] || { echo "new-project: templates missing at $tpl" >&2; exit 3; }
+
+# Contract steps 7-9: replace the playbook block of an existing CLAUDE.md; no other line changes.
+retired1='Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.'
+retired2='Reusable lessons (rules, workflows, tools another project could use)'
+is_block_line() { # $1 = line without CR
+  [[ $1 == 'Playbook (defaults):'* || $1 == 'Playbook state:'* || $1 == 'Playbook missing:'* ]] && return 0
+  [[ $1 == "$retired1" || $1 == "$retired2"* ]] && return 0
+  local l; for l in "${labels[@]}"; do [[ $1 == "$l"* ]] && return 0; done
+  return 1
+}
+merge_block() {
+  local f=$d/CLAUDE.md line l eol= endnl=1 placed=0 lastorig=0 first=1 tmp b
+  [[ -L $f ]] && f=$(realpath -e "$f") # a link to a file of the folder: the file it names is merged, the link stays
+  local -a block=() labels=() out=()
+  while IFS= read -r line || [[ -n $line ]]; do
+    ((first)) && { first=0; continue; }
+    line=${line%$'\r'}; [[ -n $line ]] || continue
+    line=${line//'{{PLAYBOOK}}'/$pb}; line=${line//'{{TODAY}}'/$today}
+    block+=("$line"); [[ $line == *:* ]] && labels+=("${line%%:*}:")
+  done <"$tpl/CLAUDE.md"
+  IFS= read -r line <"$f" || true; [[ $line == *$'\r' ]] && eol=$'\r'
+  [[ -s $f && -n $(tail -c 1 "$f") ]] && endnl=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    l=${line%$'\r'}
+    lastorig=0
+    if is_block_line "$l"; then
+      ((placed)) || { for b in "${block[@]}"; do out+=("$b$eol"); done; placed=1; }
+      continue
+    fi
+    out+=("$line"); lastorig=1
+  done <"$f"
+  if ((!placed)); then
+    ((endnl || !${#out[@]})) || out[${#out[@]}-1]+=$eol
+    for b in "${block[@]}"; do out+=("$b$eol"); done; lastorig=0
+  fi
+  # write through a temporary file next to it (cp -p keeps the file mode), then replace
+  tmp=$(mktemp "$(dirname "$f")/.CLAUDE.md.XXXXXX"); trap 'rm -f "$tmp"' EXIT; cp -p "$f" "$tmp"
+  { local i n=${#out[@]}
+    for ((i = 0; i < n; i++)); do
+      if ((i == n - 1 && !endnl && lastorig)); then printf '%s' "${out[i]}"; else printf '%s\n' "${out[i]}"; fi
+    done; } >"$tmp"
+  if cmp -s "$tmp" "$f"; then rm -f "$tmp"; echo "skip CLAUDE.md"; else mv -f "$tmp" "$f"; echo "merge CLAUDE.md"; fi
+  trap - EXIT
+}
+
+# Contract step 10: before anything is written, refuse a path that leaves the folder through a link.
+if [[ -d $d ]]; then
+  root=$(realpath -e "$d"); declare -A inside=()
+  while IFS= read -r -d '' rel; do
+    cur=$d; via=; rest=$rel
+    while [[ -n $rest ]]; do
+      part=${rest%%/*}; if [[ $rest == */* ]]; then rest=${rest#*/}; else rest=; fi
+      cur=$cur/$part; via=${via:+$via/}$part
+      [[ -e $cur || -L $cur ]] || break
+      [[ -n ${inside[$cur]:-} ]] && continue
+      real=$(realpath -e "$cur" 2>/dev/null) || real=
+      [[ $real == "$root" || $real == "${root%/}"/* ]] && { inside[$cur]=1; continue; }
+      echo "new-project: $via is a link that leads outside the folder; nothing written" >&2; exit 4
+    done
+  done < <(printf '%s\0' agent/tasks agent/experiments agent/ideas agent/review; find "$tpl" -type f -printf '%P\0')
+fi
+mkdir -p "$d"/agent/{tasks,experiments,ideas,review}
+while IFS= read -r -d '' f; do
+  rel=${f#"$tpl"/}
+  if [[ $rel == CLAUDE.md && -e $d/$rel ]]; then
+    if ((adopt)); then merge_block; continue; fi
+    echo "skip $rel"
+    grep -q '^Playbook (defaults):' "$d/$rel" || echo "new-project: CLAUDE.md has no playbook block; run again with --adopt" >&2
+    continue
+  fi
+  [[ -e $d/$rel ]] && { echo "skip $rel"; continue; }
+  mkdir -p "$(dirname "$d/$rel")"
+  c=$(cat "$f"; printf x); c=${c%x}; c=${c//'{{PLAYBOOK}}'/$pb}; c=${c//'{{TODAY}}'/$today}
+  printf '%s' "$c" >"$d/$rel"; echo "new  $rel"
+done < <(find "$tpl" -type f -print0 | sort -z)
+if ((git)) && [[ ! -d $d/.git ]]; then git -C "$d" init -q && echo "git init ($name)"; fi

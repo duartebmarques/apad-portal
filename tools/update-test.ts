@@ -1,0 +1,246 @@
+// bun tools/update-test.ts [-v] — the update core end to end (SPEC D60), both systems,
+// headless. An install made by Make a copy… (program files + manifest) runs its server from a temp folder with a fake
+// home and a Claude Code stand-in; newer APAD folders (also made by Make a copy…, then changed) are taken in through the
+// portal's API exactly as "Update from a folder…" does: stage → verify → Restart to update → swap → start check.
+// Cases: PERSONAL byte-identical; files the old manifest lists and the new one not are removed (and come back on
+// Undo); Windows: source files carrying the mark of the web arrive without it; a new version whose server does not
+// start → rolled back, the previous version runs again; a program file held by another program → rolled back,
+// named, Retry works once it is free; an update cut off half-way → the next double-click puts it back; no old manifest
+// → nothing deleted. D68: the latest GitHub release (a local stand-in for GitHub, the token from the settings) is
+// found by Check for updates, downloaded, checked and staged by "Download and check", put in place by Restart to
+// update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
+// Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { githubStandIn } from "./github-standin";
+process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
+
+const WIN = process.platform === "win32";
+const APAD_DIR = resolve(import.meta.dir, "..");
+const verbose = process.argv.includes("-v");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
+// a file another program just let go of can stay unreadable for a moment on Windows (EBUSY): read it again
+const sha = (f: string) => { for (let t = Date.now(); ; Bun.sleepSync(200)) { try { return createHash("sha256").update(readFileSync(f)).digest("hex"); } catch (e) { if (!["EBUSY", "EPERM"].includes((e as any)?.code) || Date.now() - t > 15000) throw e; } } };
+let heldNow = ""; // the program file another program holds without sharing: it cannot be read, so tree() leaves it out
+const hasMark = (f: string) => WIN && existsSync(`${f}:Zone.Identifier`);
+
+const { makeCopy } = await import("../server/copy");
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-update-")));
+const A = join(base, "daily APAD"), home = join(base, "home"), projects = join(base, "projects"), lockFile = join(base, "held.txt");
+const STATE = join(A, "PERSONAL", "state"), U = join(A, "PERSONAL", "update");
+const pids = new Set<number>();
+const gh = githubStandIn(), GH_TOKEN = `fake-update-gh-token-${randomBytes(12).toString("hex")}`; // D68: GitHub, local
+let holder: Bun.Subprocess | null = null;
+
+/** every file of the folder outside PERSONAL/ and runtime/ → sha256 */
+function tree(dir: string, rel = "", out: Record<string, string> = {}) {
+  for (const n of readdirSync(join(dir, rel))) {
+    const r = rel ? `${rel}/${n}` : n;
+    if (!rel && /^(PERSONAL|runtime)$/i.test(n)) continue;
+    const p = join(dir, ...r.split("/"));
+    if (statSync(p).isDirectory()) tree(dir, r, out); else if (!(dir === A && r === heldNow)) out[r] = sha(p);
+  }
+  return out;
+}
+/** differing files; the manifest is APAD's own record of the install (compared by its version where it matters) */
+const diff = (a: Record<string, string>, b: Record<string, string>, all = false) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== heldNow && a[k] !== b[k] && (all || k !== "program-manifest.json"));
+const version = () => { try { return JSON.parse(read(join(A, "program-manifest.json"))).version; } catch { return null; } };
+function personalTree() { const out: Record<string, string> = {}; const w = (rel: string) => { for (const n of readdirSync(join(A, "PERSONAL", rel))) { const r = rel ? `${rel}/${n}` : n; if (!rel && /^(state|update|work|launch)$/.test(n)) continue; const p = join(A, "PERSONAL", ...r.split("/")); if (statSync(p).isDirectory()) w(r); else out[r] = sha(p); } }; w(""); return out; }
+/** a newer APAD folder: made by Make a copy…, changed by `edit`, its manifest written again (as a newer copy's would be) */
+function newer(name: string, version: string, edit: (d: string) => void): string {
+  const d = join(base, name), r = makeCopy(d, {});
+  if (!r.ok) throw new Error(`copy ${name}: ${r.error}`);
+  edit(d);
+  const mf = join(d, "program-manifest.json"), m = JSON.parse(read(mf));
+  m.version = version;
+  for (const f of Object.keys(m.files)) if (!existsSync(join(d, ...f.split("/")))) delete m.files[f];
+  const walk = (rel: string) => { for (const n of readdirSync(join(d, rel))) { const r2 = rel ? `${rel}/${n}` : n; const p = join(d, ...r2.split("/")); if (statSync(p).isDirectory()) walk(r2); else if (r2 !== "program-manifest.json") m.files[r2] = { sha256: sha(p), size: statSync(p).size, exec: !WIN && (statSync(p).mode & 0o111) !== 0 }; } };
+  walk(""); writeFileSync(mf, JSON.stringify(m, null, 1) + "\n");
+  return d;
+}
+
+const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
+  XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
+  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_START_MS: WIN ? "20000" : "10000", APAD_TEST_SWAP_LOCKFILE: lockFile,
+  APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
+for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
+const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
+const api = async (p: string, method = "GET", b?: unknown) => {
+  const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
+  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(60000) });
+  return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
+};
+const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(5000) })).text(); } catch { return ""; } };
+/** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
+const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
+const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); } catch { return null; } };
+/** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
+async function restartVia(path: string, want: string): Promise<boolean> {
+  const before = pidNow(), r = await api(path, "POST");
+  if (r.status !== 200) return false;
+  const ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 150000 : 60000);
+  pids.add(pidNow()); return ok;
+}
+
+try {
+  // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
+  const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
+  { const f = join(A, "program-manifest.json"), m = JSON.parse(read(f)); m.repo = "test-owner/APAD"; m.committed ||= "2026-01-01T00:00:00Z"; writeFileSync(f, JSON.stringify(m, null, 1) + "\n"); } // D68: where its releases are
+  mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
+  const fake = join(base, "fake-claude.ts");
+  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);
+  const port = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; })();
+  writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: fake-update-test-token-${Date.now()}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
+  writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
+  const st = cli("start", "-d"); pids.add(pidNow());
+  if (st.code !== 0) throw new Error(`the install did not start: ${st.out}`);
+  const P0 = personalTree(), T0 = tree(A);
+
+  // ---- newer versions ----
+  const MARK = "<!-- update-test: version B -->";
+  const B = newer("newer B", "test-B", (d) => {
+    writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + MARK + "\n");
+    writeFileSync(join(d, "docs", "added-by-b.txt"), "new in B\n");
+    rmSync(join(d, "README.md"));
+    if (WIN) for (const f of ["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"]) writeFileSync(join(d, ...f.split("/")) + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+  });
+  const C = newer("broken C", "test-C", (d) => writeFileSync(join(d, "server", "main.ts"), "process.exit(3);\n"));
+  if (WIN) check("windows: the source files carry the mark of the web (the case is real)", hasMark(join(B, "server", "main.ts")));
+
+  // ---- refusals ----
+  const r1 = await api("/api/update/stage", "POST", { source: home }), r2 = await api("/api/update/stage", "POST", { source: A });
+  check("a folder that is not an APAD folder, and this folder itself, are refused in plain words", r1.status === 400 && /not an APAD folder/.test(r1.j.error) && r2.status === 400 && /this APAD folder itself/.test(r2.j.error), JSON.stringify([r1.j, r2.j]));
+  const D = newer("tampered D", "test-D", () => {}); writeFileSync(join(D, "web", "app.css"), read(join(D, "web", "app.css")) + "/* changed after its list was made */\n");
+  const r4 = await api("/api/update/stage", "POST", { source: D });
+  check("a folder whose files do not match its own list is refused, nothing staged", r4.status === 400 && /do not match its own list \(web\/app\.css differs\)/.test(r4.j.error) && !existsSync(join(U, "staging")), JSON.stringify(r4.j));
+  if (!WIN) { // QJ-05: a program file that is a link to a file outside the source is never brought in
+    const secret = join(home, "outside-the-source.txt"); writeFileSync(secret, "not part of any APAD\n");
+    const E = newer("linked E", "test-E", (d) => { rmSync(join(d, "docs", "SPEC.md")); require("node:fs").symlinkSync(secret, join(d, "docs", "SPEC.md")); });
+    const r5 = await api("/api/update/stage", "POST", { source: E });
+    check("a folder with a program file that is a link to a place outside it is refused, nothing staged", r5.status === 400 && /docs\/SPEC\.md is a link to a place outside/.test(r5.j.error) && !existsSync(join(U, "staging")), JSON.stringify(r5.j));
+  }
+  const r3 = await api("/api/update/apply", "POST");
+  check("Restart to update without a staged version is refused", r3.status === 409, JSON.stringify(r3.j));
+
+  // ---- stage + verify ----
+  const s1 = await api("/api/update/stage", "POST", { source: B });
+  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, JSON.stringify(s1.j));
+  check("stage: nothing of the install changed yet", diff(T0, tree(A)).length === 0, diff(T0, tree(A)).join(", "));
+  if (WIN) check("windows: the staged files carry no mark of the web (byte copy)", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(U, "staging", ...f.split("/")))));
+
+  // ---- swap ----
+  const ok1 = await restartVia("/api/update/apply", "done");
+  const T1 = tree(A);
+  check("swap: the new version runs after Restart to update", ok1 && await pageHas(MARK), JSON.stringify(journal())?.slice(0, 400) + read(join(U, "swap.log")).slice(-400));
+  check("swap: a file the old manifest lists and the new one not is removed (kept for Undo); a new file is added", !existsSync(join(A, "README.md")) && existsSync(join(U, "previous", "README.md")) && existsSync(join(A, "docs", "added-by-b.txt")));
+  check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
+  check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
+  check("swap: the staging folder is gone, the portal reports the update once", !existsSync(join(U, "staging")) && (await api("/api/info")).j.update?.state === "done" && (await api("/api/update/core")).j.canUndo === true);
+  if (WIN) check("windows: the installed files carry no mark of the web", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(A, ...f.split("/")))));
+  else check("linux: the launcher keeps its exec bit", (statSync(join(A, "apad")).mode & 0o111) !== 0);
+  await api("/api/update/seen", "POST");
+  check("the update note is said once (OK)", !(await api("/api/info")).j.update);
+
+  // ---- undo ----
+  const ok2 = await restartVia("/api/update/undo", "undone");
+  check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
+  check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && (await api("/api/update/core")).j.canUndo === false);
+
+  // ---- D68: the latest GitHub release → Check for updates → Download and check → Restart to update → Undo ----
+  {
+    const R = await import("../server/release"), { programFiles } = await import("../server/layout");
+    const GMARK = "<!-- update-test: a GitHub release -->";
+    const G = newer("release G", "2099-01-01 abcdef1", (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
+    const commit = "abcdef1".padEnd(40, "0"), tag = R.tagFor("2099-01-01T00:00:00Z", commit);
+    const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: "2099-01-01 abcdef1", commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
+    gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
+    const said: unknown[] = [];
+    const c1 = await api("/api/update"); said.push(c1.j);
+    check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 2099-01-01 abcdef1 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
+    const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
+    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 2099-01-01 abcdef1 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, JSON.stringify(d1.j));
+    const okG = await restartVia("/api/update/apply", "done");
+    check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "2099-01-01 abcdef1" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
+    const c2 = await api("/api/update"); said.push(c2.j);
+    check("github: afterwards the same release is up to date, nothing offered", c2.j.release?.state === "current" && /up to date/.test(c2.j.text), JSON.stringify(c2.j));
+    await api("/api/update/seen", "POST");
+    const okU = await restartVia("/api/update/undo", "undone");
+    check("github: Undo last update brings the previous version back, byte for byte", okU && diff(T0, tree(A), true).length === 0 && !(await page()).includes(GMARK));
+    const seenApi = gh.seen.filter((x) => x.host === "api"), seenObj = gh.seen.filter((x) => x.host === "objects");
+    const cfgFile = join(A, "PERSONAL", "APAD.config.md"), inFiles: string[] = [];
+    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (p === cfgFile) continue; if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(GH_TOKEN)) inFiles.push(p.slice(base.length)); } }; walk(base);
+    check("github: the token only in the Authorization header to the API — not to the storage host, in no log, answer or file but the settings",
+      seenApi.length >= 3 && seenApi.every((x) => x.auth === `Bearer ${GH_TOKEN}`) && seenObj.length === 2 && seenObj.every((x) => x.auth === null) && !JSON.stringify(said).includes(GH_TOKEN) && inFiles.length === 0, JSON.stringify({ inFiles, seen: gh.seen.slice(0, 6) }));
+  }
+
+  // ---- a new version whose server does not start → rolled back ----
+  const s2 = await api("/api/update/stage", "POST", { source: C });
+  const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
+  const info3 = (await api("/api/info")).j.update;
+  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === "Update failed; the previous version is back.", JSON.stringify([s2.j, info3, diff(T0, tree(A))]));
+  check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
+
+  // ---- a program file held by another program → rolled back, named; Retry once it is free ----
+  await api("/api/update/stage", "POST", { source: B });
+  const held = "web/index.html";
+  if (WIN) { // a real lock: opened with no sharing, as an editor or a virus scanner may do
+    // The holder says when it holds the file (it retries the open, and holds for as long as this test lives); probing by
+    // renaming the file away and back would leave gaps in which a holder finds no file.
+    holder = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$f=$null; for ($i=0; $i -lt 600 -and -not $f; $i++) { try { $f=[IO.File]::Open($env:F,'Open','Read','None') } catch { Start-Sleep -Milliseconds 100 } }; if ($f) { [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep 900; $f.Close() }`], { env: { ...process.env, F: join(A, "web", "index.html") }, stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
+    const said = await Promise.race([(async () => { let t = ""; for await (const c of holder!.stdout as ReadableStream<Uint8Array>) { t += new TextDecoder().decode(c); if (t.includes("held")) return true; } return false; })(), Bun.sleep(90000).then(() => false)]);
+    let locked = false; try { require("node:fs").renameSync(join(A, held), join(A, held) + ".probe"); require("node:fs").renameSync(join(A, held) + ".probe", join(A, held)); } catch { locked = true; }
+    check("a held program file (test setup): the other program holds it before the update is applied", said && locked, JSON.stringify({ said, locked }));
+    heldNow = held;
+  } else writeFileSync(lockFile, held);
+  const ok4 = await restartVia("/api/update/apply", "rolledback");
+  const info4 = (await api("/api/info")).j.update;
+  check("a held program file: rolled back and named — \"‹file› is in use by another program. Close it, then choose Retry.\"", ok4 && info4?.file === held && info4?.error === `${held} is in use by another program. Close it, then choose Retry.` && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
+  if (holder) { holder.kill(); await holder.exited; holder = null; heldNow = ""; } else rmSync(lockFile, { force: true });
+  const ok5 = await restartVia("/api/update/apply", "done");
+  check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, diff(tree(B), tree(A)).join(", "));
+
+  // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
+  { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
+    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)"], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
+    writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
+    const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
+    const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;
+    const jj = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))); live.kill(); await live.exited;
+    check("the swap waits for the folder's own server too: one still running → nothing changed, said plainly (its pid file kept)", rc === 1 && jj.state === "rolledback" && /still running, so nothing was changed/.test(jj.error) && read(join(st, "apad.pid")).trim() === String(live.pid), JSON.stringify(jj)); }
+
+  // ---- cut off half-way → the next double-click / start puts it back ----
+  const ok6 = await restartVia("/api/update/undo", "undone");
+  await api("/api/update/stage", "POST", { source: B });
+  cli("stop"); await until(() => !pidNow(), 10000);
+  const SW = await import("./swap");
+  const j: any = { state: "swapping", kind: "update", version: "test-B", fromVersion: "x", pid: 0, argv: [], bun: process.execPath, stateDir: STATE, steps: [], at: new Date().toISOString() };
+  SW.saveJournal(A, j); SW.place(A, j); j.state = "swapping"; SW.saveJournal(A, j); // all files placed, then the swapper "died"
+  const mid = diff(T0, tree(A)).length;
+  const st2 = cli("start", "-d"); pids.add(pidNow());
+  check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state]));
+
+  // ---- no old manifest → nothing is deleted ----
+  rmSync(join(A, "program-manifest.json"));
+  await api("/api/update/stage", "POST", { source: B });
+  const ok7 = await restartVia("/api/update/apply", "done");
+  check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, journal: journal()?.state, log: read(join(U, "swap.log")).slice(-300) }));
+} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+finally {
+  try { gh.stop(); } catch {}
+  try { holder?.kill(); } catch {}
+  try { cli("stop"); } catch {}
+  for (const p of [...pids, pidNow()]) if (alive(p)) try { process.kill(p, "SIGKILL"); } catch {}
+  await Bun.sleep(300);
+  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
+}
+const bad = results.filter((x) => !x).length;
+console.log(`update-test: ${results.length - bad}/${results.length} ok`);
+process.exit(bad ? 1 : 0);

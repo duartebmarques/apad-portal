@@ -1,0 +1,12 @@
+# PIPELINE — stages a change is due for, by path (`pattern -> stage, stage`; <playbook>/agents/PIPELINE.md)
+- `server/` -> reviewer, qa
+- `web/` -> reviewer, qa, ux
+- `prompts/` -> reviewer, qa
+- `tools/` -> reviewer
+- `apad` -> reviewer, qa
+- `apad.cmd` -> reviewer, qa
+- `*.vbs` -> reviewer, qa
+- `PROGRAM.files` -> reviewer, release
+- `docs/` -> docs
+- `README.md` -> docs
+- `.github/` -> release

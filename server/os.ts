@@ -1,0 +1,530 @@
+// Per-OS layer (R11): everything that differs between Linux and Windows lives here, behind one small API.
+// Callers never branch on the platform themselves for these concerns.
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { apadPython, pythonVersion, systemSearchPath } from "./python";
+import { checkWrite } from "./layout";
+import { testSwitch } from "./testswitch";
+
+export const WIN = process.platform === "win32";
+export const OS_NAME = WIN ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
+/** file name of the Bun runtime APAD carries for THIS system (both can sit side by side in runtime/) */
+export const BUN_NAME = WIN ? "bun.exe" : "bun";
+export const EXE = WIN ? ".exe" : "";
+
+/** same path? — Windows compares case-insensitively and with either separator */
+export function samePath(a: string, b: string): boolean {
+  const n = (x: string) => { let p = x.replace(/[\\/]+$/, ""); try { p = realpathSync.native(p); } catch {} return WIN ? p.replace(/\//g, "\\").toLowerCase() : p; };
+  return n(a) === n(b);
+}
+
+/** a comparable key of a folder (case-insensitive on Windows) — lets two processes agree on "same folder" */
+export function dirKey(dir: string): string {
+  let p = dir.replace(/[\\/]+$/, ""); try { p = realpathSync.native(p); } catch {}
+  if (WIN) p = p.replace(/\//g, "\\").toLowerCase();
+  return new Bun.CryptoHasher("sha256").update(p).digest("hex").slice(0, 32);
+}
+
+export function alive(pid: number): boolean {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as any)?.code === "EPERM"; }
+}
+
+/** Linux: the process runs server/main.ts and its working folder is `dir` (the server chdirs into its APAD
+ *  folder, and /proc/<pid>/cwd follows a rename — QF-05). Windows: answered over HTTP by the caller. */
+export function procIsServerIn(pid: number, dir: string): boolean | null {
+  if (WIN) return null;
+  try {
+    const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    if (!cmd.some((a) => a.endsWith("server/main.ts"))) return false;
+    return samePath(readlinkSync(`/proc/${pid}/cwd`), dir);
+  } catch { return false; }
+}
+
+/** QG-09: a process we started and everything below it, even when it is not a group leader. */
+export function killAll(pid: number) {
+  if (WIN) { killTree(pid, true); return; }
+  const all = [pid, ...descendants(pid)];
+  for (const p of all) { try { process.kill(p, "SIGKILL"); } catch {} }
+}
+
+/** End a process and everything it started. Windows has no process groups: taskkill /T walks the tree. */
+export function killTree(pid: number, force = false): void {
+  if (WIN) {
+    try { Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", ...(force ? ["/F"] : [])], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any); } catch {}
+    if (force) try { process.kill(pid); } catch {}
+    return;
+  }
+  const s = force ? "SIGKILL" : "SIGTERM";
+  // E2E-20: the process and its descendants (by parent links) — never the whole process group: a program the session
+  // only launched (the browser `claude setup-token` opens through xdg-open) stays in the group after its launcher
+  // exits, and a signal would end the user's own browser (it then reports a crash and restores stale pages)
+  for (const p of [pid, ...descendants(pid)]) { try { process.kill(p, s); } catch {} }
+}
+/** Linux: every live descendant of `pid` (from /proc parent links), deepest last. Windows: none (no /proc; killTree
+ *  ends a tree with taskkill /T there). */
+export function descendants(pid: number): number[] {
+  if (WIN) return [];
+  const kids = new Map<number, number[]>();
+  try {
+    for (const n of require("node:fs").readdirSync("/proc")) {
+      if (!/^\d+$/.test(n)) continue;
+      let st = ""; try { st = readFileSync(`/proc/${n}/stat`, "utf8"); } catch { continue; }
+      const pp = Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[1]);
+      if (!kids.has(pp)) kids.set(pp, []); kids.get(pp)!.push(Number(n));
+    }
+  } catch { return []; }
+  const out: number[] = [], todo = [pid];
+  while (todo.length) for (const k of kids.get(todo.shift()!) ?? []) { out.push(k); todo.push(k); }
+  return out;
+}
+
+/** killTree(pid, true) without blocking: the server keeps answering while Windows ends the tree (taskkill
+ *  takes a noticeable moment each; a Stop with many sessions ran them one after another, synchronously). */
+export async function killTreeAsync(pid: number): Promise<void> {
+  if (!WIN) { killTree(pid, true); return; }
+  try { await Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exited; } catch {}
+  try { process.kill(pid); } catch {}
+}
+
+/** Atomic replace (write-temp-then-rename). Windows refuses the rename while another program (a reader,
+ *  the virus scanner, the search indexer) briefly holds the target open: retry for up to ~2 s, then fail. */
+export function replaceFile(tmp: string, dst: string): void {
+  checkWrite(dst, "replace file");
+  for (let i = 0; ; i++) {
+    try { renameSync(tmp, dst); return; }
+    catch (e) { const c = (e as any)?.code; if (!WIN || i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  }
+}
+
+/** One rename that never overwrites (D60 migration): refuses when `dst` exists; on Windows a file held open by
+ *  another program (reader, virus scanner, indexer) refuses the rename for a moment — retried for up to `ms`.
+ *  Test hook: APAD_TEST_RENAME_FAIL=<name> refuses renaming an entry of that name (as a held file would). */
+export function renameRetry(src: string, dst: string, ms = 2000): void {
+  if (existsSync(dst)) throw Object.assign(new Error(`${dst} exists`), { code: "EEXIST" });
+  if (process.env.APAD_TEST_RENAME_FAIL && require("node:path").basename(src) === process.env.APAD_TEST_RENAME_FAIL) throw Object.assign(new Error(`test: ${src} is in use`), { code: "EBUSY" });
+  for (let t = Date.now(); ;) {
+    try { renameSync(src, dst); return; }
+    catch (e) { const c = (e as any)?.code; if (!WIN || Date.now() - t >= ms || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  }
+}
+
+/** Start a program that outlives us: own session (Linux) / no console window (Windows), output appended
+ *  to `log`. node:child_process with file descriptors — Bun.spawn numeric-fd stdio proved unreliable. */
+/** Windows refuses to start a program whose working folder is longer than about 258 characters, even with long
+ *  paths enabled — the start fails with a misleading "no such file" for the program itself (for example a
+ *  278-character APAD folder). Such a folder is given in its short 8.3 form (the same folder); a drive without short names gets the
+ *  home folder instead (the program then works by full paths, as APAD's do). Other systems: unchanged. */
+const shortCache = new Map<string, string>();
+export function workDir(p: string | undefined): string | undefined {
+  if (!WIN || !p || p.length < 248) return p;
+  const hit = shortCache.get(p); if (hit) return hit;
+  let s = "";
+  try {
+    const r = Bun.spawnSync(["cmd.exe", "/d", "/c", `for %I in ("${p}") do @echo %~sI`], { stdout: "pipe", stderr: "ignore", windowsHide: true, cwd: homedir() } as any);
+    s = r.stdout.toString().trim().split(/\r?\n/).pop() ?? "";
+  } catch {}
+  const out = s && s.length < 248 && existsSync(s) ? s : homedir();
+  shortCache.set(p, out); return out;
+}
+
+export function spawnDetached(argv: string[], log: string, env: Record<string, string | undefined>, cwd?: string): number {
+  checkWrite(log, "log");
+  const fd = openSync(log, "a", 0o600);
+  try {
+    const c = spawn(argv[0], argv.slice(1), { detached: true, stdio: ["ignore", fd, fd], windowsHide: true, env: env as any, cwd: workDir(cwd) });
+    c.unref();
+    return c.pid ?? 0;
+  } finally { closeSync(fd); }
+}
+
+/** Python 3 (at least PY_MIN) for the playbook's tools, one that actually runs: Windows `py -3`, else `python` /
+ *  `python3` (never the Microsoft Store stand-in in WindowsApps, which opens the Store instead of running); Linux
+ *  `python3`, else `python`; then the one APAD installed for this user (D105). null = none. */
+export function pythonArgv(): string[] | null {
+  // every folder on the search path in turn (the first `python3` found may be one that does not run or is too old)
+  const sp = systemSearchPath(), dirs = (sp ?? (process.env.PATH ?? process.env.Path ?? "")).split(WIN ? ";" : ":").filter(Boolean);
+  const which = (n: string) => dirs.map((d) => Bun.which(n, { PATH: d })).filter((p): p is string => !!p);
+  const tries: string[][] = [], seen = new Set<string>(), add = (a: string[]) => { const k = a.join("\0"); if (!seen.has(k)) { seen.add(k); tries.push(a); } };
+  if (WIN) {
+    const ok = (p: string) => !/[\\/]WindowsApps[\\/]/i.test(p);
+    for (const p of which("py")) if (ok(p)) add([p, "-3"]);
+    for (const n of ["python", "python3"]) for (const p of which(n)) if (ok(p)) add([p]);
+  } else for (const n of ["python3", "python"]) for (const p of which(n)) add([p]);
+  const ap = apadPython(); if (ap) tries.push([ap]);
+  return tries.find((a) => pythonVersion(a)) ?? null;
+}
+
+/** Run briefly, capture output, never through a shell. */
+export function runQuiet(argv: string[], timeoutMs = 20000, env?: Record<string, string | undefined>): { ok: boolean; out: string } {
+  try {
+    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, env: (env ?? process.env) as any, windowsHide: true } as any);
+    return { ok: r.exitCode === 0, out: r.stdout.toString() + r.stderr.toString() };
+  } catch { return { ok: false, out: "" }; }
+}
+
+// ---- graphical messages (R10: a double-click never needs a terminal) ----
+export type GuiKind = "info" | "error" | "question";
+/** QJ-14 test switch APAD_TEST_NO_OPEN=1: no browser, dialog or notification ever opens on the real desktop; the
+ *  program writes what it would have opened as one line of its log (a login link with its token hidden) instead. */
+export const noOpen = () => !!process.env.APAD_TEST_NO_OPEN;
+const wouldOpen = (what: string) => console.error(`apad: APAD_TEST_NO_OPEN — would open ${what.replace(/([?&#]token=)[^&\s]+/g, "$1…")}`);
+const hasDisplay = () => WIN || !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.APAD_GUI_FORCE);
+export function canAsk(): boolean {
+  if (process.env.APAD_GUI_LOG || noOpen()) return true; // tests
+  if (WIN) return true;
+  return hasDisplay() && !!(Bun.which("kdialog") || Bun.which("zenity"));
+}
+/** Native message box; for "question" the result is true = yes. Falls back to a notification or, as a
+ *  last resort, a local HTML page in the browser. */
+export async function gui(kind: GuiKind, title: string, text: string, stateDir?: string): Promise<boolean> {
+  console.error(`apad: ${title} — ${text}`);
+  if (process.env.APAD_GUI_LOG) { // tests: record instead of showing; APAD_GUI_ANSWER=yes answers questions
+    try { writeFileSync(process.env.APAD_GUI_LOG, JSON.stringify({ kind, title, text }) + "\n", { flag: "a" }); } catch {}
+    return kind === "question" ? process.env.APAD_GUI_ANSWER === "yes" : true;
+  }
+  if (noOpen()) { wouldOpen(`a ${kind} window: ${title}`); return kind === "question" ? process.env.APAD_GUI_ANSWER === "yes" : true; } // QJ-14
+  if (WIN) {
+    // text travels in the environment, never in a command line (no quoting, no injection)
+    const btn = kind === "question" ? "YesNo" : "OK", icon = kind === "error" ? "Error" : kind === "question" ? "Question" : "Information";
+    const r = runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+      `Add-Type -AssemblyName System.Windows.Forms; [Console]::Out.Write([System.Windows.Forms.MessageBox]::Show($env:APAD_MSG_TEXT, $env:APAD_MSG_TITLE, '${btn}', '${icon}'))`],
+      24 * 3600 * 1000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title });
+    if (r.out) return kind === "question" ? /Yes/.test(r.out) : true;
+  } else if (hasDisplay()) {
+    if (Bun.which("kdialog")) {
+      const r = Bun.spawnSync(["kdialog", "--title", title, kind === "question" ? "--yesno" : kind === "error" ? "--error" : "--msgbox", text], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+      return kind === "question" ? r.exitCode === 0 : true;
+    }
+    if (Bun.which("zenity")) {
+      const r = Bun.spawnSync(["zenity", kind === "question" ? "--question" : kind === "error" ? "--error" : "--info", `--title=${title}`, `--text=${text}`], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+      return kind === "question" ? r.exitCode === 0 : true;
+    }
+  }
+  if (kind === "question") return false; // no way to ask: treat as "no"; the caller says what to do instead
+  if (notify(title, text)) return true;
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  let page = join(stateDir ?? tmpdir(), "launch-message.html");
+  try { checkWrite(page, "message page"); mkdirSync(stateDir ?? tmpdir(), { recursive: true }); writeFileSync(page, "x"); } catch { page = join(tmpdir(), "apad-launch-message.html"); }
+  try { writeFileSync(page, `<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:16px system-ui;max-width:42em;margin:3em auto;padding:0 1em"><h1>${esc(title)}</h1><p>${esc(text).replace(/\n/g, "<br>")}</p></body>\n`); } catch {}
+  await openUrl(page);
+  return true;
+}
+/** D69 A two-button window that does NOT block (the server keeps serving while it is open): `answer` is "yes"
+ *  (the first button), "no" (the second button or the window closed) or "none" (no way to show one here: no
+ *  display, no kdialog/zenity, Windows without a desktop, or the test switches). `close()` takes the window away (the server stopped). */
+export function askWindow(title: string, text: string, yes: string, no: string): { answer: Promise<"yes" | "no" | "none">; close: () => void } {
+  const none = { answer: Promise.resolve("none" as const), close: () => {} };
+  const standIn = testSwitch("APAD_TEST_WINDOW");
+  if (standIn) { // tests: a stand-in answers "yes" / "no" on its first output line
+    const w = spawnWindow([process.execPath, standIn, "ask"], { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title, APAD_MSG_YES: yes, APAD_MSG_NO: no }, () => {});
+    return { answer: w.done.then((r) => (r.last === "yes" ? "yes" : r.last === "no" ? "no" : "none")), close: w.close };
+  }
+  if (process.env.APAD_GUI_LOG || process.env.APAD_NO_STATUS_WINDOW) return none;
+  if (noOpen()) { wouldOpen(`a window: ${title}`); return none; } // QJ-14
+  let argv: string[] | null = null;
+  const env = { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title, APAD_MSG_YES: yes, APAD_MSG_NO: no };
+  if (WIN) {
+    // text travels in the environment, never in a command line (no quoting, no injection)
+    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+      // windowsHide (no console window) also hides the form's first showing: ShowWindow in Shown makes it visible
+      "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " +
+      "Add-Type -Name Win -Namespace ApadUi -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c);'; " +
+      "$f = New-Object System.Windows.Forms.Form; $f.Text = $env:APAD_MSG_TITLE; $f.Width = 460; $f.Height = 190; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'; " +
+      "$l = New-Object System.Windows.Forms.Label; $l.Text = $env:APAD_MSG_TEXT; $l.Left = 14; $l.Top = 12; $l.Width = 420; $l.Height = 80; $f.Controls.Add($l); " +
+      "$y = New-Object System.Windows.Forms.Button; $y.Text = $env:APAD_MSG_YES; $y.Left = 150; $y.Top = 105; $y.Width = 130; $y.DialogResult = 'Yes'; $f.Controls.Add($y); " +
+      "$n = New-Object System.Windows.Forms.Button; $n.Text = $env:APAD_MSG_NO; $n.Left = 295; $n.Top = 105; $n.Width = 130; $n.DialogResult = 'No'; $f.Controls.Add($n); " +
+      "$f.add_Shown({ [void][ApadUi.Win]::ShowWindow($f.Handle, 5); $f.Activate() }); $f.AcceptButton = $y; [Console]::Out.Write($f.ShowDialog())"];
+  } else if (hasDisplay()) {
+    if (Bun.which("kdialog")) argv = ["kdialog", "--title", title, "--yes-label", yes, "--no-label", no, "--yesno", text];
+    else if (Bun.which("zenity")) argv = ["zenity", "--question", `--title=${title}`, `--text=${text}`, `--ok-label=${yes}`, `--cancel-label=${no}`];
+  }
+  if (!argv) return none;
+  let p: ReturnType<typeof Bun.spawn>;
+  try { p = Bun.spawn(withParent(argv), { env, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as any); } catch { return none; }
+  const answer = (async () => {
+    const out = await new Response(p.stdout as ReadableStream).text().catch(() => "");
+    const code = await p.exited;
+    // Windows: no answer at all = the form could not be shown (no desktop: a service, a remote shell) → as without a display
+    if (WIN && !out.trim()) return "none" as const;
+    return (WIN ? /^Yes/.test(out.trim()) : code === 0) ? "yes" as const : "no" as const;
+  })();
+  return { answer, close: () => { try { if (WIN) killTree(p.pid, true); else p.kill(); } catch {} } };
+}
+/** Linux: the window process ends with this one — a server killed outright (or crashed) never leaves a window for a
+ *  dead server behind (D74). `close()` (TERM to the wrapper) ends the window too. Windows: the form watches itself. */
+const WATCH = `p=$1; shift; "$@" & k=$!; trap 'kill $k 2>/dev/null; exit 143' TERM INT HUP; (while kill -0 "$p" 2>/dev/null; do sleep 1; done; kill $k 2>/dev/null) >/dev/null 2>&1 & w=$!; wait $k; c=$?; kill $w 2>/dev/null; exit $c`;
+const withParent = (argv: string[]) => (WIN ? argv : ["sh", "-c", WATCH, "sh", String(process.pid), ...argv]);
+
+/** A window process whose stdout is read line by line: `onLine` per line as it comes, `done` with the last line and the exit code. */
+function spawnWindow(argv: string[], env: Record<string, string | undefined>, onLine: (l: string) => void): { done: Promise<{ last: string; code: number | null; ms: number; err: string; failed?: boolean }>; close: () => void } {
+  const t0 = Date.now();
+  let p: ReturnType<typeof Bun.spawn>;
+  // Linux: what the dialog tool says on its error channel is kept (D80: "cannot open display" tells a box that never showed from one the user closed)
+  try { p = Bun.spawn(withParent(argv), { env: { ...env, APAD_PARENT_PID: String(process.pid) }, stdout: "pipe", stderr: WIN ? "ignore" : "pipe", stdin: "ignore", windowsHide: true } as any); }
+  catch { return { done: Promise.resolve({ last: "", code: null, ms: 0, err: "", failed: true }), close: () => {} }; }
+  let closed = false;
+  const errText = WIN ? Promise.resolve("") : new Response(p.stderr as ReadableStream).text().then((t) => t.slice(-2000)).catch(() => "");
+  const done = (async () => {
+    let buf = "", last = "";
+    const dec = new TextDecoder();
+    try {
+      for await (const chunk of p.stdout as ReadableStream<Uint8Array>) {
+        buf += dec.decode(chunk, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) { last = l; if (!closed) onLine(l); } }
+      }
+    } catch {}
+    if (buf.trim()) { last = buf.trim(); if (!closed) onLine(last); }
+    return { last, code: await p.exited, ms: Date.now() - t0, err: await errText };
+  })();
+  return { done, close: () => { closed = true; try { if (WIN) killTree(p.pid, true); else p.kill(); } catch {} } };
+}
+
+/** D74 (D69 redesigned) The "APAD is running" window: ONE window for the server's whole life, which never opens
+ *  anything by itself and never comes back after a click. Linux: a message box whose only button is `stop`
+ *  (kdialog --msgbox / zenity --info with an ok-label); Windows: a form with `open` (a click handler: `onOpen` runs,
+ *  the form stays) and `stop`. `done`: "stop" (the stop button or the window closed) or "none" (no way to show one:
+ *  no display, neither tool, Windows without a desktop, the test switches). `close()` takes it away. */
+export function runningWindow(title: string, text: string, stop: string, open: string, onOpen: () => void): { done: Promise<"stop" | "none">; close: () => void; how?: Promise<string> } {
+  const none = { done: Promise.resolve("none" as const), close: () => {} };
+  const env = { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title, APAD_MSG_YES: open, APAD_MSG_NO: stop };
+  const lines = (argv: string[]) => { // protocol of the form and the test stand-in: "open" per click, then "stop"
+    const w = spawnWindow(argv, env, (l) => { if (l === "open") onOpen(); });
+    // no final line = the form could not be shown (no desktop: a service, a remote shell) → as without a display, never "stop"
+    return { done: w.done.then((r) => (r.last.startsWith("stop") ? "stop" as const : "none" as const)), close: w.close };
+  };
+  const standIn = testSwitch("APAD_TEST_WINDOW");
+  if (standIn) return lines([process.execPath, standIn, "running"]);
+  if (process.env.APAD_GUI_LOG || process.env.APAD_NO_STATUS_WINDOW) return none;
+  if (noOpen()) { wouldOpen(`a window: ${title}`); return none; } // QJ-14
+  const argv = runningWindowArgv(title, text, stop);
+  if (!argv) return none;
+  if (WIN) return lines(argv);
+  const w = spawnWindow(argv, env, () => {});
+  // the box ends only by its button or its close box (both = stop); a box that could not be shown = none (never "stop")
+  return { done: w.done.then((r) => (boxEndedByUser(argv[0], r) ? "stop" as const : "none" as const)), close: w.close,
+    how: w.done.then((r) => `${argv[0]} ended with ${r.code} after ${(r.ms / 1000).toFixed(1)} s`) };
+}
+/** D80, observed behaviour: kdialog ends with 0 for its button and 2 for the window's close box, and aborts (134) or
+ *  fails otherwise when it has no display; zenity ends with 0 for its button and 1 for the close box — and also 1,
+ *  saying "cannot open display", when it has none. So the exit code decides, at any speed: a box closed in its first
+ *  second still stops APAD, and a tool that needs seconds to fail on a loaded computer never does. */
+export function boxEndedByUser(tool: string, r: { code: number | null; ms: number; err?: string; failed?: boolean }): boolean {
+  if (r.failed || r.code === null) return false;
+  if (/kdialog$/.test(tool)) return r.code === 0 || r.code === 2;
+  if (/zenity$/.test(tool)) return r.code === 0 || (r.code === 1 && !/display/i.test(r.err ?? ""));
+  return r.code === 0 || r.ms >= 1500; // an unknown tool (tests): the old rule
+}
+/** The command behind runningWindow on this system (null: none can be shown); exported for the tests. */
+export function runningWindowArgv(title: string, text: string, stop: string, win = WIN): string[] | null {
+  if (win) return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+    // text travels in the environment, never in a command line; windowsHide (no console window) also hides the
+    // form's first showing: ShowWindow in Shown makes it visible. "Open portal" is a click
+    // handler, not a DialogResult: the form stays. A timer closes it when the server is gone. A form that cannot be
+    // shown (no desktop: SSH, a service — ShowDialog throws) says nothing and ends with 3: never "stop" (D85).
+    "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " +
+    "Add-Type -Name Win -Namespace ApadUi -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c);'; " +
+    "$f = New-Object System.Windows.Forms.Form; $f.Text = $env:APAD_MSG_TITLE; $f.Width = 460; $f.Height = 190; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'; " +
+    "$l = New-Object System.Windows.Forms.Label; $l.Text = $env:APAD_MSG_TEXT; $l.Left = 14; $l.Top = 12; $l.Width = 420; $l.Height = 80; $f.Controls.Add($l); " +
+    "$y = New-Object System.Windows.Forms.Button; $y.Text = $env:APAD_MSG_YES; $y.Left = 150; $y.Top = 105; $y.Width = 130; $y.add_Click({ [Console]::Out.WriteLine('open'); [Console]::Out.Flush() }); $f.Controls.Add($y); " +
+    "$n = New-Object System.Windows.Forms.Button; $n.Text = $env:APAD_MSG_NO; $n.Left = 295; $n.Top = 105; $n.Width = 130; $n.DialogResult = 'No'; $f.Controls.Add($n); " +
+    "$t = New-Object System.Windows.Forms.Timer; $t.Interval = 1000; $t.add_Tick({ if (-not (Get-Process -Id ([int]$env:APAD_PARENT_PID) -ErrorAction SilentlyContinue)) { $f.Close() } }); $t.Start(); " +
+    "$f.add_Shown({ [void][ApadUi.Win]::ShowWindow($f.Handle, 5); $f.Activate() }); try { $r = $f.ShowDialog() } catch { exit 3 }; [Console]::Out.WriteLine('stop ' + $r); [Console]::Out.Flush()"];
+  if (!hasDisplay()) return null;
+  if (Bun.which("kdialog")) return ["kdialog", "--title", title, "--ok-label", stop, "--msgbox", text];
+  if (Bun.which("zenity")) return ["zenity", "--info", `--title=${title}`, `--text=${text}`, `--ok-label=${stop}`];
+  return null;
+}
+/** A passive notification (no answer needed). */
+export function notify(title: string, text: string): boolean {
+  if (process.env.APAD_GUI_LOG) { try { writeFileSync(process.env.APAD_GUI_LOG, JSON.stringify({ kind: "notify", title, text }) + "\n", { flag: "a" }); } catch {} return true; }
+  if (noOpen()) { wouldOpen(`a notification: ${title} — ${text}`); return true; } // QJ-14
+  if (WIN) {
+    // a tray balloon that disappears by itself
+    return runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+      "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, $env:APAD_MSG_TITLE, $env:APAD_MSG_TEXT, 'Info'); Start-Sleep 8; $n.Dispose()"],
+      15000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title }).ok;
+  }
+  if (!Bun.which("notify-send")) return false;
+  return Bun.spawnSync(["notify-send", "-a", "APAD", title, text], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0;
+}
+
+/** Open a URL or local page in the user's browser. Linux: xdg-open → gio → kioclient → $BROWSER → known
+ *  browsers (QE-06). Windows: the registered handler (never through cmd, so `&` in a URL is safe). */
+export async function openUrl(u: string): Promise<boolean> {
+  if (process.env.APAD_OPENER_LOG) { try { writeFileSync(process.env.APAD_OPENER_LOG, u + "\n", { flag: "a" }); return true; } catch { return false; } } // tests
+  if (noOpen()) { wouldOpen(`the browser at ${u}`); return true; } // QJ-14
+  if (process.env.APAD_OPENER) return Bun.spawnSync([process.env.APAD_OPENER, u], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0; // tests
+  if (WIN) return runQuiet(["rundll32.exe", "url.dll,FileProtocolHandler", u], 20000).ok;
+  for (const c of [["xdg-open"], ["gio", "open"], ["kioclient5", "exec"], ["kioclient", "exec"]]) {
+    if (!Bun.which(c[0])) continue;
+    if (runQuiet([...c, u], 20000).ok) return true;
+  }
+  for (const c of [...(process.env.BROWSER ? [process.env.BROWSER] : []), "firefox", "chromium", "chromium-browser", "google-chrome", "brave-browser"]) {
+    if (!Bun.which(c)) continue;
+    // a browser either hands the URL to a running instance and exits 0, or keeps running: both count
+    const c2 = spawn(c, [u], { detached: true, stdio: "ignore" });
+    const code = await new Promise<number | null>((res) => { const t = setTimeout(() => res(null), 2000); c2.on("exit", (n) => { clearTimeout(t); res(n); }); c2.on("error", () => { clearTimeout(t); res(1); }); });
+    c2.unref();
+    if (code === null || code === 0) return true;
+  }
+  return false;
+}
+
+/** QE-07: a drive mounted without permission to run programs (Linux). Windows has no such mount option. */
+export function noexecAt(dir: string): boolean {
+  if (WIN || !Bun.which("findmnt")) return false;
+  const o = runQuiet(["findmnt", "-no", "OPTIONS", "--target", dir], 5000).out.trim();
+  return `,${o},`.includes(",noexec,");
+}
+
+/** One launcher at a time (QE-15), on both systems: an exclusive lock file holding our pid; a lock whose
+ *  owner is gone is taken over. Returns a release function, or null when another launcher holds it. */
+export function tryLock(file: string): (() => void) | null {
+  checkWrite(file, "launcher lock");
+  for (let i = 0; i < 2; i++) {
+    try {
+      const fd = openSync(file, "wx", 0o600); writeFileSync(fd, String(process.pid)); closeSync(fd);
+      return () => { try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {} };
+    } catch (e) {
+      if ((e as any)?.code !== "EEXIST") return () => {}; // cannot lock here (read-only?): go on unlocked
+      let owner = 0; try { owner = Number(readFileSync(file, "utf8")); } catch {}
+      let age = 0; try { age = Date.now() - statSync(file).mtimeMs; } catch {}
+      if (owner && alive(owner) && age < 120000) return null;
+      try { rmSync(file); } catch {}
+    }
+  }
+  return null;
+}
+
+/** Bun's release asset (official names on github.com/oven-sh/bun/releases). For THIS computer the fastest
+ *  build it can run; for another computer ("prepare this copy for …") the baseline build, which runs everywhere. */
+export function bunAsset(os: "linux" | "windows" = WIN ? "windows" : "linux", arch = process.arch): string | null {
+  const here = os === (WIN ? "windows" : "linux");
+  const avx2 = () => { if (!here) return false; try { return /\bavx2\b/.test(readFileSync("/proc/cpuinfo", "utf8")); } catch { return WIN; } };
+  if (arch === "arm64") return os === "windows" ? "bun-windows-aarch64" : "bun-linux-aarch64";
+  if (arch !== "x64") return null;
+  return `bun-${os}-x64${avx2() ? "" : "-baseline"}`;
+}
+
+/** Can files be created in `dir`? A real write (a uniquely named empty file, removed at once): fs.access ignores
+ *  Windows ACLs and the read-only attribute means nothing on a folder there, so only trying tells. Never creates `dir`. */
+export function canWriteIn(dir: string): boolean {
+  const fs = require("node:fs"), p = require("node:path").join(dir, `.apad-write-probe-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  try { fs.writeFileSync(p, "", { flag: "wx" }); } catch { return false; }
+  try { fs.rmSync(p, { force: true }); } catch {}
+  return true;
+}
+
+// ---- private files (R11): mode 600/700 on Linux, an owner-only ACL on Windows ----
+/** The PERSONAL folder stays private: Linux mode 700 at every start (cheap); Windows the owner-only ACL when
+ *  the folder is new to APAD (`first`) — later starts call protect() on it as before (main.ts). */
+export function keepPrivate(dir: string, first: boolean): void {
+  if (!WIN || first) protect(dir, true);
+}
+let mySid: string | null = null;
+function currentSid(): string | null {
+  if (mySid !== null) return mySid || null;
+  const r = runQuiet(["whoami.exe", "/user", "/fo", "csv", "/nh"], 10000);
+  mySid = (r.out.match(/"(S-1-[0-9-]+)"/) ?? [])[1] ?? "";
+  return mySid || null;
+}
+/** Only the current user may read/write `path` (a folder: also everything created in it later). Windows:
+ *  inheritance removed, one entry for the user's SID (never a name: those are localized / non-ASCII). */
+export function protect(path: string, dir: boolean): boolean {
+  if (!WIN) { try { require("node:fs").chmodSync(path, dir ? 0o700 : 0o600); return true; } catch { return false; } }
+  const sid = currentSid(); if (!sid) return false;
+  return runQuiet(["icacls.exe", path, "/inheritance:r", "/grant:r", `*${sid}:${dir ? "(OI)(CI)F" : "F"}`, "/q"], 15000).ok;
+}
+/** protect(folder) and, on Windows, every file and folder below it back to inheriting it: a file MOVED in from
+ *  elsewhere on the same NTFS drive keeps the access rules it had there. Linux: the folder's mode is enough
+ *  (moved files keep their own 600/700). */
+export function protectTree(dir: string): boolean {
+  const ok = protect(dir, true);
+  if (!WIN) return ok;
+  return runQuiet(["icacls.exe", join(dir, "*"), "/reset", "/T", "/C", "/Q"], 60000).ok && ok;
+}
+/** Who else can open it? Windows: the access rules (by SID, read through .NET — no PowerShell module needed)
+ *  other than the user, SYSTEM and Administrators. null = cannot tell. */
+export function othersCanRead(path: string): string[] | null {
+  if (!WIN) { try { const m = require("node:fs").statSync(path).mode & 0o077; return m ? [`mode ${(m).toString(8)}`] : []; } catch { return null; } }
+  const sid = currentSid();
+  const r = runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+    "$i = Get-Item -LiteralPath $env:APAD_P -Force; $i.GetAccessControl().GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { if ($_.AccessControlType -eq 'Allow') { $_.IdentityReference.Value } }"],
+    15000, { ...process.env, APAD_P: path });
+  if (!r.ok) return null;
+  const ok = new Set([sid, "S-1-5-18", "S-1-5-32-544"]);
+  return [...new Set(r.out.split(/\s+/).filter((x) => /^S-1-/.test(x) && !ok.has(x)))];
+}
+
+/** File system of the drive holding `dir` (lower case: ext4, btrfs, tmpfs, ntfs, vfat, exfat, fuseblk…). */
+export function fsTypeOf(dir: string): string | null {
+  if (process.env.APAD_TEST_FSTYPE) return process.env.APAD_TEST_FSTYPE;
+  if (WIN) {
+    const r = runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "try { ([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($env:APAD_P))).DriveFormat } catch { 'unknown' }"], 15000, { ...process.env, APAD_P: dir });
+    return r.out.trim().toLowerCase() || null;
+  }
+  if (!Bun.which("findmnt")) return null;
+  return runQuiet(["findmnt", "-no", "FSTYPE", "--target", dir], 5000).out.trim().toLowerCase() || null;
+}
+/** fsTypeOf(dir) + othersCanRead(each path) in one go — on Windows ONE PowerShell start instead of a whoami
+ *  and three PowerShells (each takes seconds on a busy machine; Health waits for all of them). */
+export function privacyReport(dir: string, paths: string[]): { fsType: string | null; others: (string[] | null)[] } {
+  if (!WIN || process.env.APAD_TEST_FSTYPE) return { fsType: fsTypeOf(dir), others: paths.map(othersCanRead) };
+  const env: Record<string, string | undefined> = { ...process.env, APAD_D: dir, APAD_N: String(paths.length) };
+  paths.forEach((p, i) => { env[`APAD_P${i}`] = p; });
+  const r = runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+    "try { 'FS ' + ([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($env:APAD_D))).DriveFormat } catch { 'FS unknown' }; " +
+    "'ME ' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
+    "for ($k = 0; $k -lt [int]$env:APAD_N; $k++) { try { $i = Get-Item -LiteralPath ([Environment]::GetEnvironmentVariable('APAD_P' + $k)) -Force; " +
+    "$s = $i.GetAccessControl().GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value }; 'P' + $k + ' ' + ($s -join ' ') } catch { 'P' + $k + ' ?' } }"],
+    20000, env);
+  const lines = r.out.split(/\r?\n/).map((l) => l.trim());
+  const fsType = (lines.find((l) => l.startsWith("FS ")) ?? "").slice(3).trim().toLowerCase() || null;
+  const me = (lines.find((l) => l.startsWith("ME ")) ?? "").slice(3).trim() || currentSid();
+  const ok = new Set([me, "S-1-5-18", "S-1-5-32-544"]);
+  const others = paths.map((_, k) => {
+    const l = lines.find((x) => x.startsWith(`P${k} `) || x === `P${k}`);
+    if (!l || l.endsWith(" ?")) return null;
+    return [...new Set(l.split(/\s+/).slice(1).filter((x) => /^S-1-/.test(x) && !ok.has(x)))];
+  });
+  return { fsType, others };
+}
+/** Is `p` inside a folder a cloud service synchronises? Under %OneDrive%…, a path
+ *  segment OneDrive*, Dropbox, Nextcloud, ownCloud, Google Drive or pCloud*, or a `.dropbox` / `.nextcloudsync.log`
+ *  marker in a folder above it. */
+export function syncedFolder(p: string): boolean {
+  const path = require("node:path") as typeof import("node:path"), fs = require("node:fs");
+  const abs = path.resolve(p), k = (x: string) => (WIN ? x.toLowerCase() : x);
+  for (const v of ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]) { const d = process.env[v]; if (d && (k(abs) === k(d) || k(abs).startsWith(k(path.resolve(d)) + path.sep))) return true; }
+  if (abs.split(/[\\/]+/).some((seg) => /^(OneDrive.*|Dropbox|Nextcloud|ownCloud|Google Drive|pCloud.*)$/i.test(seg))) return true;
+  for (let d = abs; ; d = path.dirname(d)) {
+    if ([".dropbox", ".nextcloudsync.log", ".owncloudsync.log"].some((m) => fs.existsSync(path.join(d, m)))) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+/** Drives that cannot keep a file private from other users of the computer. */
+export const NO_PERMISSIONS_FS = new Set(["vfat", "fat", "fat12", "fat16", "fat32", "exfat", "msdos", "fuseblk"]);
+
+/** This computer's stable id (state of a copied folder is recognised as foreign by it). */
+export function machineId(): string {
+  if (process.env.APAD_TEST_MACHINE) return process.env.APAD_TEST_MACHINE; // tests: "another computer"
+  if (WIN) {
+    const r = runQuiet(["reg.exe", "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"], 10000);
+    const m = r.out.match(/MachineGuid\s+REG_SZ\s+(\S+)/i); if (m) return m[1].toLowerCase();
+  } else { try { return readFileSync("/etc/machine-id", "utf8").trim(); } catch {} }
+  return require("node:os").hostname();
+}
+
+export const exists = existsSync;
+
+/** E2E-11: Claude Code's official installer puts it in <home>/.local/bin, which is often not on PATH (on Windows it never
+ *  is right after the install). Appended to this process's PATH when it exists (the user's own order wins). */
+export function addUserBin(): void {
+  const ub = join(process.env.USERPROFILE || process.env.HOME || homedir(), ".local", "bin"), sep = WIN ? ";" : ":";
+  const cur = process.env.PATH ?? "", norm = (p: string) => (WIN ? p.toLowerCase() : p).replace(/[\\/]$/, "");
+  if (existsSync(ub) && !cur.split(sep).some((p) => norm(p) === norm(ub))) process.env.PATH = cur ? `${cur}${sep}${ub}` : ub;
+}

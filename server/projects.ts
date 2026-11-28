@@ -1,0 +1,228 @@
+// Projects (M2): list folders under the configured roots with cheap metadata.
+// Branch comes from reading .git/HEAD (no process); "dirty" needs `git status`, which runs in the
+// background (max 2 at once, 5 s timeout) and is cached — a listing never waits for git.
+import { badPathReason, inside, key, real, samePath } from "./paths";
+import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import type { Config } from "./config";
+import { resolvePath } from "./config";
+import { claudeDir } from "./usage";
+import { repoGuard } from "./gitsafe";
+
+export interface Project {
+  name: string; path: string; root: string;
+  git: { branch: string | null; dirty: boolean | null } | null; // null = not a git repo; dirty null = unknown yet
+  brain: boolean; // agent/STATUS.md
+  claudeMd: boolean;
+}
+
+const DIRTY_TTL = 30_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
+
+export class Projects {
+  private dirty = new Map<string, { value: boolean | null; at: number }>();
+  private ttl = DIRTY_TTL;
+  private queue: string[] = [];
+  private running = 0;
+  onChange: () => void = () => {};
+
+  constructor(private cfg: Config) {}
+
+  realRoots() { return this.cfg.roots.flatMap((r) => { const x = real(r); return x ? [x] : []; }); }
+
+  /** Real path of a directory strictly inside a configured root, else null. */
+  private inRoots(p: string): string | null {
+    const rp = real(p);
+    if (!rp) return null;
+    try { if (!statSync(rp).isDirectory()) return null; } catch { return null; }
+    return this.realRoots().some((r) => inside(rp, r)) ? rp : null;
+  }
+
+  /** The listed projects: non-hidden direct children of a root (symlinks allowed if they resolve
+   *  inside a root). `path` = real path (the session cwd), `name` = the listed (link) name. */
+  private entries(): { name: string; link: string; path: string; root: string }[] {
+    const out: { name: string; link: string; path: string; root: string }[] = [];
+    for (const root of this.realRoots()) {
+      let names: string[] = [];
+      try { names = readdirSync(root); } catch { continue; }
+      for (const name of names.sort((a, b) => a.localeCompare(b))) {
+        if (name.startsWith(".")) continue;
+        const link = join(root, name), real = this.inRoots(link);
+        if (real) out.push({ name, link, path: real, root });
+      }
+    }
+    return out;
+  }
+
+  /** Only listed projects are launchable (QA-07): match the requested path as written (a listed
+   *  symlink keeps its name) or by real path. */
+  resolve(p: unknown): { path: string; name: string } | null {
+    if (typeof p !== "string" || badPathReason(p)) return null; // R11: device paths, data streams, reserved names
+    const abs = resolvePath(p);
+    const rp = real(abs);
+    if (!rp) return null;
+    const es = this.entries();
+    const e = es.find((x) => key(x.link) === key(abs)) ?? es.find((x) => samePath(x.path, rp) && x.link === x.path) ?? es.find((x) => samePath(x.path, rp));
+    return e ? { path: e.path, name: e.name } : null;
+  }
+
+  /** fresh = the caller is a visible page polling: git "dirty" older than 5 s is re-checked (QB-01). */
+  list(fresh = false): { roots: string[]; projects: Project[] } {
+    this.ttl = fresh ? FRESH_TTL : DIRTY_TTL;
+    const roots = this.realRoots(), out: Project[] = [];
+    for (const { name, path: p, root } of this.entries()) {
+      {
+        out.push({ name, path: p, root, git: this.git(p),
+          brain: existsSync(join(p, "agent", "STATUS.md")),
+          claudeMd: existsSync(join(p, "CLAUDE.md")) || existsSync(join(p, ".claude", "CLAUDE.md")) });
+      }
+    }
+    return { roots, projects: out };
+  }
+
+  private git(p: string): Project["git"] {
+    const gitDir = findGitDir(p);
+    if (!gitDir) return null;
+    let branch: string | null = null;
+    try {
+      const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+      branch = head.startsWith("ref: ") ? head.slice(5).replace(/^refs\/heads\//, "") : head.slice(0, 7);
+    } catch {}
+    const c = this.dirty.get(p);
+    if (!c || Date.now() - c.at > this.ttl) this.enqueue(p);
+    return { branch, dirty: c?.value ?? null };
+  }
+
+  private enqueue(p: string) {
+    if (this.queue.includes(p)) return;
+    this.queue.push(p);
+    this.pump();
+  }
+
+  private pump() {
+    while (this.running < GIT_PARALLEL && this.queue.length) {
+      const p = this.queue.shift()!;
+      this.running++;
+      this.status(p).then((value) => {
+        const prev = this.dirty.get(p);
+        this.dirty.set(p, { value, at: Date.now() });
+        if (prev?.value !== value) this.onChange();
+      }).finally(() => { this.running--; this.pump(); });
+    }
+  }
+
+  private async status(p: string): Promise<boolean | null> {
+    try {
+      const proc = Bun.spawn(["git", "--no-optional-locks", ...(await repoGuard(p)), "-C", p, "status", "--porcelain"], { // R10-11: no program named by the folder's own git settings
+        stdout: "pipe", stderr: "ignore", stdin: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, windowsHide: true } as any);
+      const t = setTimeout(() => proc.kill("SIGKILL"), GIT_TIMEOUT);
+      const out = await new Response(proc.stdout).text();
+      const code = await proc.exited;
+      clearTimeout(t);
+      return code === 0 ? out.trim().length > 0 : null;
+    } catch { return null; }
+  }
+
+  /** Past Claude Code conversations of a project (best effort: reads Claude's transcript folder;
+   *  undocumented layout, so any failure just yields fewer entries). Newest first. */
+  conversations(projectDir: string, limit = 25) {
+    const dir = join(claudeDir(this.cfg), "projects", transcriptDirName(projectDir));
+    let files: { id: string; f: string; mtime: number; size: number }[] = [];
+    try {
+      for (const n of readdirSync(dir)) {
+        const m = n.match(/^([0-9a-f-]{36})\.jsonl$/);
+        if (!m) continue;
+        const f = join(dir, n);
+        // regular files only — never follow a symlink out of Claude's folder (QB-06)
+        try { const st = lstatSync(f); if (st.isFile()) files.push({ id: m[1], f, mtime: st.mtimeMs, size: st.size }); } catch {}
+      }
+    } catch { return []; }
+    files.sort((a, b) => b.mtime - a.mtime);
+    // the folder name is a lossy mangling ("a b" and "a-b" collide): keep only transcripts whose recorded
+    // cwd is this project (QB-05); bounded reads (head 64 KiB + tail 256 KiB), at most 100 files inspected
+    const out: { id: string; title: string | null; mtime: number; size: number }[] = [];
+    for (const { id, f, mtime, size } of files.slice(0, 100)) {
+      if (out.length >= limit) break;
+      if (transcriptCwd(f, size) !== projectDir) continue;
+      out.push({ id, title: transcriptTitle(f, size), mtime: Math.round(mtime), size });
+    }
+    return out;
+  }
+}
+
+/** Claude Code names a project's transcript folder after its path with non-alphanumerics → '-'. */
+export function transcriptDirName(p: string) { return p.replace(/[^a-zA-Z0-9]/g, "-"); }
+
+export function transcriptPath(cfg: Config, projectDir: string, claudeSessionId: string) {
+  return join(claudeDir(cfg), "projects", transcriptDirName(projectDir), `${claudeSessionId}.jsonl`);
+}
+
+export function findGitDir(p: string): string | null {
+  const g = join(p, ".git");
+  try {
+    const st = statSync(g);
+    if (st.isDirectory()) return g;
+    const m = readFileSync(g, "utf8").match(/^gitdir:\s*(.+)$/m); // worktree / submodule
+    return m ? resolve(dirname(g), m[1].trim()) : null;
+  } catch { return null; }
+}
+
+/** The working directory recorded in the transcript (first `"cwd":"…"` within the first 64 KiB). */
+function transcriptCwd(f: string, size: number): string | null {
+  const n = Math.min(size, 64 * 1024), buf = Buffer.alloc(n);
+  try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, 0); closeSync(fd); } catch { return null; }
+  for (const line of buf.toString("utf8").split("\n")) {
+    if (!line.includes('"cwd":"')) continue;
+    try { const j = JSON.parse(line); if (typeof j.cwd === "string") return j.cwd; } catch {}
+  }
+  return null;
+}
+
+/** Title from the tail of a transcript: custom title > AI title > last prompt. */
+function transcriptTitle(f: string, size: number): string | null {
+  const n = Math.min(size, 256 * 1024);
+  const buf = Buffer.alloc(n);
+  try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, size - n); closeSync(fd); } catch { return null; }
+  let custom: string | null = null, ai: string | null = null, last: string | null = null;
+  for (const line of buf.toString("utf8").split("\n")) {
+    if (!line.includes("itle\"") && !line.includes("\"lastPrompt\"")) continue;
+    try {
+      const j = JSON.parse(line);
+      if (typeof j.customTitle === "string") custom = j.customTitle;
+      else if (typeof j.aiTitle === "string") ai = j.aiTitle;
+      else if (typeof j.lastPrompt === "string") last = j.lastPrompt;
+    } catch {}
+  }
+  const t = custom ?? ai ?? last;
+  return t ? t.replace(/\s+/g, " ").slice(0, 120) : null;
+}
+
+/** D94: the true text of a session's recent messages, for the select view's copy (the terminal shows Claude Code's own
+ *  line breaks; the transcript holds each message as written). Newest last: the prompts, the replies' text, the
+ *  commands of tool calls and their output. Bounded: the last 4 MiB of the file, at most `max` characters in all,
+ *  64 KiB per text; a regular file only (never a link). Undocumented format: anything unknown is skipped. */
+export function transcriptTexts(f: string | null, max = 256 * 1024): string[] {
+  if (!f) return [];
+  let size = 0; try { const st = lstatSync(f); if (!st.isFile()) return []; size = st.size; } catch { return []; }
+  const n = Math.min(size, 4 * 1024 * 1024), buf = Buffer.alloc(n);
+  try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, size - n); closeSync(fd); } catch { return []; }
+  const out: string[] = [];
+  const add = (t: unknown) => { if (typeof t === "string" && /\S/.test(t)) out.push(t.length > 65536 ? t.slice(0, 65536) : t); };
+  const lines = buf.toString("utf8").split("\n");
+  if (n < size) lines.shift(); // a cut first line
+  for (const line of lines) {
+    if (!line.includes('"message"')) continue;
+    let j: any; try { j = JSON.parse(line); } catch { continue; }
+    if ((j.type !== "user" && j.type !== "assistant") || j.isSidechain) continue;
+    const c = j.message?.content;
+    if (typeof c === "string") { add(c); continue; }
+    if (!Array.isArray(c)) continue;
+    for (const p of c) {
+      if (p?.type === "text") add(p.text);
+      else if (p?.type === "tool_use" && p.input && typeof p.input === "object") { for (const k of ["command", "description", "file_path", "pattern", "url", "prompt", "content", "new_string"]) add(p.input[k]); }
+      else if (p?.type === "tool_result") { if (typeof p.content === "string") add(p.content); else if (Array.isArray(p.content)) for (const q of p.content) if (q?.type === "text") add(q.text); }
+    }
+  }
+  let total = 0, i = out.length;
+  while (i > 0 && total + out[i - 1].length <= max) total += out[--i].length;
+  return out.slice(i);
+}

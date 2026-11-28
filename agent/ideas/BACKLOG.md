@@ -1,0 +1,11 @@
+# BACKLOG — open ideas, best first. One line each: `- <idea> — <expected gain>`
+- Remote reach beyond localhost (a LAN bind, a VPN or a tunnel) — the portal from other devices; local only until it is designed with care.
+- Portable playbook pointer: the playbook's `bin/new-project` stamps an absolute playbook path (a playbook-side change) — projects made from a stick copy keep working on another computer.
+- Rail: per-session state for "needs input" (permission prompt) — would need terminal parsing; only if it can stay read-only.
+- Usage: show `rate_limits.spend_limit` when present — gateway spend caps visible.
+- Helper: offer to set `config_dir` + copy the login when the user says they want a USB copy — today it only explains.
+- Pointer scan: optional extra globs (docs/, CHANGELOG) — only if stale pointers show up there.
+- Repoint across multiple playbook names — needed only if the folder is ever renamed, not just moved.
+- A proper icon in the desktop file once the KDE/GNOME relative-icon behaviour is checked on a real desktop — a theme icon for now; integration entries already use web/apad.svg.
+- Windows by hand, end to end: unpack a downloaded copy → Unblock; double-click "Start APAD (Windows)" (SmartScreen / "Open File" warning path as in README); Bun download dialog; portal opens signed in; Install Claude Code (PowerShell installer) → Sign in → a session; usage strip after the first reply; Start menu + desktop shortcuts and start-with-Windows on/off; Stop/Restart; Health "secrets" on a FAT32 stick; same folder on Linux after "Prepare this copy for Linux too" — the user's path, not only the suites.
+- macOS: never run; the per-OS layer has no macOS branches beyond the managed-settings path (Bun + Terminal would need a launcher like the Linux one) — a third system.

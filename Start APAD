@@ -1,0 +1,3 @@
+#!/bin/sh
+# Double-click fallback for file managers that will not run APAD.desktop (e.g. from a USB stick).
+exec bash "$(dirname "$(readlink -f "$0")")/apad" open

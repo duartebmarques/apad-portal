@@ -1,0 +1,1401 @@
+// APAD server: static UI + JSON API + WebSocket PTY bridge. Zero npm deps.
+// Usage: bun server/main.ts [--config FILE] [--state DIR] [--port N] [--bind ADDR] [--command CMD]
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { ServerWebSocket } from "bun";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isIP } from "node:net";
+import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
+import { Projects, transcriptTexts } from "./projects";
+import { GitChecker, type GitState } from "./gitcheck";
+import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
+import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
+import { UsageStore } from "./usage";
+import { NativeRunner } from "./usage-native";
+import * as integration from "./integration";
+import { endProbes, probeClaude, type Probe } from "./claude";
+import { addUserBin, askWindow, dirKey, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
+import { pythonAutoMarker } from "./python";
+import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
+import { REPORT_NAME, type Report } from "./migrate";
+import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
+import { asksBeforeStop, childEnv } from "./sessions";
+import { redact, tail4 } from "./redact";
+import { startKeeper } from "./runtimes";
+import { TASKS, taskList } from "./tasks";
+import * as updateCore from "./update-core";
+import { probeHud, readChoice, readHudJournal, hudDir, type HudProbe } from "./hud";
+import { claudeDir } from "./usage";
+import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
+import * as pih from "./integrate";
+import { testSwitch } from "./testswitch";
+import { autoUpdate, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
+
+// ---- args / config / state ----
+const args = process.argv.slice(2);
+// D60: everything this server prints passes redact() once — with --daemon stdout/stderr ARE the log on disk.
+// Secret shapes plus the current secret values (also the GitHub token); the login URL is printed raw below.
+const rawOut = console.log.bind(console);
+const logSecrets = (): string[] => { // before a value exists (early start-up lines) it is simply not in the list yet
+  const v: string[] = [];
+  try { v.push(cfg.accessToken, cfg.apiKey, cfg.oauthToken); } catch {}
+  try { v.push(TOKEN); } catch {}
+  return [...v, githubToken()];
+};
+for (const k of ["log", "error", "warn", "info"] as const) { const orig = console[k].bind(console); console[k] = (...a: unknown[]) => orig(redact(require("node:util").format(...a), logSecrets())); }
+const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+// Plain one-line reasons, never a stack trace (QA-04/05); the way out of a broken config is --safe (QC-11)
+const fail = (msg: string, hint = ""): never => { console.error(`apad: FAIL — ${msg}${hint}`); process.exit(2); };
+// D60: the owner's files live in PERSONAL/ (where(); an old folder's root config and state/ are used where they are
+// until the launcher moves them — this server never moves anything). --config / --state: tests and dev runs.
+if (!opt("--config") || !opt("--state")) { const e = ensurePersonal(); if (e) fail(e); }
+const W = where.fresh();
+const CONFIG_PATH = opt("--config") ? resolvePath(opt("--config")!, process.cwd()) : W.config;
+const STATE = opt("--state") ? resolvePath(opt("--state")!, process.cwd()) : W.state;
+try { checkWrite(CONFIG_PATH, "settings"); checkWrite(STATE, "state"); } catch (e) { if (e instanceof ProgramWriteError) fail(e.message); throw e; }
+// `--safe` (QC-11): start with defaults (loopback, generated token) even when the config is invalid, so the
+// Settings helper can repair it from the portal.
+const SAFE = args.includes("--safe");
+const fileCfg = loadConfig(CONFIG_PATH);
+const cfg = SAFE ? { ...loadConfig(null), source: fileCfg.source } : fileCfg;
+const safeErrors = SAFE ? [...fileCfg.errors] : [];
+// CLI overrides win over the file, also after a hot reload (`localhost` = 127.0.0.1, QC-12)
+const bindOpt = () => (opt("--bind") === "localhost" ? "127.0.0.1" : opt("--bind"));
+const overrideErrors: string[] = [];
+if (opt("--port") !== undefined && !(/^\d+$/.test(opt("--port")!) && Number(opt("--port")) <= 65535)) overrideErrors.push(`--port "${opt("--port")}" is not a number from 0 to 65535`);
+if (opt("--bind") && !isIP(bindOpt()!)) overrideErrors.push(`--bind "${opt("--bind")}" is not an IP address`);
+const applyOverrides = (c: typeof cfg) => {
+  if (opt("--port") !== undefined && /^\d+$/.test(opt("--port")!)) c.port = Number(opt("--port"));
+  if (opt("--bind") && isIP(bindOpt()!)) c.bind = bindOpt()!;
+  if (opt("--command")) c.command = splitCommand(opt("--command")!); // tests (first launch without a config file)
+  if (SAFE) { // QD-02: keep values that are individually valid and safe (port); never a non-loopback bind or the configured token
+    c.bind = "127.0.0.1"; c.accessToken = "";
+    if (opt("--port") === undefined && !fileCfg.errors.some((e) => /port "/.test(e))) c.port = fileCfg.port;
+    // QE-13: config unreadable (no usable port line) → the last port that worked
+    if (opt("--port") === undefined && fileCfg.errors.some((e) => /cannot read/.test(e))) { try { const lp = Number(readFileSync(join(STATE, "last-port"), "utf8")); if (lp > 0 && lp < 65536) c.port = lp; } catch {} }
+  }
+};
+applyOverrides(cfg);
+cfg.errors.push(...overrideErrors);
+for (const w of cfg.warnings) console.error(`apad: warning — ${w}`);
+// QJ-12: printed and logged (the portal shows the log): the way out is a double-click, never a command
+if (cfg.errors.length) fail(cfg.errors.join("; "), " — double-click APAD: with this settings file it opens the portal in safe mode, where the notice offers the Settings helper to repair it");
+if (SAFE) console.error(`apad: SAFE MODE — loopback only, defaults, generated token${safeErrors.length ? `; config errors: ${safeErrors.join("; ")}` : ""}`);
+// the server works from its own folder: on Linux /proc/<pid>/cwd then follows a rename of the folder, so
+// `apad status`/`stop` from the new place still find this server (QF-05); paths above are already absolute
+try { process.chdir(APAD_DIR); } catch {}
+const WEB = join(APAD_DIR, "web");
+mkdirSync(STATE, { recursive: true, mode: 0o700 });
+// R11/D60: the PERSONAL folder (token, sessions, screens, logs, settings) is private to this user — one owner-only
+// ACL with inheritance on Windows, mode 700 on Linux, at every start; --state / --config (and an old folder's root
+// state/ and config until they move) are protected themselves, as before
+if (!opt("--config") || !opt("--state")) protect(W.personal, true);
+if (WIN) { if (opt("--state") || W.legacyState) protect(STATE, true); if ((opt("--config") || W.legacyConfig) && existsSync(CONFIG_PATH)) protect(CONFIG_PATH, false); }
+
+/** A path inside the APAD folder as `PERSONAL/state/…` (log lines name places inside the APAD folder by their short form). */
+const shortPath = (p: string) => (p.startsWith(APAD_DIR + sep) ? p.slice(APAD_DIR.length + 1).split(sep).join("/") : p);
+// ---- install marker (QC-08): a copied folder never adopts the source's server, token or sessions ----
+function installCheck() {
+  const machine = machineId();
+  const mf = join(STATE, "install.json"), me = { path: APAD_DIR, machine };
+  let prev: any = null;
+  try { prev = JSON.parse(readFileSync(mf, "utf8")); } catch {}
+  // QE-08: same machine and the old path no longer holds an APAD = the folder was MOVED → keep everything
+  if (prev && prev.machine === me.machine && !samePath(prev.path, me.path) && !existsSync(join(prev.path, "server", "main.ts"))) {
+    movedFrom = prev.path;
+    console.error(`apad: this APAD folder moved from ${prev.path} — sessions, token and history kept`);
+  } else if (prev && (!samePath(prev.path, me.path) || prev.machine !== me.machine)) {
+    // state belongs to another folder/machine: archive it (not shown, not resumable — their cwd/ids belong there)
+    const arch = join(STATE, `foreign-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    mkdirSync(arch, { recursive: true, mode: 0o700 });
+    for (const n of readdirSync(STATE)) if (!n.startsWith("foreign-")) { try { renameSync(join(STATE, n), join(arch, n)); } catch {} }
+    console.error(`apad: the saved state came from ${prev.path === me.path ? "another machine" : prev.path} — archived to ${shortPath(arch)}; fresh token and session list`);
+    // R11 (one folder, both systems): this computer's own earlier state comes back — each machine keeps its
+    // sessions, token and history; nothing is mixed
+    const mineBefore = readdirSync(STATE).filter((n) => n.startsWith("foreign-") && join(STATE, n) !== arch).sort().reverse().find((n) => {
+      try { const r = JSON.parse(readFileSync(join(STATE, n, "install.json"), "utf8")); return r.machine === me.machine && (samePath(r.path, me.path) || !existsSync(join(r.path, "server", "main.ts"))); } catch { return false; }
+    });
+    if (mineBefore) {
+      for (const n of readdirSync(join(STATE, mineBefore))) { try { renameSync(join(STATE, mineBefore, n), join(STATE, n)); } catch {} }
+      try { rmdirSync(join(STATE, mineBefore)); } catch {}
+      console.error(`apad: this computer's own earlier state (${shortPath(join(STATE, mineBefore))}) restored — its sessions, token and history`);
+    }
+  } else if (!prev && existsSync(join(STATE, "sessions.json"))) { /* pre-marker state of this folder: adopt */ }
+  writeFileSync(mf, JSON.stringify(me) + "\n", { mode: 0o600 });
+}
+let movedFrom = "";
+let lastCopy = ""; // D77: Share APAD → Open the folder
+installCheck();
+
+/** The GitHub token of the config (not part of Config: only the secrets form and the log redaction read it). */
+function githubToken(): string {
+  try { return (parseConfigText(readFileSync(CONFIG_PATH, "utf8")).get("github.token") ?? []).map((e) => e.v).filter(Boolean)[0] ?? ""; } catch { return ""; }
+}
+/** D60: what a copy of this whole APAD folder would carry — counts and yes/no only, never a value. */
+function personalStatement() {
+  const fs = require("node:fs");
+  const walk = (p: string): { files: number; bytes: number } => { let files = 0, bytes = 0; try { const st = fs.lstatSync(p); if (!st.isDirectory()) return { files: 1, bytes: st.size }; for (const n of fs.readdirSync(p)) { const r = walk(join(p, n)); files += r.files; bytes += r.bytes; } } catch {} return { files, bytes }; };
+  const ls = (d: string): string[] => { try { return fs.readdirSync(d); } catch { return []; } };
+  const mb = (b: number) => (b < 1e6 ? `${Math.max(0.1, Math.round(b / 1e5) / 10)}` : `${Math.round(b / 1e5) / 10}`);
+  const secrets = [["Claude sign-in token", !!cfg.oauthToken], ["Claude API key", !!cfg.apiKey], ["GitHub token", !!githubToken()], ["portal access token", !!cfg.accessToken]].filter(([, on]) => on).map(([n]) => n as string);
+  const screens = ls(join(STATE, "screens")).filter((n) => n.endsWith(".bin")), screenBytes = screens.reduce((a, n) => a + walk(join(STATE, "screens", n)).bytes, 0);
+  const foreign = ls(STATE).filter((n) => n.startsWith("foreign-")), foreignBytes = foreign.reduce((a, n) => a + walk(join(STATE, n)).bytes, 0);
+  const backupsDir = opt("--state") ? join(dirname(STATE), "backups") : W.backups;
+  const backups = (function count(d: string): number { let n = 0; for (const x of ls(d)) { const p = join(d, x); if (fs.statSync(p).isDirectory()) n += count(p); else if (/^APAD\.config/i.test(x)) n++; } return n; })(backupsDir);
+  const personal = opt("--state") ? dirname(STATE) : W.personal;
+  const login = !!cfg.configDir && (samePath(cfg.configDir, personal) || cfg.configDir.startsWith(personal + sep));
+  const parts = { secrets, signInLink: existsSync(join(STATE, "token")) || existsSync(join(STATE, "url")), sessions: sessions.sessions.size, screens: screens.length, screensMB: mb(screenBytes),
+    usage: ls(join(STATE, "usage")).length > 0 || existsSync(join(STATE, "usage-account.json")), log: existsSync(join(STATE, "server.log")), backups, otherComputers: foreign.length, otherMB: mb(foreignBytes), claudeLogin: login };
+  const items = ["your settings", ...(secrets.length ? [`your secrets (${secrets.join(", ")})`] : []), ...(parts.signInLink ? ["this computer's sign-in link"] : []),
+    `${parts.sessions} session${parts.sessions === 1 ? "" : "s"} and ${parts.screens} saved screen${parts.screens === 1 ? "" : "s"} (everything those sessions showed, ${parts.screensMB} MB)`,
+    ...(parts.usage ? ["usage history"] : []), ...(parts.log ? ["the log"] : []), ...(backups ? [`${backups} settings backup${backups === 1 ? "" : "s"} (same secrets)`] : []),
+    ...(foreign.length ? [`history from ${foreign.length} other computer${foreign.length === 1 ? "" : "s"} (${parts.otherMB} MB)`] : []), ...(login ? ["a Claude login"] : [])];
+  const text = `If you copy this whole APAD folder yourself, the copy also carries everything of yours (kept in its PERSONAL folder): ${items.join("; ")}. Anyone who has such a copy can open your APAD and use Claude as you.`;
+  return { text, parts };
+}
+function loadToken(): string {
+  if (cfg.accessToken) return cfg.accessToken;
+  const f = join(STATE, "token");
+  if (existsSync(f)) {
+    const t = readFileSync(f, "utf8").trim();
+    if (t) return t;
+  }
+  const t = randomBytes(24).toString("base64url");
+  writeFileSync(f, t + "\n", { mode: 0o600 });
+  chmodSync(f, 0o600);
+  return t;
+}
+const TOKEN = loadToken();
+const TOKEN_HASH = createHash("sha256").update(TOKEN).digest();
+
+/** Constant-time token check (hash first so lengths always match). */
+function tokenOk(given: string | null | undefined): boolean {
+  if (!given) return false;
+  return timingSafeEqual(createHash("sha256").update(given).digest(), TOKEN_HASH);
+}
+/** API: header only (Bearer / X-APAD-Token). `?token=` only for WebSockets (browsers cannot set
+ *  headers there) — the page itself reads it client-side on first load (QA-10). */
+function headerToken(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (auth?.startsWith("Bearer ")) return auth.slice(7).trim();
+  return req.headers.get("x-apad-token");
+}
+
+/** DNS-rebinding hygiene: only IP-literal hosts or localhost may address the server (QA-10). */
+function hostOk(req: Request): boolean {
+  const h = req.headers.get("host");
+  if (!h) return false;
+  let name: string;
+  try { name = new URL(`http://${h}`).hostname; } catch { return false; }
+  name = name.replace(/^\[|\]$/g, "");
+  return name === "localhost" || isIP(name) !== 0;
+}
+
+// ---- projects / sessions / usage ----
+const projects = new Projects(cfg);
+// sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
+const billing = () => (cfg.apiKey ? "api" : "subscription");
+const usage = new UsageStore(STATE, billing);
+// D96: is the project up to date with its git server — when a session starts (never delaying it), when its launch
+// dialog opens, and every few minutes while a session works in it (ls-remote first: a fetch only when the server moved)
+const gitc = new GitChecker(() => githubToken(), testSwitch("APAD_TEST_GIT") || "git");
+const GIT_MODES = new Set(["new", "continue", "resume", "pick", "integrate"]);
+const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
+function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitPush, () => {}); }
+// D60: the helper's and the tasks' working folder — PERSONAL/work (with --state: beside that folder; never the program part)
+const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
+// QE-08: after a move, point this machine's start/menu entries at the new location quietly
+if (movedFrom) { try { const st = integration.status(STATE); if (st.moved || st.broken) { integration.repair(STATE); console.error("apad: start/menu entries now point at the new location"); } } catch (e) { console.error("apad: could not update the start/menu entries:", (e as Error).message); } }
+
+// ---- http helpers ----
+const SEC_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+  "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...SEC_HEADERS } });
+
+function serveStatic(pathname: string): Response {
+  let rel: string;
+  try { rel = decodeURIComponent(pathname); } catch { return new Response("bad request", { status: 400 }); }
+  if (rel.includes("\0")) return new Response("bad request", { status: 400 });
+  if (rel === "/" || rel === "") rel = "/index.html";
+  const file = resolve(WEB, "." + rel);
+  if (!file.startsWith(WEB + sep)) return new Response("not found", { status: 404 });
+  try { if (!statSync(file).isFile()) throw 0; } catch { return new Response("not found", { status: 404 }); }
+  return new Response(Bun.file(file), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
+}
+
+/** Browsers always send Origin on WS; it must match the Host we were reached on. */
+function originOk(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true; // non-browser client; the token is still required
+  try { return new URL(origin).host === req.headers.get("host"); } catch { return false; }
+}
+
+// ---- events channel: sessions list + usage pushed to every open UI ----
+const eventSockets = new Set<ServerWebSocket<ViewerData>>();
+const broadcast = (msg: unknown) => { const t = JSON.stringify(msg); for (const w of eventSockets) w.send(t); };
+const tasksEnded = new Set<string>();
+sessions.onChange = () => {
+  broadcast({ type: "sessions", sessions: sessions.list() });
+  // R12: a fix (install, sign-in…) just ended → re-check Claude Code so the checklist updates by itself
+  for (const s of sessions.sessions.values()) if (s.meta.mode === "task" && !s.running && !tasksEnded.has(s.id)) { tasksEnded.add(s.id); void reprobe(); }
+};
+setTimeout(() => void reprobe(), 50);
+projects.onChange = () => broadcast({ type: "projects" });
+sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
+if (process.env.APAD_TEST_RC === "on") sessions.rcKnown = true;
+sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) gitAfterStart(s.meta.path); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
+// D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
+let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
+const parallelPush = () => broadcast({ type: "parallel", foreign, known: foreignKnown });
+async function scanMachine() {
+  if (scanning) return; scanning = true;
+  try {
+    const live = [...sessions.sessions.values()].filter((x) => x.running && x.meta.mode !== "task");
+    if (!cfg.parallelCheck || !live.length) { if (foreign.length) { foreign = []; parallelPush(); } return; }
+    const argv = claudeProbe?.caps?.agentsJson !== false && (claudeProbe?.state === "ok" || process.env.APAD_PROBE_CAPS === "off") ? [...cfg.command, "agents", "--json"] : null;
+    const list = await machineSessions(argv, childEnv(cfg), claudeDir(cfg));
+    const own = new Set<string>(), ownPids = new Set<number>();
+    for (const x of sessions.sessions.values()) { if (x.meta.claudeSessionId) own.add(x.meta.claudeSessionId); const pid = x.info().pid; if (pid) ownPids.add(pid); }
+    const projs = projects.list().projects.map((p) => ({ path: p.path, key: repoKey(p.path) }));
+    const next = (list ?? []).filter((f) => !(f.sessionId && own.has(f.sessionId)) && !ownPids.has(f.pid)).map((f) => ({ ...f, project: projectOf(f.cwd, projs) ?? "" })).filter((f) => f.project);
+    const changed = JSON.stringify(next) !== JSON.stringify(foreign) || foreignKnown !== !!list;
+    foreign = next; foreignKnown = !!list;
+    if (changed) parallelPush();
+  } catch {} finally { scanning = false; }
+}
+setInterval(() => { if (eventSockets.size) void scanMachine(); }, Number(process.env.APAD_PARALLEL_POLL_MS) || 60e3);
+// D71: Claude Code's own `/usage` (no model request, $0) is the primary source of plan limits: run in the background
+// while a portal is connected and the numbers are older than 5 minutes (1 minute once a window's reset has passed),
+// and on a click on the strip. The HUD heartbeat (D70) is read only while it does not work.
+const native = new NativeRunner(() => cfg, join(STATE, "usage-probe"), (u, at) => usage.setNative(u, at),
+  () => { usage.native = { ...native.st }; broadcast({ type: "usage", usage: usage.snapshot() }); },
+  undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || 30000, Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter
+usage.native = { ...native.st };
+const nativeWorks = () => native.st.at !== null && Date.now() - native.st.at < 15 * 60e3 && native.st.state !== "unavailable" && native.st.state !== "failed";
+const resetPassed = () => { const a = usage.account, t = Date.now(); return !!a && [a.fiveHour, a.sevenDay, ...(a.models ?? [])].some((w) => w?.resetsAt && w.resetsAt < t); };
+const NATIVE_OFF = process.env.APAD_NATIVE_USAGE === "off"; // tests whose stand-in Claude Code is not meant to be asked
+setInterval(() => { if (!NATIVE_OFF && eventSockets.size && native.due(resetPassed() ? 60e3 : 5 * 60e3)) void native.refresh(); }, Number(process.env.APAD_NATIVE_TICK_MS) || 15000);
+setInterval(async () => { // D96: the folders sessions work in, re-checked: cheap (ls-remote) unless the server moved
+  if (!cfg.gitCheck) return;
+  const paths = new Map<string, string>(); for (const s of sessions.sessions.values()) if (s.running && (GIT_MODES.has(s.meta.mode) || s.meta.integrate)) paths.set(dirKey(s.meta.path), s.meta.path);
+  for (const path of paths.values()) {
+    try {
+      const before = gitc.get(path); if (!before) { gitPush(await gitc.check(path, { fetch: true })); continue; }
+      const t = before.upstream ? await gitc.remoteTip(path) : null;
+      let after = await gitc.check(path, { fetch: !!t && (!!t.reach || (!!t.tip && t.tip !== t.local)) });
+      if (cfg.parallelCheck && before.tip && after.tip && after.tip !== before.tip) after = await gitc.markMoved(after, before.tip); // D98
+      if (JSON.stringify({ ...after, at: 0, text: "" }) !== JSON.stringify({ ...before, at: 0, text: "" })) gitPush(after);
+    } catch {}
+  }
+}, Number(process.env.APAD_GIT_POLL_MS) || 5 * 60e3);
+setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
+setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
+
+const PLAYBOOK = playbookDir(); // env APAD_PLAYBOOK_DIR: tests only
+const SERVER_STARTED = new Date().toISOString();
+// Settings form keys: [key, section, multi-valued]
+const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
+  ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false]];
+const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
+
+// ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
+let movedTo = ""; // QF-05: where the folder is now, if it was moved while running ("?" = unknown)
+const running = { bind: cfg.bind, port: cfg.port, accessToken: cfg.accessToken };
+const SKIP_FILE = join(STATE, "setup-skipped");
+const RC_SEEN = join(STATE, "remote-control-notice-seen"); // D95: the one-time "sessions now start with Remote Control"
+let configState = { errors: [...safeErrors] as string[], restart: [] as string[], mtime: (() => { try { return statSync(CONFIG_PATH).mtimeMs; } catch { return 0; } })() };
+// ---- D60 migration notice: the launcher moved an old folder's files; shown until OK ----
+// The report lives next to the state folder (PERSONAL/migration.json; with --state: beside that folder)
+const REPORT_FILE = opt("--state") ? join(dirname(STATE), REPORT_NAME) : join(W.personal, REPORT_NAME);
+function migrationInfo(): { lines: string[]; legacy: boolean } | null {
+  let r: Report | null = null; try { r = JSON.parse(readFileSync(REPORT_FILE, "utf8")); } catch {}
+  const lines: string[] = [];
+  if (r && !r.seen) {
+    const bk = r.backups ?? "PERSONAL/backups";
+    if (r.moved.length) lines.push("APAD now keeps everything that is yours in one folder named PERSONAL, inside the APAD folder: your settings, sign-in, sessions, saved screens and log. Nothing was deleted. Updates replace the program and never touch PERSONAL.");
+    for (const w of r.aside) lines.push(`Two different copies of ${w === "settings" ? "your settings" : "your session data"} were found. APAD uses the one in PERSONAL; the other is kept in ${bk}.`);
+    if (r.strays) lines.push(`${r.strays} loose ${r.strays === 1 ? "copy" : "copies"} of your settings ${r.strays === 1 ? "was" : "were"} found in the APAD folder and moved to ${bk}. ${r.strays === 1 ? "It" : "They"} can contain your secrets.`);
+    if (r.linked) lines.push(`Your session data folder is a link to ${r.linked}, a place outside the APAD folder. APAD keeps using it there: that data is not inside PERSONAL and does not travel with this folder or its copies.`);
+    if (r.pending.length) lines.push(`${r.pending.length} ${r.pending.length === 1 ? "item was" : "items were"} in use and could not be moved yet. APAD moves them the next time it starts.`);
+  }
+  // a new program started on the old layout (portal Restart after a copy-over): it moves at the next cold start
+  const legacy = !opt("--state") && !opt("--config") && (W.legacyState || W.legacyConfig);
+  return lines.length || legacy ? { lines, legacy } : null;
+}
+// ---- D60: the development folder versus the daily APAD ----
+// A development checkout started on its own settings (double-click, no --config) refuses to keep secrets: agent
+// sessions working there could read them, and its portal runs half-finished code. "Create my daily APAD" moves them.
+const DEV = kind(APAD_DIR) === "dev" && !opt("--config");
+const DEV_SECRETS_NOTE = "This development folder still holds your secrets. Move them to your daily APAD (APAD menu → This computer → Create my daily APAD).";
+const DEV_REFUSAL = "This is the development folder. Secrets are saved only in your daily APAD.";
+const hasSecrets = () => !!(cfg.oauthToken || cfg.apiKey || cfg.accessToken || githubToken());
+/** The green record: the selftest's last step writes `.git/apad-green` = the tree of the working
+ *  files; the daily APAD may be made only from a clean tree whose HEAD is exactly that tree. Null = OK, else why not. */
+const NOT_GREEN = "This version has not passed APAD's own tests yet. Press Run the tests (about half a minute), then press Create my daily APAD again.";
+async function greenProblem(): Promise<string | null> {
+  if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version is tested.";
+  const g = async (...a: string[]) => (await runCapture(["git", "-C", APAD_DIR, ...a], 15000)).out.trim();
+  if (await g("status", "--porcelain", "--untracked-files=normal")) return "The development folder has changes that are not committed. Commit them and run the tests, then try again.";
+  const gitDir = resolve(APAD_DIR, await g("rev-parse", "--git-dir"));
+  let green = ""; try { green = readFileSync(join(gitDir, "apad-green"), "utf8").trim(); } catch {}
+  if (!green || green !== (await g("rev-parse", "HEAD^{tree}"))) return NOT_GREEN;
+  return null;
+}
+const PLAIN_COPY_UPDATE = "This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.";
+const LEGACY_NOTE = "Your personal files move into the PERSONAL folder the next time APAD starts after Stop or after this computer restarts.";
+/** The result of the last update / undo, until the user has seen it. */
+function updateNote() {
+  try { const l = updateCore.status().last; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? l : null; } catch { return null; }
+}
+function configInfo() {
+  const mig = migrationInfo();
+  return { devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, newProjectsRoots: cfg.newProjectsRoots,
+    playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
+}
+/** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
+ *  allowed/denied tools). Without them, or without a working Claude Code, they do not start: a plain reason
+ *  and the route that works instead. */
+async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untrusted = false): Promise<string | null> {
+  if (process.env.APAD_PROBE_CAPS === "off") return null; // tests with fake programs that do not describe themselves
+  if (!claudeProbe) await reprobe();
+  const pr = claudeProbe;
+  const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
+  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (Playbook entry in the rail)"
+    : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Health to get the helper";
+  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Health.`;
+  const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
+    ...(kind !== "sync" ? [[pr.caps.disallowedTools, "its list of denied commands (--disallowedTools), which keeps your secrets out of reach"] as [boolean, string]] : []),
+    // R15: a project from someone else: its own Claude settings, hooks and MCP servers must stay off
+    ...(kind === "integrate" && untrusted ? [[pr.caps.settingSources, "switching off the project's own Claude settings and hooks (--setting-sources)"], [pr.caps.strictMcpConfig, "switching off the project's own MCP servers (--strict-mcp-config)"]] as [boolean, string][] : [])];
+  const miss = need.filter(([ok]) => !ok).map(([, w]) => w);
+  if (pr.state === "rejects-flags") miss.push("APAD's options (the configured command rejects them)");
+  return miss.length ? `${who} was not started: this Claude Code cannot give it ${miss.join(", ")}, and it never runs without them. ${instead}.` : null;
+}
+
+// ---- R12: Claude Code probe (no model tokens): drives the Get started checklist, health and reduced mode ----
+let lastOnboardingBackup: { file: string; backup: string | null } | null = null;
+let claudeProbe: Probe | null = null, probing: Promise<void> | null = null;
+// ---- R14 Claude HUD guarantee: probe after every Claude Code probe; INSTALL starts by itself (visible task) ----
+let hudProbe: HudProbe | null = null;
+let hudAutoTried = false; // one automatic install per server run: a task that died without a result never loops
+const HUD_TASK = "hud", HUD_AUTO = process.env.APAD_HUD_AUTO !== "off" && !process.env.APAD_NO_FETCH; // tests: no automatic install or update
+const hudArgv = (action: string, ...extra: string[]) => [process.execPath, join(APAD_DIR, "server", "hud-cli.ts"), action, "--config", CONFIG_PATH, "--state", STATE, ...extra];
+const hudTaskRunning = () => [...sessions.sessions.values()].some((s) => s.meta.mode === "task" && s.meta.taskId === HUD_TASK && s.running);
+function hudRefresh(): HudProbe | null {
+  try { hudProbe = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: STATE, claudeUsable: ["ok", "rejects-flags"].includes(claudeProbe?.state ?? "") } /* E2E-12: installed is enough (no sign-in needed to set up the HUD) */); }
+  catch (e) { console.error("claude hud probe failed:", (e as Error).message); }
+  return hudProbe;
+}
+function hudTask(action: string, title: string, ...extra: string[]) { return sessions.task(HUD_TASK, title, hudArgv(action, ...extra)); }
+function hudAuto() {
+  const h = hudProbe; if (!h || !HUD_AUTO || SAFE || hudTaskRunning()) return;
+  if (h.state === "install") { if (hudAutoTried) return; hudAutoTried = true; try { hudTask("install", "Install Claude HUD"); console.log("claude hud: not installed, no status line — installing it (visible task)"); } catch (e) { console.error("claude hud install could not start:", (e as Error).message); } return; }
+  const last = readChoice(STATE).lastUpdate;
+  if (h.state === "ok" && (!last || Date.now() - Date.parse(last) > 24 * 3600e3)) { // the newest version, quietly, once a day
+    void runCapture(hudArgv("update"), 600000).then(() => { hudRefresh(); hudAuto(); broadcast({ type: "config", info: configInfo() }); }); // a newer version needing a prerequisite → fixed by itself
+  }
+}
+/** E2E-09: a computer without Claude Code gets it by itself — Anthropic's official installer as a visible task, once per
+ *  server run (the Get started list shows it running; a failure leaves the Install button). Only for the default
+ *  command and when nothing usable was found anywhere; tests and safe mode never install. */
+let claudeAutoTried = false;
+const claudeInstalling = () => [...sessions.sessions.values()].some((s) => s.meta.mode === "task" && s.meta.taskId === "install-claude" && s.running);
+function claudeAuto() {
+  const p = claudeProbe;
+  // test switch (test runs only) APAD_TEST_CLAUDE_INSTALLER=<script>: a stand-in for the official installer (run with this Bun), so the
+  // whole path — missing → installer task → found in <home>/.local/bin → usable — is tested without the network
+  const stand = testSwitch("APAD_TEST_CLAUDE_INSTALLER");
+  if (!p || claudeAutoTried || !(HUD_AUTO || stand) || SAFE || p.state !== "missing" || p.candidates.length || cfg.command[0] !== "claude" || claudeInstalling()) return;
+  claudeAutoTried = true;
+  const t = TASKS.find((x) => x.id === "install-claude"); if (!t) return;
+  try { sessions.task(t.id, t.title, stand ? [process.execPath, stand] : t.argv(cfg)); console.log("claude: not installed — installing it with Anthropic's official installer (visible task)"); }
+  catch (e) { console.error("claude install could not start:", (e as Error).message); }
+}
+/** D105: the playbook's tools are Python, which sessions run all the time — a computer without a working Python 3 gets
+ *  one for this user by itself, as a visible task (server/python.ts), ONCE: the marker in the state folder keeps a
+ *  failed attempt from repeating at every start (Health's Install Python stays the repair). Offline is a failed
+ *  attempt; APAD_NO_FETCH / APAD_HUD_AUTO=off (tests) and safe mode never try, unless a test names a stand-in server. */
+function pythonAuto() {
+  const stand = testSwitch(WIN ? "APAD_TEST_PY_API" : "APAD_TEST_PY_BASE");
+  if (SAFE || !(HUD_AUTO || stand) || !(WIN || process.platform === "linux") || existsSync(pythonAutoMarker(STATE)) || pythonArgv()) return;
+  const t = TASKS.find((x) => x.id === "install-python"); if (!t) return;
+  try {
+    writeFileSync(pythonAutoMarker(STATE), JSON.stringify({ at: new Date().toISOString() }) + "\n", { mode: 0o600 });
+    sessions.task(t.id, t.title, t.argv(cfg)); console.log("python: none that runs — installing one for this user (visible task)");
+  } catch (e) { console.error("python install could not start:", (e as Error).message); }
+}
+setTimeout(pythonAuto, 1500);
+function claudeSummary() {
+  const p = claudeProbe;
+  if (!p) return { checking: true };
+  return { state: p.state, detail: p.detail, path: p.path, configured: p.configured, candidates: p.candidates, version: p.version, missingCaps: p.missingCaps,
+    installing: claudeInstalling(), signIn: p.signIn, usable: p.usable, reduced: p.reduced, onboardingPending: p.onboardingPending, claudeJson: p.claudeJson, settingsIssue: p.settingsIssue,
+    statusLineBlocked: p.statusLineBlocked, configDirIssue: p.configDirIssue, canSetupToken: p.caps.setupToken, canAuthLogin: p.caps.authStatus, at: p.at,
+    hud: hudProbe ? { ...hudProbe, running: hudTaskRunning() } : null };
+}
+function reprobe(): Promise<void> {
+  if (probing) return probing;
+  probing = (async () => {
+    try {
+      addUserBin(); // E2E-11: Claude Code installed while APAD runs (its official place) is reached by everything from now on
+      claudeProbe = await probeClaude(cfg, childEnv(cfg));
+      const apply = process.env.APAD_PROBE_CAPS !== "off"; // tests with fake programs keep every flag unless they test reduced mode
+      sessions.caps = apply && (claudeProbe.state === "ok" || claudeProbe.state === "rejects-flags") ? claudeProbe.caps : {};
+      sessions.rejectsFlags = apply && claudeProbe.state === "rejects-flags";
+      sessions.signIn = claudeProbe.signIn;
+      // D95: Remote Control only when this Claude Code lists it and takes APAD's options; a new version tries again
+      if (sessions.rcVersion !== claudeProbe.version) { sessions.rcRefused = false; sessions.rcVersion = claudeProbe.version; }
+      sessions.rcKnown = claudeProbe.state === "ok" ? !!claudeProbe.caps.remoteControl : claudeProbe.state === "rejects-flags" ? false : null;
+      if (process.env.APAD_TEST_RC === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
+      sessions.rejected = apply ? claudeProbe.rejected : [];
+      hudRefresh(); hudAuto(); claudeAuto();
+      broadcast({ type: "config", info: configInfo() });
+    } catch (e) { console.error("claude probe failed:", (e as Error).message); }
+    finally { probing = null; }
+  })();
+  return probing;
+}
+function pollConfig() {
+  // QF-05: the APAD folder was renamed/moved while running → keep the running settings (never fall back to
+  // defaults), say so once, and let Restart continue from the new place
+  if (!movedTo && !existsSync(join(APAD_DIR, "server", "main.ts"))) {
+    let now = ""; try { now = require("node:fs").realpathSync(process.cwd()); } catch {}
+    movedTo = now && existsSync(join(now, "server", "main.ts")) ? now : "?";
+    console.error(`apad: the APAD folder was moved or renamed while running${movedTo !== "?" ? ` (now ${movedTo})` : ""}; settings kept until a restart`);
+    broadcast({ type: "config", info: configInfo() });
+  }
+  if (movedTo) return;
+  let m = 0; try { const st = statSync(CONFIG_PATH); m = st.mtimeMs; if (st.mode & 0o077) chmodSync(CONFIG_PATH, 0o600); } catch {} // QD-01: mode-only widening too
+  if (m === configState.mtime) return;
+  configState.mtime = m;
+  const next = loadConfig(CONFIG_PATH);
+  if (SAFE) { // safe mode never applies the file; it only tells whether it is fixed (then: restart = leave safe mode)
+    configState.errors = next.errors; configState.restart = next.errors.length ? [] : ["leave safe mode"];
+    broadcast({ type: "config", info: configInfo() }); return;
+  }
+  applyOverrides(next);
+  if (next.errors.length) { configState.errors = next.errors; broadcast({ type: "config", info: configInfo() }); return; } // keep running config
+  configState.errors = [];
+  for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
+  cfg.source = next.source; cfg.warnings = next.warnings;
+  configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
+  console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
+  void scanPlaybook(false); void reprobe();
+  broadcast({ type: "config", info: configInfo() });
+  broadcast({ type: "projects" });
+}
+setInterval(pollConfig, Number(process.env.APAD_CONFIG_POLL_MS) || 2000).unref?.();
+
+async function body(req: Request): Promise<any> {
+  try { const b = await req.json(); return b && typeof b === "object" ? b : null; } catch { return null; }
+}
+
+const shellQuote = (a: string) => (/^[A-Za-z0-9_\/.:=@%+,-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+
+function startError(e: unknown): Response {
+  const msg = (e as Error).message ?? "";
+  if ((e as any)?.status && (e as any).status < 500) return json({ error: msg }, (e as any).status); // a plain, specific reason (QG-02/11/17)
+  console.error("session start failed:", msg);
+  const why = /ENOENT|not found|No such file/i.test(msg) ? "command not found" : /EACCES|permission/i.test(msg) ? "permission denied" : "it failed to start";
+  return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Health can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
+}
+
+// ---- new project (M5, D25): stamp with the playbook's bin/new-project, then open a session ----
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** D86: the folder for new projects may not exist yet (a fresh computer: the default ~/Projects; settings copied
+ *  from another computer) — it is made when first needed; null, or the plain text when it cannot be made. */
+function ensureNewRoot(root: string): string | null {
+  try { mkdirSync(root, { recursive: true }); return statSync(root).isDirectory() ? null : `The folder for new projects, ${root}, is not a folder. Choose another one in APAD menu → Settings.`; }
+  catch (e) { return `The folder for new projects, ${root}, does not exist and APAD could not make it (${(e as any)?.code ?? "unknown reason"}). Choose another one in APAD menu → Settings.`; }
+}
+async function newProject(b: any): Promise<Response> {
+  if (!b || typeof b.name !== "string") return json({ error: "name (string) is required" }, 400);
+  const name = b.name.trim();
+  if (!NAME_RE.test(name) || name.endsWith(".git") || name.endsWith(".")) return json({ error: "name: letters, digits, '.', '_' or '-', up to 64, starting with a letter or digit, not ending with '.' (no slashes or spaces)" }, 400);
+  const np = nameProblem(name); if (np) return json({ error: `name: ${np}` }, 400); // the same rules on both systems (a copy opens on either)
+  if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
+  if (!cfg.newProjectsRoots.length) return json({ error: "no new_projects_root configured that is also a project root (Settings helper)" }, 409);
+  const root = b.root ? cfg.newProjectsRoots.find((r) => samePath(r, resolve(b.root))) : cfg.newProjectsRoots[0]; // trailing slash / case (Windows) ignored
+  if (!root) return json({ error: "root must be one of the new_projects_root folders" }, 403);
+  const noRoot = ensureNewRoot(root); if (noRoot) return json({ error: noRoot }, 409);
+  const dir = join(root, name);
+  if (existsSync(dir)) return json({ error: `${name} already exists in ${root}` }, 409);
+  const stamp = join(PLAYBOOK, "bin", "new-project");
+  if (!existsSync(stamp)) return json({ error: playbookMissingMsg() }, 409);
+  mkdirSync(dir, { recursive: false });
+  const cleanup = () => { try { if (readdirSync(dir).length === 0) rmdirSync(dir); } catch {} }; // only the folder we just made, only if still empty
+  const r = stampProject(PLAYBOOK, dir, true); // R11: the templates contract in TypeScript — no bash needed
+  const out = r.out.trim();
+  if (!r.ok) {
+    const left = (() => { try { return readdirSync(dir).length; } catch { return 0; } })();
+    cleanup();
+    return json({ error: `Stamping the new project from the playbook failed: ${out.split("\n").slice(-2).join(" / ") || "no output"}${left ? ` — ${dir} was left as it is (it has files)` : " — nothing was created"}` }, 422);
+  }
+  const proj = projects.resolve(dir);
+  if (!proj) return json({ error: "project created but it is not inside a configured root", created: dir }, 500);
+  broadcast({ type: "projects" });
+  try {
+    const s = sessions.create({ path: proj.path, name: proj.name, cols: b.cols, rows: b.rows, mode: "new", extra: [] });
+    return json({ project: { name: proj.name, path: proj.path }, stamp: out, session: s.info() }, 201);
+  } catch (e) { // D87: the project IS there — say so, or the user creates it again and is told it already exists
+    const r = startError(e), why = ((await r.json().catch(() => ({}))) as any).error ?? "it failed to start";
+    return json({ error: `The project ${proj.name} was created, but its first session did not start: ${why}`, created: dir }, r.status);
+  }
+}
+
+// ---- R15 Project Integration Helper: plain steps as a visible task, then the AI helper session in the project ----
+const intTask = (id: string) => `integrate-${id}`;
+/** E2E-15: who the saved GitHub token belongs to (GitHub's /user; the token only in that request's header), so the
+ *  owner's own repositories count as theirs without a separate GitHub user setting. github.user still wins. */
+let tokenLogin: { tok: string; login: string } | null = null;
+async function githubLogin(): Promise<string> {
+  const u = githubUser(); if (u) return u;
+  const tok = githubToken(); if (!tok) return "";
+  if (tokenLogin?.tok === tok) return tokenLogin.login;
+  try {
+    const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(10000) });
+    const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
+    tokenLogin = { tok, login }; return login;
+  } catch { return ""; }
+}
+const githubUser = () => { try { return (parseConfigText(readFileSync(CONFIG_PATH, "utf8")).get("github.user") ?? []).map((e) => e.v).filter(Boolean)[0] ?? ""; } catch { return ""; } };
+const helperOf = (dir: string) => [...sessions.sessions.values()].filter((s) => s.meta.integrate && samePath(s.meta.path, dir)).sort((a, b) => b.meta.startedAt.localeCompare(a.meta.startedAt))[0];
+const checking = new Set<string>();
+/** A record as the portal shows it: its steps, the task and helper sessions, listed or not. After the helper ended, the
+ *  playbook's check runs again once (its verdict is what "done" means). */
+async function integrationView(r: pih.Rec) {
+  const h = helperOf(r.workDir), task = [...sessions.sessions.values()].find((s) => s.meta.mode === "task" && s.meta.taskId === intTask(r.id));
+  if (r.state === "ready" && h && !h.running && h.meta.endedAt && (!r.steps.check || r.steps.check.at < h.meta.endedAt) && !checking.has(r.id)) await recheck(r);
+  return { ...r, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
+    listed: !!projects.resolve(r.workDir), done: !!r.steps.check?.ok };
+}
+async function recheck(r: pih.Rec) {
+  checking.add(r.id);
+  try { const c = await pih.adoptionCheck(PLAYBOOK, r.workDir); r.steps.check = { line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") }; pih.saveRec(STATE, r); }
+  finally { checking.delete(r.id); }
+}
+/** Add `dir` (a folder outside every project folder) to the project folders (the user confirmed it in the dialog). */
+function addRoot(dir: string): string | null {
+  const kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
+  const cur = (kv.get("projects.root") ?? []).map((e: any) => e.v).filter(Boolean);
+  const vals = [...(cur.length ? cur : cfg.roots), dir];
+  try { setConfigValues(CONFIG_PATH, "root", vals, "Projects"); } catch { return "APAD could not save the new project folder in your settings."; }
+  const next = loadConfig(CONFIG_PATH); applyOverrides(next);
+  if (next.errors.length) return `Your settings have a problem, so the folder was not added: ${next.errors[0]}`;
+  cfg.roots = next.roots; cfg.newProjectsRoots = next.newProjectsRoots;
+  try { configState.mtime = statSync(CONFIG_PATH).mtimeMs; } catch {}
+  broadcast({ type: "config", info: configInfo() }); broadcast({ type: "projects" });
+  return null;
+}
+async function integrateApi(req: Request, p: string): Promise<Response | null> {
+  if (p === "/api/integrations" && req.method === "GET") return json({ integrations: await Promise.all(pih.listRecs(STATE).map(integrationView)), playbook: existsSync(join(PLAYBOOK, "templates", "project")) });
+  if (req.method !== "POST") return null;
+  const b = await body(req);
+  if (p === "/api/integrate/link") { // live check of a pasted link (nothing is downloaded)
+    const l = pih.parseRepoLink(b?.link); if ("error" in l) return json({ error: l.error }, 400);
+    const root = typeof b?.root === "string" && b.root ? cfg.newProjectsRoots.find((r) => samePath(r, resolve(b.root))) : cfg.newProjectsRoots[0];
+    return json({ owner: l.owner, repo: l.repo, url: l.url, dest: root ? pih.freeDest(root, l.name) : null });
+  }
+  if (p === "/api/integrate") {
+    if (!b || (b.source !== "local" && b.source !== "github")) return json({ error: "source must be local or github" }, 400);
+    if (!existsSync(join(PLAYBOOK, "templates", "project"))) return json({ error: playbookMissingMsg() }, 409);
+    const id = randomBytes(8).toString("hex"), now = new Date().toISOString();
+    let rec: pih.Rec;
+    if (b.source === "github") {
+      const l = pih.parseRepoLink(b.link); if ("error" in l) return json({ error: l.error }, 400);
+      if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
+      if (!cfg.newProjectsRoots.length) return json({ error: "There is no folder for new projects in your settings (APAD menu → Settings → new_projects_root)." }, 409);
+      const root = b.root ? cfg.newProjectsRoots.find((r) => samePath(r, resolve(b.root))) : cfg.newProjectsRoots[0];
+      if (!root) return json({ error: "root must be one of the new_projects_root folders" }, 403);
+      const noRoot = ensureNewRoot(root); if (noRoot) return json({ error: noRoot }, 409);
+      const dest = pih.freeDest(root, l.name); if (!dest) return json({ error: `There are already too many folders named ${l.name} in ${root}.` }, 409);
+      const me = await githubLogin(), own = !!me && me.toLowerCase() === l.owner.toLowerCase();
+      rec = { id, createdAt: now, source: "github", link: l.url, owner: l.owner, untrusted: !own, dir: dest, workDir: dest, name: basename(dest), state: "preparing", steps: {} };
+    } else {
+      if (typeof b.path !== "string" || !b.path.trim()) return json({ error: "Type the folder of the project." }, 400);
+      const raw = b.path.trim(), why = badPathReason(raw);
+      if (why) return json({ error: `That folder name cannot be used: ${why}.` }, 400);
+      const abs = resolvePath(raw, process.env.HOME || require("node:os").homedir());
+      const rp = realPath(abs);
+      if (!rp || !statSync(rp).isDirectory()) return json({ error: `There is no folder ${abs}.` }, 404);
+      const apad = realPath(APAD_DIR) ?? APAD_DIR, pbr = realPath(PLAYBOOK) ?? PLAYBOOK;
+      if ([apad, pbr].some((x) => samePath(rp, x) || insidePath(rp, x) || insidePath(x, rp))) return json({ error: "That is the APAD folder, its playbook, or a folder that holds them. Choose a project folder." }, 403);
+      let proj = projects.resolve(rp);
+      if (!proj) {
+        const parent = dirname(rp);
+        if (parent === rp || dirname(parent) === parent) return json({ error: "A folder directly on a drive cannot be added as a project. Move the project into a folder first." }, 403);
+        if (basename(rp).startsWith(".")) return json({ error: "Hidden folders (names starting with a dot) are not shown as projects. Rename the folder first." }, 403);
+        if (b.addRoot !== true) return json({ error: `${rp} is not in your project folders.`, needsRoot: { folder: rp, parent } }, 409);
+        const e = addRoot(parent); if (e) return json({ error: e }, 500);
+        proj = projects.resolve(rp);
+        if (!proj) return json({ error: "The folder was added to your project folders, but the project is still not listed." }, 500);
+      }
+      if (pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
+      rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
+    }
+    pih.saveRec(STATE, rec);
+    try {
+      const [s] = sessions.task(intTask(id), `Integrate ${rec.name}: plain steps`, [process.execPath, join(APAD_DIR, "server", "integrate-cli.ts"), "prepare", "--config", CONFIG_PATH, "--state", STATE, "--id", id], b.cols, b.rows);
+      return json({ integration: await integrationView(rec), session: s.info() }, 201);
+    } catch (e) { return startError(e); }
+  }
+  const r = typeof b?.id === "string" ? pih.loadRec(STATE, b.id) : null;
+  if (!r) return json({ error: "no such integration" }, 404);
+  if (p === "/api/integrate/check") { if (r.state !== "ready") return json({ error: "The plain steps are not finished." }, 409); await recheck(r); return json({ integration: await integrationView(r) }); }
+  if (p === "/api/integrate/forget") { if ([...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running)) return json({ error: "It is still being prepared." }, 409); rmSync(join(pih.recDir(STATE), `${r.id}.json`), { force: true }); return json({ ok: true }); }
+  if (p === "/api/integrate/helper") {
+    if (r.state !== "ready") return json({ error: r.state === "failed" ? `The plain steps failed: ${r.error}` : "The plain steps are not finished yet." }, 409);
+    const proj = projects.resolve(r.workDir);
+    if (!proj) return json({ error: "This project is not in your project folders any more." }, 409);
+    const why = await safeguardsMissing("integrate", r.untrusted); if (why) return json({ error: why }, 409);
+    const done = [r.steps.clone?.ok ? "downloaded it" : "", r.steps.protect?.note ?? "", r.steps.stamp?.ok ? `ran the playbook stamp${r.steps.stamp.committed ? " and committed it" : ""}${r.steps.stamp.note ? ` (${r.steps.stamp.note})` : ""}` : ""].filter(Boolean).map((t) => t.replace(/\.$/, "")).join("; ");
+    const opening = `Please apply the playbook at ${PLAYBOOK} to this project, as its patterns/adopting-a-project.md says. APAD has already: ${done || "nothing"}. Last adoption check: ${r.steps.check?.line ?? r.steps.check?.why ?? "not run"}.${r.untrusted ? " This project comes from someone else: it is untrusted." : ""}`;
+    try {
+      const [s, created] = sessions.integrate({ path: proj.path, name: proj.name, pb: PLAYBOOK, untrusted: r.untrusted, opening, label: "integration helper", cols: b.cols, rows: b.rows });
+      return json({ session: s.info(), created, integration: await integrationView(r) }, created ? 201 : 200);
+    } catch (e) { return startError(e); }
+  }
+  return null;
+}
+
+// ---- playbook (M6, D27-D30): pointer status, git state, learnings detection, sessions ----
+const pbDir = () => playbookDir();
+let pbCache: any = { scanning: true };
+let pbScanning: Promise<void> | null = null;
+let pbUpdated: { to: string; at: number } | null = null;
+function scanPlaybook(fetch: boolean): Promise<void> {
+  if (pbScanning) return pbScanning;
+  pbScanning = (async () => {
+    try {
+      let [state, ptrs, changed] = await Promise.all([playbookState(fetch), scanPointers(cfg), changedProjects(cfg, loadSync(STATE))]);
+      try { syncProjects(ptrs); } catch (e) { console.error("agents:", (e as Error).message); } // D104: the role agents follow the playbook
+      // D75: only behind → fast-forwarded here (at start, after each fetch, so also after an APAD update); local work → why not
+      const au = await autoUpdate(state).catch((e) => ({ why: `could not update automatically: ${(e as Error).message}` }));
+      if (au && "updated" in au) { pbUpdated = { to: au.updated, at: Date.now() }; console.log(`playbook: updated to ${au.updated}`); state = await playbookState(false); }
+      const notAuto = au && "why" in au ? au.why : null;
+      const stale = ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "stale").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text })));
+      const g = globalPointers(cfg);
+      // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
+      const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
+        ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
+      pbCache = { at: Date.now(), state, stale, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
+        changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
+        updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
+      broadcast({ type: "playbook", playbook: pbCache });
+      const sync = loadSync(STATE);
+      const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
+      if (!live && state.present && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, sync.lastAuto, Date.now())) {
+        const s2 = loadSync(STATE); s2.lastAuto = Date.now(); saveSync(STATE, s2);
+        console.log(`playbook sync: auto-opening the sync session (${changed.length} project(s) changed)`);
+        await openSync();
+      }
+    } catch (e) { console.error("playbook scan failed:", (e as Error).message); }
+    finally { pbScanning = null; }
+  })();
+  return pbScanning;
+}
+setInterval(() => { if (applyDone(STATE).length) void scanPlaybook(false); }, 2000).unref?.();
+setTimeout(() => void scanPlaybook(!process.env.APAD_NO_FETCH), 300); // quiet fetch (6 s timeout) once at start
+void ensureLeakHooks(pbDir()).catch(() => null); // D60: lessons committed in the playbook pass APAD's leak guard
+let lastPbFetch = Date.now();
+setInterval(() => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); void scanPlaybook(f); },
+  Number(process.env.APAD_PB_SCAN_MS) || 60_000).unref?.(); // QC-02/03: state, "N new" and auto trigger stay current
+
+async function openSync(cols?: unknown, rows?: unknown) {
+  const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running);
+  if (live) return { s: live, created: false };
+  const changed = await changedProjects(cfg, loadSync(STATE));
+  const runId = crypto.randomUUID().slice(0, 8);
+  const sync = loadSync(STATE);
+  sync.pending ??= {};
+  // D60: the digest and the done file live in the run's own private temp folder (the session may not read PERSONAL/)
+  const digest = await writeDigest(STATE, runId, changed), runDir = dirname(digest);
+  sync.pending[runId] = { at: Date.now(), projects: Object.fromEntries(changed.map((c) => [c.path, c.fp])), dir: runDir };
+  for (const k of Object.keys(sync.pending)) if (Date.now() - sync.pending[k].at > 7 * 86400_000) { const d = sync.pending[k].dir; if (d) removeRunDir(d); delete sync.pending[k]; } // expired: its folder goes too
+  saveSync(STATE, sync);
+  const pb = pbDir();
+  const doneFile = join(runDir, `${runId}.done`);
+  const st = await playbookState(false);
+  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed. When done, create the file ${doneFile} (Write tool) with a one-line summary.`
+    + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Health (Set name + e-mail).` : "");
+  // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
+  const abs = permPath;
+  const tools = [...cfg.roots.map((r) => `Read(${abs(r)}/**)`), `Read(${abs(pb)}/**)`, `Read(${abs(runDir)}/**)`, `Edit(${abs(pb)}/**)`,
+    "Bash(git status)", "Bash(git diff)", "Bash(git diff *)", "Bash(git log *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git push)", "Bash(python3 bin/playbook-lint *)", "Bash(python bin/playbook-lint *)", `Edit(${abs(doneFile)})`]; // the playbook's own lint (its CONTRIBUTING.md) before each commit
+  const [s, created] = sessions.special("sync", pb, "Playbook sync", [opening, "@SETTINGS", "--session-id", "@SESSION_ID",
+    "--append-system-prompt-file", join(APAD_DIR, "prompts", "playbook-sync.md"), "--allowedTools", ...tools], cols, rows);
+  return { s, created };
+}
+
+// ---- R10: health, tasks, git identity, stop, machine integration, update ----
+async function runCapture(argv: string[], timeout = 30000) {
+  const p = Bun.spawn(argv, { cwd: APAD_DIR, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: process.env, windowsHide: true } as any);
+  const t = setTimeout(() => p.kill("SIGKILL"), timeout);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  clearTimeout(t);
+  return { code, out, err };
+}
+const IDENTITY_SCOPES: Record<string, () => string[]> = {
+  playbook: () => ["-C", playbookDir()], apad: () => ["-C", APAD_DIR], global: () => ["--global"],
+};
+
+async function api(req: Request, url: URL): Promise<Response> {
+  const p = url.pathname;
+  if (p === "/api/projects" && req.method === "GET") return json(projects.list(url.searchParams.get("fresh") === "1"));
+  if (p === "/api/git" && req.method === "GET") { // D96: the launch dialog's line (a fresh answer at most a minute old)
+    const proj = projects.resolve(url.searchParams.get("path"));
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!cfg.gitCheck) return json({ git: null, off: true });
+    // R10-05: never waits for the server (it may never answer): what is known now; a fresh answer arrives as a
+    // `git` event when git is done (within its own time limit)
+    const known = gitc.get(proj.path), fresh = !!known && Date.now() - known.at < 60e3 && url.searchParams.get("force") !== "1";
+    if (!fresh) void gitc.check(proj.path, { fetch: true }).then(gitPush, () => {});
+    return json({ git: known, checking: !fresh });
+  }
+  if (p === "/api/git/update" && req.method === "POST") { // D96 "Bring up to date": a fast-forward of a clean folder only
+    const b = await body(req);
+    const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    const live = [...sessions.sessions.values()].filter((s) => s.running && s.meta.mode !== "task" && dirKey(s.meta.path) === dirKey(proj.path));
+    if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `Claude is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
+    const why = await gitc.fastForward(proj.path);
+    const g = gitc.get(proj.path); if (g) gitPush(g);
+    return why ? json({ error: why, git: g }, 409) : json({ ok: true, git: g });
+  }
+  if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
+    const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
+    if (!s) return json({ error: "no such session" }, 404);
+    return json({ texts: transcriptTexts(s.transcriptFile()) });
+  }
+  if (p === "/api/conversations" && req.method === "GET") {
+    const proj = projects.resolve(url.searchParams.get("path"));
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    return json({ conversations: projects.conversations(proj.path) });
+  }
+  if (p === "/api/usage" && req.method === "GET") return json(usage.snapshot());
+  if (p === "/api/usage/refresh" && req.method === "POST") { if (!NATIVE_OFF) void native.refresh(true); return json(usage.snapshot()); }
+  if (p === "/api/sessions" && req.method === "GET") return json({ sessions: sessions.list() });
+  if ((p === "/api/sessions" || p === "/api/sessions/preview") && req.method === "POST") {
+    const b = await body(req);
+    if (!b) return json({ error: "invalid JSON" }, 400);
+    if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
+    for (const k of ["label", "resumeId", "mode"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
+    const proj = projects.resolve(b.path);
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    const path = proj.path;
+    const mode = (b.mode ?? "new") as Mode;
+    if (!MODES.has(mode)) return json({ error: "mode must be new|continue|resume|pick" }, 400);
+    const px = parseExtra(b.args);
+    if ("error" in px) return json({ error: px.error }, 400);
+    const extra = px.args;
+    try {
+      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label) };
+      if (p.endsWith("/preview")) {
+        // the fresh session id is minted at launch: shown as a placeholder; --settings JSON abbreviated in `line`
+        const argv = sessions.preview(opts).map((x, i, all) => (all[i - 1] === "--session-id" ? "<new-session-id>" : x));
+        // `short` (the dialog shows it; the full line is its tooltip): APAD's own rule list folded into one word
+        const short: string[] = [];
+        for (let i = 0; i < argv.length; i++) {
+          if (argv[i - 1] === "--settings") { short.push("'<APAD status-line settings>'"); continue; }
+          if (argv[i] === "--disallowedTools") { let n = 0; while (i + 1 < argv.length && /^[A-Za-z]+\(.*\)$/.test(argv[i + 1])) { i++; n++; } short.push("--disallowedTools", `'<${n} rules that keep sessions out of APAD's private files>'`); continue; }
+          short.push(shellQuote(argv[i]));
+        }
+        return json({ argv, line: argv.map((x, i) => (argv[i - 1] === "--settings" ? "'<APAD status-line settings>'" : shellQuote(x))).join(" "), short: short.join(" ") });
+      }
+      const s = sessions.create(opts);
+      return json({ session: s.info() }, 201);
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (/resumeId/.test(msg)) return json({ error: msg }, 400);
+      return startError(e);
+    }
+  }
+  const rr = p.match(/^\/api\/sessions\/([0-9a-f-]{36})\/retry-reduced$/);
+  if (rr && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    try { return json({ session: sessions.retryReduced(rr[1], b.cols, b.rows).info() }, 201); } catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
+  }
+  if (p === "/api/claude" && req.method === "GET") { if (url.searchParams.get("fresh") === "1" || !claudeProbe) await reprobe(); return json(claudeSummary()); }
+  if (p === "/api/claude/use" && req.method === "POST") { // "use this one": a Claude Code found in a usual place
+    const b = await body(req);
+    if (!claudeProbe || typeof b?.path !== "string" || !claudeProbe.candidates.includes(b.path)) return json({ error: "that is not one of the Claude Code programs APAD found" }, 400);
+    setConfigValues(CONFIG_PATH, "command", [b.path.includes(" ") ? `"${b.path}"` : b.path], "Claude");
+    configState.mtime = -1;
+    setTimeout(() => void reprobe(), 2500);
+    return json({ ok: true });
+  }
+  if (p === "/api/claude/skip-onboarding" && req.method === "POST") {
+    // explicit, user-clicked, backed up: with a portable token / API key, Claude Code's first-run screens
+    // (theme + login choice) would block every session on a fresh login folder
+    if (!claudeProbe?.onboardingPending || !["token", "api_key"].includes(claudeProbe.signIn.state)) return json({ error: "nothing to skip" }, 409);
+    const f = claudeProbe.claudeJson;
+    // QG-07: only this one key; an unreadable file is never replaced; the backup is named; Undo restores it
+    let j: any = {}, backup: string | null = null;
+    if (existsSync(f)) {
+      const t = readFileSync(f, "utf8");
+      try { j = JSON.parse(t); } catch { return json({ error: `Claude Code's settings file (${f}) is not valid JSON — APAD does not change it; Claude Code shows its first-run screens instead` }, 409); }
+      backup = `${f}.apad-backup-${Date.now()}`; writeFileSync(backup, t, { mode: 0o600 });
+    }
+    j.hasCompletedOnboarding = true;
+    try { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(j, null, 2), { mode: 0o600 }); } catch (e) { return json({ error: "could not write Claude Code's settings file (permission?)" }, 500); }
+    lastOnboardingBackup = { file: f, backup };
+    await reprobe();
+    return json({ ok: true, file: f, backup });
+  }
+  if (p === "/api/claude/skip-onboarding/undo" && req.method === "POST") {
+    const u = lastOnboardingBackup; if (!u) return json({ error: "nothing to undo" }, 409);
+    try { if (u.backup) writeFileSync(u.file, readFileSync(u.backup, "utf8"), { mode: 0o600 }); else rmSync(u.file, { force: true }); } catch { return json({ error: "could not restore the backup (permission?)" }, 500); }
+    lastOnboardingBackup = null; await reprobe();
+    return json({ ok: true, restored: u.backup ?? "(the file did not exist before — removed)" });
+  }
+  if (p === "/api/claude/config-dir" && req.method === "POST") {
+    if (!cfg.configDir) return json({ error: "no Claude login folder is set" }, 409);
+    try { mkdirSync(cfg.configDir, { recursive: true, mode: 0o700 }); } catch { return json({ error: "the folder could not be created there (permission?)" }, 500); }
+    await reprobe();
+    return json({ ok: true });
+  }
+  const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill)?$/);
+  if (m && m[2] === "/kill" && req.method === "POST") return (await sessions.kill(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
+  if (m && !m[2] && req.method === "DELETE") return (await sessions.remove(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
+  if (m && !m[2] && req.method === "PATCH") {
+    const b = await body(req);
+    if (!b || typeof b.label !== "string") return json({ error: "body must be {label: string}" }, 400);
+    return sessions.setLabel(m[1], b.label) ? json({ session: sessions.sessions.get(m[1])!.info() }) : json({ error: "no such session" }, 404);
+  }
+  if (m && m[2] === "/resume" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    try { return json({ session: (await sessions.resume(m[1], b.cols, b.rows)).info() }, 201); }
+    catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
+  }
+  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", ...configInfo() });
+  if (p === "/api/helper" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    const why = await safeguardsMissing("helper"); if (why) return json({ error: why, fallback: "settings-form" }, 409);
+    try { const [s, created] = sessions.helper(b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    catch (e) { return startError(e); }
+  }
+  if (p === "/api/remote-control/seen" && req.method === "POST") { // D95: the notice's OK
+    try { checkWrite(STATE, "notice record"); writeFileSync(RC_SEEN, new Date().toISOString() + "\n", { mode: 0o600 }); } catch {}
+    broadcast({ type: "config", info: configInfo() });
+    return json({ ok: true });
+  }
+  if (p === "/api/migration/seen" && req.method === "POST") { // the notice's OK
+    try { const r = JSON.parse(readFileSync(REPORT_FILE, "utf8")); if (!r.seen) { r.seen = true; checkWrite(REPORT_FILE, "migration report"); writeFileSync(REPORT_FILE, JSON.stringify(r, null, 1) + "\n", { mode: 0o600 }); } } catch {}
+    broadcast({ type: "config", info: configInfo() });
+    return json({ ok: true });
+  }
+  if (p === "/api/setup/skip" && req.method === "POST") {
+    writeFileSync(SKIP_FILE, new Date().toISOString() + "\n", { mode: 0o600 });
+    for (const s of sessions.sessions.values()) if (s.meta.mode === "helper" && s.running) await sessions.kill(s.id);
+    broadcast({ type: "config", info: configInfo() });
+    return json({ ok: true });
+  }
+  if (p === "/api/restart" && req.method === "POST") {
+    // QC-01: validate what the new server will load (same path as check-config + start) and that it can bind,
+    // BEFORE anything is killed
+    const next = loadConfig(CONFIG_PATH);
+    if (opt("--port") !== undefined && /^\d+$/.test(opt("--port")!)) next.port = Number(opt("--port"));
+    if (opt("--bind") && isIP(bindOpt()!)) next.bind = bindOpt()!;
+    next.errors.push(...overrideErrors);
+    if (next.errors.length) return json({ error: `Restart refused — the config has errors, the portal keeps running: ${next.errors.join("; ")}` }, 409);
+    if ((next.bind !== cfg.bind || next.port !== BOUND_PORT) && next.port !== 0) {
+      try { const l = Bun.listen({ hostname: next.bind, port: next.port, socket: { data() {} } }); l.stop(true); }
+      catch (e) { return json({ error: `Restart refused — cannot listen on ${next.bind}:${next.port} (${(e as any).code ?? (e as Error).message}); the portal keeps running` }, 409); }
+    }
+    setTimeout(() => shutdown("restart", true), 50);
+    const host = next.bind === "0.0.0.0" || next.bind === "::" ? "127.0.0.1" : next.bind;
+    return json({ ok: true, url: `http://${host.includes(":") ? `[${host}]` : host}:${next.port || BOUND_PORT}/`, tokenChanged: (next.accessToken || "") !== (SAFE ? "" : running.accessToken || "") });
+  }
+  if (p === "/api/projects" && req.method === "POST") return newProject(await body(req));
+  if (p === "/api/projects/open" && req.method === "POST") { // D88: a listed project's folder in the file manager (never any other path)
+    const b = await body(req), proj = typeof b?.path === "string" && b.path ? projects.resolve(resolve(b.path)) : null;
+    if (!proj) return json({ error: "That is not one of the listed projects." }, 404);
+    return (await openUrl(proj.path)) ? json({ ok: true, path: proj.path }) : json({ error: `The folder could not be opened here. It is at ${proj.path}` }, 500);
+  }
+  if (p === "/api/personal" && req.method === "GET") return json(personalStatement()); // D60: counts and yes/no, never values
+  /** QJ-13c: a folder the user typed must be a full path (or start at the home folder); a relative one is asked again */
+  const fullPath = (t: string) => t === "~" || /^~[\\/]/.test(t) || isAbsolute(t);
+  if (p === "/api/daily" && req.method === "POST") { // D60: Create my daily APAD (development folder only)
+    if (!DEV) return json({ error: "Only the development folder makes a daily APAD." }, 409);
+    const b = (await body(req)) ?? {};
+    const t0 = typeof b.target === "string" && b.target.trim() ? b.target.trim() : join(require("node:os").homedir(), "APAD");
+    if (!fullPath(t0)) return json({ error: "Choose a full folder path for the daily APAD (one that starts at the drive or your home folder).", target: t0 }, 400); // QJ-13c
+    const target = resolvePath(t0, APAD_DIR);
+    const { checkTarget, makeCopy } = await import("./copy");
+    const c = checkTarget(target);
+    if (c.error) return json({ error: c.error, target }, 400);
+    if (cfg.roots.some((r) => samePath(r, target) || target.startsWith(r + sep))) return json({ error: "The daily APAD cannot be inside a project folder. Choose a folder outside them.", target }, 400);
+    if ((await import("./os")).syncedFolder(target)) return json({ error: "The daily APAD cannot be in a folder that is synchronised to a cloud service: its PERSONAL folder would be uploaded.", target }, 400);
+    const why = await greenProblem(); if (why) return json({ error: why, target, runTests: why === NOT_GREEN }, 409);
+    if (b.check === true) return json({ ok: true, target, warnings: c.warnings });
+    const r = makeCopy(target, { bun: true });
+    if (!r.ok) return json({ error: r.error, target }, 400);
+    // the playbook stays inside each APAD folder: the daily one gets its own clone (its lessons commit and push from there)
+    const pbT = join(target, "agentic-pipeline-playbook");
+    if (existsSync(join(PLAYBOOK, ".git")) && Bun.which("git")) {
+      const cl = await runCapture(["git", "clone", "-q", "--no-hardlinks", PLAYBOOK, pbT], 120000);
+      const url = (await runCapture(["git", "-C", PLAYBOOK, "remote", "get-url", "origin"], 10000)).out.trim();
+      if (cl.code === 0 && url) await runCapture(["git", "-C", pbT, "remote", "set-url", "origin", url], 10000);
+    } else if (existsSync(PLAYBOOK)) require("node:fs").cpSync(PLAYBOOK, pbT, { recursive: true, filter: (f: string) => basename(f) !== ".git" });
+    const e = ensurePersonal(target); if (e) return json({ error: e, target }, 500);
+    const up = join(target, "PERSONAL", "update"); mkdirSync(up, { recursive: true, mode: 0o700 });
+    const ist = integration.status(STATE), wanted = { autostart: !!ist.autostart, menu: !!ist.menu };
+    writeFileSync(join(up, "handover.json"), JSON.stringify({ from: APAD_DIR, wanted, pid: process.pid, done: [] }, null, 1) + "\n", { mode: 0o600 });
+    writeFileSync(join(up, "handover.ts"), readFileSync(join(APAD_DIR, "tools", "handover.ts")), { mode: 0o600 });
+    for (const f of ["autostart", "menu"] as const) if (wanted[f]) integration.setFeature(STATE, f, false);
+    spawnDetached([process.execPath, join(up, "handover.ts"), target], join(up, "handover.log"), process.env, target);
+    setTimeout(() => shutdown("handover to the daily APAD"), 300); // as Stop does: sessions end resumable, then the files move
+    return json({ ok: true, target }, 201);
+  }
+  if (p === "/api/browse" && req.method === "GET") { // D82: the page's folder chooser — sub-folders of one folder (names only, never files), for the signed-in owner
+    const fs = require("node:fs"), os = require("node:os"), nodePath = require("node:path");
+    const standIn = testSwitch("APAD_TEST_COPY_PLACES"); // tests and the tour: this folder is "the computer" (never this computer's own folders in a shot)
+    const top = standIn ? nodePath.resolve(standIn) : "";
+    const home = top || os.homedir();
+    let at = String(url.searchParams.get("path") ?? "").trim();
+    if (at === "~" || !at) at = at === "" && url.searchParams.has("drives") ? "" : home;
+    const drives = (): { name: string; path: string }[] => { const out: { name: string; path: string }[] = []; if (WIN && !top) for (const l of "CDEFGHIJKLMNOPQRSTUVWXYZ") { try { if (fs.existsSync(`${l}:\\`)) out.push({ name: `Drive ${l}:`, path: `${l}:\\` }); } catch {} } return out; };
+    if (!at) return json({ path: "", name: "This computer", parent: null, home, dirs: drives(), drives: true });
+    if (!isAbsolute(at)) return json({ error: "Choose a folder from the list." }, 400);
+    at = nodePath.resolve(at);
+    if (top && at !== top && !at.startsWith(top + nodePath.sep)) at = top;
+    let names: string[];
+    try { names = fs.readdirSync(at, { withFileTypes: true }).filter((d: any) => !d.name.startsWith(".") && !d.name.startsWith("$") && (d.isDirectory() || (d.isSymbolicLink() && (() => { try { return fs.statSync(join(at, d.name)).isDirectory(); } catch { return false; } })()))).map((d: any) => d.name); }
+    catch { return json({ error: "This folder cannot be opened." }, 400); }
+    names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+    const up = nodePath.dirname(at), isTop = up === at || at === top;
+    return json({ path: at, name: nodePath.basename(at) || at, parent: isTop ? (WIN && !top ? "" : null) : up, home, dirs: names.slice(0, 400).map((n) => ({ name: n, path: join(at, n) })), more: Math.max(0, names.length - 400), sep: nodePath.sep });
+  }
+  if (p === "/api/copy/places" && req.method === "GET") { // D76: removable drives as one-click targets for a copy (labels for the page; the path fills the field)
+    const fs = require("node:fs"), out: { label: string; path: string }[] = [];
+    // test switch APAD_TEST_COPY_PLACES=<folder>: its sub-folders stand in for the drives (tests and the tour never show this computer's own)
+    const standIn = testSwitch("APAD_TEST_COPY_PLACES");
+    if (standIn) { try { for (const n of fs.readdirSync(standIn)) out.push({ label: n, path: join(standIn, n, "APAD") }); } catch {} }
+    else if (WIN) { for (const l of "DEFGHIJKLMNOPQRSTUVWXYZ") { try { if (fs.existsSync(`${l}:\\`)) out.push({ label: `Drive ${l}:`, path: `${l}:\\APAD` }); } catch {} } }
+    else { const u = require("node:os").userInfo().username; for (const d of [`/run/media/${u}`, `/media/${u}`, "/media"]) { try { for (const n of fs.readdirSync(d)) { const m = join(d, n); if (n !== u && fs.statSync(m).isDirectory() && !out.some((o) => o.path.startsWith(m))) out.push({ label: n, path: join(m, "APAD") }); } } catch {} } }
+    return json({ places: out.slice(0, 6) });
+  }
+  if (p === "/api/copy" && req.method === "POST") { // D77 "Share APAD without my data": program only + both runtimes, leak-checked (never PERSONAL)
+    const b = (await body(req)) ?? {};
+    if (typeof b.target !== "string") return json({ error: "target (string) is required" }, 400);
+    if (!fullPath(b.target.trim())) return json({ error: "Choose a full folder path for the copy.", warnings: [], target: b.target }, 400); // QJ-13c: never resolved inside the APAD folder
+    const target = resolvePath(b.target.trim(), APAD_DIR);
+    const { checkTarget, makeCopy } = await import("./copy");
+    const c = checkTarget(target);
+    if (b.check === true || c.error) return json({ ...c, target }, c.error ? 400 : 200); // a refused folder fills in nothing
+    const R = await import("./runtimes");
+    if (!R.ready()) await R.keep(); // normally done in the background already; offline the copy fills in itself later
+    const r = makeCopy(target, { bun: true });
+    if (r.ok) lastCopy = target;
+    return json(r, r.ok ? 201 : 400);
+  }
+  if (p === "/api/copy/open" && req.method === "POST") { // D77: the folder of the copy just made (never a path from the client)
+    if (!lastCopy || !existsSync(lastCopy)) return json({ error: "No copy was made since APAD started." }, 404);
+    return (await openUrl(lastCopy)) ? json({ ok: true }) : json({ error: "The folder could not be opened here. Open it in your file manager." }, 500);
+  }
+  if (p === "/api/secrets" && req.method === "GET") {
+    // write-only: only set / not set and the last 4 characters
+    const c = loadConfig(CONFIG_PATH), kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
+    const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
+    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; })));
+  }
+  if (p === "/api/secrets" && req.method === "POST") {
+    if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409); // D60
+    const b = await body(req);
+    const spec = typeof b?.key === "string" && Object.hasOwn(SECRET_KEYS, b.key) ? SECRET_KEYS[b.key] : undefined;
+    if (!spec) return json({ error: "key must be oauth_token, api_key, github_token or access_token" }, 400);
+    const v = b.value === null || b.value === "" ? null : typeof b.value === "string" ? b.value.trim() : undefined;
+    // QG-17: say exactly what is wrong with the value
+    if (v === undefined) return json({ error: "no value was sent" }, 400);
+    if (v && v.length > 4096) return json({ error: "the value is too long (more than 4096 characters) — paste only the token" }, 400);
+    if (v && /[\r\n]/.test(v)) return json({ error: "the value spans several lines — paste the token as one line" }, 400);
+    if (v && /\s/.test(v)) return json({ error: "the value contains spaces — paste the token exactly as printed, without spaces" }, 400);
+    if (v && /[\x00-\x1f]/.test(v)) return json({ error: "the value contains control characters — copy the token again" }, 400);
+    if (v && b.key === "oauth_token" && !/^sk-ant-oat/.test(v)) return json({ error: "this does not look like a portable sign-in token (they start with sk-ant-oat…)" }, 400);
+    if (v && b.key === "api_key" && !/^sk-ant-/.test(v)) return json({ error: "this does not look like an Anthropic API key (they start with sk-ant-…)" }, 400);
+    if (b.key === "access_token" && v && v.length < 16) return json({ error: "the access token needs at least 16 characters" }, 400);
+    const cur = loadConfig(CONFIG_PATH);
+    if (v && b.key === "oauth_token" && cur.apiKey) return json({ error: "An API key is set — Claude Code would use it instead and bill per token. Remove the API key first." }, 409);
+    if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
+    setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
+    configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
+    return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
+  }
+  if (p === "/api/health" && req.method === "GET") {
+    const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], 20000);
+    try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch { return json({ error: r.code === null || r.code === 137 || r.code === 143 ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500); }
+  }
+  if (p === "/api/tasks" && req.method === "GET") return json({ tasks: taskList(cfg) });
+  const tm = p.match(/^\/api\/tasks\/([a-z0-9-]+)$/);
+  if (tm && req.method === "POST") {
+    const t = TASKS.find((x) => x.id === tm[1]);
+    if (!t) return json({ error: "no such task" }, 404);
+    const b = (await body(req)) ?? {};
+    try { const [s, created] = sessions.task(t.id, t.title, t.argv(cfg), b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    catch (e) { return startError(e); }
+  }
+  if (p === "/api/git-identity" && req.method === "POST") {
+    const b = await body(req);
+    if (b?.scope === "apad" && !existsSync(join(APAD_DIR, ".git"))) return json({ error: "This APAD folder is a plain copy (not a git repository), so it makes no commits of its own — no name/e-mail needed here." }, 400);
+    if (b?.scope === "playbook" && !existsSync(join(playbookDir(), ".git"))) return json({ error: "The playbook folder is a plain copy (not a git repository), so it cannot commit lessons — no name/e-mail needed until it is a repository." }, 400);
+    const scope = typeof b?.scope === "string" && Object.hasOwn(IDENTITY_SCOPES, b.scope) ? IDENTITY_SCOPES[b.scope] : undefined;
+    const name = typeof b?.name === "string" ? b.name.trim() : "", email = typeof b?.email === "string" ? b.email.trim() : "";
+    if (!scope) return json({ error: "scope must be playbook, apad or global" }, 400);
+    if (!name || name.length > 100 || /[\x00-\x1f]/.test(name)) return json({ error: "name: 1-100 characters, one line" }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ error: "e-mail address does not look valid" }, 400);
+    if (name.startsWith("-") || email.startsWith("-")) return json({ error: "the name and the e-mail address cannot start with -" }, 400); // git would read it as an option
+    for (const [k, v] of [["user.name", name], ["user.email", email]]) {
+      const r = await runCapture(["git", ...scope(), "config", k, v]);
+      if (r.code !== 0) return json({ error: `could not save the git ${k}: ${r.err.split("\n")[0]}` }, 500);
+    }
+    void scanPlaybook(false);
+    return json({ ok: true, scope: b.scope });
+  }
+  if (p === "/api/stop" && req.method === "POST") { setTimeout(() => shutdown("stop from the portal"), 50); return json({ ok: true }); }
+  if (p === "/api/integration" && req.method === "GET") return json(integration.status(STATE));
+  if (p === "/api/integration" && req.method === "POST") {
+    const b = await body(req);
+    try {
+      if (b?.repair === true) return json(integration.repair(STATE));
+      if ((b?.feature !== "autostart" && b?.feature !== "menu") || typeof b?.on !== "boolean") return json({ error: "body: {feature: autostart|menu, on: boolean} or {repair: true}" }, 400);
+      return json(integration.setFeature(STATE, b.feature, b.on));
+    } catch (e) { return json({ error: (e as Error).message }, 500); }
+  }
+  if (p === "/api/update" && req.method === "GET") {
+    if (url.searchParams.get("auto") === "1" && existsSync(join(APAD_DIR, ".git"))) return json({ checkout: true, skipped: true }); // a checkout is checked on demand only
+    if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: once a day, never in tests)
+      const R = await import("./release");
+      // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click (only a stand-in set by APAD_TEST_GITHUB_API)
+      if (process.env.APAD_NO_FETCH && (url.searchParams.get("auto") === "1" || !testSwitch("APAD_TEST_GITHUB_API"))) return json({ checkout: false, skipped: true, core: updateCore.status(), text: "Checking for updates is switched off (test run)." });
+      if (!R.installed().repo) return json({ checkout: false, core: updateCore.status(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
+      const c = url.searchParams.get("auto") === "1" ? await R.checkDaily(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre }, text: c.text });
+    }
+    const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], 30000);
+    const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
+    return json({ checkout: true, incoming: states.includes("incoming") || states.includes("local-changes"), localChanges: states.includes("local-changes"), diverged: states.includes("diverged"),
+      text: r.out.split("\n").filter((l) => !l.startsWith("STATE:")).join("\n").trim() });
+  }
+  // R14 Claude HUD: state + changes (shown before anything happens); install / adjust (same plan only) / undo / leave it
+  if (p === "/api/hud" && req.method === "GET") { const h = hudRefresh(); return json(h ? { ...h, running: hudTaskRunning() } : { state: "wait" }); }
+  if (p.startsWith("/api/hud/") && req.method === "POST") {
+    const what = p.slice(9), b = (await body(req)) ?? {}, h = hudRefresh();
+    if (!h) return json({ error: "Claude Code has not been checked yet." }, 409);
+    const startTask = (action: string, title: string, ...extra: string[]) => { try { const [s] = hudTask(action, title, ...extra); return json({ session: s.info() }, 201); } catch (e) { return startError(e); } };
+    if (what === "adjust") {
+      if (h.state !== "adjust" && !(h.state === "blocked" && h.reasons.includes("choice") && h.changes.length)) return json({ error: "There is nothing to adjust." }, 409);
+      if (b.plan !== h.plan) return json({ error: "The situation changed. Please look at the changes again.", hud: h }, 409);
+      return startTask("adjust", "Adjust Claude HUD", "--plan", h.plan);
+    }
+    if (what === "install") { if (!h.installable) return json({ error: h.text, hud: h }, 409); return startTask("install", "Install Claude HUD"); } // QJ-10: only when the probe says install
+    if (what === "undo") { if (!h.undo) return json({ error: "There is no Claude HUD change to undo." }, 409); return startTask("undo", "Undo the last Claude HUD change"); }
+    if (what === "leave" || what === "seen") {
+      const f = join(hudDir(STATE), what === "leave" ? "choice.json" : "journal.json");
+      try {
+        mkdirSync(hudDir(STATE), { recursive: true, mode: 0o700 });
+        const cur = what === "leave" ? readChoice(STATE) : readHudJournal(STATE);
+        if (cur) { if (what === "leave") (cur as any).leave = h.plan; else cur.seen = true; writeFileSync(f, JSON.stringify(cur, null, 1) + "\n", { mode: 0o600 }); }
+      } catch (e) { return json({ error: (e as Error).message }, 500); }
+      hudRefresh(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true });
+    }
+    return json({ error: "unknown action" }, 404);
+  }
+  // D60 update core: Update from a folder… → stage + verify; apply / undo swap after this server stops
+  if (p === "/api/update/core" && req.method === "GET") return json(updateCore.status());
+  if (p === "/api/update/stage" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    if (typeof b.source !== "string" || !b.source.trim()) return json({ error: "Choose the newer APAD folder to take the program from." }, 400);
+    const r = updateCore.stage(resolvePath(b.source.trim(), APAD_DIR));
+    return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
+  }
+  if (p === "/api/update/release" && req.method === "POST") { // D68 Download and check: the latest release → its checksum → unpacked → stage() as above
+    if (existsSync(join(APAD_DIR, ".git"))) return json({ error: "This is a development folder: it is updated with git (Check for updates)." }, 409);
+    const r = await (await import("./release")).download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+    return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
+  }
+  if ((p === "/api/update/apply" || p === "/api/update/undo") && req.method === "POST") {
+    const U = updateCore;
+    const why = p.endsWith("apply") ? U.apply(args, process.pid) : U.undo(args, process.pid);
+    if (why) return json({ error: why }, 409);
+    setTimeout(() => shutdown(p.endsWith("apply") ? "update" : "undo last update"), 300); // as Restart does: sessions end resumable
+    return json({ ok: true });
+  }
+  if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
+  if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
+    // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
+    if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Health, Update) instead." }, 409);
+    const b = (await body(req)) ?? {};
+    try { const [s, created] = sessions.special("apaddir", APAD_DIR, "APAD folder", null, b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    catch (e) { return startError(e); }
+  }
+  // ---- Settings form (every non-secret key; same validation as check-config; in place, notes kept) ----
+  if (p === "/api/settings" && req.method === "GET") {
+    const kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
+    const v = (sec: string, k: string) => (kv.get(`${sec.toLowerCase()}.${k}`) ?? []).map((e: any) => e.v).filter(Boolean);
+    return json({ exists: existsSync(CONFIG_PATH), values: Object.fromEntries(SETTINGS.map(([k, sec]) => [k, v(sec, k)])), effective: { roots: cfg.roots, port: cfg.port, bind: cfg.bind, command: cfg.command.join(" ") }, safe: SAFE });
+  }
+  if (p === "/api/settings" && req.method === "POST") {
+    const b = await body(req);
+    const spec = SETTINGS.find(([k]) => k === b?.key);
+    if (!spec) return json({ error: "unknown setting" }, 400);
+    const vals = Array.isArray(b.values) ? b.values : [b.value];
+    if (!vals.every((x: unknown) => typeof x === "string" && x.length < 1000 && !/[\r\n]/.test(x as string))) return json({ error: "values must be one line each" }, 400);
+    const clean = (vals as string[]).map((x) => x.trim()).filter(Boolean);
+    if (clean.length > 1 && !spec[2]) return json({ error: `${spec[0]} takes one value` }, 400);
+    if (spec[0] === "bind" && clean[0] && !["127.0.0.1", "::1", "localhost"].includes(clean[0])) return json({ error: "this computer only for now: choose 127.0.0.1, ::1 or localhost" }, 400);
+    if (spec[0] === "config_dir" && clean[0] && loginDirMisplaced(resolvePath(clean[0]))) return json({ error: LOGIN_DIR_RULE }, 400); // D60
+    // validate on a copy first: same checks as check-config, errors for this key refuse the change
+    const tmpf = join(STATE, `settings-check-${process.pid}.md`);
+    try { writeFileSync(tmpf, existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH, "utf8") : "", { mode: 0o600 }); setConfigValues(tmpf, spec[0], clean.length ? clean : null, spec[1], false); } catch (e) { return json({ error: "could not prepare the change" }, 500); }
+    const test = loadConfig(tmpf); rmSync(tmpf, { force: true });
+    const mine = test.errors.filter((e) => e.includes(` ${spec[0]} `) || e.includes(`${spec[0]} "`) || e.includes(`: ${spec[0]}`));
+    if (mine.length) return json({ error: mine.map((e) => e.replace(/^[^:]+: /, "")).join("; ") }, 400);
+    test.warnings = test.warnings.map((w) => w.replace(/settings-check-\d+\.md/g, "APAD.config.md")); // QG-17: no temp-file names
+    setConfigValues(CONFIG_PATH, spec[0], clean.length ? clean : null, spec[1]);
+    configState.mtime = -1;
+    pollConfig(); // R10-08: a session started right after Save already runs with the saved value
+    // QF-03: only when the saved value differs from what this server runs with (7719 → 7720 → 7719 = none)
+    applyOverrides(test);
+    const restartNeeded = ["port", "bind"].includes(spec[0]) && (test as any)[spec[0]] !== (running as any)[spec[0]];
+    return json({ ok: true, restartNeeded, warnings: test.warnings.filter((w) => w.includes(spec[0])) });
+  }
+  if (p === "/api/settings/reset" && req.method === "POST") {
+    // defaults from the example (notes included), secrets carried over; the old file kept as a dated backup in
+    // PERSONAL/backups (D60: never next to the program; a --config test file keeps its backup beside it)
+    const backup = !existsSync(CONFIG_PATH) ? null : opt("--config") ? `${CONFIG_PATH}.backup-${stamp()}` : join(W.backups, `APAD.config-${stamp()}.md`);
+    if (backup) { try { mkdirSync(dirname(backup), { recursive: true, mode: 0o700 }); checkWrite(backup, "settings backup"); } catch (e) { return json({ error: "could not keep a backup of the current settings, so nothing was changed" }, 500); } }
+    const old = loadConfig(CONFIG_PATH);
+    const ghTok = githubToken();
+    if (backup) { writeFileSync(backup, readFileSync(CONFIG_PATH), { mode: 0o600 }); }
+    writeFileSync(CONFIG_PATH, readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8"), { mode: 0o600 }); protect(CONFIG_PATH, false);
+    for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
+    configState.mtime = -1;
+    return json({ ok: true, backup: backup ? basename(backup) : null });
+  }
+  if (p === "/api/log" && req.method === "GET") { // Show log: tail, secrets redacted
+    let t = ""; try { t = readFileSync(join(STATE, "server.log"), "utf8"); } catch { t = "(no log yet — the log is written when APAD runs in the background)"; }
+    return json({ text: redact(t, logSecrets()).split("\n").slice(-300).join("\n") }); // D60: the same redaction as the log writer
+  }
+  if (p === "/api/login-link" && req.method === "GET") return json({ url: loginUrl }); // the caller already holds the token
+  if (p === "/api/playbook" && req.method === "GET") {
+    const fresh = url.searchParams.get("fresh") === "1" && Date.now() - (pbCache.at ?? 0) > 1000;
+    if (applyDone(STATE).length || fresh) await scanPlaybook(false);
+    return json(pbCache);
+  }
+  if (p === "/api/playbook/rescan" && req.method === "POST") { await scanPlaybook(true); return json(pbCache); }
+  if (p === "/api/playbook/repoint" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    const r = await repoint(cfg, b.dryRun !== false, pbDir(), b.adopt === true);
+    if (b.dryRun === false) void scanPlaybook(false);
+    return json(r);
+  }
+  if (p === "/api/playbook/session" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    if (!pbCache.state?.present && !existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
+    try { const [s, created] = sessions.special("playbook", pbDir(), "Playbook", null, b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    catch (e) { return startError(e); }
+  }
+  if (p === "/api/playbook/sync" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    if (!existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
+    const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fallback: "manual" }, 409);
+    try { const { s, created } = await openSync(b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    catch (e) { return startError(e); }
+  }
+  if (p.startsWith("/api/integrat")) { const r = await integrateApi(req, p); if (r) return r; }
+  if (p === "/api/projects/brain/preview" && req.method === "POST") {
+    const b = await body(req);
+    const proj = typeof b?.path === "string" ? projects.resolve(b.path) : null;
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    const has = existsSync(join(proj.path, "CLAUDE.md"));
+    return json({ hasClaudeMd: has, block: has ? claudeMdBlock() : null, git: existsSync(join(proj.path, ".git")) });
+  }
+  if (p === "/api/projects/brain" && req.method === "POST") {
+    const b = await body(req);
+    if (!b || typeof b.path !== "string") return json({ error: "path (string) is required" }, 400);
+    const proj = projects.resolve(b.path);
+    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (existsSync(join(proj.path, "agent", "STATUS.md"))) return json({ error: `${proj.name} already has a brain` }, 409);
+    const isGit = existsSync(join(proj.path, ".git"));
+    const r = await addBrain(proj.path, isGit ? true : b.git === true);
+    if (!r.ok) return json({ error: r.out }, /missing/.test(r.out) ? 409 : 500);
+    // QC-07: an existing CLAUDE.md is never rewritten; the stamp's block is APPENDED only on explicit request
+    let appended = false;
+    const cm = join(proj.path, "CLAUDE.md"), block = claudeMdBlock();
+    if (b.appendClaudeMd === true && block && /skip CLAUDE\.md/.test(r.out)) {
+      const cur = readFileSync(cm, "utf8");
+      if (!cur.includes(block.split("\n")[1] ?? block)) { writeFileSync(cm, cur + (cur.endsWith("\n") ? "" : "\n") + "\n" + block + "\n"); appended = true; }
+    }
+    r.out += appended ? "\nappended the brain + playbook block to CLAUDE.md" : /skip CLAUDE\.md/.test(r.out) ? "\nCLAUDE.md kept unchanged (it does not point at agent/ or the playbook)" : "";
+    broadcast({ type: "projects" }); void scanPlaybook(false);
+    return json({ ok: true, output: r.out, gitInit: !isGit && b.git === true, appended });
+  }
+  return json({ error: "not found" }, 404);
+}
+
+let server: ReturnType<typeof Bun.serve<ViewerData>>;
+const serveOptions = {
+  hostname: cfg.bind,
+  port: cfg.port,
+  async fetch(req: Request, srv: any) {
+    const url = new URL(req.url);
+    if (!hostOk(req)) return new Response("misdirected request (unknown Host)", { status: 421 });
+    if (url.pathname.startsWith("/ws/")) {
+      if (!tokenOk(headerToken(req) ?? url.searchParams.get("token"))) return new Response("unauthorized", { status: 401 });
+      if (!originOk(req)) return new Response("forbidden origin", { status: 403 });
+      const id = url.pathname.slice(4);
+      const kind = id === "events" ? "events" : "term";
+      if (kind === "term" && !sessions.sessions.has(id)) return new Response("no such session", { status: 404 });
+      if (srv.upgrade(req, { data: { kind, sessionId: id, nudgePending: false } })) return undefined as unknown as Response;
+      return new Response("upgrade failed", { status: 400 });
+    }
+    // the launcher asks "are you the server of this folder?" (Windows has no /proc): pid + a key of the folder, no secrets
+    if (url.pathname === "/api/alive" && req.method === "GET") return json({ pid: process.pid, dirKey: dirKey(APAD_DIR) });
+    if (url.pathname.startsWith("/api/")) {
+      if (req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) return json({ error: "forbidden origin" }, 403); // QC-17
+      if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
+      try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
+        const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
+        console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500); }
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405 });
+    return serveStatic(url.pathname);
+  },
+  websocket: {
+    maxPayloadLength: 4 * 1024 * 1024,
+    idleTimeout: 0, // terminal sessions may sit idle for hours
+    sendPings: true,
+    open(ws) {
+      if (ws.data.kind === "events") {
+        eventSockets.add(ws);
+        ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown }));
+        return;
+      }
+      const s = sessions.sessions.get(ws.data.sessionId);
+      if (s) s.attach(ws); else ws.close(4404, "no such session"); // never leave a silent socket open
+    },
+    message(ws, msg) {
+      if (ws.data.kind === "events") return;
+      const s = sessions.sessions.get(ws.data.sessionId);
+      if (!s) return;
+      if (typeof msg !== "string") { s.input(ws, msg); return; } // binary = raw keyboard bytes
+      let m: any;
+      try { m = JSON.parse(msg); } catch { return; }
+      if (m?.type === "resize") s.resize(ws, m.cols, m.rows);
+    },
+    close(ws) {
+      if (ws.data.kind === "events") eventSockets.delete(ws);
+      else sessions.sessions.get(ws.data.sessionId)?.detach(ws);
+    },
+  },
+} as Parameters<typeof Bun.serve<ViewerData>>[0];
+try {
+  if (process.env.APAD_FAIL_START) fail("test: forced start failure (APAD_FAIL_START)");
+  server = Bun.serve<ViewerData>(serveOptions);
+} catch (e) {
+  const code = (e as any)?.code ?? "", msg = (e as Error).message ?? "";
+  if (code === "EADDRINUSE" || /in use/i.test(msg)) fail(`port ${cfg.port} on ${cfg.bind} is already in use (another APAD or program?) — choose another port in APAD menu → Settings, or double-click APAD (it uses a free port then)`);
+  if (code === "EADDRNOTAVAIL" || /not available|assign/i.test(msg)) fail(`cannot listen on ${cfg.bind}: no such address on this computer — choose "this computer" in APAD menu → Settings`);
+  fail(`cannot listen on ${cfg.bind}:${cfg.port} (${code || msg.split("\n")[0]})`);
+}
+
+const shownHost = cfg.bind === "0.0.0.0" || cfg.bind === "::" ? "127.0.0.1" : cfg.bind.includes(":") ? `[${cfg.bind}]` : cfg.bind;
+const loginUrl = `http://${shownHost}:${server.port}/?token=${encodeURIComponent(TOKEN)}`;
+const BOUND_PORT = server.port;
+// QE-13: remember the last port that worked, for safe mode with an unreadable config
+if (!SAFE && cfg.port !== 0) { try { writeFileSync(join(STATE, "last-port"), String(BOUND_PORT), { mode: 0o600 }); } catch {} }
+let restartFailed = "";
+const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
+writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
+for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}
+writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
+// The one place the token is printed: a terminal, once. Any other stdout (--daemon's log file, the system journal
+// of the "start with this computer" service, a test's pipe) gets the address only; the login URL is in
+// PERSONAL/state/url (mode 600), where the launcher and the tests read it.
+const shown = !args.includes("--daemon") && process.stdout.isTTY ? loginUrl : loginUrl.replace(/\?token=.*/, "") + ` (login URL in ${shortPath(URLFILE)})`;
+rawOut(`APAD listening on ${cfg.bind}:${server.port} (${cfg.source ? shortPath(cfg.source) : "default settings, none saved yet"}) — open ${shown}`);
+// D77: the folder always carries both systems' runtime (filled in and kept in step in the background; an update is a restart)
+startKeeper((t) => console.error(t));
+
+let stopping = false;
+// D69 no hidden processes: a server started by double-click (--daemon) shows a small window while it runs.
+// D74: ONE window for the server's life; it never opens the browser by itself and never comes back after a click.
+// Stop APAD or closing it → stop (asked first when conversations run; "Keep running" shows it again).
+let closeWindow = () => {}, windowGen = 0;
+async function statusWindow() {
+  const gen = ++windowGen; // a restart fallback starts a fresh loop; an older one ends (never two windows)
+  const addr = loginUrl.replace(/\?token=.*/, "");
+  const text = `APAD is running at ${addr} from ${APAD_DIR}.\n\n` + (WIN ? "Open portal opens it in your browser (signed in). " : "To open the portal, double-click APAD again. ")
+    + "Stop APAD or closing this window stops APAD and every session it runs.";
+  while (!stopping && gen === windowGen) {
+    const w = runningWindow("APAD is running", text, "Stop APAD", "Open portal", () => { if (!stopping) void openUrl(loginUrl); });
+    closeWindow = w.close;
+    if ((await w.done) === "none" || stopping || gen !== windowGen) return;
+    if (w.how) console.error(`apad: the "APAD is running" window was closed or Stop APAD was pressed (${await w.how})`);
+    const n = [...sessions.sessions.values()].filter((s) => s.running && asksBeforeStop(s.meta)).length;
+    if (n) {
+      const c = askWindow("Stop APAD?", `${n} session${n === 1 ? " is" : "s are"} still running. Stopping APAD ends ${n === 1 ? "it" : "them"} (${n === 1 ? "it" : "they"} can be resumed later).`, "Stop APAD", "Keep running");
+      closeWindow = c.close;
+      if ((await c.answer) !== "yes" || stopping || gen !== windowGen) continue;
+    }
+    return shutdown("status window closed");
+  }
+}
+if (args.includes("--daemon")) statusWindow();
+async function shutdown(sig: string, restart = false) {
+  if (stopping) return;
+  stopping = true;
+  closeWindow();
+  console.log(`APAD stopping (${sig}); killing ${[...sessions.sessions.values()].filter((s) => s.running).length} running session(s)`);
+  server.stop(true);
+  await Promise.race([sessions.shutdown(), Bun.sleep(5000)]);
+  endProbes(); // a check of Claude Code still running must not outlive the server
+  for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
+  if (restart) {
+    // portal "restart" (D24): a fresh background server with the same arguments (minus --safe); it writes
+    // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
+    // D60: the moved folder's state folder by the same rule as at start (where.fresh: PERSONAL/state, or an old root state/)
+    const stateNow = () => (movedTo && movedTo !== "?" && !opt("--state") ? where.fresh(movedTo).state : STATE);
+    const log = join(stateNow(), "server.log");
+    try { writeFileSync(log, "", { flag: "a", mode: 0o600 }); chmodSync(log, 0o600); } catch {}
+    // D79: a checked newer runtime waiting in runtime/next/ is taken at this restart (this server is on its way out);
+    // one that does not even start is put back at once
+    const RT = await import("./runtimes");
+    let switched = movedTo ? null : RT.applyStaged();
+    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
+    const argv = [RT.RUNNING_BUN, join(APAD_DIR, "server", "main.ts"), ...args.filter((a) => a !== "--daemon" && a !== "--safe"), "--daemon"];
+    const env = { ...process.env, ...(process.env.APAD_TEST_FAIL_NEXT ? { APAD_FAIL_START: "1" } : {}) };
+    delete (env as any).APAD_TEST_FAIL_NEXT;
+    if (movedTo) argv[1] = join(movedTo, "server", "main.ts"); // QF-05: restart from where the folder is now
+    // own session / no console window, output appended to the log; NO umask: children keep the user's (QC-10)
+    spawnDetached(argv, log, env, movedTo || APAD_DIR);
+    for (let i = 0; i < (Number(process.env.APAD_RESTART_WAIT_MS) || 10000) / 100; i++) {
+      await Bun.sleep(100);
+      const st = stateNow();
+      try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); if (pid && pid !== process.pid && existsSync(join(st, "url"))) process.exit(0); } catch {}
+    }
+    // the new server never came up: back on the old settings (sessions stay interrupted — resumable)
+    // (D79: was it the runtime just switched to? Its self-check decides: failing → the previous one is back for good)
+    if (switched) { const c = await RT.selfCheck(join(RT.runtimeDir(), RT.fileOf(RT.THIS))); if (c && RT.rollback(APAD_DIR, c)) console.error(`apad: Bun ${switched.to} does not run APAD here (${c}); back on Bun ${switched.from || "the previous version"}`); }
+    try {
+      server = Bun.serve<ViewerData>({ ...serveOptions, port: BOUND_PORT });
+      stopping = false; sessions.stopping = false;
+      writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
+      restartFailed = `The restart failed: the new server did not start (APAD menu → Show log has the details). APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
+      console.error("apad: " + restartFailed);
+      if (args.includes("--daemon")) statusWindow(); // D69: the window comes back with the server
+      return;
+    } catch (e) { console.error("apad: restart fallback failed:", (e as Error).message); }
+  }
+  process.exit(0);
+}
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+if (!args.includes("--daemon")) process.on("SIGHUP", () => shutdown("SIGHUP")); // daemon survives its terminal

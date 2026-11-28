@@ -1,0 +1,33 @@
+# Generated from PROGRAM.files (bun server/layout.ts --gitignore) — edit PROGRAM.files instead; the selftest compares.
+# Everything at the top level is ignored except the program's own entries: personal files (PERSONAL/, the config,
+# state/), runtime/ and strays of any name never show up for `git add`.
+/*
+!/server/
+!/web/
+!/prompts/
+!/tools/
+!/docs/
+!/apad
+!/apad.cmd
+!/APAD.desktop
+!/Start APAD
+!/Start APAD (Windows).vbs
+!/APAD.config.example.md
+!/README.md
+!/PROGRAM.files
+!/agent/
+!/.github/
+!/CLAUDE.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/.gitignore
+!/.gitattributes
+!/.gitmodules
+!/agentic-pipeline-playbook/
+!/.claude/
+/.claude/*
+!/.claude/settings.json
+!/.claude/agents/
+/agent/private/
+node_modules/
+*.log

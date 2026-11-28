@@ -1,0 +1,106 @@
+// Making a release (D68, C12) — developer tooling only, never in the portal.
+//   ./apad release [--dry-run] [--prerelease] [--bridge] [--notes FILE] [--out DIR]
+// --bridge (D102): the one release of a repository that moved (server/moved.json names origin's repository): the
+// installs that take it ask the new repository from then on. Without it such a release is refused.
+// --prerelease (D90): published as a GitHub pre-release — a version checked on Linux only, not yet on
+// Windows; installs take it only when their settings say so, and it never is GitHub's "latest".
+// Refuses unless this is a development checkout whose tree is clean, whose HEAD is on origin (as far as the last
+// fetch knows: no network here) and whose HEAD tree carries the green record the selftest writes (`.git/apad-green`,
+// the same record "Create my daily APAD" requires). Builds the package from HEAD's tracked files (git objects, never
+// the working folder): exactly the install set (PROGRAM.files program entries; a link refuses the release), the
+// manifest with every sha256, `repo` from origin. The package is unpacked again into the scratch folder and that
+// content passes the leak check, then `apad-<tag>.apadpkg` + `SHA256SUMS` are written. --dry-run stops there and
+// prints what it would publish; otherwise `gh release create <tag> <files> --repo <owner/name> --target <sha> …`.
+// Before publishing: tools/workflow-check.ts --release (D103: HEAD's hosted runs green and warning-free, actions current).
+// Tag: v<commit date YYYY.MM.DD>-<short sha> (the manifest's version "YYYY-MM-DD <short sha>"). One JSON line last.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { APAD_DIR, covered, kind, programFiles, programList } from "../server/layout";
+import { parseRepoLink } from "../server/integrate";
+import { movedTo, pack, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
+
+const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");
+const die = (msg: string): never => { console.error(`release: ${msg}`); console.log(JSON.stringify({ ok: false, error: msg })); process.exit(1); };
+const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout }; };
+
+if (kind(APAD_DIR) !== "dev") die("only a development checkout makes a release");
+if (!Bun.which("git")) die("git is not installed");
+if (notesFile && !existsSync(resolve(notesFile))) die(`the notes file ${notesFile} does not exist`);
+if (git("status", "--porcelain", "--untracked-files=normal").out.trim()) die("the tree is not clean: commit or remove the changes first");
+const commit = git("rev-parse", "HEAD").out.trim();
+if (!git("branch", "-r", "--contains", "HEAD").out.split("\n").some((l) => l.trim().startsWith("origin/"))) die("HEAD is not on origin yet: push it first");
+const gitDir = resolve(APAD_DIR, git("rev-parse", "--git-dir").out.trim());
+let green = ""; try { green = readFileSync(join(gitDir, "apad-green"), "utf8").trim(); } catch {}
+if (!green || green !== git("rev-parse", "HEAD^{tree}").out.trim()) die("HEAD has not passed the selftest (no green record for its tree): run ./apad selftest first");
+const link = parseRepoLink(git("remote", "get-url", "origin").out.trim());
+if (!("owner" in link)) die("origin is not a GitHub repository");
+const repo = `${(link as any).owner}/${(link as any).repo}`;
+const moved = movedTo(repo, APAD_DIR);
+if (moved !== repo && !a.includes("--bridge")) die(`server/moved.json sends the installs of ${repo} on to ${moved}: a release here moves every install that takes it. Release from ${moved} instead, or pass --bridge for the one planned bridge release (SPEC D102)`);
+const [cs, committed] = git("log", "-1", "--format=%cs %cI", "HEAD").out.trim().split(" ");
+const version = `${cs} ${commit.slice(0, 7)}`, tag = tagFor(committed, commit);
+
+// ---- HEAD's tracked program files, from git objects ----
+const entries = programList(APAD_DIR).filter((e) => e.tag === "program");
+const tree = git("ls-tree", "-r", "-z", "--full-tree", "HEAD").out.split("\0").filter(Boolean).map((l) => { const [meta, path] = l.split("\t"); const [mode, type, oid] = meta.split(" "); return { mode, type, oid, path }; });
+const want = tree.filter((t) => covered(t.path, entries));
+const link1 = want.find((t) => t.mode === "120000"); if (link1) die(`${link1.path} is a link: a package carries plain files only`);
+const blobs = want.filter((t) => t.type === "blob");
+const batch = Bun.spawnSync(["git", "-C", APAD_DIR, "cat-file", "--batch"], { stdin: Buffer.from(blobs.map((b) => b.oid).join("\n") + "\n"), stdout: "pipe", stderr: "pipe" });
+if (batch.exitCode !== 0) die("git could not read HEAD's files");
+const buf = batch.stdout, files: PkgFile[] = [];
+let off = 0;
+for (const b of blobs) { // "<oid> blob <size>\n<bytes>\n" per object, in request order
+  const nl = buf.indexOf(10, off), head = buf.subarray(off, nl).toString().split(" "), size = Number(head[2]);
+  if (head[0] !== b.oid || head[1] !== "blob") die(`git gave something else for ${b.path}`);
+  files.push({ path: b.path, data: buf.subarray(nl + 1, nl + 1 + size), exec: b.mode === "100755" });
+  off = nl + 1 + size + 1;
+}
+// the install set as the rest of APAD sees it (a clean tree: the working files are HEAD's)
+const install = programFiles(APAD_DIR, "install"), names = files.map((f) => f.path).sort();
+if (JSON.stringify(install) !== JSON.stringify(names)) die(`HEAD's files differ from the install set (${[...install.filter((f) => !names.includes(f)), ...names.filter((f) => !install.includes(f))].slice(0, 5).join(", ")})`);
+
+// ---- the package, checked as it will be unpacked ----
+const { pkg, manifest } = pack(files, { version, commit, committed, repo });
+const out = opt("--out") ? resolve(opt("--out")!) : mkdtempSync(join(tmpdir(), "apad-release-"));
+mkdirSync(out, { recursive: true });
+const chk = join(out, "unpacked");
+rmSync(chk, { recursive: true, force: true });
+const u = unpack(pkg, chk); if (!u.ok) die(u.error);
+const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", chk], { stdout: "pipe", stderr: "pipe" });
+if (lc.exitCode !== 0) { rmSync(chk, { recursive: true, force: true }); if (!opt("--out")) rmSync(out, { recursive: true, force: true }); die(`the package did not pass the leak check:\n${lc.stdout.toString().trim()}`); } // QK-07: no copy of a secret-shaped file stays behind
+// D74e the real `claude -p /usage` asked by the unpacked package as a double-click-started copy asks it (own sign-in
+// and a portable token): a usage strip that cannot show plan numbers on an installed copy stops the release
+if (process.env.APAD_RELEASE_USAGE_CHECK !== "off") {
+  const uc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "real-usage-check.ts"), chk], { stdout: "pipe", stderr: "pipe", timeout: 400000 });
+  const said = uc.stdout.toString().trim();
+  if (said) console.error(said);
+  if (uc.exitCode !== 0) { rmSync(chk, { recursive: true, force: true }); if (!opt("--out")) rmSync(out, { recursive: true, force: true }); die(`the installed-copy usage check failed (APAD_RELEASE_USAGE_CHECK=off skips it, e.g. without Claude Code here):\n${said}`); }
+}
+const pkgName = `apad-${tag}${PKG_EXT}`, pkgPath = join(out, pkgName), sumsPath = join(out, SUMS);
+const hash = createHash("sha256").update(pkg).digest("hex");
+writeFileSync(pkgPath, pkg); writeFileSync(sumsPath, `${hash}  ${pkgName}\n`);
+rmSync(chk, { recursive: true, force: true });
+
+const notes = notesFile ? ["--notes-file", resolve(notesFile)] : ["--notes", `APAD ${version}${pre ? " — pre-release: checked on Linux only, not yet on Windows" : ""}`];
+const argv = ["release", "create", tag, pkgPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, ...(pre ? ["--prerelease"] : [])];
+const summary = { ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, sums: sumsPath, gh: argv };
+if (dry) {
+  console.error(`release (dry run): would publish ${tag}${pre ? " as a pre-release" : ""} of ${repo} at ${commit.slice(0, 7)} — ${summary.files} files, ${(pkg.length / 1024).toFixed(0)} KB, sha256 ${hash}`);
+  console.error(`release (dry run): would run: gh ${argv.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}`);
+  console.log(JSON.stringify(summary)); process.exit(0);
+}
+// D103: the hosted checks of HEAD are green and warning-free and every action is on its current major (a test run,
+// APAD_NO_FETCH without a stand-in, skips the asking, as it skips every other network step)
+{
+  const wc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "workflow-check.ts"), "--release"], { stdout: "pipe", stderr: "pipe", timeout: 180000 });
+  const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
+  if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
+}
+const gh = Bun.which("gh"); if (!gh) die("the GitHub CLI (gh) is not installed");
+const r = Bun.spawnSync([gh, ...argv], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+if (r.exitCode !== 0) die(`gh release create failed (exit ${r.exitCode}); the package stays in ${out}`);
+console.log(JSON.stringify(summary));

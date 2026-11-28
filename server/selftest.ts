@@ -1,0 +1,3072 @@
+// ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
+// free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
+// The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
+process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
+process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself unless a check asks for it
+
+const APAD_DIR = resolve(import.meta.dir, "..");
+// the playbook is a submodule: a checkout without submodules does not have it → the tracked test fixture stands in
+const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
+const CLI = join(APAD_DIR, "server", "cli.ts");
+const WINS = process.platform === "win32"; // the one command line on both systems (R11)
+const PB_SRC = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
+const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK_DIR: PB_SRC };
+const verbose = process.argv.includes("-v");
+const t0 = performance.now();
+const results: { name: string; ok: boolean; detail?: string }[] = [];
+const spawnedPids: number[] = []; // every session pid we caused; all must be dead at the end
+const serverPids: number[] = []; // every server we started
+const log = (s: string) => { if (verbose) console.error(s); };
+// D60: the selftest never writes into the folder it tests. Snapshot of its files now, compared at the end;
+// .git, the playbook (E2), Claude Code's own .claude/ files (E8) and personal entries that exist already (a live
+// instance keeps running next to this run) are left out — a personal entry the run CREATES is caught.
+const TC = await import(join(APAD_DIR, "tools", "tree-check.ts"));
+const preexisting = new Set((require("node:fs").readdirSync(APAD_DIR) as string[]).map((n) => n.toLowerCase()));
+const progTops = new Set(((await import(join(APAD_DIR, "server", "layout.ts"))).programList(APAD_DIR) as { path: string }[]).map((e) => e.path.split("/")[0].toLowerCase()));
+const notTested = (rel: string) => { const top = rel.split("/")[0].toLowerCase(); return /^(\.git|agentic-pipeline-playbook|node_modules)$/.test(top) || /^agent\/private(\/|$)/i.test(rel) || /^\.claude\/(?!settings\.json$)/i.test(rel) || (!progTops.has(top) && preexisting.has(top)); };
+const SNAP0 = TC.snapshot(APAD_DIR, notTested);
+
+/** The stand-ins print `ARGV:<json>` and write the same JSON to a file named on an `ARGVFILE:` line: Windows' console
+ *  layer (ConPTY) re-renders a line longer than the terminal is wide, so the long command line is read from the file. */
+const ARGV_DIR = join(tmpdir(), `apad-selftest-argv-${process.pid}`);
+const ARGV_JS = (expr: string) => `{ const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(ARGV_DIR)}, { recursive: true }); const f = require("node:path").join(${JSON.stringify(ARGV_DIR)}, process.pid + ".json"); fs.writeFileSync(f, JSON.stringify(${expr})); console.log("ARGVFILE:" + f); console.log("ARGV:" + JSON.stringify(${expr})); }`;
+function argvFromText(text: string): string[] {
+  // a long line may come back wrapped by the console layer: read it with line breaks and cursor moves taken out
+  const flat = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\r\n]/g, "");
+  const f = (text.match(/ARGVFILE:(\S+\.json)/) ?? flat.match(/ARGVFILE:(.+?\.json)/))?.[1];
+  if (f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch {} }
+  const m = text.match(/ARGV:(\[.*\])/); try { return m ? JSON.parse(m[1]) : []; } catch { return []; }
+}
+/** D60: every APAD session ends with the PERSONAL guard (`--disallowedTools` + rules on PERSONAL/, state/, the
+ *  config); `guardOf` returns those rules, `userArgv` the argv without them (what the owner's options produced). */
+const GUARD_RULE = /^(Read|Edit|Write)\(\/\/.*\/(PERSONAL\/\*\*|state\/\*\*|APAD\.config\.md\*)\)$/;
+function guardAt(argv: string[]): number { const i = argv.lastIndexOf("--disallowedTools"); return i >= 0 && argv.slice(i + 1).some((a) => GUARD_RULE.test(a)) ? i : -1; }
+const guardOf = (argv: string[]) => { const i = guardAt(argv); return i < 0 ? [] : argv.slice(i + 1).filter((a) => GUARD_RULE.test(a)); };
+const userArgv = (argv: string[]) => { const i = guardAt(argv); return i < 0 ? argv : argv.slice(0, i); };
+const permOf = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
+function check(name: string, ok: boolean, detail = "") {
+  results.push({ name, ok, detail });
+  log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function until2(fn: () => Promise<boolean>, ms: number) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await Bun.sleep(150); } return fn(); }
+async function until(fn: () => boolean, ms: number) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (fn()) return true; await Bun.sleep(25); }
+  return fn();
+}
+
+// ---- fixture ----
+// real path: on Windows the temp folder is often written with an 8.3 short name (RUNNER~1); APAD works on real paths
+const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-selftest-")));
+// compiled fake Claude Code (R12/R11: a real .exe on Windows), built while the first phases run
+const FAKE_EXE = join(tmp, "fake-base.exe");
+const fakeBuilt = (() => {
+        const src = join(tmp, "fake-src.ts");
+        writeFileSync(src, `import { readFileSync } from "node:fs";
+  const k = JSON.parse(readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));
+  const a = process.argv.slice(2);
+  if (k.hang) await Bun.sleep(30000);
+  if (k.eatFlags && ["--settings", "--session-id", "--append-system-prompt-file", "--allowedTools"].includes(a[0])) { console.error("error: unknown option " + a[0]); process.exit(2); }
+  if (k.eatLaunch && a.some((x: string) => x === "--continue" || x === "--resume")) { console.error("error: unknown option"); process.exit(2); }
+  if (k.eatRc && a.includes("--remote-control")) { console.error("error: unknown option '--remote-control'"); process.exit(1); }
+  if (a.includes("--version")) { console.log((k.version ?? "2.1.325") + " (Claude Code)"); process.exit(0); }
+  if (a[0] === "--help") { console.log(k.help); process.exit(0); }
+  if (a[0] === "agents") { console.log("[]"); process.exit(0); } // the server's list of this computer's sessions: none (and no argv record over a session's)
+  if (a[0] === "auth") { console.log(k.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'); process.exit(0); }
+  if (k.exitAtOnce) { console.log("Error: something is wrong with this Claude Code"); process.exit(1); }
+  console.log("FAKEARGV:" + a.join(" "));
+  console.log("ARGVJSON:" + JSON.stringify(a));
+require("node:fs").writeFileSync(process.execPath.replace(/\\.exe$/i, ".argv.json"), JSON.stringify(a)); // exact, not read off a (ConPTY) screen
+  for await (const _ of console) {}
+  `);
+        const b = Bun.spawn([process.execPath, "build", "--compile", src, "--outfile", FAKE_EXE], { stdout: "ignore", stderr: "pipe" });
+  return b.exited.then(async (c) => { if (c !== 0) console.error("fake build failed: " + (await new Response(b.stderr).text()).slice(0, 300)); });
+})();
+// no Claude Code on this machine (CI runners): a stand-in `claude` that answers the probe and idles like a session
+const NO_REAL_CLAUDE = !Bun.which("claude");
+if (NO_REAL_CLAUDE) {
+  const bin = join(tmp, "stand-in-bin"); mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "claude"), `#!/bin/bash
+for a in "$@"; do [ "$a" = --version ] && { echo "2.1.325 (Claude Code)"; exit 0; }; done
+case "$1" in
+  --help) printf 'Usage: claude [options]\\nOptions:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt[-file]\\n  --allowedTools\\n  --disallowedTools\\nCommands:\\n  setup-token\\n  auth\\n'; exit 0;;
+  auth) echo '{"loggedIn":false}'; exit 0;;
+esac
+echo "STAND-IN CLAUDE:$*"; exec cat > /dev/null
+`, { mode: 0o755 });
+  process.env.PATH = `${bin}${WINS ? ";" : ":"}${process.env.PATH}`;
+}
+const root = join(tmp, "roots", "rootA"), proj = join(root, "proj1"), outside = join(tmp, "outside", "evil");
+for (const d of [proj, outside, join(tmp, "state1"), join(tmp, "state2")]) mkdirSync(d, { recursive: true });
+symlinkSync(outside, join(root, "sneaky"), WINS ? "junction" : undefined); // symlink inside a root pointing outside it
+mkdirSync(join(root, ".hidden"), { recursive: true }); mkdirSync(join(proj, "sub"), { recursive: true });
+symlinkSync(proj, join(root, "alias"), WINS ? "junction" : undefined); // listed symlink to a project inside the root
+const script = join(tmp, "echo.sh");
+writeFileSync(script, [
+  'echo "READY"',
+  'while IFS= read -r l; do',
+  `  case "$l" in creds) echo "CREDS:\${CLAUDE_CODE_OAUTH_TOKEN:-none}|\${ANTHROPIC_API_KEY:-none}|\${ANTHROPIC_AUTH_TOKEN:-none}";; umask) echo "UMASK:$(umask)";; env) tr '\\0' '\\n' < /proc/$$/environ | grep -E '^(PWD|OLDPWD)=' | sed 's/^/ENV:/'; echo ENV_END;; size) echo "SIZE:$(stty size)";; modes) printf '\\033[?2004h'; head -c 9000 /dev/zero | tr '\\0' x; echo; echo FLOOD_END;; quit) exit 7;; *) echo "echo:$l";; esac`,
+  'done',
+].join("\n"));
+let cfgN = 0;
+const cfgFile = (name: string, command: string, extra = "") => {
+  const f = join(tmp, name.replace(/\.md$/, `-${++cfgN}.md`)); // unique: parallel phases must never share a file being rewritten
+  writeFileSync(f, `# test config\n## Portal\n- bind: 127.0.0.1\n- port: 0\n- access_token:\n## Projects\n- root: ${root}\n> note line ignored\n- scrollback_bytes: 4096\n## Claude\n- command: ${command}\n${extra}`);
+  return f;
+};
+
+// ---- server process ----
+interface Srv { proc: Bun.Subprocess; base: string; host: string; token: string; out: string }
+/** Time this test process spent stalled (a phase's blocking spawnSync runs hold the event loop; seconds on a loaded Windows):
+ *  subtracted from measured times, so a stall here never counts as slowness of the server under test. */
+let stallMs = 0;
+{ let last = performance.now(); (setInterval(() => { const n = performance.now(); if (n - last > 300) stallMs += n - last - 100; last = n; }, 100) as any).unref?.(); }
+const settled = async (s0: number) => { await Bun.sleep(150); return stallMs - s0; }; // the stall since mark s0, once the ticker has seen it
+async function startServer(cfg: string, state: string, extraEnv: Record<string, string> = {}, extraArgs: string[] = [], umask?: string): Promise<Srv> {
+  const argv0 = [process.execPath, join(APAD_DIR, "server/main.ts"), "--config", cfg, "--state", state, ...extraArgs];
+  const proc = Bun.spawn(umask ? ["sh", "-c", `umask ${umask}; exec "$@"`, "sh", ...argv0] : argv0,
+    { stdout: "pipe", stderr: "pipe", env: (() => {
+      const e: Record<string, string> = { ...process.env as any, OLDPWD: "/stale-oldpwd", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_RC: "on", APAD_NO_STATUS_WINDOW: "1", APAD_NATIVE_USAGE: "off", ...PB_ENV }; // D71: no `/usage` runs unless a test asks; D69: test servers (and their restarts) show no window
+      // a search path given by the caller replaces every spelling (Windows keeps `Path`; a second key beside it is ignored — D67c)
+      if (Object.keys(extraEnv).some((k) => /^path$/i.test(k))) for (const k of Object.keys(e)) if (/^path$/i.test(k)) delete e[k];
+      return { ...e, ...extraEnv };
+    })() });
+  serverPids.push(proc.pid); // killed at the end even when a phase throws
+  const reader = proc.stdout.getReader();
+  let out = "";
+  const deadline = Date.now() + (WINS ? 45000 : 10000); const t0s = Date.now(), s0 = stallMs; // a loaded Windows starts many servers at once slowly
+  // keep ONE pending read across timeouts: racing a fresh read() each time dropped the chunk of the losing
+  // read — under load the "open http…" line could be lost and a healthy server reported as not started
+  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  while (!/open (http:\S+)/.test(out) && Date.now() - (stallMs - s0) < deadline) {
+    pending ??= reader.read();
+    const r = await Promise.race([pending, Bun.sleep(500).then(() => null)]);
+    if (r === null) continue;
+    pending = null;
+    if (r.done) break;
+    if (r.value) out += new TextDecoder().decode(r.value);
+  }
+  if (!pending) reader.releaseLock(); // a read still pending keeps the lock; the stream is dropped with the process
+  // stdout is a pipe, not a terminal: the line names the address only; the login URL is in the state folder's url file
+  const m = /open (http:\S+)/.test(out) ? readFileSync(join(state, "url"), "utf8").trim().match(/^(http:\/\/([^/]+)\/\?token=(\S+))$/) : null;
+  if (Date.now() - t0s > 3000) log(`slow server start: ${Date.now() - t0s} ms, ${Math.round(stallMs - s0)} ms of it this process stalled (${cfg})`);
+  if (!m) { proc.kill("SIGKILL"); const err = await Promise.race([new Response(proc.stderr).text(), Bun.sleep(500).then(() => "")]); throw new Error(`server did not start (${cfg}): ${out.slice(0, 200)} ${err.slice(0, 300)}`); }
+  return { proc, base: `http://${m[2]}`, host: m[2], token: decodeURIComponent(m[3]), out };
+}
+async function stopServer(s: Srv) {
+  // Windows has no SIGTERM (kill = hard stop, no clean shutdown): ask the server to stop, as `apad stop` does
+  if (process.platform === "win32") { try { await fetch(`${s.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(3000) }); } catch {} }
+  else s.proc.kill("SIGTERM");
+  const done = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  if (!done) s.proc.kill("SIGKILL");
+  return done;
+}
+
+// ---- ws viewer ----
+class Viewer {
+  ws: WebSocket; text = ""; msgs: any[] = []; opened = false; closed = false; closeCode = 0;
+  constructor(url: string, headers: Record<string, string> = {}) {
+    this.ws = new WebSocket(url, { headers } as any);
+    this.ws.binaryType = "arraybuffer";
+    this.ws.onopen = () => { this.opened = true; };
+    this.ws.onmessage = (e) => {
+      if (typeof e.data === "string") this.msgs.push(JSON.parse(e.data));
+      else this.text += new TextDecoder().decode(new Uint8Array(e.data as ArrayBuffer));
+    };
+    this.ws.onclose = (e) => { this.closed = true; this.closeCode = e.code; };
+    this.ws.onerror = () => {};
+  }
+  ready() { return until(() => this.opened || this.closed, 4000).then(() => this.opened); }
+  send(s: string) { this.ws.send(new TextEncoder().encode(s)); }
+  resize(cols: number, rows: number) { this.ws.send(JSON.stringify({ type: "resize", cols, rows })); }
+  wait(re: RegExp | string, ms = 4000) { return until(() => (typeof re === "string" ? this.text.includes(re) : re.test(this.text)), ms); }
+  close() { this.ws.close(); return until(() => this.closed, 2000); }
+}
+
+async function run() {
+  // ================= phase 1: protocol, auth, security (harmless bash session) =================
+  const s1 = await startServer(cfgFile("cfg1.md", `bash ${script}`), join(tmp, "state1"));
+  check("start: stdout not a terminal → the line names the address and the url file, never the token (F1)", /open http:\/\/[^\s?]+\/ \(login URL in /.test(s1.out) && !s1.out.includes("token=") && !s1.out.includes(s1.token), s1.out.replace(s1.token, "<token>").slice(0, 200));
+  const A = { authorization: `Bearer ${s1.token}`, "content-type": "application/json" };
+  const wsUrl = (id: string, tok = s1.token) => `ws://${s1.host}/ws/${id}?token=${encodeURIComponent(tok)}`;
+  const post = (body: unknown, h: Record<string, string> = A) => fetch(`${s1.base}/api/sessions`, { method: "POST", headers: h, body: JSON.stringify(body) });
+
+  check("http: missing token rejected", (await fetch(`${s1.base}/api/projects`)).status === 401);
+  check("http: wrong token rejected", (await fetch(`${s1.base}/api/projects`, { headers: { authorization: "Bearer nope" } })).status === 401);
+  const pj = await (await fetch(`${s1.base}/api/projects`, { headers: A })).json() as any;
+  check("http: projects listed", pj.projects?.some((p: any) => p.name === "proj1"), JSON.stringify(pj.projects?.map((p: any) => p.name)));
+  check("http: POST without token rejected", (await post({ path: proj }, { "content-type": "application/json" })).status === 401);
+
+  check("security: path outside roots refused", (await post({ path: outside })).status === 403);
+  check("security: ../ traversal refused", (await post({ path: `${root}/../../outside/evil` })).status === 403);
+  check("security: symlink escaping root refused", (await post({ path: join(root, "sneaky") })).status === 403);
+  check("security: root itself refused", (await post({ path: root })).status === 403);
+  const st1 = await fetch(`${s1.base}/%2e%2e/server/main.ts`);
+  const st2 = await fetch(`${s1.base}/..%2fserver%2fmain.ts`);
+  check("security: static traversal refused", st1.status === 404 && st2.status === 404, `${st1.status}/${st2.status}`);
+  check("static: index served", (await (await fetch(`${s1.base}/`)).text()).includes("vendor/xterm/xterm.js"));
+  // QA-10
+  check("auth: ?token= refused on the API (Bearer only)", (await fetch(`${s1.base}/api/projects?token=${encodeURIComponent(s1.token)}`)).status === 401);
+  const badHost = await fetch(`${s1.base}/api/projects`, { headers: { ...A, host: "evil.example" } });
+  check("security: unknown Host header refused (DNS rebinding)", badHost.status === 421, String(badHost.status));
+  const mode = (f: string) => (require("node:fs").statSync(f).mode & 0o777).toString(8);
+  if (WINS) { const OS = await import(join(APAD_DIR, "server", "os.ts")); const o = OS.othersCanRead(join(tmp, "state1", "apad.pid")); check("state: pid file private to this user (owner-only ACL, inherited from state/)", Array.isArray(o) && o.length === 0, JSON.stringify(o)); }
+  if (!WINS) check("state: pid file mode 600", mode(join(tmp, "state1", "apad.pid")) === "600", mode(join(tmp, "state1", "apad.pid")));
+  // QA-07
+  check("validation: missing / non-string path → 400", (await post({})).status === 400 && (await post({ path: 5 })).status === 400 && (await post({ path: proj, label: 3 })).status === 400);
+  check("validation: hidden folder + nested subfolder not launchable", (await post({ path: join(root, ".hidden") })).status === 403 && (await post({ path: join(proj, "sub") })).status === 403);
+  const al = await post({ path: join(root, "alias"), cols: -5, rows: 99999999 });
+  const alS = (await al.json() as any).session;
+  if (alS?.pid) spawnedPids.push(alS.pid);
+  const plist = (await (await fetch(`${s1.base}/api/projects`, { headers: A })).json() as any).projects;
+  check("symlinked project: one name (link) in list + session, real path", al.status === 201 && alS.name === "alias" && alS.path === proj
+    && plist.some((p: any) => p.name === "alias" && p.path === proj), JSON.stringify({ n: alS?.name, p: alS?.path }));
+  check("validation: cols/rows sanitised on create", alS?.cols === 120 && alS?.rows === 300, `${alS?.cols}x${alS?.rows}`);
+  if (alS?.id) await fetch(`${s1.base}/api/sessions/${alS.id}`, { method: "DELETE", headers: A });
+
+  const cr = await post({ path: proj, cols: 100, rows: 30 });
+  const sess = (await cr.json() as any).session;
+  check("session: created", cr.status === 201 && !!sess?.id, String(cr.status));
+  if (!sess?.id) throw new Error("no session");
+  spawnedPids.push(sess.pid);
+
+  const bad1 = new Viewer(`ws://${s1.host}/ws/${sess.id}`);
+  const bad2 = new Viewer(wsUrl(sess.id, "wrong"));
+  const bad3 = new Viewer(wsUrl(sess.id), { origin: "http://evil.example" });
+  const badOpen = await Promise.all([bad1.ready(), bad2.ready(), bad3.ready()]);
+  check("ws: missing token rejected", !badOpen[0]);
+  check("ws: wrong token rejected", !badOpen[1]);
+  check("ws: foreign Origin rejected", !badOpen[2]);
+
+  const v1 = new Viewer(wsUrl(sess.id), { origin: `http://${s1.host}` });
+  check("ws: valid attach", await v1.ready());
+  check("pty: child output reaches viewer", await v1.wait("READY"));
+  v1.send("ping123\r");
+  check("pty: input round-trips", await v1.wait("echo:ping123"));
+  v1.resize(91, 27);
+  await Bun.sleep(100);
+  v1.send("size\r");
+  check("pty: resize reaches PTY (stty size)", await v1.wait("SIZE:27 91"), v1.text.match(/SIZE:[^\r\n]*/)?.[0] ?? "");
+  v1.resize(0, -1); v1.resize(99999, 2);
+  await Bun.sleep(100);
+  v1.send("size\r");
+  check("validation: nonsense resize ignored, extremes clamped", await v1.wait("SIZE:4 500"), v1.text.match(/SIZE:[^\r\n]*/g)?.at(-1) ?? "");
+  v1.resize(91, 27); await Bun.sleep(100);
+  v1.send("env\r");
+  await v1.wait("ENV_END");
+  check("env: child PWD = project dir, no stale OLDPWD", (WINS || v1.text.includes(`ENV:PWD=${proj}`)) && !v1.text.includes("ENV:OLDPWD") /* Git Bash rewrites PWD in its own form */, (v1.text.match(/ENV:[^\r\n]*/g) ?? []).join(","));
+  check("replay: 'replayed' marker after attach; first viewer is responder", v1.msgs[0]?.responder === true && v1.msgs.some((m) => m.type === "replayed"));
+
+  const v2 = new Viewer(wsUrl(sess.id));
+  check("ws: second viewer attaches", await v2.ready());
+  await until(() => v2.msgs.length > 0, 2000);
+  check("responder: a second viewer is not the responder", v2.msgs[0]?.responder === false);
+  v2.resize(80, 24);
+  check("responder: moves to the viewer that resized/typed, size pushed to all", await until(() => v1.msgs.some((m) => m.type === "role" && m.responder === false)
+    && v2.msgs.some((m) => m.type === "role" && m.responder === true) && v1.msgs.some((m) => m.type === "size" && m.cols === 80), 2000));
+  check("replay: second viewer gets scrollback", await v2.wait("echo:ping123"));
+  v2.send("both\r");
+  const seen = await Promise.all([v1.wait("echo:both"), v2.wait("echo:both")]);
+  check("multi-viewer: both see live output", seen[0] && seen[1]);
+
+  await v1.close(); await v2.close();
+  const ls = await (await fetch(`${s1.base}/api/sessions`, { headers: A })).json() as any;
+  check("session: survives with no viewers", ls.sessions?.[0]?.running === true && ls.sessions?.[0]?.viewers === 0);
+  const v3 = new Viewer(wsUrl(sess.id));
+  await v3.ready();
+  check("replay: reattach replays scrollback", await v3.wait(/echo:ping123[\s\S]*SIZE:27 91[\s\S]*echo:both/));
+  v3.send("modes\r");
+  await v3.wait("FLOOD_END");
+  const v4 = new Viewer(wsUrl(sess.id));
+  await v4.ready(); await v4.wait("FLOOD_END");
+  check("replay: truncated ring keeps terminal modes", (WINS || v4.text.startsWith("\x1b[?2004h")) && !v4.text.includes("READY") // ConPTY forwards only some modes (KNOWN_ISSUES)
+    && v4.msgs[0]?.truncated === true, `${v4.text.length}B`);
+  await v4.close();
+  v3.send("quit\r");
+  check("exit: viewers told when child exits", await until(() => v3.msgs.some((m) => m.type === "exit" && m.code === 7), 4000), JSON.stringify(v3.msgs));
+  const ls2 = await (await fetch(`${s1.base}/api/sessions`, { headers: A })).json() as any;
+  check("exit: session marked ended, reason in words (QC-13)", ls2.sessions?.[0]?.running === false && ls2.sessions?.[0]?.exitCode === 7 && ls2.sessions[0].endReason === "exited with code 7", ls2.sessions?.[0]?.endReason);
+  await v3.close();
+
+  // kill via API
+  const k = (await (await post({ path: proj })).json() as any).session;
+  spawnedPids.push(k.pid);
+  const kv = new Viewer(wsUrl(k.id)); await kv.ready(); await kv.wait("READY");
+  const del = await fetch(`${s1.base}/api/sessions/${k.id}`, { method: "DELETE", headers: A });
+  check("kill: DELETE kills the PTY child", del.status === 200 && (await until(() => !alive(k.pid), 4000)));
+
+  // server shutdown must take running sessions down with it
+  const orphan = (await (await post({ path: proj })).json() as any).session;
+  spawnedPids.push(orphan.pid);
+  await Bun.sleep(150);
+  const stopped = await stopServer(s1);
+  check("shutdown: server exits and kills its sessions", stopped && (await until(() => !alive(orphan.pid), 4000)));
+
+  // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
+  const t12 = performance.now(); const r12p = r12().then(() => log(`  r12: ${((performance.now() - t12) / 1000).toFixed(1)}s`));
+  { const t = performance.now(); await m2m3(); log(`phase m2m3: ${((performance.now() - t) / 1000).toFixed(1)}s`); }
+  // ================= phase 2: one real claude launch (no input sent) — runs alongside qc + m6 =================
+  const claudePhase = async () => {
+  if (NO_REAL_CLAUDE) { log("skip: real claude phase (claude not installed here)"); return; }
+  const s2 = await startServer(cfgFile("cfg2.md", "claude"), join(tmp, "state2"));
+  try {
+    const r = await fetch(`${s2.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${s2.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, cols: 120, rows: 36 }) });
+    const cs = (await r.json() as any).session;
+    check("claude: session started", r.status === 201 && !!cs?.pid, String(r.status));
+    if (cs?.pid) {
+      spawnedPids.push(cs.pid);
+      const cv = new Viewer(`ws://${s2.host}/ws/${cs.id}?token=${encodeURIComponent(s2.token)}`);
+      await cv.ready();
+      // TUI = escape sequences plus some visible text (trust dialog / welcome box)
+      const tui = await until(() => /\x1b\[/.test(cv.text) && /trust|Claude|claude/i.test(cv.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), 20000);
+      const plain = cv.text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "").replace(/\s+/g, " ").trim();
+      check("claude: real TUI output over WS", tui, `${cv.text.length}B: ${plain.slice(0, 80)}`);
+      // reattach: replay + nudge must produce fresh output (a redraw)
+      await cv.close();
+      const cv2 = new Viewer(`ws://${s2.host}/ws/${cs.id}?token=${encodeURIComponent(s2.token)}`);
+      await cv2.ready();
+      await until(() => cv2.text.length > 0, 2000);
+      const replayLen = cv2.text.length;
+      cv2.resize(120, 36); // same size -> server nudges a SIGWINCH pair
+      const redrew = await until(() => cv2.text.length > replayLen, 4000);
+      check("claude: reattach replay + redraw nudge", replayLen > 0 && redrew, `replay ${replayLen}B, +${cv2.text.length - replayLen}B after nudge`);
+      await cv2.close();
+      await fetch(`${s2.base}/api/sessions/${cs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${s2.token}` } });
+      check("claude: killed", await until(() => !alive(cs.pid), 5000));
+    }
+  } finally {
+    await stopServer(s2);
+  }
+  };
+  if (WINS && NO_REAL_CLAUDE) { // Windows stand-in: the compiled fake as claude.exe (a .exe, like the real one)
+    await fakeBuilt;
+    const bin = join(tmp, "stand-in-bin"), fsx = require("node:fs");
+    try { fsx.linkSync(FAKE_EXE, join(bin, "claude.exe")); } catch { fsx.copyFileSync(FAKE_EXE, join(bin, "claude.exe")); }
+    writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
+  }
+  { const t = performance.now(); const timed = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`)); };
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
+    if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
+    await timed("sweep (after the others: several hundred requests)", sweepPhase); }
+}
+
+// ================= phase 3 (M2/M3): wrapper, usage capture/push, persistence, resume, labels, git info =================
+async function m2m3() {
+  // the injected command, run the way Claude Code runs a status line: sh (Linux); Git Bash AND PowerShell (Windows)
+  const { wrapperCommand } = await import(join(APAD_DIR, "server", "usage.ts"));
+  const WINT = process.platform === "win32";
+  const gitBash = WINT ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe")].find((p) => existsSync(p)) : undefined;
+  const shells: [string, (c: string) => string[]][] = WINT
+    ? [["PowerShell", (c) => ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", c]], ...(gitBash ? [["Git Bash", (c: string) => [gitBash, "-c", c]] as [string, (c: string) => string[]]] : [])]
+    : [["sh", (c) => ["sh", "-c", c]]];
+  const { childEnv: ce } = await import(join(APAD_DIR, "server", "sessions.ts"));
+  const capDir = join(tmp, "cap dir ü 日本"); mkdirSync(capDir, { recursive: true });
+  const id = "11111111-2222-4333-8444-555555555555", capFile = join(capDir, `${id}.json`);
+  const feed = '{"session_id":"x","model":{"display_name":"abc 日本"}}\n';
+  // outer shell = how Claude Code starts the status line; inner = where the user's own command runs (Git Bash
+  // when Git for Windows is there, else PowerShell — like Claude Code). Windows checks every pairing.
+  const combos: [string, (c: string) => string[], boolean][] = WINT ? shells.flatMap(([n, f]) => [[`${n}, user command in PowerShell`, f, true], ...(gitBash ? [[`${n}, user command in Git Bash`, f, false] as [string, (c: string) => string[], boolean]] : [])] as [string, (c: string) => string[], boolean][]) : shells.map(([n, f]) => [n, f, false]);
+  for (const [name, sh0, innerPs] of combos) {
+    const sh = (orig: string, dir = capDir) => {
+      const t = performance.now(); rmSync(capFile, { force: true });
+      const r = Bun.spawnSync(sh0(wrapperCommand(join(dir, `${id}.json`), orig)), { stdin: new TextEncoder().encode(feed), stdout: "pipe", stderr: "pipe", env: { ...ce({ apiKey: "", oauthToken: "", configDir: "" } as any), APAD_USAGE_DIR: dir, ...(innerPs ? { APAD_TEST_NO_GIT_BASH: "1" } : {}) } });
+      return { out: r.stdout.toString(), code: r.exitCode, ms: performance.now() - t, err: r.stderr.toString() };
+    };
+    const up = innerPs ? "$input | ForEach-Object { $_.ToUpper() }" : "tr a-z A-Z";
+    const w1 = sh(up); await Bun.sleep(1);
+    check(`wrapper (${name}): saves the status JSON verbatim (path with spaces + non-ASCII)`, existsSync(capFile) && readFileSync(capFile, "utf8") === feed, w1.err.slice(0, 300));
+    check(`wrapper (${name}): user status line output passes through`, w1.out.replace(/\r?\n$/, "") === feed.toUpperCase().replace(/\n$/, "") && w1.code === 0, JSON.stringify([w1.out, w1.err.slice(0, 300)]));
+    const w2 = sh(""); await Bun.sleep(1);
+    check(`wrapper (${name}): no user status line -> only ESC[0m`, w2.out === "\x1b[0m" && w2.code === 0, JSON.stringify(w2.out + w2.err));
+    const w3 = sh(innerPs ? "$input" : "cat", join(tmp, "no-such-dir")); await Bun.sleep(1);
+    check(`wrapper (${name}): unwritable state never breaks the status line`, w3.out.replace(/\r?\n$/, "") === feed.replace(/\n$/, "") && w3.code === 0, JSON.stringify(w3.out + w3.err));
+    // speed: what the wrapper adds to one status-line tick, judged against this machine's own process starts measured
+    // right here (warm — the runs above were the warm-up — best of 2), never against a fixed number of ms: a cold or
+    // slow machine fails that without any fault of APAD's (Windows PowerShell alone can take seconds to start).
+    // Floor = the same outer shell starting Bun on an empty script (+ the user's command in its own shell).
+    const env = { ...ce({ apiKey: "", oauthToken: "", configDir: "" } as any), APAD_USAGE_DIR: capDir, ...(innerPs ? { APAD_TEST_NO_GIT_BASH: "1" } : {}) };
+    // every run blocks this process (spawnSync, for a clean time): hand the event loop back after each one, or the
+    // phase running alongside loses its timers for the whole series (on Windows the series can take a minute, long enough for a 1.5 s timeout to fire late)
+    const run = (argv: string[]) => { const t = performance.now(); Bun.spawnSync(argv, { stdin: new TextEncoder().encode(feed), stdout: "ignore", stderr: "ignore", env }); return performance.now() - t; };
+    const noop = join(capDir, "noop.ts"); writeFileSync(noop, "");
+    // floor and wrapper in alternating pairs, best of 3 each: both see the same machine moment (a load spike between a
+    // floor-first series and the wrapper series would count against the wrapper)
+    const fBun = () => run(sh0(WINT ? `bun '${noop.replace(/\\/g, "/")}'` : `'${process.execPath}' '${noop}'`)), fUser = () => run(innerPs ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", up] : WINT ? [gitBash!, "-c", up] : ["sh", "-c", up]);
+    let floorBun = Infinity, floorUser = Infinity, tUser = Infinity, tNone = Infinity;
+    for (let k = 0; k < 3; k++) { floorBun = Math.min(floorBun, fBun()); await Bun.sleep(1); tNone = Math.min(tNone, sh("").ms); await Bun.sleep(1); floorUser = Math.min(floorUser, fUser()); await Bun.sleep(1); tUser = Math.min(tUser, sh(up).ms); await Bun.sleep(1); }
+    const limit = (floor: number) => floor * 1.15 + 150;
+    check(`wrapper (${name}): fast — at most 15 % + 150 ms over this machine's own time to start the same programs`, tUser <= limit(floorBun + floorUser) && tNone <= limit(floorBun),
+      `with a user command ${tUser.toFixed(0)} ms (floor ${(floorBun + floorUser).toFixed(0)}), without ${tNone.toFixed(0)} ms (floor ${floorBun.toFixed(0)})`);
+  }
+  if (WINT && !gitBash) log("skip: Git Bash status line (Git for Windows not installed here)");
+
+  // fixture: git project with brain + CLAUDE.md + dirty file; plain project with its own status line
+  const ccfg = join(tmp, "claudecfg"), proj2 = join(root, "proj2"), state3 = join(tmp, "state3");
+  mkdirSync(join(proj, "agent"), { recursive: true }); mkdirSync(join(proj2, ".claude"), { recursive: true }); mkdirSync(ccfg, { recursive: true });
+  writeFileSync(join(proj, "agent", "STATUS.md"), "x"); writeFileSync(join(proj, "CLAUDE.md"), "x");
+  const git = (...a: string[]) => Bun.spawnSync(["git", "-C", proj, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdout: "ignore", stderr: "ignore" }).exitCode;
+  const gitOk = git("init", "-q", "-b", "trunk") === 0 && git("add", "-A") === 0 && git("commit", "-qm", "init") === 0;
+  writeFileSync(join(proj, "dirty.txt"), "x");
+  writeFileSync(join(ccfg, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "tr a-z A-Z", padding: 1 } }));
+  writeFileSync(join(proj2, ".claude", "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "cat >/dev/null; printf PROJ" } }));
+  const fake = join(tmp, "fake-claude.ts");
+  writeFileSync(fake, `
+const argv = process.argv.slice(2);
+console.log("FAKE READY");
+${ARGV_JS("argv")}
+const i = argv.indexOf("--settings");
+const st = i >= 0 ? JSON.parse(argv[i + 1]) : null;
+for await (const line of console) {
+  if (line.startsWith("status ")) {
+    const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", st.statusLine.command] : ["sh", "-c", st.statusLine.command], { stdin: new TextEncoder().encode(line.slice(7)), stdout: "pipe" });
+    console.log("SL<" + r.stdout.toString() + ">PAD" + st.statusLine.padding);
+  } else if (line === "quit") process.exit(3);
+}`);
+  const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
+  let s3 = await startServer(cfg3, state3);
+  let tok = s3.token;
+  const H = () => ({ authorization: `Bearer ${tok}`, "content-type": "application/json" });
+  const get = async (p: string) => (await fetch(`${s3.base}${p}`, { headers: H() })).json() as any;
+  const req = (p: string, method: string, body?: unknown) => fetch(`${s3.base}${p}`, { method, headers: H(), body: body === undefined ? undefined : JSON.stringify(body) });
+  const launch = async (body: unknown) => {
+    const r = await req("/api/sessions", "POST", body);
+    const j = await r.json() as any;
+    if (j.session?.pid) spawnedPids.push(j.session.pid);
+    return { status: r.status, s: j.session, error: j.error };
+  };
+  const term = (id: string) => new Viewer(`ws://${s3.host}/ws/${id}?token=${encodeURIComponent(tok)}`);
+  const fullArgvOf = (v: Viewer): string[] => argvFromText(v.text);
+  const argvOf = (v: Viewer): string[] => userArgv(fullArgvOf(v));
+
+  // events channel auth
+  const eBad = new Viewer(`ws://${s3.host}/ws/events?token=nope`), eOrig = new Viewer(`ws://${s3.host}/ws/events?token=${encodeURIComponent(tok)}`, { origin: "http://evil.example" });
+  const eb = await Promise.all([eBad.ready(), eOrig.ready()]);
+  check("events ws: bad token / foreign Origin rejected", !eb[0] && !eb[1]);
+  const ev = new Viewer(`ws://${s3.host}/ws/events?token=${encodeURIComponent(tok)}`);
+  check("events ws: hello with sessions + usage", (await ev.ready()) && (await until(() => ev.msgs.some((m) => m.type === "hello" && m.usage?.account === null), 2000)));
+
+  // projects: git branch (instant) + dirty (async) + brain/CLAUDE.md flags
+  const p1 = (await get("/api/projects")).projects.find((p: any) => p.name === "proj1");
+  check("projects: branch, brain, CLAUDE.md", gitOk && p1?.git?.branch === "trunk" && p1.brain === true && p1.claudeMd === true, JSON.stringify(p1));
+  const dirtyPushed = await until(() => ev.msgs.some((m) => m.type === "projects"), 5000);
+  const p1b = (await get("/api/projects")).projects.find((p: any) => p.name === "proj1");
+  const p2 = (await get("/api/projects")).projects.find((p: any) => p.name === "proj2");
+  check("projects: dirty marker computed in background + pushed", dirtyPushed && p1b?.git?.dirty === true && p2?.git === null, JSON.stringify(p1b?.git));
+
+  // launch with hostile extra args: argv only, never a shell
+  const evil = `--model haiku "; touch PWNED" '$(touch PWNED2)' \`id\``;
+  const a = await launch({ path: proj, cols: 100, rows: 30, args: evil, label: "first\x07 \u202elabel" });
+  const va = term(a.s.id); await va.ready(); await va.wait("ARGV:");
+  const av = argvOf(va);
+  const si = av.indexOf("--session-id");
+  check("argv: settings injected, Remote Control named ‹device› · ‹project› · ‹label› (D95), extra args literal, session id preset",
+    av[0] === "--settings" && av[2] === "--remote-control" && av[3] === `${hostname()} · proj1 · first label` && av.slice(4, 9).join("|") === "--model|haiku|; touch PWNED|$(touch PWNED2)|`id`"
+    && si === 9 && av[10] === a.s.claudeSessionId && !existsSync(join(proj, "PWNED")) && !existsSync(join(proj, "PWNED2")), JSON.stringify(av.slice(2)));
+  check("label: control + bidi chars stripped on create", a.s.label === "first label", JSON.stringify(a.s.label));
+  const transcript = join(tmp, "t.jsonl"); writeFileSync(transcript, "{}\n");
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const status = { session_id: a.s.claudeSessionId, transcript_path: transcript, model: { id: "m-1", display_name: "Fake One" },
+    context_window: { used_percentage: 12 }, cost: { total_cost_usd: 0.5 },
+    rate_limits: { five_hour: { used_percentage: 40, resets_at: resetsAt }, seven_day: { used_percentage: 7, resets_at: resetsAt + 86400 } } };
+  va.send(`status ${JSON.stringify(status)}\r`);
+  check("statusline: user's command runs via wrapper, output + padding intact", await va.wait(/SL<\{"SESSION_ID[^>]*FAKE ONE[^>]*>PAD1/), va.text.slice(-120));
+  const pushed = await until(() => ev.msgs.some((m) => m.type === "usage" && m.usage?.sessions?.[a.s.id]?.model === "Fake One"), 3000);
+  const u = await get("/api/usage");
+  check("usage: pushed over events ws + API (account + session)", pushed && u.account?.fiveHour?.pct === 40 && u.account.fiveHour.resetsAt === resetsAt * 1000
+    && u.account.sevenDay?.pct === 7 && u.sessions[a.s.id]?.ctxPct === 12 && u.sessions[a.s.id]?.costUsd === 0.5 && u.billing === "subscription", JSON.stringify(u).slice(0, 200));
+  // D70: plan limits from a Claude Code session outside APAD (the HUD's heartbeat in the config dir) — only when newer
+  mkdirSync(join(ccfg, "plugins", "claude-hud"), { recursive: true });
+  writeFileSync(join(ccfg, "plugins", "claude-hud", "heartbeat.json"), JSON.stringify({ stdin: { transcript_path: "/x", rate_limits: { five_hour: { used_percentage: 3, resets_at: resetsAt }, seven_day: { used_percentage: 88, resets_at: resetsAt + 86400 } } } }));
+  const mu = await until2(async () => (await get("/api/usage")).account?.sevenDay?.pct === 88, 3000);
+  const mu2 = await get("/api/usage");
+  check("usage: plan limits from any Claude Code session on this computer (HUD heartbeat), nothing else from it", mu && mu2.account.from === "machine" && mu2.account.fiveHour?.pct === 3 && !JSON.stringify(mu2).includes('"/x"'), JSON.stringify(mu2.account));
+  const b = await launch({ path: proj2, cols: 100, rows: 30 });
+  const vb = term(b.s.id); await vb.ready(); await vb.wait("ARGV:");
+  vb.send(`status {"session_id":"y"}\r`);
+  check("statusline: project-level status line wins over user's", await vb.wait("SL<PROJ>"), vb.text.slice(-60));
+
+  // modes
+  // QB-02: never rewritten — conflicting flags / --settings / unterminated quotes refused, flag named
+  const refused: string[] = [];
+  for (const [mode, args, flag] of [["resume", "--resume other --model x", "--resume"], ["continue", "-r abc", "-r"], ["continue", "--resume=zzz", "--resume"],
+    ["new", "--from-pr 5", "--from-pr"], ["continue", "--fork-session", "--fork-session"], ["new", "-c", "-c"], ["new", "--session-id 9999", "--session-id"],
+    ["new", "--settings {}", "--settings"], ["new", "'unterminated", "unterminated"]] as const) {
+    const r = await launch({ path: proj, mode, resumeId: "0f0f0f0f-0000-4000-8000-000000000000", args });
+    if (r.status !== 400 || !r.error?.includes(flag)) refused.push(`${args} → ${r.status} ${r.error}`);
+  }
+  check("extra args: selection flags / --settings / bad quotes refused with the flag named (never rewritten)", refused.length === 0, refused.join("; "));
+  const pv = await (await req("/api/sessions/preview", "POST", { path: proj, mode: "continue", args: "-x 'two words'" })).json() as any;
+  check("preview: exact command line before launch (positionals visible)", Array.isArray(pv.argv) && userArgv(pv.argv).slice(-3).join("|") === "-x|two words|--continue" && pv.line.includes("-x 'two words' --continue --disallowedTools ") && pv.line.includes("'<APAD status-line settings>'"), pv.line?.slice(-60));
+  const c = await launch({ path: proj, mode: "continue", args: "-x" });
+  const vc = term(c.s.id); await vc.ready(); await vc.wait("ARGV:");
+  const cv = argvOf(vc);
+  check("mode continue: one --continue last, no --session-id", cv.filter((x) => x === "--continue").length === 1
+    && !cv.includes("--session-id") && cv.at(-1) === "--continue" && cv.includes("-x"), JSON.stringify(cv.slice(2)));
+  // session-deny-personal: every session ends with the PERSONAL guard (--disallowedTools + permissions.deny in --settings);
+  // the owner's own --disallowedTools is merged into it (one list, last)
+  const cfull = fullArgvOf(vc), cset = (() => { try { return JSON.parse(cfull[cfull.indexOf("--settings") + 1]); } catch { return {}; } })();
+  const own = await launch({ path: proj, mode: "new", args: ["--disallowedTools", "Bash(rm *)", "--model", "haiku"] });
+  const vo = term(own.s.id); await vo.ready(); await vo.wait("ARGV:"); const ofull = fullArgvOf(vo);
+  check("session-deny-personal: a session carries the PERSONAL guard of this APAD folder (flag + settings); the owner's own --disallowedTools merged into the one list",
+    guardOf(cfull).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && guardOf(cfull).includes(`Edit(${permOf(APAD_DIR)}/state/**)`) && (cset.permissions?.deny ?? []).includes(`Edit(${permOf(APAD_DIR)}/PERSONAL/**)`) && ![...guardOf(cfull), ...(cset.permissions?.deny ?? [])].some((r: string) => r.startsWith("Write(")) /* E2E-06: Claude Code warns a Write() rule never matches */ && !!cset.statusLine
+    && ofull.filter((x) => x === "--disallowedTools").length === 1 && ofull.slice(ofull.indexOf("--disallowedTools")).includes("Bash(rm *)") && guardOf(ofull).length >= 6 && ofull.includes("haiku"), JSON.stringify([guardOf(cfull).length, cset.permissions, ofull.slice(-12)]));
+  await vo.close(); await req(`/api/sessions/${own.s.id}`, "DELETE");
+  check("session settings: Claude Code's chart plugin is switched off under both its names, nothing else in enabledPlugins (D93: no local port per session)", cset.enabledPlugins?.["easel@builtin"] === false && cset.enabledPlugins?.["cc-plugin-easel@builtin"] === false && Object.keys(cset.enabledPlugins ?? {}).length === 2, JSON.stringify(cset.enabledPlugins));
+  const d = await launch({ path: proj, mode: "pick", args: '"fix bug"' });
+  const vd = term(d.s.id); await vd.ready(); await vd.wait("ARGV:");
+  check("mode pick: bare --resume last (Claude's own picker)", argvOf(vd).slice(-2).join("|") === "fix bug|--resume");
+  check("mode resume: bad id refused", (await launch({ path: proj, mode: "resume", resumeId: "../x" })).status === 400
+    && (await launch({ path: proj, mode: "bogus" })).status === 400 && (await launch({ path: proj, args: 5 })).status === 400);
+  for (const v of [vc, vd]) await v.close();
+  const kr = await req(`/api/sessions/${c.s.id}/kill`, "POST");
+  const kl = (await get("/api/sessions")).sessions.find((x: any) => x.id === c.s.id);
+  check("kill: entry stays as ended with its final screen, \"closed by you\" (QC-13)", kr.status === 200 && !alive(c.s.pid) && kl?.state === "ended" && kl.hasScreen === true && kl.endReason === "closed by you"
+    && existsSync(join(state3, "screens", `${c.s.id}.bin`)), JSON.stringify(kl?.state));
+  await req(`/api/sessions/${c.s.id}`, "DELETE"); await req(`/api/sessions/${d.s.id}`, "DELETE");
+
+  // R10-08: a setting saved in the form applies to a session started right after (no wait for the file poll)
+  const sv = await req("/api/settings", "POST", { key: "remote_control", values: ["no"] });
+  const rn = await launch({ path: proj, mode: "new" }), rnOn = rn.s?.rc?.on;
+  await req("/api/settings", "POST", { key: "remote_control", values: [] });
+  const ry = await launch({ path: proj, mode: "new" }), ryOn = ry.s?.rc?.on;
+  check("settings: Remote Control switched off in the form → the very next session starts without it; back on → with it (R10-08)", sv.status === 200 && rnOn === false && ryOn === true, JSON.stringify([sv.status, rn.s?.rc, ry.s?.rc]));
+  for (const x of [rn, ry]) if (x.s?.id) await req(`/api/sessions/${x.s.id}`, "DELETE");
+  // label edit (+ push)
+  const pr = await req(`/api/sessions/${a.s.id}`, "PATCH", { label: "renamed" });
+  check("label: PATCH edits + pushes", pr.status === 200 && (await until(() => ev.msgs.some((m) => m.type === "sessions" && m.sessions.some((x: any) => x.label === "renamed")), 2000)));
+  check("label: PATCH validates", (await req(`/api/sessions/${a.s.id}`, "PATCH", { label: 3 })).status === 400);
+
+  // past conversations (best effort from the transcript folder)
+  const tdir = join(ccfg, "projects", proj.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(tdir, { recursive: true });
+  writeFileSync(join(tdir, "11111111-2222-4333-8444-555555555555.jsonl"), `{"type":"user","cwd":${JSON.stringify(proj)}}\n{"type":"ai-title","aiTitle":"Old work"}\n`);
+  // QB-05/06: same mangled folder, other project's cwd → hidden; symlinked transcript → ignored
+  writeFileSync(join(tdir, "22222222-2222-4333-8444-555555555555.jsonl"), `{"type":"user","cwd":"/elsewhere/proj1"}\n{"type":"ai-title","aiTitle":"Foreign"}\n`);
+  symlinkSync("/etc/hostname", join(tdir, "33333333-2222-4333-8444-555555555555.jsonl"));
+  const conv = await get(`/api/conversations?path=${encodeURIComponent(proj)}`);
+  check("conversations: only this project's (recorded cwd), no symlinks", conv.conversations?.length === 1 && conv.conversations[0].title === "Old work", JSON.stringify(conv).slice(0, 160));
+  // D94: the select view's copy takes Claude Code's own text from the session's transcript
+  writeFileSync(transcript, [ // the transcript Claude Code reported for this session
+    { type: "user", message: { role: "user", content: "print the command" } },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls -la /tmp\n```" }, { type: "tool_use", input: { command: "echo hi", description: "Say hi" } }] } },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", content: [{ type: "text", text: "hi" }] }] } },
+    { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "a subagent's" }] } },
+    { type: "ai-title", aiTitle: "not a message" }].map((x) => JSON.stringify(x)).join("\n") + "\n{broken\n");
+  const st94 = await get(`/api/session-text?id=${a.s.id}`), miss94 = await fetch(`${s3.base}/api/session-text?id=nope`, { headers: H() });
+  check("session text: a session's prompts, replies, tool commands and their output from its transcript, newest last; subagents and other lines skipped; an unknown session 404 (D94)",
+    JSON.stringify(st94.texts) === JSON.stringify(["print the command", "```bash\nls -la /tmp\n```", "echo hi", "Say hi", "hi"]) && miss94.status === 404, JSON.stringify(st94));
+  check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
+
+  // stop -> live sessions marked interrupted, screens saved; restart -> restored
+  await va.close(); await vb.close(); await ev.close();
+  const pidsBefore = [a.s.pid, b.s.pid];
+  await stopServer(s3);
+  const saved = JSON.parse(readFileSync(join(state3, "sessions.json"), "utf8")).sessions as any[];
+  check("stop: live sessions killed + marked interrupted", pidsBefore.every((p) => !alive(p)) && saved.length === 2 && saved.every((x) => x.state === "interrupted"), JSON.stringify(saved.map((x) => x.state)));
+  s3 = await startServer(cfg3, state3); tok = s3.token;
+  const ls = (await get("/api/sessions")).sessions as any[];
+  const ra = ls.find((x) => x.id === a.s.id), rb = ls.find((x) => x.id === b.s.id);
+  check("restart: sessions restored as interrupted with label + claude id", ra?.state === "interrupted" && ra.label === "renamed"
+    && ra.claudeSessionId === a.s.claudeSessionId && ra.canResume === true && rb?.canResume === false, JSON.stringify(ra));
+  const vr = term(a.s.id); await vr.ready();
+  check("restart: final screen replayed + exit state", (await vr.wait("FAKE READY")) && (await until(() => vr.msgs.some((m) => m.type === "exit" && m.state === "interrupted"), 2000)));
+  await vr.close();
+  check("restart: account usage persisted (the newest: the machine heartbeat, D70)", (await get("/api/usage")).account?.fiveHour?.pct === 3);
+  const rr = await req(`/api/sessions/${a.s.id}/resume`, "POST", { cols: 90, rows: 25 });
+  const rs = (await rr.json() as any).session;
+  if (rs?.pid) spawnedPids.push(rs.pid);
+  const vn = term(rs?.id ?? "x"); await vn.ready(); await vn.wait("ARGV:");
+  const nv = argvOf(vn);
+  const ls2 = (await get("/api/sessions")).sessions as any[];
+  check("session-deny-personal: a resumed session carries the guard too", guardOf(fullArgvOf(vn)).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`));
+  check("resume: claude --resume <claude id>, extra args + label kept, old entry replaced", rr.status === 201 && nv.slice(-2).join("|") === `--resume|${a.s.claudeSessionId}`
+    && nv.includes("haiku") && !nv.includes("--session-id") && rs.label === "renamed" && !ls2.some((x) => x.id === a.s.id), JSON.stringify(nv.slice(-4)));
+  check("resume: refused without a recorded conversation", (await req(`/api/sessions/${b.s.id}/resume`, "POST", {})).status === 409);
+  await vn.close();
+  const dd = await req(`/api/sessions/${b.s.id}`, "DELETE");
+  check("dismiss: ended entry + saved screen removed", dd.status === 200 && !existsSync(join(state3, "screens", `${b.s.id}.bin`)));
+  await stopServer(s3);
+}
+
+// ================= config validation (QA-04/05) + bad command + crash snapshot =================
+async function configChecks() {
+  if (PB_SRC === REAL_PB) { // keep the CI fixture identical to the real playbook's stamp sources
+    const fx = join(APAD_DIR, "server", "fixtures", "playbook");
+    const list = (d: string): string[] => require("node:fs").readdirSync(d, { recursive: true }).map(String).filter((f: string) => require("node:fs").statSync(join(d, f)).isFile()).sort();
+    const a = list(join(REAL_PB, "templates")), b = list(join(fx, "templates"));
+    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => readFileSync(join(REAL_PB, "templates", f)).equals(readFileSync(join(fx, "templates", f)))) && ["new-project", "adoption-check"].every((f) => readFileSync(join(REAL_PB, "bin", f)).equals(readFileSync(join(fx, "bin", f))));
+    check("test fixture playbook matches the real playbook's stamp sources and adoption check (re-copy when the playbook changes)", same);
+  }
+  const runBad = async (name: string, body: string, extra: string[] = []) => {
+    const f = join(tmp, name); writeFileSync(f, body);
+    const p = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", f, "--state", join(tmp, "state-" + name), ...extra], { stdout: "pipe", stderr: "pipe" });
+    const t = setTimeout(() => p.kill("SIGKILL"), 5000);
+    const code = await p.exited; clearTimeout(t);
+    const err = await new Response(p.stderr).text();
+    return { code, err: err.trim() };
+  };
+  const oneLine = (r: { code: number; err: string }, re: RegExp) => r.code === 2 && re.test(r.err) && !/\n\s+at |error:|\^/.test(r.err) && r.err.split("\n").filter((l) => l.startsWith("apad: FAIL")).length === 1;
+  const r1 = await runBad("badport.md", `## Portal\n- port: 99999\n## Projects\n- root: ${root}\n`);
+  check("config: invalid port refused with a one-line reason", oneLine(r1, /line 2: port "99999"/), r1.err.slice(0, 120));
+  const r2 = await runBad("badbind.md", `## Portal\n- bind: notanip\n- port: 0\n## Projects\n- root: ${root}\n`);
+  check("config: invalid bind refused with a one-line reason", oneLine(r2, /bind "notanip"/), r2.err.slice(0, 120));
+  const r3 = await runBad("weaklan.md", `## Portal\n- bind: 0.0.0.0\n- port: 0\n- access_token: short\n## Projects\n- root: ${root}\n`);
+  check("config: short token refused when not loopback", oneLine(r3, /access_token is only 5 characters/), r3.err.slice(0, 120));
+  const r3b = await runBad("weaklocal.md", `## Portal\n- port: 0\n- access_token: abc\n## Projects\n- root: ${root}\n`);
+  check("config: short token refused on loopback too", oneLine(r3b, /line 3: access_token is only 3 characters; at least 16/), r3b.err.slice(0, 120));
+  const busy = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const r4 = await runBad("busy.md", `## Portal\n- port: ${busy.port}\n## Projects\n- root: ${root}\n`);
+  busy.stop(true);
+  check("config: port in use → one-line reason", oneLine(r4, /already in use/), r4.err.slice(0, 160));
+  const cc = (f: string) => { const r = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", f], { stdout: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() }; };
+  const c1 = cc(join(tmp, "badport.md")), c2 = cc(cfgFile("cfg1.md", `bash ${script}`));
+  check("check-config: one line per problem + exit code", c1.code === 1 && /^error: badport.md line 2: port/m.test(c1.out) && /check-config: FAIL/.test(c1.out)
+    && c2.code === 0 && /check-config: OK/.test(c2.out), (c1.out + c2.out).slice(0, 200));
+  // non-fatal: warnings at start + in /api/info; bad command → clean error
+  const wf = join(tmp, "warn.md");
+  writeFileSync(wf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n- root: ${join(tmp, "nope")}\n- root:\n## Claude\n- command: ${join(tmp, "no-such-binary")}\n`);
+  const sw = await startServer(wf, join(tmp, "state-warn"));
+  try {
+    const H = { authorization: `Bearer ${sw.token}`, "content-type": "application/json" };
+    const info = await (await fetch(`${sw.base}/api/info`, { headers: H })).json() as any;
+    const w = (info.warnings ?? []).join(" | ");
+    check("config: warnings name the line (missing/empty root) and reach the portal", /line 5: the projects folder .*nope does not exist/.test(w)
+      && /line 6: empty root ignored/.test(w), w.slice(0, 200));
+    const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
+    const be = (await bc.json() as any).error ?? "";
+    check("bad command: clean error without internal paths", bc.status === 500 && /command not found/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
+  } finally { await stopServer(sw); }
+  // QB-03: corrupt sessions.json kept aside + warned; QB-04: unwritable state warned, clears when fixed
+  const sb = join(tmp, "state-bad"); mkdirSync(join(sb, "screens"), { recursive: true });
+  writeFileSync(join(sb, "sessions.json"), '{"version":1,"sessions":[{"id":"trunc'); writeFileSync(join(sb, "screens", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.bin"), "old screen");
+  const sv = await startServer(cfgFile("cfg1.md", `bash ${script}`), sb, { APAD_STATE_PROBE_MS: "250" });
+  const HV = { authorization: `Bearer ${sv.token}`, "content-type": "application/json" };
+  const iv = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json() as any;
+  const names = require("node:fs").readdirSync(sb) as string[], scr = require("node:fs").readdirSync(join(sb, "screens")) as string[];
+  check("corrupt sessions.json: kept as .bad-*, screens set aside, portal warning", /unreadable/.test(iv.stateWarnings?.[0] ?? "") && names.some((n) => n.startsWith("sessions.json.bad-"))
+    && scr.some((n) => n.startsWith("orphaned-")) && !scr.some((n) => n.endsWith(".bin")), JSON.stringify(iv.stateWarnings));
+  require("node:fs").chmodSync(sb, 0o500);
+  const us = (await (await fetch(`${sv.base}/api/sessions`, { method: "POST", headers: HV, body: JSON.stringify({ path: proj }) })).json() as any).session;
+  if (us?.pid) spawnedPids.push(us.pid);
+  const iw = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json() as any;
+  require("node:fs").chmodSync(sb, 0o700);
+  let ix: any = {}; // QC-18: clears by itself within a few seconds (periodic probe), no user action
+  for (let i = 0; i < 50 && (ix = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json()).stateWarnings?.some((w: string) => /cannot write/.test(w)); i++) await Bun.sleep(100);
+  if (!WINS) check("unwritable state: persistent warning, cleared once saving works again", iw.stateWarnings?.some((w: string) => /cannot write session state .* will not survive a restart/.test(w))
+    && !ix.stateWarnings?.some((w: string) => /cannot write/.test(w)), JSON.stringify([iw.stateWarnings, ix.stateWarnings]));
+  await stopServer(sv);
+
+  // periodic snapshot → a crashed server still leaves a final screen
+  const sc = join(tmp, "state-crash");
+  let sk = await startServer(cfgFile("cfg1.md", `bash ${script}`), sc, { APAD_SNAPSHOT_MS: "150" });
+  const HK = () => ({ authorization: `Bearer ${sk.token}`, "content-type": "application/json" });
+  const ks = (await (await fetch(`${sk.base}/api/sessions`, { method: "POST", headers: HK(), body: JSON.stringify({ path: proj }) })).json() as any).session;
+  spawnedPids.push(ks.pid);
+  const kv = new Viewer(`ws://${sk.host}/ws/${ks.id}?token=${encodeURIComponent(sk.token)}`); await kv.ready(); await kv.wait("READY");
+  kv.send("crashmark\r"); await kv.wait("echo:crashmark"); await Bun.sleep(400); await kv.close();
+  sk.proc.kill("SIGKILL"); await sk.proc.exited;
+  await until(() => !alive(ks.pid), 3000);
+  sk = await startServer(cfgFile("cfg1.md", `bash ${script}`), sc);
+  const kr = (await (await fetch(`${sk.base}/api/sessions`, { headers: HK() })).json() as any).sessions.find((x: any) => x.id === ks.id);
+  const kv2 = new Viewer(`ws://${sk.host}/ws/${ks.id}?token=${encodeURIComponent(sk.token)}`); await kv2.ready();
+  check("crash: session interrupted with its periodic screen snapshot", kr?.state === "interrupted" && kr.hasScreen === true && (await kv2.wait("echo:crashmark", 2000)), JSON.stringify(kr?.state));
+  await kv2.close(); await stopServer(sk);
+}
+// ================= M4 (setup helper, first launch, check-config, hot reload, restart) + M5 (new project) =================
+async function m4m5() {
+  const fake = join(tmp, "fake2.ts");
+  writeFileSync(fake, `console.log("FAKE2 READY");\nconsole.log("CWD:" + process.cwd());\n${ARGV_JS("process.argv.slice(2)")}\nfor await (const _ of console) {}`);
+  const root2 = join(tmp, "roots", "rootB");
+  mkdirSync(join(root2, "other"), { recursive: true });
+  const cfgPath = join(tmp, "cfg45.md");
+  const writeCfg = (extra = "", port = "0") => writeFileSync(cfgPath, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n${extra}## Claude\n- command: ${process.execPath} ${fake}\n`);
+  writeCfg();
+  const st = join(tmp, "state45");
+  const env = { APAD_CONFIG_POLL_MS: "150" };
+  let s = await startServer(cfgPath, st, env);
+  const H = () => ({ authorization: `Bearer ${s.token}`, "content-type": "application/json" });
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H() })).json() as any;
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H(), body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const view = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("ARGV:"); await v.close(); return v; };
+
+  // helper: argv, cwd, single instance
+  const h1 = await post("/api/helper", { cols: 100, rows: 30 });
+  const hv = await view(h1.j.session.id);
+  const ha = argvFromText(hv.text);
+  const ai = ha.indexOf("--allowedTools"), pi = ha.indexOf("--append-system-prompt-file");
+  check("helper: opening message first, setup prompt appended, exactly the config file + checks pre-allowed",
+    h1.status === 201 && /set up APAD/.test(ha[0]) && ha[pi + 1] === join(APAD_DIR, "prompts", "setup.md") && existsSync(ha[pi + 1])
+    && JSON.stringify(ha.slice(ai + 1, ha.indexOf("--disallowedTools"))) === JSON.stringify(["Bash(./apad config example)", "Bash(./apad config show)", "Bash(./apad config set *)", "Bash(./apad check-config)", "Bash(./apad doctor)"])
+    && ha.slice(ha.indexOf("--disallowedTools") + 1).includes("Read(./APAD.config.md)") && ha.slice(ha.indexOf("--disallowedTools") + 1).includes("Edit(./APAD.config.md)")
+    && ha.includes("--settings") && ha.includes("--session-id"), JSON.stringify(ha.slice(0, 1).concat(ha.slice(pi))));
+  // helper-cwd-in-personal: the helper works in the work folder beside the state folder (PERSONAL/work), whose
+  // `apad` shim runs the APAD folder's own apad; Claude Code's own .claude/ lands there, never in the program part
+  const workDir = join(require("node:path").dirname(st), "work");
+  const shimRun = WINS || !existsSync(workDir) ? null : Bun.spawnSync(["bash", "-c", "./apad config example | head -1"], { cwd: workDir, stdout: "pipe", stderr: "pipe" });
+  check("helper-cwd-in-personal: the helper works in the work folder (PERSONAL/work), whose ./apad runs this APAD's own apad", hv.text.includes(`CWD:${workDir}`) && !hv.text.includes(`CWD:${APAD_DIR}\n`) && existsSync(join(workDir, "apad"))
+    && (WINS || /APAD/.test(shimRun?.stdout.toString() ?? "")), `${hv.text.match(/CWD:[^\n]*/)?.[0]} ${shimRun?.stdout.toString().slice(0, 80)} ${shimRun?.stderr.toString().slice(0, 200)}`);
+  // session-deny-personal (helper): its argv carries the guard for this APAD folder, also in the injected settings
+  const hs = (() => { try { return JSON.parse(ha[ha.indexOf("--settings") + 1]); } catch { return {}; } })();
+  check("session-deny-personal: the helper carries the PERSONAL guard (--disallowedTools and permissions.deny in its settings)", guardOf(ha).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && guardOf(ha).includes(`Read(${permOf(APAD_DIR)}/APAD.config.md*)`)
+    && (hs.permissions?.deny ?? []).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && ha.includes("Bash(./apad config * --config*)"), JSON.stringify([guardOf(ha).slice(0, 3), hs.permissions]));
+  const h2 = await post("/api/helper");
+  check("helper: single instance (second call focuses the live one)", h2.status === 200 && h2.j.session.id === h1.j.session.id && h2.j.created === false);
+  check("helper: not a normal launch mode, APAD folder not launchable unless listed", (await post("/api/sessions", { path: proj, mode: "helper" })).status === 400
+    && (await post("/api/sessions", { path: APAD_DIR })).status === 403);
+
+  // first launch = no config file (and not skipped)
+  check("first launch: false when the config file exists", (await get("/api/info")).firstLaunch === false);
+
+  // hot reload: new root appears live; port change → restart notice; broken file → previous config kept
+  writeCfg(`- root: ${root2}\n- new_projects_root: ${root2}\n`);
+  const poll = async (fn: () => Promise<boolean>) => { for (let i = 0; i < 40; i++) { if (await fn()) return true; await Bun.sleep(50); } return false; };
+  const hot = await poll(async () => (await get("/api/projects")).projects.some((p: any) => p.name === "other"));
+  const info1 = await get("/api/info");
+  check("hot reload: roots + new_projects_root applied without restart", hot && info1.newProjectsRoots?.[0] === root2 && info1.restartNeeded?.length === 0, JSON.stringify(info1.restartNeeded));
+  writeCfg(`- root: ${root2}\n- new_projects_root: ${root2}\n`, "7999"); await poll(async () => (await get("/api/info")).restartNeeded?.length > 0);
+  check("hot reload: port change → restart needed (not applied)", JSON.stringify((await get("/api/info")).restartNeeded) === '["port"]');
+  writeFileSync(cfgPath, `## Portal\n- port: nope\n`); await poll(async () => (await get("/api/info")).configErrors?.length > 0);
+  const info2 = await get("/api/info");
+  check("hot reload: broken config reported, running config kept", info2.configErrors?.length === 1 && (await get("/api/projects")).projects.some((p: any) => p.name === "other"), JSON.stringify(info2.configErrors));
+  writeCfg(`- root: ${root2}\n- new_projects_root: ${root2}\n`); await poll(async () => (await get("/api/info")).configErrors?.length === 0);
+
+  // new project
+  check("new project: name validated", (await post("/api/projects", { name: "a/b" })).status === 400 && (await post("/api/projects", { name: ".x" })).status === 400
+    && (await post("/api/projects", { name: "other" })).status === 409 && (await post("/api/projects", { name: "ok", root: root })).status === 403);
+  const np = await post("/api/projects", { name: "fresh-one", cols: 90, rows: 25 });
+  const nd = join(root2, "fresh-one");
+  const nv = np.j.session ? await view(np.j.session.id) : null;
+  check("new project: stamped from the playbook (CLAUDE.md, agent/, git) + session opened in it", np.status === 201 && existsSync(join(nd, "CLAUDE.md"))
+    && existsSync(join(nd, "agent", "STATUS.md")) && existsSync(join(nd, ".git")) && !!nv?.text.includes(`CWD:${nd}`), np.j.error ?? "");
+  check("new project: listed afterwards", (await get("/api/projects")).projects.some((p: any) => p.name === "fresh-one"));
+  const um = process.umask();
+  check("new project files get the user's umask, not 077 (QC-10)", (require("node:fs").statSync(join(nd, "CLAUDE.md")).mode & 0o777) === (0o666 & ~um), (require("node:fs").statSync(join(nd, "CLAUDE.md")).mode & 0o777).toString(8));
+  await stopServer(s);
+
+  // missing playbook → exact fetch instruction; first launch without a config file; skip
+  s = await startServer(join(tmp, "no-such-config.md"), join(tmp, "state45b"), { APAD_PLAYBOOK_DIR: join(tmp, "empty-playbook") }, ["--port", "0"]); // never the default 7717 (a live APAD on this computer may hold it)
+  const i0 = await get("/api/info");
+  check("first launch: no config file → firstLaunch", i0.firstLaunch === true && i0.playbook === false);
+  const mp = await post("/api/projects", { name: "x1" });
+  check("new project: missing playbook → how to fetch it (a clone: Health → Fix; a plain copy: copy the folder)", mp.status === 409 && (existsSync(join(APAD_DIR, ".git")) ? /Health → Fix/ : /agentic-pipeline-playbook folder/).test(mp.j.error), mp.j.error);
+  const hh = await post("/api/helper");
+  await post("/api/setup/skip");
+  const i1 = await get("/api/info");
+  check("first launch: skip → no longer first launch, helper stopped", i1.firstLaunch === false && await until(() => !alive(hh.j.session.pid), 4000));
+  await stopServer(s);
+
+  // portal restart: a new background server takes over (same state), live sessions → interrupted
+  const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
+  writeCfg("", String(port));
+  s = await startServer(cfgPath, st, env);
+  const live = await post("/api/sessions", { path: proj });
+  const oldPid = s.proc.pid;
+  const rr = await post("/api/restart");
+  const exited = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  let newPid = 0;
+  await until(() => { try { newPid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return newPid > 0 && newPid !== oldPid && existsSync(join(st, "url")); } catch { return false; } }, 8000);
+  if (newPid) spawnedPids.push(newPid);
+  const ls = await until(() => false, 300) || await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: H() }).catch(() => null))?.json().catch(() => null) as any;
+  check("restart: old server exits, new one serves the same port + state, sessions interrupted", rr.status === 200 && exited && alive(newPid)
+    && ls?.sessions?.find((x: any) => x.id === live.j.session.id)?.state === "interrupted", JSON.stringify({ exited, newPid, st: ls?.sessions?.map((x: any) => x.state) }));
+  if (newPid) { process.kill(newPid, "SIGTERM"); await until(() => !alive(newPid), 6000); }
+}
+// ================= M6: playbook pointers/repoint, git state, learnings detection, sync session, add-brain =================
+async function m6() {
+  const PB = await import(join(APAD_DIR, "server", "playbook.ts"));
+  const { loadConfig } = await import(join(APAD_DIR, "server", "config.ts"));
+  const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+  const w = (f: string, t: string) => { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, t); };
+  const base = join(tmp, "m6"), pb = join(base, "pbhome", "agentic-pipeline-playbook"), remote = join(base, "pb-remote.git");
+  const gone = join(base, "old-gone", "agentic-pipeline-playbook"), link = join(base, "old-link"), r6 = join(base, "root");
+  mkdirSync(join(pb, "bin"), { recursive: true }); mkdirSync(join(link, ".."), { recursive: true });
+  w(join(pb, "README.md"), "# fake playbook\n"); w(join(pb, "CLAUDE.md"), "# rules\n");
+  writeFileSync(join(pb, "bin", "new-project"), readFileSync(join(PB_SRC, "bin", "new-project"))); require("node:fs").cpSync(join(PB_SRC, "templates"), join(pb, "templates"), { recursive: true });
+  Bun.spawnSync(["git", "init", "-q", "--bare", remote]);
+  g(pb, "init", "-q", "-b", "master"); g(pb, "add", "-A"); g(pb, "commit", "-qm", "init"); g(pb, "remote", "add", "origin", remote); g(pb, "push", "-q", "-u", "origin", "master");
+  symlinkSync(join(base, "pbhome"), link, WINS ? "junction" : undefined); // old-link/agentic-pipeline-playbook → pb via a symlinked parent
+  const brain = (p: string) => { w(join(p, "agent", "STATUS.md"), "# STATUS\n"); w(join(p, "agent", "LEARNINGS.md"), "# LEARNINGS\n"); };
+  const pA = join(r6, "pA"), pB = join(r6, "pB"), pC = join(r6, "pC"), pD = join(r6, "pD");
+  brain(pA); w(join(pA, "CLAUDE.md"), `Playbook: ${gone} — rules\n`); w(join(pA, "agent", "README.md"), `layout: ${pb}/patterns/state-files.md\n`); w(join(pA, "other.txt"), "v1\n");
+  g(pA, "init", "-q"); g(pA, "add", "-A"); g(pA, "commit", "-qm", "init");
+  w(join(pA, "other.txt"), "v2 staged\n"); g(pA, "add", "other.txt"); w(join(pA, "other.txt"), "v3 unstaged\n"); // unrelated work in progress
+  brain(pB); w(join(pB, "CLAUDE.md"), `Playbook: ${gone}\n`); g(pB, "init", "-q"); g(pB, "add", "-A"); g(pB, "commit", "-qm", "init");
+  w(join(pB, "CLAUDE.md"), `Playbook: ${gone} (my local edit)\n`); // uncommitted edit on the pointer line
+  brain(pC); w(join(pC, "CLAUDE.md"), `see ${gone}\n`); w(join(pC, "agent", "README.md"), `layout: ${link}/agentic-pipeline-playbook/patterns\n`);
+  mkdirSync(pD, { recursive: true }); w(join(pD, "notes.txt"), "x\n");
+  // QH-02: a second APAD folder's playbook (valid, elsewhere) — pointers at it are "other", not stale
+  const pb2 = join(base, "apad2", "agentic-pipeline-playbook"), r7 = join(base, "root7"), pO = join(r7, "pO");
+  w(join(pb2, "README.md"), "# other playbook\n"); w(join(pb2, "bin", "new-project"), "#!/bin/sh\n");
+  w(join(pO, "CLAUDE.md"), `Playbook (defaults): ${pb2} — rules\n`); g(pO, "init", "-q"); g(pO, "add", "-A"); g(pO, "commit", "-qm", "init");
+  const ccfg = join(base, "claudecfg"); w(join(ccfg, "CLAUDE.md"), `# global\nPlaybook at ${gone} always.\nOther: ${pb2}\n`);
+  const cfgPath = join(base, "cfg.md");
+  const writeCfg = (extra = "") => writeFileSync(cfgPath, `## Portal\n- port: 0\n## Projects\n- root: ${r6}\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${join(tmp, "fake2.ts")}\n- config_dir: ${ccfg}\n${extra}`);
+  writeCfg();
+  process.env.APAD_PLAYBOOK_DIR = pb;
+  Object.assign(process.env, { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }); // temp repos have no identity
+  const cfg = loadConfig(cfgPath);
+
+  const sp = await PB.scanPointers(cfg);
+  const st = (n: string) => sp.find((p: any) => p.name === n)?.pointers.map((x: any) => `${x.file}:${x.state}`).sort().join(",");
+  check("pointers: stale / ok / ok-via-symlink detected per file", st("pA") === "CLAUDE.md:stale,agent/README.md:ok" && st("pC") === "CLAUDE.md:stale,agent/README.md:ok-symlink" && st("pB") === "CLAUDE.md:stale",
+    JSON.stringify([st("pA"), st("pB"), st("pC")]));
+  const before = readFileSync(join(pA, "CLAUDE.md"), "utf8"), headA = g(pA, "rev-parse", "HEAD");
+  const dry = await PB.repoint(cfg, true);
+  check("repoint --dry-run: lists changes, touches nothing", dry.files.length === 3 && readFileSync(join(pA, "CLAUDE.md"), "utf8") === before && g(pA, "rev-parse", "HEAD") === headA
+    && dry.files.find((f: any) => f.project === "pB")?.status === "skipped", JSON.stringify(dry.files.map((f: any) => [f.project, f.status])));
+  const statusA = g(pA, "status", "--porcelain");
+  const rp = await PB.repoint(cfg, false);
+  const show = g(pA, "show", "--name-only", "--format=%s", "HEAD");
+  check("repoint: path-limited commit (only CLAUDE.md), unrelated staged/unstaged work untouched", rp.commits.some((c: any) => c.project === "pA") && /^chore: repoint playbook path/.test(show)
+    && show.split("\n").filter(Boolean).slice(1).join(",") === "CLAUDE.md" && g(pA, "status", "--porcelain") === statusA && readFileSync(join(pA, "CLAUDE.md"), "utf8").includes(pb.startsWith(require("node:os").homedir() + require("node:path").sep) ? "~" + require("node:path").sep : pb)
+    && readFileSync(join(pA, "other.txt"), "utf8") === "v3 unstaged\n" && g(pA, "show", ":other.txt") === "v2 staged", show.replace(/\n/g, " | ") + " / " + g(pA, "status", "--porcelain").replace(/\n/g, ";"));
+  check("repoint: dirty pointer line skipped; non-git file rewritten; global config only reported", readFileSync(join(pB, "CLAUDE.md"), "utf8").includes("my local edit") && readFileSync(join(pB, "CLAUDE.md"), "utf8").includes(gone)
+    && !readFileSync(join(pC, "CLAUDE.md"), "utf8").includes(gone) && readFileSync(join(ccfg, "CLAUDE.md"), "utf8").includes(gone) && rp.global.stale.length === 1 && rp.global.stale[0].line === 2);
+  const again = await PB.repoint(cfg, false);
+  check("repoint: idempotent", again.files.filter((f: any) => f.status !== "skipped").length === 0 && again.commits.length === 0 && g(pA, "rev-list", "--count", "HEAD") === "2");
+  // QH-02: another APAD's valid playbook = "other": no stale, untouched by repoint, CLI status stays OK with one info line
+  const stO = (await PB.scanPointers(cfg)).find((p: any) => p.name === "pO")?.pointers.map((x: any) => x.state).join(",");
+  const glO = PB.globalPointers(cfg);
+  const cfg7 = join(base, "cfg7.md"), ccfg7 = join(base, "claudecfg7"); w(join(ccfg7, "CLAUDE.md"), `Playbook: ${pb2}\n`);
+  writeFileSync(cfg7, `## Portal\n- port: 0\n## Projects\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${join(tmp, "fake2.ts")}\n- config_dir: ${ccfg7}\n`);
+  const cliO = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "playbook-cli.ts"), "status", "--config", cfg7, "--state", join(base, "st7")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_PLAYBOOK_DIR: pb } });
+  const cliOut = cliO.stdout.toString() + cliO.stderr.toString();
+  check("pointer at another APAD folder's playbook: not stale, not repointed by default, CLI status OK + one info line (QH-02)", stO === "other" && !again.files.some((f: any) => f.project === "pO")
+    && glO.stale.length === 1 && glO.other.length === 1 && cliO.exitCode === 0 && /playbook status: OK/.test(cliOut) && !/STALE/.test(cliOut) && /2 pointer\(s\) use the playbook of another APAD folder at /.test(cliOut), JSON.stringify({ stO, gs: glO.stale.length, go: glO.other.length, cliOut }).slice(0, 600));
+
+  const s1 = await PB.playbookState(false);
+  w(join(pb, "patterns", "x.md"), "x\n"); const s2 = await PB.playbookState(false);
+  g(pb, "add", "-A"); g(pb, "commit", "-qm", "x"); const s3 = await PB.playbookState(false);
+  g(pb, "push", "-q"); const s4 = await PB.playbookState(false);
+  const missing = await PB.playbookState(false, join(base, "nope"));
+  const emptyGlobal = join(base, "empty.gitconfig"); writeFileSync(emptyGlobal, "");
+  process.env.GIT_CONFIG_GLOBAL = emptyGlobal;
+  const idEnv = { GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME, GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL };
+  for (const k of Object.keys(idEnv)) delete process.env[k];
+  const idNo = (await PB.playbookState(false)).identity;
+  Object.assign(process.env, idEnv);
+  g(pb, "config", "user.name", "t"); g(pb, "config", "user.email", "t@t");
+  const idYes = (await PB.playbookState(false)).identity;
+  delete process.env.GIT_CONFIG_GLOBAL;
+  check("playbook state: missing git identity reported", idNo === false && idYes === true, `${idNo}/${idYes}`);
+  { // D75 R8 auto-updated: only behind → fast-forwarded by APAD; uncommitted changes or local commits → untouched, a plain reason
+    const other = join(base, "pb-other"); Bun.spawnSync(["git", "clone", "-q", remote, other]);
+    const pushNew = (f: string) => { w(join(other, f), "new\n"); g(other, "add", "-A"); g(other, "commit", "-qm", `add ${f}`); g(other, "push", "-q"); };
+    // its own clone: a test server watching `pb` fast-forwards it by itself at its scans, and then nothing is left to do here
+    const pa = join(base, "pb-auto"); Bun.spawnSync(["git", "clone", "-q", remote, pa]);
+    pushNew("NEWS-1.md");
+    g(pa, "fetch", "-q"); const b1 = await PB.playbookState(false, pa), a1 = await PB.autoUpdate(b1), c1 = await PB.playbookState(false, pa);
+    const ffOk = b1.state === "behind" && b1.behind === 1 && a1 && "updated" in a1 && /add NEWS-1\.md/.test(a1.updated) && c1.state === "clean" && existsSync(join(pa, "NEWS-1.md"));
+    pushNew("NEWS-2.md"); w(join(pa, "mine.txt"), "my work\n");
+    g(pa, "fetch", "-q"); const b2 = await PB.playbookState(false, pa), a2 = await PB.autoUpdate(b2);
+    const dirtyKept = b2.state === "uncommitted" && a2 && "why" in a2 && /uncommitted change/.test(a2.why) && !existsSync(join(pa, "NEWS-2.md")) && readFileSync(join(pa, "mine.txt"), "utf8") === "my work\n";
+    g(pa, "add", "-A"); g(pa, "commit", "-qm", "mine");
+    g(pa, "fetch", "-q"); const b3 = await PB.playbookState(false, pa), a3 = await PB.autoUpdate(b3);
+    const aheadKept = b3.ahead === 1 && b3.behind === 1 && a3 && "why" in a3 && /local commit/.test(a3.why) && !existsSync(join(pa, "NEWS-2.md")) && g(pa, "log", "-1", "--format=%s") === "mine";
+    g(pa, "reset", "-q", "--hard", "@{u}"); const none = await PB.autoUpdate(await PB.playbookState(false, pa));
+    g(pb, "fetch", "-q"); g(pb, "merge", "-q", "--ff-only", "@{u}"); // the shared clone ends where it did before: on the newest version
+    check("playbook auto-update: only behind → fast-forwarded (named in the note); uncommitted changes or local commits → nothing touched, a plain reason; up to date → nothing (D75)",
+      !!ffOk && !!dirtyKept && !!aheadKept && none === null, JSON.stringify({ b1: b1.state, a1, c1: c1.state, b2: b2.state, a2, b3: [b3.ahead, b3.behind], a3, none }));
+  }
+  // bump: superproject records the submodule commit, path-limited, despite ignore = all
+  const sup = join(base, "super");
+  mkdirSync(sup); g(sup, "init", "-q"); w(join(sup, "x.txt"), "x\n");
+  g(sup, "-c", "protocol.file.allow=always", "submodule", "add", "-q", remote, "agentic-pipeline-playbook"); g(sup, "add", "-A"); g(sup, "commit", "-qm", "init");
+  Bun.spawnSync(["git", "-C", sup, "config", "-f", ".gitmodules", "submodule.agentic-pipeline-playbook.ignore", "all"]); g(sup, "commit", "-qam", "ignore all");
+  const subPb = join(sup, "agentic-pipeline-playbook");
+  g(subPb, "config", "user.name", "t"); g(subPb, "config", "user.email", "t@t");
+  w(join(subPb, "new.md"), "n\n"); g(subPb, "add", "-A"); g(subPb, "commit", "-qm", "lesson: new");
+  w(join(sup, "x.txt"), "unrelated wip\n"); g(sup, "add", "x.txt");
+  const b1 = await PB.bump(subPb), b2 = await PB.bump(subPb);
+  check("playbook bump: path-limited pointer commit despite ignore=all, idempotent", b1.ok && /bumped/.test(b1.msg) && g(sup, "show", "--ignore-submodules=none", "--name-only", "--format=", "HEAD") === "agentic-pipeline-playbook"
+    && g(sup, "diff", "--cached", "--name-only") === "x.txt" && b2.ok && /already current/.test(b2.msg), `${b1.msg} / ${b2.msg} / [${g(sup, "show", "--name-only", "--format=", "HEAD")}] [${g(sup, "diff", "--cached", "--name-only")}]`);
+  check("playbook state: clean / uncommitted / unpushed / missing", s1.state === "clean" && s2.state === "uncommitted" && s3.state === "unpushed" && s3.ahead === 1 && s4.state === "clean" && missing.state === "missing",
+    [s1.state, s2.state, s3.state, s4.state, missing.state].join(","));
+
+  const sync0 = { lastRun: null, lastAuto: null, projects: {}, pending: {} };
+  const ch1 = (await PB.changedProjects(cfg, sync0)).map((c: any) => c.name).join(",");
+  const marked = { ...sync0, projects: Object.fromEntries((await PB.changedProjects(cfg, sync0)).map((c: any) => [c.path, { fp: c.fp, at: Date.now() }])) };
+  const ch2 = (await PB.changedProjects(cfg, marked)).length;
+  await Bun.sleep(20); w(join(pA, "agent", "LEARNINGS.md"), "# LEARNINGS\n- new lesson\n");
+  const ch3 = (await PB.changedProjects(cfg, marked)).map((c: any) => c.name).join(",");
+  check("learnings detection: brain projects only, cleared by markers, new edit detected", ch1 === "pA,pB,pC" && ch2 === 0 && ch3 === "pA", `${ch1} / ${ch2} / ${ch3}`);
+  const H = 3600_000, now = Date.now();
+  check("auto trigger: rate-limited by min hours, only when changed, never in notify", PB.autoDue("auto", 12, 1, null, now) && !PB.autoDue("notify", 12, 5, null, now)
+    && !PB.autoDue("auto", 12, 0, null, now) && !PB.autoDue("auto", 12, 2, now - 11 * H, now) && PB.autoDue("auto", 12, 2, now - 13 * H, now));
+
+  // server: notice data, sync session (argv, narrow tools, single instance), mark, playbook session, add-brain, auto mode
+  const st6 = join(base, "state");
+  const s = await startServer(cfgPath, st6, { APAD_PLAYBOOK_DIR: pb, APAD_CONFIG_POLL_MS: "150" });
+  const Hd = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: Hd })).json() as any;
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("ARGV:"); await v.close(); return { argv: argvFromText(v.text), cwd: v.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/CWD:(\S+)/)?.[1] }; }; // ConPTY may end the line with ESC[K
+  await until(() => false, 50);
+  let info: any = {}; await until(() => false, 0);
+  for (let i = 0; i < 40 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25);
+  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length }));
+  check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
+  const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
+  const sa = await argvOf(sy.j.session.id);
+  const ai = sa.argv.indexOf("--allowedTools"), tools = userArgv(sa.argv).slice(ai + 1);
+  const digest = sa.argv[0].match(/Digest: (\S+)/)?.[1] ?? "";
+  const runId = sa.argv[0].match(/run ([0-9a-f]{8})/)?.[1] ?? "";
+  const doneFile = sa.argv[0].match(/create the file (\S+) \(Write tool\)/)?.[1] ?? "";
+  const RP = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
+  const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
+    && tools.includes(`Read(${RP(r6)}/**)`) && tools.includes(`Edit(${RP(pb)}/**)`) && tools.includes("Bash(python3 bin/playbook-lint *)") && !tools.some((t) => /Bash\(git \*\)|Edit\(\/\/\*\*\)|Bash\(\*\)/.test(t));
+  check("sync session: opening with digest + mark command, prompt appended, only narrow tools, cwd = playbook", sy.status === 201 && existsSync(digest) && readFileSync(digest, "utf8").includes(join(pA, "agent", "LEARNINGS.md"))
+    && sa.argv.includes(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.cwd === pb, JSON.stringify(tools));
+  // D60: the digest and the done file are in the run's own private folder in the OS temp folder — never in the
+  // state folder, which the session's PERSONAL guard keeps out of reach; that guard is on the sync session too
+  const runDir = require("node:path").dirname(digest), tmpReal = require("node:fs").realpathSync.native(require("node:os").tmpdir());
+  check("sync-temp-folder: digest and done file in a private apad-sync-* folder of the OS temp folder (not the state folder); the session reads only that one; it carries the PERSONAL guard",
+    /^apad-sync-/.test(require("node:path").basename(runDir)) && require("node:path").dirname(runDir) === tmpReal && require("node:path").dirname(doneFile) === runDir && !existsSync(join(st6, "playbook-sync"))
+    && (WINS || (require("node:fs").statSync(runDir).mode & 0o777) === 0o700) && tools.includes(`Read(${RP(runDir)}/**)`) && guardOf(sa.argv).includes(`Read(${RP(APAD_DIR)}/PERSONAL/**)`), JSON.stringify({ runDir, doneFile, guard: guardOf(sa.argv).length }));
+  // the sync prompt defers to the playbook's own CONTRIBUTING.md and its lint (no rules of the playbook restated in APAD)
+  const syncPrompt = readFileSync(join(APAD_DIR, "prompts", "playbook-sync.md"), "utf8");
+  check("sync prompt: follows the playbook's CONTRIBUTING.md and runs its strict lint before committing; restates no format (Why/Src, project names, dates)", /CONTRIBUTING\.md/.test(syncPrompt) && syncPrompt.includes("python3 bin/playbook-lint --strict --require-private-terms") && !/Src:|`Why:`|Conventional message|\d\d-\d\d`/.test(syncPrompt));
+  check("sync session: single instance", (await post("/api/playbook/sync")).j.session?.id === sy.j.session.id);
+  // playbook hooks path: the playbook APAD uses gets APAD's leak guard as its git hooks, so a lesson committed by any
+  // session there is checked — a staged secret is refused; a hooks path of its own would be kept
+  const G = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-C", cwd, ...a], { stdout: "pipe", stderr: "pipe" });
+  let hp = ""; for (let i = 0; i < 50 && !(hp = G(pb, "config", "--local", "--get", "core.hooksPath").stdout.toString().trim()); i++) await Bun.sleep(100);
+  w(join(pb, "patterns-leak.md"), `- a lesson with sk-ant-oat01-${"Q".repeat(60)}\n`); G(pb, "add", "patterns-leak.md");
+  const lc1 = Bun.spawnSync(["git", "-C", pb, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "lesson"], { stdout: "pipe", stderr: "pipe" });
+  const kept = G(pb, "log", "-1", "--format=%s").stdout.toString().trim();
+  G(pb, "reset", "-q", "--", "patterns-leak.md"); rmSync(join(pb, "patterns-leak.md"), { force: true });
+  check("playbook-hooks: the playbook repository uses APAD's leak guard as its git hooks; a staged secret is refused", hp === join(APAD_DIR, "tools", "githooks").split(require("node:path").sep).join("/") && lc1.exitCode !== 0 && /leak-check: FAIL/.test(lc1.stdout.toString() + lc1.stderr.toString()) && kept !== "lesson",
+    `${hp} ${lc1.exitCode} ${(lc1.stdout.toString() + lc1.stderr.toString()).slice(0, 200)} ${kept}`);
+  writeFileSync(doneFile, "nothing new\n"); // what the session does at the end (Write tool, path rule)
+  let after: any = {};
+  for (let i = 0; i < 60 && (after = await get("/api/playbook")).changed?.length !== 0; i++) await Bun.sleep(100);
+  check("done file: markers recorded → no more changed projects", after.changed?.length === 0 && JSON.parse(readFileSync(join(st6, "playbook-sync.json"), "utf8")).lastRun > 0, doneFile);
+  check("sync-temp-folder-removed: the run's temp folder (digest + done file) is gone once the run is recorded", !existsSync(runDir), runDir);
+  const ps = await post("/api/playbook/session");
+  check("playbook session: plain claude in the playbook folder", ps.status === 201 && (await argvOf(ps.j.session.id)).cwd === pb);
+  const ab = await post("/api/projects/brain", { path: pD, git: false });
+  check("add brain: stamped without git when asked, refused twice", ab.status === 200 && existsSync(join(pD, "agent", "STATUS.md")) && existsSync(join(pD, "CLAUDE.md")) && !existsSync(join(pD, ".git"))
+    && readFileSync(join(pD, "notes.txt"), "utf8") === "x\n" && (await post("/api/projects/brain", { path: pD })).status === 409, ab.j.error ?? "");
+  // auto: kill the manual sync, make a change, switch to auto → APAD opens the sync session by itself, once
+  await fetch(`${s.base}/api/sessions/${sy.j.session.id}/kill`, { method: "POST", headers: Hd });
+  await Bun.sleep(20); w(join(pC, "agent", "LEARNINGS.md"), "# L\n- more\n");
+  writeCfg("## Playbook\n- playbook_sync: auto\n- playbook_sync_min_hours: 12\n");
+  let autoOpen: any[] = [];
+  for (let i = 0; i < 60 && !(autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length; i++) await Bun.sleep(50);
+  for (const x of autoOpen as any[]) if (x.pid) spawnedPids.push(x.pid);
+  for (const x of autoOpen as any[]) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: Hd });
+  w(join(pA, "agent", "LEARNINGS.md"), "# L\n- even more\n");
+  await fetch(`${s.base}/api/playbook/rescan`, { method: "POST", headers: Hd });
+  const again2 = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running);
+  check("auto mode: opens the sync session itself when changed, then rate-limited", (autoOpen as any[]).length === 1 && again2.length === 0, `${(autoOpen as any[]).length}/${again2.length}`);
+  // QC-02: ?fresh=1 really rescans (cache older than 1 s)
+  await Bun.sleep(1100); w(join(pB, "agent", "LEARNINGS.md"), "# L\n- fresh\n");
+  const fr = await get("/api/playbook?fresh=1");
+  check("playbook ?fresh=1 picks up a new learning immediately (QC-02)", fr.changed?.some((c: any) => c.name === "pB"), JSON.stringify(fr.changed?.map((c: any) => c.name)));
+  // QC-07: Add brain on a folder with its own CLAUDE.md — block shown, appended only on request, content kept
+  const pH = join(r6, "pH"), pH2 = join(r6, "pH2");
+  for (const d of [pH, pH2]) { mkdirSync(d, { recursive: true }); w(join(d, "CLAUDE.md"), "# Mine\nkeep me\n"); }
+  const pv7 = (await post("/api/projects/brain/preview", { path: pH })).j;
+  const a7 = (await post("/api/projects/brain", { path: pH, appendClaudeMd: true })).j, a8 = (await post("/api/projects/brain", { path: pH2 })).j;
+  const t7 = readFileSync(join(pH, "CLAUDE.md"), "utf8");
+  check("add brain with an existing CLAUDE.md: block previewed, appended only when asked, nothing rewritten (QC-07)", pv7.hasClaudeMd && /^Playbook \(defaults\): /m.test(pv7.block) && pv7.block.includes(pb)
+    && t7.startsWith("# Mine\nkeep me\n") && t7.includes(pv7.block) && a7.appended === true && readFileSync(join(pH2, "CLAUDE.md"), "utf8") === "# Mine\nkeep me\n" && a8.appended === false
+    && existsSync(join(pH, "agent", "STATUS.md")), JSON.stringify({ a7: a7.output, a8: a8.output }));
+  // QH-02: the explicit opt-in switch — preview lists the file first, then a path-limited commit
+  const adD = await post("/api/playbook/repoint", { dryRun: true, adopt: true });
+  const untouched = readFileSync(join(pO, "CLAUDE.md"), "utf8").includes(pb2) && g(pO, "rev-list", "--count", "HEAD") === "1", adPrev = adD.j.files?.find((f: any) => f.project === "pO");
+  const adR = await post("/api/playbook/repoint", { dryRun: false, adopt: true });
+  check("switch to this folder's playbook (opt-in): preview first, nothing written; then switched + committed (QH-02)", adPrev?.status === "would-change" && untouched && adR.j.commits?.some((c: any) => c.project === "pO")
+    && readFileSync(join(pO, "CLAUDE.md"), "utf8").includes(PB.preferredPath(pb)) && adD.j.global?.other?.length === 1 && (await PB.scanPointers(cfg)).find((p: any) => p.name === "pO")?.pointers[0].state === "ok", JSON.stringify([adPrev, adR.j.commits]));
+  await stopServer(s);
+  // QC-05 + QC-06: a path with spaces + non-ASCII in the stamp format, in an untracked (fresh) file
+  const pU = join(r6, "pU"); mkdirSync(pU, { recursive: true }); g(pU, "init", "-q");
+  const goneSp = join(base, "old dir ü", "agentic-pipeline-playbook");
+  w(join(pU, "CLAUDE.md"), `Playbook (defaults): ${goneSp} — rules\nsee \`${goneSp}/patterns\`\n`);
+  const spU = (await PB.scanPointers(cfg)).find((p: any) => p.name === "pU");
+  const rU = await PB.repoint(cfg, false);
+  const fU = rU.files.find((f: any) => f.project === "pU");
+  check("pointers with spaces/non-ASCII (stamp + backticks) in an untracked file: found, edited in place (QC-05/06)", spU?.pointers.filter((x: any) => x.state === "stale").length === 2
+    && fU?.status === "changed" && /untracked/.test(fU?.reason ?? "") && !readFileSync(join(pU, "CLAUDE.md"), "utf8").includes("old dir"), JSON.stringify(spU?.pointers.map((x: any) => x.text)));
+  // QC-04: dry run predicts the no-identity skip; QC-16: bump without identity; QC-09: not a git repository
+  const pI = join(r6, "pI"); mkdirSync(pI, { recursive: true }); w(join(pI, "CLAUDE.md"), `Playbook: ${gone}\n`);
+  g(pI, "init", "-q"); g(pI, "add", "-A"); g(pI, "commit", "-qm", "i");
+  const saved = { ...process.env };
+  for (const k of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[k];
+  process.env.GIT_CONFIG_GLOBAL = join(base, "empty.gitconfig");
+  const dI = (await PB.repoint(cfg, true)).files.find((f: any) => f.project === "pI");
+  w(join(subPb, "n2.md"), "n\n"); g(subPb, "add", "-A"); g(subPb, "commit", "-qm", "lesson: n2");
+  Bun.spawnSync(["git", "-C", sup, "config", "--unset", "user.name"]);
+  const bI = await PB.bump(subPb);
+  process.env = saved;
+  check("dry run predicts the no-git-identity skip (QC-04)", dI?.status === "skipped" && /no git name\/e-mail/.test(dI?.reason ?? ""), JSON.stringify(dI));
+  check("playbook bump without identity: plain message, nothing staged (QC-16)", !bI.ok && /no git name\/e-mail/.test(bI.msg) && g(sup, "diff", "--cached", "--name-only") === "x.txt", `${bI.msg} [${g(sup, "diff", "--cached", "--name-only")}]`);
+  const plain = join(base, "plainpb", "agentic-pipeline-playbook"); w(join(plain, "README.md"), "x\n");
+  check("non-repo playbook = not a git repository (QC-09)", (await PB.playbookState(false, plain)).state === "no-git");
+  delete process.env.APAD_PLAYBOOK_DIR;
+}
+// ================= QC-*: config, restart, origin, bind, umask and new-project checks =================
+async function qc() {
+  const fs = require("node:fs");
+  const base = join(tmp, "qc"); mkdirSync(base, { recursive: true });
+  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const startAt = async (cfgText: string, st: string, env: Record<string, string> = {}, extra: string[] = []) => {
+    const f = join(base, `cfg-${Math.random().toString(36).slice(2)}.md`); writeFileSync(f, cfgText);
+    return { s: await startServer(f, st, env, extra), f };
+  };
+  // QC-01: an invalid config written while running → restart refused, portal + session stay
+  const p1 = port(), st1 = join(base, "st1");
+  const { s: a, f: fa } = await startAt(`## Portal\n- port: ${p1}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st1, { APAD_CONFIG_POLL_MS: "100" });
+  const HA = { authorization: `Bearer ${a.token}`, "content-type": "application/json" };
+  const ss = (await (await fetch(`${a.base}/api/sessions`, { method: "POST", headers: HA, body: JSON.stringify({ path: proj }) })).json() as any).session;
+  spawnedPids.push(ss.pid);
+  writeFileSync(fa, `## Portal\n- port: ${p1}\n- bind: 0.0.0.0\n- access_token: short\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`);
+  await Bun.sleep(250);
+  const rr = await fetch(`${a.base}/api/restart`, { method: "POST", headers: HA });
+  const rj = await rr.json() as any;
+  await Bun.sleep(300);
+  const still = await fetch(`${a.base}/api/sessions`, { headers: HA }).then((r) => r.json()).catch(() => null) as any;
+  check("restart with an invalid config: refused with the reason, portal + live session untouched (QC-01)", rr.status === 409 && /access_token is only 5/.test(rj.error) && alive(a.proc.pid)
+    && still?.sessions?.find((x: any) => x.id === ss.id)?.state === "live" && alive(ss.pid), rj.error);
+  // QD-01: a mode-only widening of the config file is put back to 600 by the periodic check
+  fs.chmodSync(fa, 0o644); await Bun.sleep(400);
+  if (!WINS) check("config chmod 644 without a content change → back to 600 (QD-01)", (fs.statSync(fa).mode & 0o777) === 0o600, (fs.statSync(fa).mode & 0o777).toString(8));
+  // QC-17 on the same server: a foreign Origin on a state-changing route
+  const fo = await fetch(`${a.base}/api/sessions/${ss.id}`, { method: "PATCH", headers: { ...HA, origin: "http://evil.example" }, body: JSON.stringify({ label: "x" }) });
+  check("state-changing HTTP route refuses a foreign Origin (QC-17)", fo.status === 403);
+  await stopServer(a);
+  // QC-01 fallback: the new server fails to come up → the old one takes its address back
+  const p2 = port(), st2 = join(base, "st2");
+  const { s: b } = await startAt(`## Portal\n- port: ${p2}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st2, { APAD_TEST_FAIL_NEXT: "1", APAD_RESTART_WAIT_MS: "1200" });
+  const HB = { authorization: `Bearer ${b.token}`, "content-type": "application/json" };
+  const r2 = await fetch(`${b.base}/api/restart`, { method: "POST", headers: HB });
+  let back: any = null;
+  for (let i = 0; i < 40 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
+  check("restart whose new server fails: old server back on the old address, portal says so (QC-01)", r2.status === 200 && alive(b.proc.pid) && /restart failed/i.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
+  await stopServer(b);
+
+  // QC-08: state copied from another folder → archived, fresh token, no adopted sessions
+  const st3 = join(base, "st3"); mkdirSync(st3, { recursive: true });
+  writeFileSync(join(st3, "install.json"), JSON.stringify({ path: "/somewhere/else/APAD", machine: "x" }));
+  writeFileSync(join(st3, "token"), "copied-token-copied-token\n"); writeFileSync(join(st3, "sessions.json"), JSON.stringify({ version: 1, sessions: [] }));
+  // QC-10 (config file mode) + QC-12 (localhost = 127.0.0.1)
+  const { s: c, f: fc } = await startAt(`## Portal\n- port: 0\n- bind: localhost\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st3);
+  fs.chmodSync(fc, 0o644); // the server re-loads it on change; check-config fixes it too
+  check("copied state from another folder: archived, fresh token (QC-08)", c.token !== "copied-token-copied-token" && fs.readdirSync(st3).some((n: string) => n.startsWith("foreign-"))
+    && JSON.parse(readFileSync(join(st3, "install.json"), "utf8")).path === APAD_DIR);
+  check("bind: localhost listens on 127.0.0.1 (QC-12)", c.host.startsWith("127.0.0.1:"), c.host);
+  const HC = { authorization: `Bearer ${c.token}`, "content-type": "application/json" };
+  // QC-10: sessions keep the user's umask
+  const us = (await (await fetch(`${c.base}/api/sessions`, { method: "POST", headers: HC, body: JSON.stringify({ path: proj }) })).json() as any).session;
+  spawnedPids.push(us.pid);
+  const uv = new Viewer(`ws://${c.host}/ws/${us.id}?token=${encodeURIComponent(c.token)}`); await uv.ready(); await uv.wait("READY");
+  uv.send("umask\r"); await uv.wait("UMASK:");
+  const mine = (process.umask() & 0o777).toString(8).padStart(4, "0");
+  if (!WINS) check("sessions run with the user's umask, not the server's (QC-10)", uv.text.includes(`UMASK:${mine}`), uv.text.match(/UMASK:\S+/)?.[0] ?? "");
+  await uv.close();
+  await stopServer(c);
+  const cc = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", fc], { stdout: "pipe" });
+  check("config file kept at mode 600 when loaded (QC-10)", (WINS || (fs.statSync(fc).mode & 0o777) === 0o600) && cc.exitCode === 0);
+
+  // QC-11: parser notes, unreadable file, --safe
+  const fw = join(base, "notes.md");
+  writeFileSync(fw, Buffer.concat([Buffer.from(`## Portal\n- prot: 7719\n- port 7719\n- port: 0 # my port\n## Projects\n- root: ${root}\n- bad: \xff\xfe\n`, "latin1")]));
+  const cw = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", fw], { stdout: "pipe" }).stdout.toString();
+  check("check-config: unknown key (closest), missing colon, trailing comment, non-UTF-8 — warnings with lines (QC-11)",
+    /line 2: unknown key "prot" — did you mean "port"/.test(cw) && /line 3: "- port 7719" has no colon/.test(cw) && /line 4: trailing comment removed/.test(cw) && /not UTF-8/.test(cw) && /check-config: OK/.test(cw), cw.slice(0, 300));
+  const fu = join(base, "unreadable.md"); writeFileSync(fu, "## Portal\n"); fs.chmodSync(fu, 0o000);
+  const cu = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", fu], { stdout: "pipe", stderr: "pipe" });
+  fs.chmodSync(fu, 0o600);
+  if (!WINS) check("unreadable config: plain message, no stack (QC-11)", cu.exitCode === 1 && /cannot read unreadable\.md \(permission denied\)/.test(cu.stdout.toString()) && !/at /.test(cu.stderr.toString()), cu.stdout.toString().slice(0, 160));
+  const fb = join(base, "broken.md"); writeFileSync(fb, `## Portal\n- port: nope\n## Projects\n- root: ${root}\n`);
+  const bad = Bun.spawnSync([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", fb, "--state", join(base, "stb")], { stdout: "pipe", stderr: "pipe" });
+  const sm = await startServer(fb, join(base, "stb"), {}, ["--safe", "--port", "0"]); // the broken port falls back to the default, which may be in use here
+  const si = await (await fetch(`${sm.base}/api/info`, { headers: { authorization: `Bearer ${sm.token}` } })).json() as any;
+  check("invalid config: FAIL points to safe mode by double-click, never a command (QJ-12); --safe starts loopback with defaults + errors shown (QC-11)", bad.exitCode === 2 && /double-click APAD: .*safe mode/.test(bad.stderr.toString()) && !/\.\/apad|--safe/.test(bad.stderr.toString()) && sm.host.startsWith("127.0.0.1:")
+    && si.safe === true && /line 2: port "nope"/.test(si.configErrors?.[0] ?? ""), JSON.stringify(si.configErrors));
+  await stopServer(sm);
+
+  { // D86: no projects folder listed for this computer (a fresh one; settings copied from the other system) and the default ~/Projects not there yet
+    const home86 = join(base, "home86"); mkdirSync(home86, { recursive: true });
+    const { s: f } = await startAt(`## Portal\n- port: 0\n## Projects\n- root: ${WINS ? "/home/someone/Projects" : "C:\\Users\\someone\\Projects"}\n## Claude\n- command: bash ${script}\n`, join(base, "st86"), { HOME: home86, USERPROFILE: home86 });
+    const HF = { authorization: `Bearer ${f.token}`, "content-type": "application/json" };
+    const r86 = await fetch(`${f.base}/api/projects`, { method: "POST", headers: HF, body: JSON.stringify({ name: "first-one", cols: 80, rows: 24 }) }), t86 = await r86.text();
+    check("new project on a fresh computer: the default folder for new projects is made when first needed, never a bare \"internal\" (D86)", r86.status === 201 && existsSync(join(home86, "Projects", "first-one", "CLAUDE.md")) && !/"error":"internal"/.test(t86), `${r86.status} ${t86.slice(0, 300)}`);
+    // D88: Open folder opens a listed project's folder in the file manager and nothing else
+    const opened86 = join(base, "opened86.log");
+    const { s: g } = await startAt(`## Portal\n- port: 0\n## Projects\n- root: ${join(home86, "Projects")}\n## Claude\n- command: bash ${script}\n`, join(base, "st88"), { HOME: home86, USERPROFILE: home86, APAD_OPENER_LOG: opened86 });
+    const HG = { authorization: `Bearer ${g.token}`, "content-type": "application/json" };
+    const op = (path: unknown) => fetch(`${g.base}/api/projects/open`, { method: "POST", headers: HG, body: JSON.stringify({ path }) });
+    const o1 = await op(join(home86, "Projects", "first-one")), o2 = await op(home86), o3 = await op(42);
+    const olog = existsSync(opened86) ? readFileSync(opened86, "utf8").trim().split("\n") : [];
+    check("open folder: a listed project's folder is opened in the file manager; any other path is refused (D88)", o1.status === 200 && o2.status === 404 && o3.status === 404 && olog.length === 1 && /first-one$/.test(olog[0]), `${o1.status} ${o2.status} ${o3.status} ${olog}`);
+    await stopServer(g);
+    await stopServer(f);
+  }
+  // QC-14: trailing dot, root with trailing slash, failed stamp cleans up
+  const failPb = join(base, "failpb", "agentic-pipeline-playbook"); mkdirSync(join(failPb, "bin"), { recursive: true });
+  writeFileSync(join(failPb, "README.md"), "x\n"); writeFileSync(join(failPb, "bin", "new-project"), "echo boom >&2; exit 3\n");
+  const { s: d } = await startAt(`## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, join(base, "st4"), { APAD_PLAYBOOK_DIR: failPb });
+  const HD = { authorization: `Bearer ${d.token}`, "content-type": "application/json" };
+  const np = (b: unknown) => fetch(`${d.base}/api/projects`, { method: "POST", headers: HD, body: JSON.stringify(b) });
+  const dot = await np({ name: "trail." }), fail = await np({ name: "willfail", root: root + "/" });
+  const fj = await fail.json() as any;
+  check("new project: trailing dot refused; root with / accepted; failed stamp = clear 422, empty folder removed (QC-14)", dot.status === 400 && fail.status === 422
+    && /templates missing/.test(fj.error) && /nothing was created/.test(fj.error) && !existsSync(join(root, "willfail")), `${dot.status} ${fail.status} ${fj.error}`);
+  await stopServer(d);
+}
+
+// QD-02 + non-022 umask: own servers, runs in parallel with the other late phases
+async function qd() {
+  const base = join(tmp, "qd"); mkdirSync(base, { recursive: true });
+  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  // QD-02: safe mode keeps an individually valid port (never the bind/token)
+  const pq = port(), fb2 = join(base, "broken2.md"); writeFileSync(fb2, `## Portal\n- port: ${pq}\n- bind: notanip\n- access_token: configured-token-123456\n## Projects\n- root: ${root}\n`);
+  const sq = await startServer(fb2, join(base, "stq"), {}, ["--safe"]);
+  const iq = await (await fetch(`${sq.base}/api/info`, { headers: { authorization: `Bearer ${sq.token}` } })).json() as any;
+  check("safe mode keeps the config's valid port, loopback, generated token; notice has the address (QD-02)", sq.host === `127.0.0.1:${pq}` && sq.token !== "configured-token-123456" && iq.address === `127.0.0.1:${pq}`, `${sq.host} ${iq.address}`);
+  await stopServer(sq);
+  // non-022 umask: a server started under umask 027 gives sessions 027
+  const { s: um } = await (async () => { const f = join(base, "um.md"); writeFileSync(f, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`); return { s: await startServer(f, join(base, "stum"), {}, [], "027") }; })();
+  const us2 = (await (await fetch(`${um.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${um.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj }) })).json() as any).session;
+  spawnedPids.push(us2.pid);
+  const uv2 = new Viewer(`ws://${um.host}/ws/${us2.id}?token=${encodeURIComponent(um.token)}`); await uv2.ready(); await uv2.wait("READY");
+  uv2.send("umask\r"); await uv2.wait("UMASK:");
+  if (!WINS) check("server under umask 027 → session umask 027 (QC-10 variant)", uv2.text.includes("UMASK:0027"), uv2.text.match(/UMASK:\S+/)?.[0] ?? "");
+  await uv2.close(); await stopServer(um);
+}
+// ================= R10: no terminal — text lint, tasks, health, git identity form, integration, update, stop =================
+async function r10() {
+  const fs = require("node:fs");
+  const base = join(tmp, "r10"); mkdirSync(base, { recursive: true });
+  const lint = await import(join(APAD_DIR, "tools", "text-lint.ts"));
+  check("text lint: no user-facing shell instructions; a planted one is caught", lint.hits.length === 0 && lint.flags("then run `./apad start --safe`") && lint.flags("git config user.name x") && !lint.flags("double-click APAD"), lint.hits.slice(0, 3).join(" | "));
+  // QJ-12: the server's printed lines reach the portal through its log, and no allow entry lets a terminal command through there
+  check("text lint: a terminal command in a line the server prints or logs is caught (the QJ-12 sentence, a console line); the fixed sentence passes",
+    lint.flagsServerLine(`if (cfg.errors.length) fail(cfg.errors.join("; "), " — fix the file, or run ./apad start --safe to open the portal with defaults");`) && lint.flagsServerLine(`  console.error("apad: run ./apad stop first");`)
+    && !lint.flagsServerLine(`if (cfg.errors.length) fail(cfg.errors.join("; "), " — double-click APAD: with this settings file it opens the portal in safe mode");`) && !lint.flagsServerLine("  // run ./apad start (a comment)"));
+
+  // integration with HOME/XDG redirected into scratch and a systemctl shim (never the real machine)
+  const home = join(base, "home"), shims = join(base, "shims"), log = join(base, "systemctl.log");
+  mkdirSync(join(home, "Desktop"), { recursive: true }); mkdirSync(shims, { recursive: true });
+  writeFileSync(join(shims, "systemctl"), `#!/bin/sh\necho "$*" >> '${log}'\n[ "$2" = show-environment ] && exit \${SHIM_SYSTEMD:-0}\nexit 0\n`); fs.chmodSync(join(shims, "systemctl"), 0o755);
+  writeFileSync(join(shims, "gio"), `#!/bin/sh\necho "gio $*" >> '${log}'\n`); fs.chmodSync(join(shims, "gio"), 0o755);
+  writeFileSync(join(shims, "xdg-user-dir"), `#!/bin/sh\necho '${join(home, "Desktop")}'\n`); fs.chmodSync(join(shims, "xdg-user-dir"), 0o755);
+  const st = join(base, "state");
+  const integ = (args: string[], extra: Record<string, string> = {}) => {
+    const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "integration.ts"), ...args, "--state", st], { stdout: "pipe", stderr: "pipe",
+      env: { PATH: `${shims}:/usr/bin:/bin`, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), ...extra } });
+    try { return JSON.parse(r.stdout.toString()); } catch { return { raw: r.stdout.toString() + r.stderr.toString() }; }
+  };
+  const id = require("node:crypto").createHash("sha1").update(APAD_DIR).digest("hex").slice(0, 8);
+  if (WINS) { // Windows: Start-menu / desktop / Startup shortcuts in a redirected user profile
+    const wh = join(base, "win home ü"), wenv: Record<string, string> = { USERPROFILE: wh, APPDATA: join(wh, "AppData", "Roaming"), LOCALAPPDATA: join(wh, "AppData", "Local"), APAD_TEST_DESKTOP: join(wh, "Desktop") };
+    mkdirSync(wenv.APAD_TEST_DESKTOP, { recursive: true });
+    const integW = (args: string[], e: Record<string, string> = {}) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "integration.ts"), ...args, "--state", st], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...wenv, ...e } }); try { return JSON.parse(r.stdout.toString()); } catch { return { raw: r.stdout.toString() + r.stderr.toString() }; } };
+    const wid = require("node:crypto").createHash("sha1").update(APAD_DIR.toLowerCase()).digest("hex").slice(0, 8);
+    const progs = join(wenv.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs"), menuL = join(progs, `APAD-${wid}.lnk`), deskL = join(wenv.APAD_TEST_DESKTOP, `APAD-${wid}.lnk`), startL = join(progs, "Startup", `APAD-${wid}.lnk`), ad = join(wenv.LOCALAPPDATA, "apad");
+    const lnk = (p: string) => { const r = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:P); '' + $s.TargetPath + '|' + $s.Arguments + '|' + $s.Description"], { stdout: "pipe", env: { ...process.env, P: p } }); return r.stdout.toString().trim(); };
+    const m1 = integW(["menu", "on"]);
+    const ml = existsSync(menuL) ? lnk(menuL) : "", tokenBytes = existsSync(join(st, "token")) ? readFileSync(join(st, "token"), "utf8").trim() : "no-token-here";
+    check("Windows: Start-menu + desktop shortcuts run APAD's entry helper (no folder path, no token), marked, recorded", m1.menu === true && existsSync(deskL) && /wscript\.exe\|.*entry\.vbs" [0-9a-f]{8} open\|.*X-APAD-Entry=/i.test(ml) && !ml.toLowerCase().includes(APAD_DIR.toLowerCase())
+      && !readFileSync(menuL).includes(Buffer.from(tokenBytes, "utf16le")) && existsSync(join(ad, "entry.vbs")) && existsSync(join(ad, `${wid}.folder`)), JSON.stringify([m1, ml]).slice(0, 500));
+    const a1 = integW(["autostart", "on"]);
+    check("Windows: start with Windows = a Startup-folder shortcut for this user (start in the background)", a1.autostart === true && a1.autostartKind === "startup" && / start-d\|/.test(existsSync(startL) ? lnk(startL) : ""), JSON.stringify(a1).slice(0, 300));
+    const off = [integW(["menu", "off"])];
+    const keptW = existsSync(join(ad, `${wid}.folder`)) && existsSync(join(ad, `${wid}.files`)) && existsSync(startL) && off[0].broken === false && !readFileSync(join(ad, `${wid}.files`)).subarray(2).toString("utf16le").toLowerCase().includes(menuL.toLowerCase());
+    off.push(integW(["autostart", "off"]));
+    check("Windows: menu off keeps what the Startup shortcut still needs (QH-03); both off removes the shortcuts, entry.vbs and the empty apad folder (QH-04)", keptW && off.every((x) => x.menu === false || x.autostart === false) && !existsSync(menuL) && !existsSync(deskL) && !existsSync(startL) && !existsSync(ad), JSON.stringify([keptW, off]).slice(0, 300));
+    // QE-03 on Windows: a crafted record never deletes foreign files; an unmarked shortcut with APAD's name stays
+    const victim = join(base, "victim.txt"); writeFileSync(victim, "keep");
+    Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:P); $s.TargetPath = 'C:\\Windows\\notepad.exe'; $s.Description = 'not APAD'; $s.Save()"], { env: { ...process.env, P: menuL } });
+    writeFileSync(join(st, "integration.json"), JSON.stringify({ apadDir: APAD_DIR, machine: (await import(join(APAD_DIR, "server", "os.ts"))).machineId(), menu: { files: [victim, menuL, "C:\\Windows\\win.ini"], at: "x" } }));
+    const cr = integW(["menu", "off"]);
+    check("Windows: crafted records never delete foreign files (victim, unmarked shortcut, C:\\Windows stay)", existsSync(victim) && existsSync(menuL) && existsSync("C:\\Windows\\win.ini") && (cr.report ?? []).length >= 2, JSON.stringify(cr).slice(0, 300));
+    fs.rmSync(menuL, { force: true }); fs.rmSync(join(st, "integration.json"), { force: true });
+    // a shortcut whose folder is gone: the helper asks, then removes only its own marked shortcuts (QE-08/QF-04)
+    integW(["menu", "on"]);
+    const fw = join(ad, `${wid}.folder`); writeFileSync(fw, "\ufeff" + join(base, "gone", "My APAD") + "\r\n", { encoding: "utf16le" });
+    const gl = join(base, "gui-win.log");
+    Bun.spawnSync(["wscript.exe", "//nologo", "//B", join(ad, "entry.vbs"), wid, "open"], { env: { ...process.env, ...wenv, APAD_GUI_LOG: gl, APAD_GUI_ANSWER: "yes" } });
+    const glt = existsSync(gl) ? readFileSync(gl).subarray(2).toString("utf16le") : "";
+    check("Windows: shortcut for a folder that is gone: asks with the folder's name (not a long path), then removes its shortcuts", /APAD folder "My APAD" that this shortcut belongs to/.test(glt) && !existsSync(menuL) && !existsSync(deskL) && !existsSync(fw), JSON.stringify([glt, existsSync(menuL)]));
+    fs.rmSync(join(st, "integration.json"), { force: true });
+  }
+  else {
+  const unit = join(home, ".config", "systemd", "user", `apad-${id}.service`), ad = join(home, ".local", "share", "apad");
+  const sl = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+  const a1 = integ(["autostart", "on"]);
+  check("start with this computer (systemd): unit runs APAD's entry helper (no folder path in ExecStart), enabled, recorded", a1.autostart === true && existsSync(unit)
+    && readFileSync(unit, "utf8").includes(`ExecStart=/bin/sh "${join(ad, "entry.sh")}" ${id} start`) && readFileSync(join(ad, `${id}.folder`), "utf8").trim() === APAD_DIR
+    && /--user enable apad-/.test(sl()) && JSON.parse(readFileSync(join(st, "integration.json"), "utf8")).autostart.files[0] === unit, JSON.stringify(a1).slice(0, 160));
+  const a0 = integ(["autostart", "off"]);
+  check("start with this computer off: unit disabled + removed", a0.autostart === false && !existsSync(unit) && /--user disable apad-/.test(sl()));
+  const x1 = integ(["autostart", "on"], { SHIM_SYSTEMD: "1" });
+  const xdg = join(home, ".config", "autostart", `apad-${id}.desktop`);
+  check("start with this computer (no systemd user): XDG autostart entry via the helper", x1.autostart === true && x1.autostartKind === "xdg" && existsSync(xdg) && readFileSync(xdg, "utf8").includes(`entry.sh\\" ${id} start-d`) || (existsSync(xdg) && readFileSync(xdg, "utf8").includes(` ${id} start-d`)));
+  integ(["autostart", "off"], { SHIM_SYSTEMD: "1" });
+  const m1 = integ(["menu", "on"]);
+  const app = join(home, ".local", "share", "applications", `apad-${id}.desktop`), desk = join(home, "Desktop", `apad-${id}.desktop`);
+  check("app menu + desktop entries (open via helper), desktop one executable + trusted; off removes both", m1.menu === true && existsSync(app) && existsSync(desk) && readFileSync(app, "utf8").includes(` ${id} open`)
+    && (fs.statSync(desk).mode & 0o111) !== 0 && /gio set .*metadata::trusted true/.test(sl()) && integ(["menu", "off"]).menu === false && !existsSync(app) && !existsSync(desk));
+  // QH-03/04: each switch removes only what it alone owns; the shared helper goes with the last user of it
+  integ(["menu", "on"]); integ(["autostart", "on"]);
+  const aOff = integ(["autostart", "off"]);
+  const keep = aOff.broken === false && aOff.menu === true && existsSync(join(ad, `${id}.folder`)) && existsSync(join(ad, `${id}.files`)) && existsSync(app) && !readFileSync(join(ad, `${id}.files`), "utf8").includes(unit);
+  const otherId = "0123abcd"; writeFileSync(join(ad, `${otherId}.folder`), "/another/APAD\n");
+  integ(["menu", "off"]);
+  const sharedKept = existsSync(join(ad, "entry.sh")) && !existsSync(join(ad, `${id}.folder`)) && !existsSync(join(ad, `${id}.files`));
+  fs.rmSync(join(ad, `${otherId}.folder`)); integ(["menu", "on"]); integ(["menu", "off"]);
+  check("autostart off keeps the menu entry working (QH-03); both off leaves no helper/folder unless another APAD folder still uses it (QH-04)", keep && sharedKept && !existsSync(ad), JSON.stringify([aOff, keep, sharedKept, existsSync(ad)]).slice(0, 300));
+  // QE-03: a crafted record must never delete a file APAD did not write
+  const victim = join(home, "victim.txt"); writeFileSync(victim, "keep me\n");
+  const fakeOwn = join(home, ".local", "share", "applications", `apad-${id}.desktop`); writeFileSync(fakeOwn, "[Desktop Entry]\nName=not ours (no marker)\n");
+  const machine = (await import(join(APAD_DIR, "server", "os.ts"))).machineId();
+  writeFileSync(join(st, "integration.json"), JSON.stringify({ apadDir: APAD_DIR, machine, menu: { files: [victim, fakeOwn, "/etc/hostname"], at: "x" }, autostart: { kind: "systemd", unit: "evil.service", files: [victim], at: "x" } }));
+  const crafted = integ(["menu", "off"]);
+  writeFileSync(join(st, "integration.json"), JSON.stringify({ apadDir: APAD_DIR, machine: "another-machine", menu: { files: [victim], at: "x" } }));
+  const other = integ(["status"]); const rp0 = integ(["repair"]);
+  check("crafted integration records never delete foreign files (QE-03): victim.txt, unmarked entry and /etc stay; other machine's record ignored + reported",
+    existsSync(victim) && existsSync(fakeOwn) && existsSync("/etc/hostname") && !/disable evil/.test(sl()) && (crafted.report ?? []).length >= 2 && /another computer/.test(other.ignored ?? "") && existsSync(victim), JSON.stringify({ r: crafted.report, o: other.ignored }));
+  fs.rmSync(fakeOwn, { force: true }); fs.rmSync(join(st, "integration.json"), { force: true }); void rp0;
+  // QE-11: generated entries stay valid for any folder name (helper indirection + escaping); validators when present
+  const DI = await import(join(APAD_DIR, "server", "integration.ts"));
+  const weird = `/tmp/a b %c $d "e" \`f\` \\g`;
+  const dv = Bun.which("desktop-file-validate");
+  let deskOk = true;
+  if (dv) { const f = join(base, "weird.desktop"); writeFileSync(f, `[Desktop Entry]\nType=Application\nName=x\nExec=/bin/sh ${DI.desktopArg(weird + "/entry.sh")} 1 open\n`); deskOk = Bun.spawnSync([dv, f]).exitCode === 0; }
+  check("escaping for weird folder names: desktop arg validates, systemd arg escapes % and $", deskOk && DI.systemdArg('/x %b $HOME "q"') === '"/x %%b $$HOME \\"q\\""', DI.systemdArg('/x %b $HOME "q"'));
+  // moved folder (QE-08 via the archived record): old entries detected, repair removes them (they carry the old id's marker)
+  const oldId = require("node:crypto").createHash("sha1").update("/old/APAD").digest("hex").slice(0, 8);
+  const oldFile = join(home, ".local", "share", "applications", `apad-${oldId}.desktop`); writeFileSync(oldFile, `[Desktop Entry]\nExec=x\nX-APAD-Entry=${oldId}\n`);
+  mkdirSync(join(st, "foreign-1"), { recursive: true });
+  writeFileSync(join(st, "foreign-1", "integration.json"), JSON.stringify({ apadDir: "/old/APAD", machine, menu: { files: [oldFile], at: "x" } }));
+  const mv = integ(["status"]);
+  const rp = integ(["repair"]);
+  check("moved folder: old entries detected, repair removes them and installs for this folder", mv.moved?.from === "/old/APAD" && mv.moved.menu === true && !existsSync(oldFile) && rp.menu === true && existsSync(app) && rp.moved === null, JSON.stringify(mv.moved));
+  integ(["menu", "off"]);
+  // the entry helper: folder gone → offers removal (kdialog shim answers yes) and removes only its own entries
+  integ(["menu", "on"]);
+  writeFileSync(join(ad, `${id}.folder`), "/no/such/apad/folder\n");
+  writeFileSync(join(shims, "kdialog"), `#!/bin/sh\necho "kdialog $*" >> '${log}'\nexit 0\n`); fs.chmodSync(join(shims, "kdialog"), 0o755);
+  Bun.spawnSync(["/bin/sh", join(ad, "entry.sh"), id, "open"], { env: { PATH: `${shims}:/usr/bin:/bin`, HOME: home, DISPLAY: ":99" } });
+  check("entry for a folder that is gone: asks (graphically), then removes its own entries (QE-08)", /kdialog .*--yesno .*APAD folder "[^"/]+" that this entry belongs to is no longer where it was/.test(sl()) && !existsSync(app) && !existsSync(desk) && existsSync(victim), sl().slice(-400));
+  fs.rmSync(join(st, "integration.json"), { force: true });
+  }
+
+  // update (QE-04): incoming listed; local edits explained (+ --stash sets them aside); playbook lessons left alone, never detached
+  const up = join(base, "upstream"), inst = join(base, "inst"), plain = join(base, "plain"), pbUp = join(base, "pbup");
+  const G = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", ...a], { stdout: "pipe", stderr: "pipe" });
+  mkdirSync(pbUp, { recursive: true }); writeFileSync(join(pbUp, "p.md"), "1\n"); G(pbUp, "init", "-q", "-b", "master"); G(pbUp, "add", "-A"); G(pbUp, "commit", "-qm", "pb one");
+  mkdirSync(join(up, "tools"), { recursive: true }); fs.copyFileSync(join(APAD_DIR, "tools", "update.ts"), join(up, "tools", "update.ts")); writeFileSync(join(up, "f.txt"), "1\n");
+  G(up, "init", "-q", "-b", "main"); const subAdd = G(up, "submodule", "add", "-q", pbUp, "agentic-pipeline-playbook"); G(up, "add", "-A"); G(up, "commit", "-qm", "one");
+  const cloned = Bun.spawnSync(["git", "-c", "protocol.file.allow=always", "-c", "core.autocrlf=false", "clone", "-q", "--recurse-submodules", up, inst], { stdout: "pipe", stderr: "pipe" });
+  const setupErr = ` | submodule add (exit ${subAdd.exitCode}): ${subAdd.stderr.toString().trim().slice(0, 300)} | clone (exit ${cloned.exitCode}): ${cloned.stderr.toString().trim().slice(0, 300)} | playbook in clone: ${existsSync(join(inst, "agentic-pipeline-playbook", "p.md"))}`;
+  Bun.spawnSync(["git", "-C", inst, "config", "core.autocrlf", "false"]); // Git for Windows' system default (true) would turn "2\n" into "2\r\n"
+  Bun.spawnSync(["git", "-C", join(inst, "agentic-pipeline-playbook"), "checkout", "-q", "master"]);
+  writeFileSync(join(up, "f.txt"), "2\n"); G(up, "commit", "-qam", "two: new feature");
+  writeFileSync(join(inst, "agentic-pipeline-playbook", "lesson.md"), "a local lesson\n"); // uncommitted playbook lesson: must not block or be touched
+  const U = (dir: string, ...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(dir, "tools", "update.ts"), ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() }; };
+  const c1 = U(inst, "--check");
+  writeFileSync(join(inst, "f.txt"), "local\n");
+  const c2 = U(inst);
+  const c3 = U(inst, "--stash");
+  const stash = G(inst, "stash", "list").stdout.toString();
+  const pbBranch = G(join(inst, "agentic-pipeline-playbook"), "symbolic-ref", "--short", "-q", "HEAD").stdout.toString().trim();
+  mkdirSync(join(plain, "tools"), { recursive: true }); fs.copyFileSync(join(APAD_DIR, "tools", "update.ts"), join(plain, "tools", "update.ts"));
+  const c4 = U(plain);
+  check("update: incoming listed; own edits explained then set aside by name (recoverable); playbook lesson untouched + not detached; plain copy explained; no raw git hints",
+    /two: new feature/.test(c1.out) && /STATE: incoming/.test(c1.out) && /STATE: local-changes/.test(c2.out) && c2.code === 1 && /Keep my changes aside and update/.test(c2.out) && c3.code === 0 && /set aside as "APAD update/.test(c3.out)
+    && /APAD update/.test(stash) && readFileSync(join(inst, "f.txt"), "utf8") === "2\n" && existsSync(join(inst, "agentic-pipeline-playbook", "lesson.md")) && pbBranch === "master" && /left exactly as it is/.test(c3.out)
+    && /plain copy/.test(c4.out) && !/hint:|fatal:/.test(c1.out + c2.out + c3.out), c3.out.slice(-500) + " | stash=" + stash + " | branch=" + pbBranch + setupErr);
+
+  // server: tasks, health with fixes, git identity form, integration via API (redirected HOME), stop
+  const pbr = join(base, "pb", "agentic-pipeline-playbook"); mkdirSync(join(pbr, "bin"), { recursive: true }); writeFileSync(join(pbr, "README.md"), "x\n");
+  writeFileSync(join(pbr, "bin", "new-project"), readFileSync(join(PB_SRC, "bin", "new-project"))); require("node:fs").cpSync(join(PB_SRC, "templates"), join(pbr, "templates"), { recursive: true });
+  G(pbr, "init", "-q");
+  const cf = join(base, "cfg.md"); writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${join(base, "no-claude-here")}\n`);
+  const s = await startServer(cf, join(base, "srvstate"), { APAD_PLAYBOOK_DIR: pbr, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), PATH: `${shims}${WINS ? ";" : ":"}${process.env.PATH}`, GIT_CONFIG_GLOBAL: join(base, "empty.gitconfig") });
+  const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const tl = (await get("/api/tasks")).tasks as any[];
+  check("tasks: fixed registry, exact command line shown (official Claude installer)", tl.find((t) => t.id === "install-claude")?.line === (WINS ? `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; irm https://claude.ai/install.ps1 | iex"` : "bash -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash'") && tl.some((t) => t.id === "update") && tl.some((t) => t.id === "runtime-keep") && tl.some((t) => t.id === "remove-old-claude") && !tl.some((t) => /vendor-runtime|prepare-other|sticktest/.test(t.id)));
+  const h = await get("/api/health");
+  const fixOf = (n: string) => h.results?.find((x: any) => x.name === n)?.fix;
+  check("health: doctor results as data, failing lines carry their fix (task / form)", fixOf("claude") === "task:install-claude" && h.results.find((x: any) => x.name === "git id")?.fix === "form:git-identity:playbook"
+    && h.results.every((x: any) => !lint.flags(x.detail)), JSON.stringify(h.results?.map((x: any) => [x.name, x.ok, x.fix])).slice(0, 300));
+  const bad = await post("/api/git-identity", { scope: "playbook", name: "A", email: "nope" }), badScope = await post("/api/git-identity", { scope: "/etc", name: "A", email: "a@b.c" });
+  const ok = await post("/api/git-identity", { scope: "playbook", name: "Ada Lovelace", email: "ada@example.invalid" });
+  const protoScope = await post("/api/git-identity", { scope: "toString", name: "A", email: "a@b.c" }), dash = await post("/api/git-identity", { scope: "playbook", name: "--file=x", email: "a@b.c" }),
+    dashMail = await post("/api/git-identity", { scope: "playbook", name: "A", email: "--file=/x@y.z" });
+  check("git identity form: an inherited key is no scope; a value starting with - is refused (git would read an option)", protoScope.status === 400 && dash.status === 400 && dashMail.status === 400 && /cannot start with -/.test(dash.j?.error ?? ""), `${protoScope.status} ${dash.status} ${dashMail.status}`);
+  check("git identity form: validated, scope-limited, written to the playbook repo only", bad.status === 400 && badScope.status === 400 && ok.status === 200
+    && G(pbr, "config", "--local", "user.name").stdout.toString().trim() === "Ada Lovelace" && !existsSync(join(home, ".gitconfig")));
+  const t1 = await post("/api/tasks/doctor", { cols: 100, rows: 30 }), t404 = await post("/api/tasks/rm-rf");
+  const tv = new Viewer(`ws://${s.host}/ws/${t1.j.session.id}?token=${encodeURIComponent(s.token)}`); await tv.ready();
+  const ran = await tv.wait("doctor:", 8000); await tv.close();
+  // task-cwd-in-personal: tasks run in the work folder beside the state folder (PERSONAL/work), never the program part
+  check("task-cwd-in-personal: a portal task runs in the work folder (PERSONAL/work)", t1.j.session.path === join(base, "work") && existsSync(join(base, "work", "apad")), `${t1.j.session.path}`);
+  // config-cli-refuses-config-for-helper: the helper's `./apad config … --config <file>` is refused; elsewhere it works
+  const ccf = join(tmp, "cc-helper.md"); writeFileSync(ccf, "## Portal\n- port: 0\n");
+  const cc = (e: Record<string, string>) => Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "config-cli.ts"), "show", "--config", ccf], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...e } });
+  const ch = cc({ APAD_SESSION_KIND: "helper" }), cn = cc({ APAD_SESSION_KIND: "" });
+  check("config-cli-refuses-config-for-helper: `config … --config` refused in the Settings helper's session, works elsewhere", ch.exitCode === 1 && /refused/.test(ch.stdout.toString()) && cn.exitCode === 0 && /port: 0/.test(cn.stdout.toString()), ch.stdout.toString() + cn.stdout.toString());
+  check("task session: visible PTY of kind task running the fixed command; unknown task 404", t1.status === 201 && t1.j.session.mode === "task" && t1.j.session.name === "Health check (full report)" && ran && t404.status === 404, tv.text.slice(-120));
+  if (!WINS) {
+  const ia = await post("/api/integration", { feature: "menu", on: true });
+  check("integration via the portal writes only into the (redirected) home", ia.status === 200 && ia.j.menu === true && existsSync(join(home, ".local", "share", "applications", `apad-${id}.desktop`)));
+  await post("/api/integration", { feature: "menu", on: false });
+  }
+  const sp = await post("/api/stop");
+  const gone = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(6000).then(() => false)]);
+  check("stop from the portal: server exits", sp.status === 200 && gone);
+}
+// ================= R11: path safety per OS (security) =================
+async function paths() {
+  const fs = require("node:fs");
+  const PS = await import(join(APAD_DIR, "server", "paths.ts"));
+  const { Projects } = await import(join(APAD_DIR, "server", "projects.ts"));
+  // string rules (both systems: a name made here must work on the other)
+  const winBad = ["\\\\.\\PhysicalDrive0", "\\\\?\\GLOBALROOT\\x", "C:\\p\\proj:secret", "C:\\p\\proj::$DATA", "C:\\p\\NUL", "C:\\p\\con.txt", "C:\\p\\COM1\\x", "C:\\p\\lpt9.log", "C:\\p\\a\0b"];
+  const winOk = ["C:\\p\\proj", "C:/p/proj", "\\\\server\\share\\proj", "\\\\?\\C:\\p\\proj", "\\\\?\\UNC\\server\\share\\proj", "D:\\Tëst 日本\\console"];
+  check("Windows path rules: device paths, data streams (name:stream), reserved names refused; drive, UNC, \\\\?\\ and / accepted",
+    winBad.every((p) => PS.badPathReason(p, "win")) && winOk.every((p) => !PS.badPathReason(p, "win")), JSON.stringify([winBad.filter((p) => !PS.badPathReason(p, "win")), winOk.filter((p) => PS.badPathReason(p, "win"))]));
+  const names = ["nul", "Con", "aux.md", "COM3", "lpt1.txt", "x.", "x ", "a:b", "a|b"];
+  check("new folder names: Windows-reserved / dropped / forbidden characters refused on both systems", names.every((n) => PS.nameProblem(n)) && !PS.nameProblem("console") && !PS.nameProblem("my-proj.v2"), names.filter((n) => !PS.nameProblem(n)).join(","));
+  // the stamp in TypeScript gives byte-identical results to the playbook's own bin/new-project (R11)
+  const PBm = await import(join(APAD_DIR, "server", "playbook.ts"));
+  const listAll = (d: string): string[] => (fs.readdirSync(d, { recursive: true }) as string[]).map(String).sort();
+  const dTs = join(tmp, "stamp ts ü", "p"); const st1 = PBm.stamp(PB_SRC, dTs, false);
+  if (!WINS && Bun.which("bash")) {
+    const dSh = join(tmp, "stamp sh ü", "p"); Bun.spawnSync(["bash", join(PB_SRC, "bin", "new-project"), dSh, "--no-git"], { stdout: "ignore", stderr: "ignore" });
+    const a = listAll(dTs), b = listAll(dSh);
+    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => fs.statSync(join(dTs, f)).isDirectory() || readFileSync(join(dTs, f)).equals(readFileSync(join(dSh, f))));
+    const again = PBm.stamp(PB_SRC, dTs, false);
+    check("stamp in TypeScript = the playbook's bin/new-project, byte for byte; never overwrites", st1.ok && same && /^skip /m.test(again.out) && !/^new /m.test(again.out), JSON.stringify([a.length, b.length, a.filter((x) => !b.includes(x))]));
+  } else check("stamp in TypeScript (no bash): brain + CLAUDE.md written, {{PLAYBOOK}}/{{TODAY}} filled", st1.ok && existsSync(join(dTs, "CLAUDE.md")) && existsSync(join(dTs, "agent", "STATUS.md")) && !readFileSync(join(dTs, "CLAUDE.md"), "utf8").includes("{{"), st1.out);
+  // one config for both systems: each system uses its own paths, the other system's are skipped silently
+  const { loadConfig: LC } = await import(join(APAD_DIR, "server", "config.ts"));
+  const hereRoot = join(tmp, "roots", "rootA"), cfgBoth = join(tmp, "both-os.md");
+  writeFileSync(cfgBoth, `## Projects\n- root: ${hereRoot}\n- root: ${WINS ? "/home/someone/Projects" : "D:\\Projects"}\n- new_projects_root: ${WINS ? "/home/someone/Projects" : "D:\\Projects"}\n## Claude\n- config_dir: ${WINS ? "/home/someone/.claude" : "C:\\Users\\someone\\.claude"}\n`);
+  const cb = LC(cfgBoth);
+  check("one config for both systems: the other system's paths are skipped without warnings", cb.errors.length === 0 && cb.roots.length === 1 && cb.configDir === "" && !cb.warnings.some((w: string) => /someone|Projects/.test(w)), JSON.stringify([cb.roots, cb.warnings, cb.configDir]));
+  // drives that cannot keep secrets are named in Health (FAT/exFAT; on both systems)
+  const qcfg = join(tmp, "doctor-quick.md"); writeFileSync(qcfg, `## Claude\n- command: ${join(tmp, "no-claude-here")}\n`); // probe answers at once
+  const dj = (e: Record<string, string>) => { try { return JSON.parse(Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", qcfg], { stdout: "pipe", env: { ...process.env, ...e } }).stdout.toString()).results.find((x: any) => x.name === "secrets"); } catch { return null; } };
+  const fat = dj({ APAD_TEST_FSTYPE: "exfat" }), here = dj({});
+  check("health: a FAT/exFAT drive is reported as unable to keep the sign-in link private; this drive's protection checked", fat?.ok === "warn" && /cannot keep files private/.test(fat.detail) && !!here, JSON.stringify([fat, here]));
+  // D60: the state check never creates state/, and it really writes (fs.access ignores Windows ACLs): a folder
+  // without state/ that cannot be written into (Linux a-w; Windows a deny ACL) is reported; nothing is left behind
+  {
+    const rd = join(tmp, "ro-doctor", "APAD ü"); mkdirSync(rd, { recursive: true }); require("node:fs").cpSync(join(APAD_DIR, "server"), join(rd, "server"), { recursive: true });
+    const sd = async () => { try { return JSON.parse(await new Response(Bun.spawn([process.execPath, join(rd, "server", "doctor.ts"), "doctor", "--json", "--config", qcfg], { stdout: "pipe", stderr: "ignore", env: process.env }).stdout).text()).results.find((x: any) => x.name === "state"); } catch { return null; } }; // async: this phase runs beside others
+    const sid = WINS ? (Bun.spawnSync(["whoami.exe", "/user", "/fo", "csv", "/nh"], { stdout: "pipe" }).stdout.toString().match(/"(S-1-[0-9-]+)"/) ?? [])[1] : "";
+    const lock = (on: boolean) => WINS ? Bun.spawnSync(["icacls.exe", rd, ...(on ? ["/deny", `*${sid}:(WD,AD)`] : ["/remove:d", `*${sid}`]), "/q"], { stdout: "pipe", stderr: "pipe" }).exitCode === 0 : (require("node:fs").chmodSync(rd, on ? 0o555 : 0o755), true);
+    const open = await sd(), locked = lock(true), shut = await sd();
+    let accessSays = "writable"; try { require("node:fs").accessSync(rd, require("node:fs").constants.W_OK); } catch { accessSays = "not writable"; } // the old check's answer (Windows: ACLs ignored)
+    lock(false);
+    const left = require("node:fs").readdirSync(rd);
+    check("health: state check — a folder without state/ that cannot be written into is reported (a real write, not fs.access); never creates state/, leaves no probe file",
+      open?.ok === true && locked && shut?.ok === false && JSON.stringify(left) === '["server"]', JSON.stringify([open, locked, shut, left, `fs.access on the locked folder: ${accessSays}`]));
+  }
+  if (WINS) {
+    const OS = await import(join(APAD_DIR, "server", "os.ts"));
+    const d = join(tmp, "acl test ü"), f = join(tmp, "acl-file.md"); mkdirSync(d, { recursive: true }); writeFileSync(f, "x");
+    const pd = OS.protect(d, true), pf = OS.protect(f, false); writeFileSync(join(d, "later.json"), "{}");
+    const o = [OS.othersCanRead(d), OS.othersCanRead(f), OS.othersCanRead(join(d, "later.json"))];
+    check("Windows: owner-only ACL on a folder (inherited by files created later) and on a file", pd && pf && o.every((x) => Array.isArray(x) && x.length === 0), JSON.stringify(o));
+  }
+  // on disk, on THIS system
+  const base = join(tmp, "paths"), rootA = join(base, "Root A ü"), out = join(base, "outside"); mkdirSync(join(rootA, "Proj One"), { recursive: true }); mkdirSync(out, { recursive: true });
+  const P = new Projects({ roots: [rootA] } as any);
+  const ok = (p: string) => P.resolve(p)?.name;
+  const proj = join(rootA, "Proj One");
+  if (!WINS) {
+    symlinkSync(out, join(rootA, "escape"));
+    check("Linux: case matters, a link out of the root is refused, ../ cannot escape", ok(proj) === "Proj One" && !ok(join(rootA, "proj one")) && !ok(join(rootA, "escape")) && !ok(join(proj, "..", "..", "outside")));
+    return;
+  }
+  const sh = (c: string) => Bun.spawnSync(["cmd.exe", "/d", "/c", c], { stdout: "pipe", stderr: "pipe" });
+  sh(`mklink /J "${join(rootA, "junction-out")}" "${out}"`);
+  const symOk = sh(`mklink /D "${join(rootA, "link-out")}" "${out}"`).exitCode === 0;
+  mkdirSync(join(base, "LongFolderNameHere", "proj"), { recursive: true });
+  const shortRoot = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:P).ShortPath"], { stdout: "pipe", env: { ...process.env, P: join(base, "LongFolderNameHere") } }).stdout.toString().trim();
+  const P2 = new Projects({ roots: [join(base, "LongFolderNameHere")] } as any);
+  const variants = { lower: proj.toLowerCase(), upper: proj.toUpperCase(), slashes: proj.replace(/\\/g, "/"), prefix: "\\\\?\\" + proj, trailing: proj + "\\" };
+  const seen = Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, ok(v) ?? null]));
+  check("Windows: one project whatever the case, separators, \\\\?\\ prefix or trailing separator", Object.values(seen).every((n) => n === "Proj One"), JSON.stringify(seen));
+  check("Windows: a junction or symlink out of the root is refused; the stream name proj:x and the device NUL are refused",
+    !ok(join(rootA, "junction-out")) && (!symOk || !ok(join(rootA, "link-out"))) && !ok(proj + ":x") && !ok(join(rootA, "NUL")) && !ok(join(proj, "..", "..", "outside")), JSON.stringify({ symOk, j: ok(join(rootA, "junction-out")) }));
+  check("Windows: an 8.3 short name resolves to the same project", !shortRoot.includes("~") || P2.resolve(join(shortRoot, "proj"))?.name === "proj", shortRoot);
+}
+
+// ================= portable sign-in token + secrets =================
+async function tok() {
+  const fs = require("node:fs");
+  const base = join(tmp, "tok"); mkdirSync(base, { recursive: true });
+  const T = "sk-ant-oat01-FAKEtoken0000-abcd1234";
+  const cf = join(base, "cfg.md");
+  writeFileSync(cf, `# my notes stay\n## Portal\n- port: 0\n> portal note\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n- oauth_token: ${T}\n> claude note\n## GitHub\n- user: me\n`);
+  const s = await startServer(cf, join(base, "st"), { CLAUDE_CODE_OAUTH_TOKEN: "inherited-oauth", ANTHROPIC_API_KEY: "inherited-key", ANTHROPIC_AUTH_TOKEN: "inherited-auth" });
+  const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
+  const post = async (p: string, b: unknown) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); return { status: r.status, j: await r.json() as any }; };
+  const se = (await post("/api/sessions", { path: proj })).j.session;
+  spawnedPids.push(se.pid);
+  const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("READY");
+  v.send("creds\r"); await v.wait(/CREDS:\S+\|\S+\|\S+\s/, 15000); // the whole line: under load it can arrive in pieces
+  const cmdline = WINS ? "" : readFileSync(`/proc/${se.pid}/cmdline`, "utf8"); // Windows: the token is never an argument either (same code path)
+  await v.close();
+  check("oauth_token from the config → CLAUDE_CODE_OAUTH_TOKEN in the session; inherited API key/auth/oauth stripped; not in argv", v.text.includes(`CREDS:${T}|none|none`) && !cmdline.includes(T), v.text.match(/CREDS:\S+/)?.[0] ?? "");
+  const info = JSON.stringify(await get("/api/info")) + JSON.stringify(await get("/api/sessions")) + JSON.stringify(await get("/api/secrets"));
+  const u = await get("/api/usage"), sec = await get("/api/secrets");
+  check("token never in /api/info, /api/sessions, /api/secrets (last 4 only); billing stays subscription", !info.includes(T) && !info.includes("FAKEtoken") && sec.oauth_token.set && sec.oauth_token.last4 === "1234" && u.billing === "subscription"
+    && (await get("/api/info")).signIn === "portable_token");
+  const leaks: string[] = [];
+  const walk = (d: string) => { for (const n of fs.readdirSync(d)) { const p = join(d, n); if (fs.statSync(p).isDirectory()) walk(p); else if (!/screens/.test(p) && readFileSync(p, "latin1").includes(T)) leaks.push(p); } };
+  walk(join(base, "st"));
+  check("token not in any state file (only the config holds it)", leaks.length === 0, leaks.join(","));
+  // secrets form: conflict, validation, in-place write keeping notes, mode 600, remove
+  const c1 = await post("/api/secrets", { key: "api_key", value: "sk-ant-api03-x" });
+  const c2 = await post("/api/secrets", { key: "access_token", value: "short" });
+  const GH_FAKE = "gh" + "p_FAKEgithub5678"; // assembled at run time: no token-shaped literal in the file
+  const g1 = await post("/api/secrets", { key: "github_token", value: GH_FAKE });
+  const a1 = await post("/api/secrets", { key: "access_token", value: "a-long-enough-access-token" });
+  const txt = readFileSync(cf, "utf8");
+  check("secrets form: API key refused while a token is set, short access token refused, GitHub token + access token written in place (notes kept, 600), restart flagged",
+    c1.status === 409 && c2.status === 400 && g1.status === 200 && a1.j.restartNeeded === true && txt.includes(`## GitHub\n- user: me\n- token: ${GH_FAKE}`) && /- access_token: a-long-enough-access-token/.test(txt)
+    && txt.startsWith("# my notes stay\n") && txt.includes("> portal note") && txt.includes("> claude note") && (WINS || (fs.statSync(cf).mode & 0o777) === 0o600), txt.slice(0, 300));
+  const before = readFileSync(cf, "utf8"), proto = await Promise.all(["constructor", "toString", "__proto__"].map((key) => post("/api/secrets", { key, value: "x" })));
+  check("secrets form: an inherited key (constructor, toString, __proto__) is refused and writes nothing", proto.every((p) => p.status === 400) && readFileSync(cf, "utf8") === before, proto.map((p) => p.status).join(","));
+  const r1 = await post("/api/secrets", { key: "oauth_token", value: null });
+  check("secrets form: remove leaves a blank line, nothing else changes", r1.status === 200 && /- oauth_token:\n/.test(readFileSync(cf, "utf8")) && (await get("/api/secrets")).oauth_token.set === false);
+  await stopServer(s);
+  // config conflict + redacted helper view + config set
+  const both = join(base, "both.md"); writeFileSync(both, `## Claude\n- api_key: sk-ant-api03-k\n- oauth_token: ${T}\n`);
+  const cc = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", both], { stdout: "pipe" });
+  check("oauth_token + api_key = config error with a plain reason", cc.exitCode === 1 && /oauth_token and api_key .* both set — Claude Code would use the API key and bill per token/.test(cc.stdout.toString()));
+  const red = join(base, "red.md"); writeFileSync(red, `## Projects\n- root: ${root}\n> keep\n## Claude\n- oauth_token: ${T}\n- api_key:\n`);
+  const C = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, CLI, "config", ...a, "--config", red], { stdout: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() }; };
+  const sh = C("show"), refused = C("set", "oauth_token", "x"), set2 = C("set", "root", root, join(tmp, "roots", "rootB"));
+  const after = readFileSync(red, "utf8");
+  check("helper view: `config show` redacts secrets, `config set` refuses secrets, edits non-secrets in place", !sh.out.includes("FAKEtoken") && /oauth_token: \(secret: set, ends …1234\)/.test(sh.out) && /api_key: \(secret: not set\)/.test(sh.out)
+    && refused.code === 1 && /secret/.test(refused.out) && set2.code === 0 && (after.match(/^- root: /gm) ?? []).length === 2 && after.includes("> keep") && after.includes(T), sh.out.slice(0, 200));
+  // D60: misspelled key, secret key under the wrong heading, a secret's shape under a plain key — all hidden
+  const mis = "misspelled-" + "secret-" + "value-1234", wrongSec = "wrong-" + "section-" + "value-5678", shapedV = ["sk", "ant", "api03", "S4".repeat(22)].join("-");
+  const unk = join(base, "unk.md"); writeFileSync(unk, `## Claude\n- oauth_tokn: ${mis}\n## Portal\n- oauth_token: ${wrongSec}\n## GitHub\n- user: ${shapedV}\n- token ${mis}x\n## Projects\n- root: ${root}\n`);
+  const us = Bun.spawnSync([process.execPath, CLI, "config", "show", "--config", unk], { stdout: "pipe" }).stdout.toString();
+  check("config-show-masks-unknown-keys: a misspelled key, a secret key in the wrong section, a secret-shaped value and a colon-less secret line are hidden; other lines stay", ![mis, wrongSec, shapedV].some((v) => us.includes(v)) && us.includes(`- root: ${root}`) && /oauth_tokn: \(secret: set, ends …1234\)/.test(us), us.slice(0, 400));
+  const wv = "warning-" + "secret-" + "value-9012", wv2 = "comment-" + "secret-" + "3456";
+  const wf = join(base, "warn.md"); writeFileSync(wf, `## Claude\n- oauth_token ${wv}\n- api_key: ${wv2} # ${wv2}-tail\n## Projects\n- root: ${root}\n`);
+  const wc = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", wf], { stdout: "pipe", stderr: "pipe" });
+  const wout = wc.stdout.toString() + wc.stderr.toString();
+  check("config-warning-hides-secret: the no-colon and trailing-comment warnings of a secret key never quote its value", /line 2: "- oauth_token …" has no colon/.test(wout) && /line 3: trailing comment removed/.test(wout) && !wout.includes(wv) && !wout.includes(wv2), wout.slice(0, 400));
+  // D60: with --daemon the server's output IS the log on disk: shapes and current secret values never reach it
+  const lgDir = join(base, "log-st"), lgCfg = join(base, "log.md"), ghV = "gh-" + "log-" + "value-" + "7890abcd";
+  writeFileSync(lgCfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: nowhere-${T}-${shapedV}\n- oauth_token: ${T}\n## GitHub\n- token: ${ghV}\n`);
+  mkdirSync(lgDir, { recursive: true });
+  const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
+  const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", ...PB_ENV }, APAD_DIR);
+  serverPids.push(lpid);
+  await until(() => existsSync(join(lgDir, "url")), 10000);
+  const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
+  const lH = { authorization: `Bearer ${ltok}` };
+  require("node:fs").appendFileSync(join(lgDir, "server.log"), `a line with ${ghV} and ${T}\n`); // as an older APAD may have written it
+  const apiLog = (await (await fetch(`${lbase}/api/log`, { headers: lH })).json() as any).text ?? "";
+  await fetch(`${lbase}/api/stop`, { method: "POST", headers: lH }).catch(() => null);
+  await until(() => !alive(lpid), 8000);
+  const disk = readFileSync(join(lgDir, "server.log"), "utf8").split("a line with")[0];
+  check("log-redacted-on-disk: a secret value and a secret shape in a start-up warning never reach server.log; /api/log also hides the GitHub token", /command `nowhere-…-…` not found/.test(disk) && !disk.includes(T) && !disk.includes(shapedV) && !disk.includes(ltok)
+    && !apiLog.includes(ghV) && !apiLog.includes(T) && apiLog.includes("a line with"), `${disk.slice(0, 300)} | ${apiLog.slice(-200)}`);
+  // health: sign-in line distinguishes portable token / API key
+  const hd = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", red], { stdout: "pipe", env: process.env }).stdout.toString();
+  const si = JSON.parse(hd).results.find((x: any) => x.name === "sign-in") ?? { detail: hd.slice(0, 600) };
+  check("health: sign-in via portable token reported (last 4 only)", si?.ok === true && /portable sign-in token .*…1234/.test(si.detail) && !hd.includes("FAKEtoken"), JSON.stringify(si));
+}
+// ================= QE-*: duplicate keys, moved folders, the settings and log routes =================
+async function qe() {
+  const fs = require("node:fs");
+  const base = join(tmp, "qe"); mkdirSync(base, { recursive: true });
+  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const machine = (await import(join(APAD_DIR, "server", "os.ts"))).machineId();
+  // QE-12: every occurrence validated, duplicates reported
+  const dup = join(base, "dup.md"); writeFileSync(dup, `## Portal\n- port: 7719\n- port: abc\n## Projects\n- root: ${root}\n`);
+  const cd = Bun.spawnSync([process.execPath, CLI, "check-config", "--config", dup], { stdout: "pipe" }).stdout.toString();
+  check("duplicate keys: every occurrence validated, duplicates reported, last wins (QE-12)", /line 3: port "abc"/.test(cd) && /lines 2, 3: port is set 2 times — the last one \(line 3\) is used/.test(cd), cd.slice(0, 200));
+  // QE-08: moved (old path gone, same machine) keeps token + sessions; copied (old path still an APAD) starts fresh
+  const P = port(), stm = join(base, "moved-state"); mkdirSync(stm, { recursive: true });
+  writeFileSync(join(stm, "install.json"), JSON.stringify({ path: "/gone/old/APAD", machine })); writeFileSync(join(stm, "token"), "kept-token-kept-token-kept\n");
+  const sid = "aaaaaaaa-1111-4222-8333-444444444444";
+  writeFileSync(join(stm, "sessions.json"), JSON.stringify({ version: 1, sessions: [{ id: sid, path: proj, label: "old one", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "2026-11-14T00:00:00Z", endedAt: "2026-11-14T01:00:00Z", exitCode: 0, state: "ended" }] }));
+  const cf = join(base, "cfg.md"); writeFileSync(cf, `## Portal\n- port: ${P}\n# keep this note\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n- oauth_token: sk-ant-oat01-keepme-9876\n`);
+  const s = await startServer(cf, stm);
+  const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); return { status: r.status, j: await r.json() as any }; };
+  check("folder moved on the same machine: token, sessions and history kept (QE-08)", s.token === "kept-token-kept-token-kept" && (await get("/api/sessions")).sessions.some((x: any) => x.id === sid) && !fs.readdirSync(stm).some((n: string) => n.startsWith("foreign-")));
+  // Settings form: validation like check-config, in place (notes kept), bind limited to this computer, reset with backup (secrets kept)
+  const bad = await post("/api/settings", { key: "port", values: ["abc"] }), bindLan = await post("/api/settings", { key: "bind", values: ["0.0.0.0"] }), unk = await post("/api/settings", { key: "oauth_token", values: ["x"] });
+  const good = await post("/api/settings", { key: "port", values: [String(P + 1)] }), roots = await post("/api/settings", { key: "root", values: [root, join(tmp, "roots", "rootB")] });
+  const txt = readFileSync(cf, "utf8");
+  check("Settings form: invalid value refused with the check-config reason, LAN bind refused, secrets not here; valid values saved in place (notes kept), restart flagged",
+    bad.status === 400 && /not a number from 0 to 65535/.test(bad.j.error) && bindLan.status === 400 && unk.status === 400 && good.j.restartNeeded === true && txt.includes(`- port: ${P + 1}`)
+    && txt.includes("# keep this note") && (txt.match(/^- root: /gm) ?? []).length === 2 && roots.status === 200 && (await get("/api/settings")).values.port[0] === String(P + 1), JSON.stringify([bad.status === 400, /not a number from 0 to 65535/.test(bad.j.error), bindLan.status === 400, unk.status === 400, good.j.restartNeeded === true, txt.includes(`- port: ${P + 1}`), txt.includes("# keep this note"), (txt.match(/^- root: /gm) ?? []).length, roots.status, (await get("/api/settings")).values]).slice(0, 500));
+  const back = await post("/api/settings", { key: "port", values: [String(P)] });
+  check("Settings: port changed and changed back to the running one → no restart asked (QF-03)", back.status === 200 && back.j.restartNeeded === false, JSON.stringify(back.j));
+  const rs = await post("/api/settings/reset");
+  const after = readFileSync(cf, "utf8");
+  check("Reset settings to defaults: dated backup kept, defaults written, secrets carried over", rs.status === 200 && !!rs.j.backup && existsSync(join(base, rs.j.backup)) && after.includes("- port: 7717") && after.includes("- oauth_token: sk-ant-oat01-keepme-9876"));
+  // Show log (secrets redacted) + login link
+  writeFileSync(join(stm, "server.log"), `APAD listening — open http://127.0.0.1:${P}/?token=${s.token}\nsomething with sk-ant-oat01-keepme-9876 in it\n`);
+  const lg = await get("/api/log"), ll = await get("/api/login-link");
+  check("Show log: tail with token + secrets redacted; Copy login link returns the signed-in URL", !lg.text.includes(s.token) && !lg.text.includes("keepme-9876") && /token=…/.test(lg.text) && ll.url.includes(`token=${encodeURIComponent(s.token)}`));
+  // QE-09: plain errors from the identity form on non-repositories
+  const pbPlain = join(base, "plainpb", "agentic-pipeline-playbook"); mkdirSync(pbPlain, { recursive: true }); writeFileSync(join(pbPlain, "README.md"), "x\n");
+  await stopServer(s);
+  const s2 = await startServer(cf, join(base, "st2"), { APAD_PLAYBOOK_DIR: pbPlain }, ["--port", "0"]); // the reset wrote the default port, which may be in use here
+  const H2 = { authorization: `Bearer ${s2.token}`, "content-type": "application/json" };
+  const gi = await fetch(`${s2.base}/api/git-identity`, { method: "POST", headers: H2, body: JSON.stringify({ scope: "playbook", name: "A", email: "a@b.cd" }) });
+  const gj = await gi.json() as any;
+  check("plain-language errors: identity form on a non-repository playbook (QE-09)", gi.status === 400 && /plain copy \(not a git repository\)/.test(gj.error) && !/fatal:/.test(gj.error), gj.error);
+  await stopServer(s2);
+  // QE-13: unreadable config → safe mode on the last port that worked
+  const lp = join(base, "lp-state"); const Pl = port();
+  const cfl = join(base, "lp.md"); writeFileSync(cfl, `## Portal\n- port: ${Pl}\n## Projects\n- root: ${root}\n`);
+  const s3 = await startServer(cfl, lp); await stopServer(s3);
+  fs.chmodSync(cfl, 0o000);
+  const s4 = await startServer(cfl, lp, {}, ["--safe"]);
+  fs.chmodSync(cfl, 0o600);
+  check("unreadable config: safe mode reuses the last port that worked (QE-13)", s4.host === `127.0.0.1:${Pl}`, s4.host);
+  await stopServer(s4);
+}
+// ================= R14 Claude HUD guarantee: tools/hud-test.ts (temp login folder, stand-in Claude Code + plugin) =================
+async function hudPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "hud-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) hud: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (hud: .*?)(?: — ([\s\S]*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("hud: the Claude HUD test ran", false, (out + err).slice(-600));
+}
+
+// ================= D87 every route with missing and wrong input on a stand-in fresh computer: tools/api-sweep.ts =================
+async function sweepPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "api-sweep.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_GUI_LOG: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const last = out.trim().split("\n").pop() ?? "";
+  check("api sweep: no route answers with the catch-all, crashes or hangs on missing or wrong input; a first project works on a fresh computer (D87)", p.exitCode === 0 && /PASS/.test(last), (out + err).slice(-900));
+}
+
+// ================= R15 Project Integration Helper: tools/integrate-test.ts (local bare repository for GitHub, stand-in Claude Code) =================
+async function integratePhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "integrate-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) integrate: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (integrate: .*?)(?: — ([\s\S]*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("integrate: the integration test ran", false, (out + err).slice(-600));
+}
+
+// ================= D60 update core: tools/update-test.ts, its checks as ours =================
+async function updateCore() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "update-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) update: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (update: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("update: the update test ran", false, (out + err).slice(-600));
+}
+
+// ================= D101 private notes: tools/notes-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================
+async function notesPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "notes-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) notes: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (notes: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("notes: the notes test ran", false, (out + err).slice(-600));
+}
+
+// ================= D103 hosted checks kept current: tools/workflow-test.ts (sample workflows, a stand-in GitHub), its checks as ours =================
+async function workflowsPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "workflow-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) workflows: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (workflows: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("workflows: the workflow test ran", false, (out + err).slice(-600));
+}
+
+// ================= D104 the playbook's roles as agent types: tools/agents-test.ts (a fixture playbook), its checks as ours =================
+async function agentsPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "agents-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) agents: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (agents: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("agents: the agents test ran", false, (out + err).slice(-600));
+}
+
+// ================= D105 Python without a click: tools/python-test.ts (a stand-in download server), its checks as ours =================
+async function pythonPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "python-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) python: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (python: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("python: the Python test ran", false, (out + err).slice(-600));
+}
+
+// ================= D68 GitHub Releases (C12): tools/release-test.ts (a local stand-in for GitHub), its checks as ours =================
+async function releasePhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "release-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) release: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (release: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("release: the release test ran", false, (out + err).slice(-600));
+}
+
+// ================= D60 leak guard: tools/leak-check.ts on this checkout + every rule on run-time-built samples =================
+async function leak() {
+  const LC = join(APAD_DIR, "tools", "leak-check.ts");
+  // async: a run of the guard takes about a second on Windows, and a blocking run (spawnSync) would stall the phases running alongside
+  const lc = async (args: string[], env: Record<string, string> = {}) => { const r = Bun.spawn([process.execPath, LC, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } }); const [o, e] = await Promise.all([new Response(r.stdout).text(), new Response(r.stderr).text()]); return { code: await r.exited as number | null, out: o + e }; };
+  // D60: this checkout's commits and pushes pass the same check — hooks set where none are configured
+  if (existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
+    const hp = Bun.spawnSync(["git", "-C", APAD_DIR, "config", "--get", "core.hooksPath"], { stdout: "pipe" });
+    if (hp.exitCode !== 0) Bun.spawnSync(["git", "-C", APAD_DIR, "config", "core.hooksPath", "tools/githooks"]);
+  }
+  const L = await import(join(APAD_DIR, "server", "layout.ts"));
+  if (existsSync(join(APAD_DIR, ".gitignore"))) check("gitignore-from-program-files: the tracked .gitignore is exactly the one generated from PROGRAM.files, and it ignores the private notes after agent/ (D101b)", readFileSync(join(APAD_DIR, ".gitignore"), "utf8").replace(/\r\n/g, "\n") === L.gitignoreText(APAD_DIR) && /^!\/agent\/\n(.*\n)*\/agent\/private\/\n/m.test(L.gitignoreText(APAD_DIR)));
+  const inst: string[] = L.programFiles(APAD_DIR, "install");
+  check("program-files-no-dev: the install set has the program (server, web, launchers) and no agent/, .github/, CLAUDE.md, .claude/, playbook",
+    ["server/main.ts", "web/index.html", "apad", "apad.cmd", "Start APAD (Windows).vbs", "PROGRAM.files", "APAD.config.example.md"].every((f) => inst.includes(f))
+    && !inst.some((f) => /^(agent|\.github|\.claude|agentic-pipeline-playbook)\/|^CLAUDE\.md$|^\.git/.test(f)), JSON.stringify(inst.filter((f) => !/^(server|web|tools|prompts|docs)\//.test(f))));
+  { // the source itself: no statement hidden after a // comment on its line (a joined line), no function or class declared twice in one file
+    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js")];
+    const hidden: string[] = [], twice: string[] = [];
+    for (const f of files) {
+      const names = new Map<string, number>();
+      readFileSync(join(APAD_DIR, f), "utf8").split(/\r?\n/).forEach((l, i) => {
+        if (/(^|\s)\/\/\s.*;\s*[\w$]+(\.[\w$]+)*\([^()]*\);\s*\}?\s*$/.test(l)) hidden.push(`${f}:${i + 1}`);
+        const m = l.match(/^(?:export )?(?:async )?(?:function\*?|class) ([A-Za-z_$][\w$]*)/); if (m) names.set(m[1], (names.get(m[1]) ?? 0) + 1);
+      });
+      for (const [n, c] of names) if (c > 1) twice.push(`${f}: ${n}`);
+    }
+    check("source: no code hidden after a // comment on the same line, no function or class declared twice in one file", !hidden.length && !twice.length, JSON.stringify({ hidden, twice }));
+  }
+  const own = await lc(["-C", APAD_DIR, "--tracked", "--staged"]);
+  check("leak-tracked: no personal file and no secret in this checkout's tracked files or index (the repo's fakes pass)", own.code === 0 && /leak-check: PASS/.test(own.out), own.out.slice(-400));
+  // samples are assembled here at run time, so this file itself never holds one
+  const base = join(tmp, "leak"), home = join(base, "home"), repo = join(base, "repo");
+  mkdirSync(home, { recursive: true }); mkdirSync(repo, { recursive: true });
+  const G = (...a: string[]) => Bun.spawnSync(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" });
+  G("init", "-q", "-b", "main");
+  const S = {
+    R1: ["sk", "ant", "oat01", "Q7".repeat(24)].join("-"), R2: "gh" + "p_" + "x9".repeat(18), R3: "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+    R4: "http://127.0.0.1:7717/?" + "token=" + "y8".repeat(20), R5: "real" + "value" + "123", R6: "z7".repeat(12), R7: "portal" + "-token-" + "w6".repeat(10),
+  };
+  const put = (rel: string, text: string) => { const f = join(repo, ...rel.split("/")); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, text); };
+  put("PERSONAL/notes.md", "x\n"); put("APAD.config (1).md", "x\n"); put("state/sessions.json", "{}\n"); put("tools/x.apad-tmp", "x\n");
+  put("runtime/bun", "x\n"); put("server/.credentials.json", "{}\n"); put("tools/server.log", "x\n");
+  put("docs/r1.md", `key ${S.R1}\n`); put("docs/r2.md", `\n\ngh: ${S.R2}\n`); put("docs/r3.md", `${S.R3}\n`); put("docs/r4.md", `${S.R4}\n`);
+  put("docs/r5.md", `## Claude\n- api_key: ${S.R5}\n`); put("docs/r6.md", `GH_TOKEN=${S.R6}\n`); put("docs/r7.md", `${S.R7} and ${home}${WINS ? "\\" : "/"}Projects\n`);
+  // QJ-06: the new shapes, forms and paths (each one passed before)
+  const q6 = "z7".repeat(12);
+  put("docs/q6-pgp.md", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----\n"); put("docs/q6-hash.md", `http://127.0.0.1:7717/#` + `token=${"y8".repeat(20)}\n`);
+  put("docs/q6-enc.md", `open http%3A%2F%2F127.0.0.1%3A7717%2F%3F` + `token=${"y8".repeat(20)}\n`);
+  put("docs/q6-json.json", `{\n "oauth_` + `token": "${q6}"\n}\n`); put("docs/q6-bearer.md", `curl -H 'Authori` + `zation: Bearer ${q6}'\n`);
+  put("docs/q6-home.md", `see ${home.split("\\").join("/")}\n`); put("docs/q6-nul.bin", `x\0y\n- api_key: ${S.R5}\n`);
+  for (const f of [".env", "sub/.env.local", "keys/id_rsa", "keys/server.pem", "keys/tls.key", "sub/PERSONAL/x.md", "sub/state/sessions.json"]) put(f, "x\n");
+  put("docs/.env.example", "X=\n"); put("docs/id_rsa.pub", "ssh-rsa AAAA\n"); put("docs/q6-short.md", `"api_` + `key": "short"\n`); put("docs/q6-homelike.md", `${home}x and ${home}-old\n`);
+  // false alarms that must pass: "fake" values in test files, the config example, an allow-listed value
+  put("server/selftest.ts", `- oauth_token: sk-ant-oat01-fake-${"a".repeat(30)}\nGH_TOKEN=fake-${"b".repeat(30)}\n{ "api_` + `key": "fake-${"c".repeat(20)}", authorization: "Bearer fake-${"d".repeat(24)}" }\n`);
+  put("APAD.config.example.md", "## Claude\n- oauth_token: paste-it-here-later\n");
+  put("docs/allowed.md", "- token: not-a-secret-at-all\n");
+  put("PROGRAM.files", "server/\ntools/\ndocs/\nAPAD.config.example.md\nPROGRAM.files\n"); put("notes.txt", "x\n"); // P8: not a program entry
+  put("tools/leak-allow.txt", `${require("node:crypto").createHash("sha256").update("not-a-secret-at-all").digest("hex")} docs/allowed.md test value\n`);
+  writeFileSync(join(repo, "APAD.config.md"), `## Portal\n- access_token: ${S.R7}\n`); // the folder's own secret: R7 searches it literally
+  G("add", "-A", "-f"); G("commit", "-q", "-m", "samples");
+  const env = { HOME: home, USERPROFILE: home, APAD_TEST_LEAK_LOCAL: "1" };
+  const r = await lc(["-C", repo, "--tracked"], env);
+  const want: [string, string][] = [["R3", "docs/q6-pgp.md:1"], ["R4", "docs/q6-hash.md:1"], ["R4", "docs/q6-enc.md:1"], ["R9", "docs/q6-json.json:2"], ["R8", "docs/q6-bearer.md:1"], ["R7", "docs/q6-home.md:1"], ["R5", "docs/q6-nul.bin:2"],
+    ["P9", ".env"], ["P9", "sub/.env.local"], ["P10", "keys/id_rsa"], ["P10", "keys/server.pem"], ["P10", "keys/tls.key"], ["P1", "sub/PERSONAL/x.md"], ["P3", "sub/state/sessions.json"],
+    ["P1", "PERSONAL/notes.md"], ["P2", "APAD.config (1).md"], ["P2", "APAD.config.md"], ["P3", "state/sessions.json"], ["P4", "tools/x.apad-tmp"], ["P5", "runtime/bun"],
+    ["P6", "server/.credentials.json"], ["P7", "tools/server.log"], ["R1", "docs/r1.md:1"], ["R2", "docs/r2.md:3"], ["R3", "docs/r3.md:1"], ["R4", "docs/r4.md:1"], ["R5", "docs/r5.md:2"], ["R6", "docs/r6.md:1"], ["R7", "docs/r7.md:1"], ["P8", "notes.txt"]];
+  const missing = want.filter(([rule, at]) => !r.out.split("\n").some((l) => l.startsWith(at + " " + rule) || l.startsWith(at + ":") && l.includes(` ${rule} `)));
+  const shown = Object.values(S).filter((v) => r.out.includes(v));
+  const falseAlarm = r.out.split("\n").filter((l) => /^(server\/selftest\.ts|APAD\.config\.example\.md|docs\/allowed\.md|docs\/\.env\.example|docs\/id_rsa\.pub|docs\/q6-short\.md|docs\/q6-homelike\.md)/.test(l));
+  check("leak-rules: each path rule P1-P10 and content rule R1-R9 catches its sample, with path:line and the value hidden (QJ-06: PGP key, #token= / %3Ftoken= links, JSON key, Bearer header, home path in / form without separator, NUL-byte file, .env, key files, nested personal and state folders)", r.code === 1 && !missing.length && !shown.length, `missing ${JSON.stringify(missing)} shown ${shown.length} ${r.out.slice(0, 300)}`);
+  check("leak-rules: test-file fakes, the config example, an allow-listed value, .env.example, a .pub key, a too-short value and a longer name starting like the home path pass", falseAlarm.length === 0, falseAlarm.join(" | "));
+  // --range: a secret added in one commit and removed in the next, and one in a commit message
+  const rr = join(base, "range"); mkdirSync(rr, { recursive: true });
+  const R = (...a: string[]) => Bun.spawnSync(["git", "-C", rr, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" });
+  R("init", "-q", "-b", "main"); writeFileSync(join(rr, "a.md"), "start\n"); R("add", "-A"); R("commit", "-q", "-m", "base");
+  const baseSha = R("rev-parse", "HEAD").stdout.toString().trim();
+  writeFileSync(join(rr, "a.md"), `start\nkey: ${S.R1}\n`); R("commit", "-q", "-am", "add");
+  writeFileSync(join(rr, "a.md"), "start\n"); R("commit", "-q", "-am", "remove");
+  // QJ-04: a file the repository marks as not to be diffed is read as text all the same
+  writeFileSync(join(rr, ".gitattributes"), "c.dat -diff\n"); writeFileSync(join(rr, "c.dat"), `x\nkey: ${S.R1}\n`); R("add", "-A"); R("commit", "-q", "-m", "attr add"); rmSync(join(rr, "c.dat")); R("commit", "-q", "-am", "attr remove");
+  writeFileSync(join(rr, "b.md"), "b\n"); R("add", "-A"); R("commit", "-q", "-m", `note\n\nthe link was ${S.R4}`);
+  const rg = await lc(["-C", rr, "--range", `${baseSha}..HEAD`], env), tr = await lc(["-C", rr, "--tracked"], env);
+  const zero = await lc(["-C", rr, "--range", `${"0".repeat(40)}..HEAD`], env);
+  check("leak-range: a secret added then removed across two commits and one in a commit message are caught (also from an all-zero start); the tree alone is clean",
+    rg.code === 1 && /^\w{8} a\.md:2 R1 /m.test(rg.out) && /^\w{8} c\.dat:2 R1 /m.test(rg.out) && /^\w{8} \(commit message\):3 R4 /m.test(rg.out) && tr.code === 0 && zero.code === 1 && /a\.md:2 R1/.test(zero.out) && !rg.out.includes(S.R1),
+    `${rg.out.slice(0, 300)} | ${tr.out.slice(0, 100)} | ${zero.out.slice(0, 200)}`);
+  // a secret added only in a merge commit (a conflict fix), removed again afterwards: git log -p shows merges no diff by default
+  const mBase = R("rev-parse", "HEAD").stdout.toString().trim();
+  R("checkout", "-q", "-b", "side"); writeFileSync(join(rr, "s.md"), "side\n"); R("add", "-A"); R("commit", "-q", "-m", "side");
+  R("checkout", "-q", "main"); writeFileSync(join(rr, "m.md"), "main\n"); R("add", "-A"); R("commit", "-q", "-m", "main2");
+  R("merge", "-q", "--no-ff", "--no-commit", "side"); writeFileSync(join(rr, "m.md"), `main\ngh: ${S.R2}\n`); R("add", "-A"); R("commit", "-q", "-m", "merge side");
+  writeFileSync(join(rr, "m.md"), "main\n"); R("commit", "-q", "-am", "drop it");
+  const mg = await lc(["-C", rr, "--range", `${mBase}..HEAD`], env);
+  check("leak-range: a secret added only in a merge commit is caught", mg.code === 1 && /^\w{8} m\.md:2 R2 /m.test(mg.out) && !mg.out.includes(S.R2), mg.out.slice(0, 300));
+  writeFileSync(join(rr, "c.md"), `- token: ${S.R5}\n`); R("add", "c.md");
+  const st = await lc(["-C", rr, "--staged"], env);
+  check("leak-staged: a staged secret line is caught before the commit", st.code === 1 && /^c\.md:1 R5 /m.test(st.out), st.out.slice(0, 200));
+  // --tree: the program part of a copy only; its PERSONAL/ is never searched
+  const tree = join(base, "tree"); mkdirSync(join(tree, "PERSONAL"), { recursive: true }); mkdirSync(join(tree, "server"), { recursive: true });
+  writeFileSync(join(tree, "PERSONAL", "APAD.config.md"), `- oauth_token: ${S.R1}\n`); writeFileSync(join(tree, "server", "ok.ts"), "x\n");
+  const t1 = await lc(["--tree", tree], env);
+  writeFileSync(join(tree, "APAD.config - Copy.md"), "x\n");
+  const t2 = await lc(["--tree", tree], env);
+  // QJ-06: a file over the size limit is named in a note (never a silent pass); a 3 MB file (over the old 2 MB limit) is searched
+  const tb = join(base, "tree-big"); mkdirSync(join(tb, "server"), { recursive: true });
+  writeFileSync(join(tb, "server", "mid.txt"), Buffer.concat([Buffer.alloc(3 * 1024 * 1024, 0x61), Buffer.from(`\nkey ${S.R1}\n`)]));
+  writeFileSync(join(tb, "server", "huge.bin"), Buffer.alloc(21 * 1024 * 1024, 0x62));
+  const t3 = await lc(["--tree", tb], env); rmSync(tb, { recursive: true, force: true });
+  check("leak-size: a 3 MB file is searched; a file over 20 MB is named in a note as not searched (QJ-06)", t3.code === 1 && /^server\/mid\.txt:2 R1 /m.test(t3.out) && /note — server\/huge\.bin .*not searched/.test(t3.out), t3.out.slice(0, 300));
+  // the hooks (tools/githooks): pre-commit and pre-push refuse; without Bun they fail closed
+  const hk = join(base, "hooks"), bare = join(base, "bare.git"); mkdirSync(hk, { recursive: true });
+  const hooks = join(APAD_DIR, "tools", "githooks").split("\\").join("/");
+  const H = async (e: Record<string, string>, ...a: string[]) => { const x = Bun.spawn(["git", "-C", hk, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${hooks}`, ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env, ...e } }); const [o, r] = await Promise.all([new Response(x.stdout).text(), new Response(x.stderr).text()]); return { code: await x.exited as number | null, out: o + r }; }; // async: each hook runs the guard (seconds on Windows)
+  Bun.spawnSync(["git", "init", "-q", "--bare", bare]); await H({}, "init", "-q", "-b", "main"); await H({}, "remote", "add", "origin", bare);
+  writeFileSync(join(hk, "ok.md"), "fine\n"); await H({}, "add", "ok.md"); const c0 = await H({}, "commit", "-q", "-m", "ok");
+  writeFileSync(join(hk, "s.md"), `t: ${S.R2}\n`); await H({}, "add", "s.md"); const c1 = await H({}, "commit", "-q", "-m", "secret");
+  const nob = await H({ APAD_HOOK_BUN: join(base, "no-bun-here") }, "commit", "-q", "-m", "secret");
+  const c2 = await H({}, "commit", "-q", "--no-verify", "-m", "secret anyway"), p1 = await H({}, "push", "-q", "origin", "main");
+  check("hooks: pre-commit refuses a staged secret, pre-push refuses a pushed one, both fail closed without Bun; a clean commit passes",
+    c0.code === 0 && c1.code !== 0 && /s\.md:1 R2/.test(c1.out) && nob.code !== 0 && /Bun was not found/.test(nob.out) && c2.code === 0 && p1.code !== 0 && /s\.md:1 R2/.test(p1.out) && !p1.out.includes(S.R2),
+    `${c0.code} ${c1.code} ${nob.code} ${c2.code} ${p1.code} ${(c1.out + p1.out).slice(0, 300)}`);
+  check("leak-tree: a copy's PERSONAL/ is not searched; a stray config copy in its program part is caught", t1.code === 0 && t2.code === 1 && /^APAD\.config - Copy\.md P2 /m.test(t2.out), `${t1.out.slice(0, 200)} | ${t2.out.slice(0, 200)}`);
+  // commit-msg hook: a message with a person next to a date is refused; the clean commit above ran it too
+  writeFileSync(join(hk, "m.md"), "m\n"); await H({}, "add", "m.md");
+  const cm = await H({}, "commit", "-q", "-m", `fix: the thing (${"own" + "er"} ${"01-" + "02"})`);
+  check("hooks: commit-msg refuses a message with a person next to a date (G3), the clean one passed", cm.code !== 0 && /\(commit message\):1 G3/.test(cm.out) && c0.code === 0, cm.out.slice(0, 300));
+  await publicGrade(lc, base, env);
+}
+
+/** D101 public-grade rules: each one's bad sample is caught as `where RULE`, the value never printed; its good sample passes.
+ *  Every sample is assembled at run time, so this file holds none of them. */
+async function publicGrade(lc: (a: string[], e?: Record<string, string>) => Promise<{ code: number | null; out: string }>, base: string, env: Record<string, string>) {
+  const B = join(base, "pg"), N = join(B, "notes"), rp = join(B, "repo"); mkdirSync(join(N, "handoff"), { recursive: true }); mkdirSync(join(N, "design-notes"), { recursive: true }); mkdirSync(rp, { recursive: true });
+  const TERM = "Zeph" + "yr", RE = "qu" + "asar", HAND = "the hand-off line that only this device knows today", DESIGN = "a design note line that quotes the product verbatim";
+  const SHORT = "x".repeat(39), SID = "claude.ai/code/" + "session_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3", SID10 = "claude.ai/code/" + "session_" + "A1b2C3d4E5", TRAIL = "Claude" + "-Session: abc";
+  const G3BAD = [`(${"own" + "er"} ${"01-" + "02"}: "x")`, `${"us" + "er"} ${"2001-" + "02-03"}`, `${"Own" + "er"} note ${"2001-" + "02-03"}`], G3OK = [`the ${"us" + "er"} picks 1-2 files`, `released ${"2001-" + "02-03"}`, `the ${"own" + "er"} of the folder`];
+  writeFileSync(join(N, "terms.txt"), `# a comment\n${TERM}\nre:${RE.replace("a", "[a]")}\n`);
+  writeFileSync(join(N, "handoff", "dev.md"), `${HAND}\n${SHORT}\n`); writeFileSync(join(N, "design-notes", "d.md"), `${DESIGN}\n`);
+  const G = (...a: string[]) => { const x = Bun.spawnSync(["git", "-C", rp, "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" }); return x.stdout.toString().trim(); };
+  G("init", "-q", "-b", "main"); G("config", "user.email", "t@example.invalid");
+  const put = (rel: string, text: string) => { const f = join(rp, ...rel.split("/")); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, text); };
+  put("base.md", "base\n"); G("add", "-A"); G("commit", "-q", "-m", "base"); const root = G("rev-parse", "HEAD");
+  const withN = ["--notes", N], bad: string[] = [], good: string[] = [];
+  const want = (name: string, r: { code: number | null; out: string }, re: RegExp, values: string[] = []) => { if (r.code !== 1 || !re.test(r.out) || values.some((v) => r.out.includes(v))) bad.push(`${name}: ${r.out.slice(0, 200)}`); };
+  const pass = (name: string, r: { code: number | null; out: string }) => { if (r.code !== 0) good.push(`${name}: ${r.out.slice(0, 200)}`); };
+  // P11: staged, and as a nested-repository entry; the look-alikes pass
+  put("agent/private/x.md", "x\n"); G("add", "-f", "agent/private/x.md");
+  want("P11 staged", await lc(["-C", rp, "--staged", ...withN], env), /^agent\/private\/x\.md P11 /m);
+  G("rm", "-q", "--cached", "agent/private/x.md"); rmSync(join(rp, "agent"), { recursive: true, force: true });
+  G("update-index", "--add", "--cacheinfo", `160000,${root},agent/private`);
+  want("P11 nested repository", await lc(["-C", rp, "--staged", ...withN], env), /^agent\/private P11 /m);
+  G("rm", "-q", "--cached", "agent/private");
+  put("agent/privateer.md", "x\n"); put("agent/review/x.md", "x\n"); G("add", "-A");
+  pass("P11 look-alikes", await lc(["-C", rp, "--staged", ...withN], env));
+  G("commit", "-q", "-m", "look-alikes");
+  // T1: a staged line, a pattern term, a commit message, a tree, a pushed commit's author e-mail; a longer word passes
+  put("docs/t1.md", `one ${TERM} here\nan ${RE.toUpperCase()} too\n${TERM}s and pre${TERM} are other words\n`); G("add", "-A");
+  const t1 = await lc(["-C", rp, "--staged", ...withN], env);
+  want("T1 staged + re:", t1, /^docs\/t1\.md:1 T1 \(private term #2\)/m, [TERM, RE]); want("T1 re:", t1, /^docs\/t1\.md:2 T1 \(private term #3\)/m);
+  if (/docs\/t1\.md:3 /.test(t1.out)) bad.push("T1: a longer word was caught");
+  G("reset", "-q");
+  const msg = join(B, "msg.txt"); writeFileSync(msg, `fix: about ${TERM}\n# a comment line with ${TERM} is not the message\n`);
+  want("T1 message", await lc(["--message", msg, "-C", rp, ...withN], env), /^\(commit message\):1 T1 /m, [TERM]);
+  if (/\(commit message\):2 /.test((await lc(["--message", msg, "-C", rp, ...withN], env)).out)) bad.push("T1: a # line of the message was judged");
+  const tr = join(B, "tree"); mkdirSync(join(tr, "server"), { recursive: true }); writeFileSync(join(tr, "server", "a.ts"), `// ${TERM}\n`);
+  want("T1 tree", await lc(["--tree", tr, ...withN], env), /^server\/a\.ts:1 T1 /m, [TERM]);
+  pass("T1 tree without notes (an install's copy: secrets only)", await lc(["--tree", tr], env));
+  rmSync(join(rp, "docs"), { recursive: true, force: true });
+  put("e.md", "e\n"); G("add", "-A"); Bun.spawnSync(["git", "-C", rp, "-c", "user.name=t", "-c", `user.email=${TERM.toLowerCase()}@example.invalid`, "-c", "core.hooksPath=", "commit", "-q", "-m", "mail"]);
+  want("T1 author e-mail", await lc(["-C", rp, "--push", "--remote-url", "https://github.com/test-owner/x.git", "--range", "HEAD~1..HEAD", ...withN], env), /\(author e-mail\) T1 /, [TERM]);
+  const nn = await lc(["-C", rp, "--tracked", "-v"], env);
+  pass("T1 no notes folder", nn); if (!/no private notes folder found/.test(nn.out)) good.push("T1: -v does not say the notes folder is missing");
+  want("--require-terms without a notes folder", await lc(["-C", rp, "--tracked", "--require-terms"], env), /T1 \(--require-terms/);
+  const emptyN = join(B, "empty-notes"); mkdirSync(emptyN);
+  want("--require-terms without terms.txt", await lc(["-C", rp, "--tracked", "--require-terms", "--notes", emptyN], env), /no terms\.txt/);
+  // T2: a line copied from a hand-off; a 39-character line and a design-note line pass
+  put("docs/t2.md", `  ${HAND.replace(/ /g, "   ")}\n${SHORT}\n${DESIGN}\n`); G("add", "-A"); G("commit", "-q", "-m", "t2");
+  const t2 = await lc(["-C", rp, "--tracked", ...withN], env);
+  want("T2", t2, /^docs\/t2\.md:1 T2 /m, [HAND]); if (/docs\/t2\.md:[23] /.test(t2.out)) bad.push("T2: a short or design-note line was caught");
+  G("rm", "-q", "docs/t2.md"); G("commit", "-q", "-m", "t2 gone");
+  // G1-G3
+  put("docs/g.md", `see ${SID}\nfixture ${SID10}\n${TRAIL}\n${G3BAD.join("\n")}\n${G3OK.join("\n")}\n`); G("add", "-A");
+  const g = await lc(["-C", rp, "--staged", ...withN], env);
+  want("G1", g, /^docs\/g\.md:1 G1 /m, [SID.slice(-26)]);
+  for (const n of [4, 5, 6]) want(`G3 line ${n}`, g, new RegExp(`^docs/g\\.md:${n} G3 `, "m"));
+  if (/docs\/g\.md:(2|3|7|8|9) /.test(g.out)) bad.push(`G1/G2/G3 good samples caught: ${g.out.slice(0, 300)}`);
+  G("reset", "-q"); rmSync(join(rp, "docs"), { recursive: true, force: true });
+  // N1 working narrative: each bad sample on its own line, then the good ones
+  const N1BAD = [`fixed in ${"QA" + " ro" + "und 10"}`, `(${"se" + "en"}: it broke)`, `${"VM-" + "pro" + "ven"}`, `a check (${"11-" + "21"})`, `see ${"des" + "ign §"}3`, `on ${"the te" + "st machine"}`, `${"ux" + "-r" + "3"} notes`, `${"pro" + "ven "}${"11-" + "28"} by hand`, `${"fo" + "und in use"} on a phone`],
+    N1OK = ["const s = { seen: false };", "Math.round(x) and around 5 s", "pick (1-2 files)", "SPEC D60 (a)", "the user's own list"];
+  put("docs/n.md", [...N1BAD, ...N1OK].join("\n") + "\n"); G("add", "-A");
+  const n1 = await lc(["-C", rp, "--staged", ...withN], env);
+  N1BAD.forEach((v, i) => want(`N1 line ${i + 1}`, n1, new RegExp(`^docs/n\\.md:${i + 1} N1 `, "m"), [v]));
+  if (new RegExp(`docs/n\\.md:(${N1OK.map((_, i) => N1BAD.length + i + 1).join("|")}) `).test(n1.out)) bad.push(`N1 good samples caught: ${n1.out.slice(0, 300)}`);
+  // N1 opt-out: an allow-list line for the matched text in that file
+  put("tools/leak-allow.txt", `${require("node:crypto").createHash("sha256").update("the te" + "st machine").digest("hex")} docs/n.md sample\n`); put("docs/n.md", `${N1BAD[5]}\n`); G("add", "-A");
+  pass("N1 allow-listed", await lc(["-C", rp, "--staged", ...withN], env));
+  G("reset", "-q"); rmSync(join(rp, "docs"), { recursive: true, force: true }); rmSync(join(rp, "tools"), { recursive: true, force: true });
+  // T3: a commit hash of the private history (notes old-hashes.txt): abbreviated and in full; another hash and tools/old-history.txt pass
+  writeFileSync(join(N, "old-hashes.txt"), `${root.slice(0, 7)}\n`);
+  const other7 = (root[0] === "a" ? "b" : "a") + root.slice(1, 7);
+  put("docs/h.md", `released ${root.slice(0, 7)}\nthe tree ${root}\nnot it ${other7}\n`); put("tools/old-history.txt", `root ${root}\n`); G("add", "-A");
+  const t3 = await lc(["-C", rp, "--staged", ...withN], env);
+  want("T3 short", t3, /^docs\/h\.md:1 T3 /m, [root.slice(0, 7)]); want("T3 full", t3, /^docs\/h\.md:2 T3 /m, [root]);
+  if (/docs\/h\.md:3 |tools\/old-history\.txt:1 T3/.test(t3.out)) bad.push(`T3 good samples caught: ${t3.out.slice(0, 300)}`);
+  pass("T3 without old-hashes.txt", await (async () => { rmSync(join(N, "old-hashes.txt")); return lc(["-C", rp, "--staged", ...withN], env); })());
+  G("reset", "-q"); rmSync(join(rp, "docs"), { recursive: true, force: true }); rmSync(join(rp, "tools"), { recursive: true, force: true });
+  // the pending list: a listed file's old lines are judged for secrets only by --tracked (not with --require-terms); a line added to it is judged in full
+  put("tools/public-grade-pending.txt", "# owed\ndocs/p.md\n"); put("docs/p.md", `${G3BAD[1]}\n`); G("add", "-A"); G("commit", "-q", "-m", "pending");
+  const pt = await lc(["-C", rp, "--tracked", ...withN], env); pass("pending: a listed file's old line", pt); if (!/1 file\(s\) listed in tools\/public-grade-pending\.txt/.test(pt.out)) good.push(`pending: no note ${pt.out.slice(0, 200)}`);
+  want("pending ignored with --require-terms", await lc(["-C", rp, "--tracked", "--require-terms", ...withN], env), /^docs\/p\.md:1 G3 /m);
+  put("docs/p.md", `${G3BAD[1]}\n${G3BAD[2]}\n`); G("add", "-A");
+  const ps = await lc(["-C", rp, "--staged", ...withN], env); want("pending: a line added to a listed file", ps, /^docs\/p\.md:2 G3 /m); if (/docs\/p\.md:1 /.test(ps.out)) bad.push("pending: --staged judged an old line");
+  G("reset", "-q", "--hard"); G("rm", "-q", "-r", "docs", "tools"); G("commit", "-q", "-m", "pending gone");
+  writeFileSync(msg, `fix: x\n\n${TRAIL}\n`);
+  want("G2 message", await lc(["--message", msg, "-C", rp, ...withN], env), /^\(commit message\):3 G2 /m);
+  const before = G("rev-parse", "HEAD"); put("g2.md", "x\n"); G("add", "-A"); G("commit", "-q", "-m", `g2\n\n${TRAIL}`);
+  want("G2 range", await lc(["-C", rp, "--range", `${before}..HEAD`, ...withN], env), /\(commit message\):3 G2 /);
+  // H1: the old history to a remote that is not its home; the same push to the home, and a clone without the root, pass
+  const oh = join(B, "old-history.txt"); writeFileSync(oh, `root ${root}\nhome test-owner/home\n`);
+  const hEnv = { ...env, APAD_TEST_OLD_HISTORY: oh }, push = async (dir: string, url: string) => lc(["-C", dir, "--push", "--remote-url", url, "--range", `${"0".repeat(40)}..HEAD`], hEnv);
+  want("H1", await push(rp, "https://github.com/test-owner/other.git"), /H1 /);
+  for (const u of ["https://github.com/Test-Owner/Home.git", "git@github.com:test-owner/home.git"]) { const r = await push(rp, u); if (/ H1 /.test(r.out)) good.push(`H1 home ${u}: ${r.out.slice(0, 200)}`); }
+  const other = join(B, "other"); mkdirSync(other); const O = (...a: string[]) => Bun.spawnSync(["git", "-C", other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a], { stdout: "pipe" });
+  O("init", "-q", "-b", "main"); O("config", "user.email", "t@example.invalid"); writeFileSync(join(other, "a.md"), "a\n"); O("add", "-A"); O("commit", "-q", "-m", "a");
+  pass("H1 a clone without the root", await push(other, "https://github.com/test-owner/other.git"));
+  // E1: a personal address in user.email; a no-reply one and an `@invalid` one pass
+  const e1 = async (mail: string) => { O("config", "user.email", mail); return lc(["-C", other, "--push", "--remote-url", "https://github.com/test-owner/x.git", "--range", "HEAD", ...withN], env); };
+  want("E1", await e1("someone@example.com"), /^\(git config user\.email\) E1 /m);
+  pass("E1 no-reply", await e1("1+someone@users.noreply.github.com")); pass("E1 @invalid", await e1("playbook@invalid"));
+  { O("config", "user.email", "someone@example.com"); const w = await lc(["-C", other, "--push", "--remote-url", "https://github.com/test-owner/x.git", "--range", "HEAD"], env); if (w.code !== 0 || !/warning/.test(w.out)) good.push(`E1 without a notes folder is a warning: ${w.out.slice(0, 200)}`); }
+  check("public-grade rules (D101): P11, T1 (staged, re:, message, tree, author e-mail), T2, T3 (short and full hash), G1, G2 (message, range), G3, N1 (working narrative), H1, E1 each catch their bad sample, the value never printed", bad.length === 0, bad.join(" | "));
+  check("public-grade rules (D101): their good samples pass (look-alike paths, longer words, no notes folder, a 39-character or design-note line, a short session id, the trailer in a file, dates without a person, code and prose like the narrative, an allow-listed narrative line, another hash, tools/old-history.txt, the home remote, a clone without the root, no-reply and @invalid addresses); --require-terms fails without terms", good.length === 0, good.join(" | "));
+}
+
+// ================= D71: native usage — Claude Code's own `/usage`, through a stand-in that answers like it =================
+async function nativePhase() {
+  { // D80: how the Linux box ended is read from the tool's exit code as a real desktop reports it (tools/window-real-test.ts), not from the time it took
+    const { boxEndedByUser: u } = await import("./os");
+    const t = [
+      u("kdialog", { code: 0, ms: 3000 }) === true, u("kdialog", { code: 2, ms: 3000 }) === true, u("kdialog", { code: 2, ms: 400 }) === true,   // button; close box; close box in the first second
+      u("kdialog", { code: 134, ms: 800 }) === false, u("kdialog", { code: 134, ms: 9000 }) === false, u("kdialog", { code: 143, ms: 5000 }) === false, // no display (also slowly); taken away by APAD
+      u("zenity", { code: 0, ms: 3000 }) === true, u("zenity", { code: 1, ms: 3000, err: "" }) === true, u("zenity", { code: 1, ms: 300, err: "" }) === true,
+      u("zenity", { code: 1, ms: 40, err: "(zenity:1): Gtk-WARNING **: cannot open display: " }) === false, u("zenity", { code: 1, ms: 4000, err: "cannot open display: :99" }) === false,
+      u("zenity", { code: 0, ms: 0, failed: true }) === false, u("/usr/bin/kdialog", { code: 2, ms: 10 }) === true,
+    ];
+    check("status window (D80): the box's own button or close box stops APAD at any speed (kdialog 0/2, zenity 0/1); a box that could not be shown never does, however long it took to fail", t.every(Boolean), JSON.stringify(t));
+  }
+  { // D69: closing the "APAD is running" window asks first only for conversations, not for APAD's own tasks (Claude HUD install on a first start)
+    const { asksBeforeStop } = await import("./sessions");
+    check("stop window: running tasks never make \"Stop APAD?\" ask; conversations and helpers do", !asksBeforeStop({ mode: "task" }) && ["new", "continue", "pick", "helper", "sync"].every((mode) => asksBeforeStop({ mode })));
+  }
+  const d = join(tmp, "native"), ccfgN = join(d, "claudecfg"), runs = join(d, "runs.jsonl"), modeF = join(d, "mode"), resF = join(d, "result.txt");
+  mkdirSync(ccfgN, { recursive: true });
+  const fakeU = join(d, "fake-usage.ts");
+  writeFileSync(fakeU, `const fs = require("node:fs"); const a = process.argv.slice(2);
+if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ a, cfg: process.env.CLAUDE_CONFIG_DIR ?? null, key: process.env.ANTHROPIC_API_KEY ?? null, tok: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, cwd: process.cwd() }) + "\\n");
+const mode = fs.readFileSync(${JSON.stringify(modeF)}, "utf8").trim();
+// D74b Claude Code's answer for a sign-in without a plan view (a portable token always; "nosignin": the config folder's own too)
+const cost = "Estimated cost:        $0.0000\\nTotal duration (API):  0s\\nUsage:                 0 input, 0 output";
+if (process.env.CLAUDE_CODE_OAUTH_TOKEN || mode === "nosignin") { console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0, result: cost })); process.exit(0); }
+if (mode === "hang") await Bun.sleep(60000);
+if (mode === "text") { console.log("Usage: claude [options]"); process.exit(1); }
+await Bun.sleep(150);
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode === "error", total_cost_usd: 0, result: fs.readFileSync(${JSON.stringify(resF)}, "utf8") }));`);
+  // a reset time as Claude Code writes it: "Jan 5, 3:30pm (America/New_York)"
+  const fmt = (t: number, tz: string, dateToo = true) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    const hm = `${p.hour}${p.minute === "00" ? "" : ":" + p.minute}${String(p.dayPeriod).toLowerCase()}`;
+    return `${dateToo ? `${p.month} ${p.day}, ` : ""}${hm} (${tz})`;
+  };
+  const min = (t: number) => Math.floor(t / 60000) * 60000;
+  const now0 = Date.now(), r5 = min(now0 + 2 * 3600e3), rW = min(now0 + 3 * 86400e3) - (min(now0 + 3 * 86400e3) % 3600e3), rF = min(now0 + 5 * 86400e3);
+  const good = `You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 10% used · resets ${fmt(r5, "America/New_York")}\nCurrent week (all models): 50% used · resets ${fmt(rW, "America/New_York")}\nCurrent week (Fable): 100% used · resets ${fmt(rF, "America/New_York")}\n\nLast 24h · 100 requests · 1 session\n  50%  Something`;
+  const set = (mode: string, text = good) => { writeFileSync(modeF, mode); writeFileSync(resF, text); };
+  const usageRuns = () => { try { return readFileSync(runs, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.a[0] === "-p"); } catch { return []; } }; // not the server's checks of Claude Code
+  const nRuns = () => usageRuns().length, lastRun = () => usageRuns().pop() ?? null;
+  set("ok");
+  const cfgN = cfgFile("native.md", `${process.execPath} ${fakeU}`, `- config_dir: ${ccfgN}\n`);
+  const env = { APAD_NATIVE_USAGE: "on", APAD_NATIVE_TIMEOUT_MS: "1500", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "200", ANTHROPIC_API_KEY: "fake-inherited-key-native" };
+  const s = await startServer(cfgN, join(d, "st"), env);
+  const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async () => (await fetch(`${s.base}/api/usage`, { headers: H })).json() as any;
+  const click = () => fetch(`${s.base}/api/usage/refresh`, { method: "POST", headers: H }).then((r) => r.status);
+  try {
+    await Bun.sleep(700);
+    check("native usage: no portal connected → no background run", nRuns() === 0, String(nRuns()));
+    const c1 = await Promise.all([click(), click(), click()]);
+    const ok1 = await until2(async () => (await get()).native?.state === "ok", 5000);
+    const u1 = await get(), r1 = lastRun();
+    check("native usage: a click runs `claude -p /usage` once (three clicks during a run → one run), with APAD's command, config dir and no API key",
+      c1.every((c) => c === 200) && ok1 && nRuns() === 1 && JSON.stringify(r1?.a) === JSON.stringify(["-p", "/usage", "--output-format", "json", "--no-session-persistence"])
+      && r1?.cfg === ccfgN && r1?.key === null && !!r1?.cwd && r1.cwd !== APAD_DIR, JSON.stringify({ c1, n: nRuns(), r1, st: u1.native }));
+    const a = u1.account ?? {};
+    check("native usage: 5h, week and per-model windows with absolute reset times from the zone name",
+      a.from === "native" && a.fiveHour?.pct === 10 && a.fiveHour?.resetsAt === r5 && a.sevenDay?.pct === 50 && a.sevenDay?.resetsAt === rW
+      && a.models?.length === 1 && a.models[0].name === "Fable" && a.models[0].pct === 100 && a.models[0].resetsAt === rF, JSON.stringify(a));
+    // odd but valid: no reset at 0 %, "only" in a model name, a time without a date, another zone
+    set("ok", `Current session: 0% used\nCurrent week (all models): 12.5% used · resets ${fmt(min(now0 + 3600e3 * 20), "UTC", false)}\nCurrent week (Sonnet only): 4% used · resets ${fmt(rF, "Asia/Tokyo")}\n`);
+    await click();
+    const ok2 = await until2(async () => (await get()).account?.sevenDay?.pct === 12.5, 5000), a2 = (await get()).account;
+    check("native usage: odd formats (no reset, a time without a date, \"Sonnet only\", other zones) parse right", ok2 && a2.fiveHour?.pct === 0 && a2.fiveHour.resetsAt === null
+      && a2.sevenDay.resetsAt === min(now0 + 3600e3 * 20) && a2.models?.[0]?.name === "Sonnet" && a2.models[0].resetsAt === rF, JSON.stringify(a2));
+    // unknown formats: "unavailable", the numbers stay those of the last good answer (with their time), never a guess
+    const bads = ["Current session: lots used", "Current session: 3% used · resets Jan 5, 3:30pm (Mars/Olympus)", `Current session: 140% used`, `Current session: 3% used · resets ${fmt(rF, "America/New_York")}`, "Nothing to see here", ""];
+    const verdicts: string[] = [];
+    for (const b of bads) {
+      set("ok", b); const before = nRuns(); await click();
+      await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 5000);
+      const u = await get(); verdicts.push(`${u.native?.state}:${u.account?.sevenDay?.pct}`);
+    }
+    check("native usage: unknown or implausible answers → unavailable, the last good numbers kept as they were", verdicts.every((v) => v === "unavailable:12.5"), verdicts.join(" "));
+    const u3 = await get();
+    check("native usage: after a failure the next background run waits (backoff)", typeof u3.native?.next === "number" && u3.native.next > Date.now() + 30e3, JSON.stringify(u3.native));
+    set("text"); let before = nRuns(); await click();
+    await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 5000);
+    const u4 = await get();
+    set("hang"); before = nRuns(); const t0 = Date.now(); await click();
+    await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 6000);
+    const u5 = await get(), took = Date.now() - t0;
+    check("native usage: not JSON / no answer within the timeout → failed with a plain reason, the stand-in ended", u4.native?.state === "failed" && /not JSON/.test(u4.native.why)
+      && u5.native?.state === "failed" && /did not answer/.test(u5.native.why) && took < 5000, JSON.stringify([u4.native, u5.native, took]));
+    // a portal connected → a background run by itself (data older than 5 minutes: here, a fresh server without any)
+    set("ok");
+  } finally { await stopServer(s); }
+  const s2 = await startServer(cfgN, join(d, "st2"), env);
+  try {
+    const before = nRuns();
+    await Bun.sleep(800);
+    const idle = nRuns() === before;
+    const ev = new Viewer(`ws://${s2.host}/ws/events?token=${encodeURIComponent(s2.token)}`); await ev.ready();
+    const auto = await until(() => ev.msgs.some((m) => m.type === "usage" && m.usage?.native?.state === "ok" && m.usage?.account?.models?.[0]?.name === "Fable"), 6000);
+    const once = nRuns() === before + 1;
+    await Bun.sleep(800); // fresh data: no second run
+    check("native usage: a connected portal starts a background run when the data is old, pushes the result, and does not repeat it while fresh", idle && auto && once && nRuns() === before + 1, JSON.stringify({ idle, auto, once, n: nRuns() - before }));
+    ev.close();
+  } finally { await stopServer(s2); }
+  { // D74b a portable sign-in token (oauth_token) cannot see plan limits: Claude Code answers with the cost summary →
+    // asked again with the config folder's own sign-in; later runs skip the token at once; neither → a plain reason
+    const cfgT = cfgFile("native-tok.md", `${process.execPath} ${fakeU}`, `- config_dir: ${ccfgN}\n- oauth_token: sk-ant-oat01-fake-${"t".repeat(24)}\n`);
+    const s4 = await startServer(cfgT, join(d, "st4"), env);
+    const H4 = { authorization: `Bearer ${s4.token}` }, get4 = async () => (await fetch(`${s4.base}/api/usage`, { headers: H4 })).json() as any;
+    const click4 = () => fetch(`${s4.base}/api/usage/refresh`, { method: "POST", headers: H4 });
+    try {
+      set("ok"); let before = nRuns(); await click4();
+      const ok = await until2(async () => (await get4()).native?.state === "ok", 6000);
+      const first = usageRuns().slice(before).map((r) => !!r.tok);
+      before = nRuns(); await click4();
+      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", 5000);
+      const second = usageRuns().slice(before).map((r) => !!r.tok), a = (await get4()).account;
+      check("native usage: with a portable sign-in token the cost-only answer is asked again without the token (plan numbers), and later runs skip it",
+        ok && JSON.stringify(first) === "[true,false]" && JSON.stringify(second) === "[false]" && a?.sevenDay?.pct === 50 && a?.from === "native", JSON.stringify({ ok, first, second, a }));
+      set("nosignin"); before = nRuns(); await click4();
+      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", 5000);
+      const u = await get4();
+      check("native usage: no sign-in that can see plan limits → state noplan (not an error to retry), the reason names the sign-in", u.native?.state === "noplan" && /doesn't report plan usage/.test(u.native.why), JSON.stringify(u.native));
+    } finally { await stopServer(s4); set("ok"); }
+  }
+  // an API key in the settings: plan limits do not apply, `/usage` is never run
+  const cfgK = cfgFile("native-key.md", `${process.execPath} ${fakeU}`, `- config_dir: ${ccfgN}\n- api_key: sk-ant-api03-fake-${"n".repeat(24)}\n`);
+  const s3 = await startServer(cfgK, join(d, "st3"), env);
+  try {
+    const before = nRuns();
+    const r = await (await fetch(`${s3.base}/api/usage/refresh`, { method: "POST", headers: { authorization: `Bearer ${s3.token}` } })).json() as any;
+    await Bun.sleep(600);
+    const u = await (await fetch(`${s3.base}/api/usage`, { headers: { authorization: `Bearer ${s3.token}` } })).json() as any;
+    check("native usage: with an API key in the settings it never runs (state off)", nRuns() === before && u.native?.state === "off" && r.billing === "api", JSON.stringify(u.native));
+  } finally { await stopServer(s3); }
+}
+
+// ================= R12: missing / old / broken Claude Code (fake family) + a fresh config dir with the real binary =================
+async function r12() {
+  const fs = require("node:fs");
+  const base = join(tmp, "r12"); mkdirSync(base, { recursive: true });
+  await fakeBuilt;
+  const CL = await import(join(APAD_DIR, "server", "claude.ts"));
+  const { loadConfig } = await import(join(APAD_DIR, "server", "config.ts"));
+  const ALL = ["--settings", "--session-id", "-r, --resume", "-c, --continue", "--append-system-prompt[-file]", "--append-system-prompt", "--allowedTools", "--disallowedTools", "--setting-sources", "--strict-mcp-config", "--remote-control [name]"];
+  // fake claude: answers --version / --help / auth status; on a normal launch prints its argv; behaviour knobs baked in
+  let fake = (name: string, o: { flags?: string[]; cmds?: string[]; auth?: string; hang?: boolean; exitAtOnce?: boolean; eatFlags?: boolean; eatLaunch?: boolean; eatRc?: boolean; exec?: boolean; version?: string } = {}) => {
+    const f = join(base, name);
+    const help = `Usage: claude [options]\\nOptions:\\n${(o.flags ?? ALL).map((x) => "  " + x).join("\\n")}\\nCommands:\\n${(o.cmds ?? ["setup-token", "auth", "agents"]).map((x) => "  " + x).join("\\n")}`;
+    writeFileSync(f, `#!/bin/bash
+${o.hang ? 'exec sleep 30' : ''}
+${(o as any).hangChild ? `sleep 31 & echo $! > '${join(base, "grandchild.pid")}'; wait` : ''}
+${o.eatFlags ? 'case "$1" in --settings|--session-id|--append-system-prompt-file|--allowedTools) echo "error: unknown option $1" >&2; exit 2;; esac' : ''}
+${o.eatLaunch ? 'for a in "$@"; do case "$a" in --continue|--resume) echo "error: unknown option $a" >&2; exit 2;; esac; done' : ''}
+${o.eatRc ? 'for a in "$@"; do [ "$a" = --remote-control ] && { echo "error: unknown option \'--remote-control\'" >&2; exit 1; }; done' : ''}
+for a in "$@"; do [ "$a" = --version ] && { echo "${o.version ?? "2.1.325"} (Claude Code)"; exit 0; }; done
+case "$1" in
+  --help) printf '${help}\\n'; exit 0;;
+  auth) echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
+esac
+${o.exitAtOnce ? 'echo "Error: something is wrong with this Claude Code"; exit 1' : ''}
+echo "FAKEARGV:$*"; exec cat > /dev/null
+`);
+    if (o.exec !== false) fs.chmodSync(f, 0o755);
+    return f;
+  };
+  // Windows: the same fake family as real programs (claude.exe is a native .exe): one compiled fake, hard-linked
+  // per variant, its knobs in <name>.json next to it; "not runnable" = a text file named .exe
+  const fakeLinux = fake;
+  let fakeExe = "";
+  const fakeW = (name: string, o: Parameters<typeof fakeLinux>[1] = {}) => {
+    if (!fakeExe) {
+      fakeExe = FAKE_EXE;
+    }
+    const f = join(base, `${name}.exe`);
+    if (o.exec === false) writeFileSync(f, "this is not a program\n");
+    else { try { fs.linkSync(fakeExe, f); } catch { fs.copyFileSync(fakeExe, f); } }
+    const help = `Usage: claude [options]\nOptions:\n${(o.flags ?? ALL).map((x) => "  " + x).join("\n")}\nCommands:\n${(o.cmds ?? ["setup-token", "auth", "agents"]).map((x) => "  " + x).join("\n")}`;
+    writeFileSync(join(base, `${name}.json`), JSON.stringify({ ...o, help }));
+    return f;
+  };
+  if (WINS || process.env.APAD_TEST_FAKEW) fake = fakeW; // APAD_TEST_FAKEW=1: try the Windows fakes on Linux
+  const cfgWith = (command: string, extra = "") => { const f = join(base, `cfg-${Math.random().toString(36).slice(2)}.md`); writeFileSync(f, `## Projects\n- root: ${root}\n## Claude\n- command: ${command}\n${extra}`); return loadConfig(f); };
+  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: join(base, "home"), ...(WINS ? { USERPROFILE: join(base, "home"), SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : {}) }; mkdirSync(env.HOME, { recursive: true });
+  const P = (c: any) => CL.probeClaude(c, env, { timeoutMs: 1500 });
+  const T0 = performance.now(); const lap = (n: string) => log(`    r12 ${n}: ${((performance.now() - T0) / 1000).toFixed(1)}s`);
+  const missing = await P(cfgWith(join(base, "nope", "claude")));
+  const notexec = await P(cfgWith(fake("noexec", { exec: false })));
+  const hcP = WINS ? Promise.resolve(null) : P(cfgWith(fake("hangs-child", { hangChild: true } as any)));
+  const tH = performance.now(); const hangs = await P(cfgWith(fake("hangs", { hang: true }))); const hangMs = Math.round(performance.now() - tH); await hcP;
+  if (!WINS) { // QG-09: a timed-out probe takes its grandchildren down too
+    const gp = Number(readFileSync(join(base, "grandchild.pid"), "utf8").trim() || 0);
+    check("probe timeout ends the whole process tree (no orphaned grandchild) (QG-09)", gp > 0 && !alive(gp), String(gp));
+  }
+  if (!WINS) { // a check still running when the server stops ends with it (otherwise it could later write into the login folder of a folder that has moved)
+    rmSync(join(base, "grandchild.pid"), { force: true });
+    const cfS = join(base, "stop-probe.md"); writeFileSync(cfS, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${fake("hangs-child-2", { hangChild: true } as any)}\n`);
+    const sS = await startServer(cfS, join(base, "st-stop-probe"), { APAD_PROBE_CAPS: "on" });
+    const gpOf = () => { try { return Number(readFileSync(join(base, "grandchild.pid"), "utf8").trim() || 0); } catch { return 0; } };
+    const started = await until(() => gpOf() > 0, 6000), gp2 = gpOf();
+    await stopServer(sS);
+    check("stop: a check of Claude Code still running ends with the server (nothing left to write into the login folder later)", started && gp2 > 0 && await until(() => !alive(gp2), 2000), `started ${started} pid ${gp2} alive ${gp2 ? alive(gp2) : "-"}`);
+  }
+  lap("before good"); const good = await P(cfgWith(fake("good"))); lap("good");
+  { // D63a: a computer without Claude Code gets it by itself — missing → the installer task (a stand-in here) → found
+    // in <home>/.local/bin → usable, in one server run and without a click
+    const hI = join(base, "home-install"), binI = join(hI, ".local", "bin"); mkdirSync(hI, { recursive: true });
+    const src = fake("installed"), exe = WINS ? "claude.exe" : "claude";
+    const inst = join(base, "stand-in-installer.ts");
+    writeFileSync(inst, `const fs = require("node:fs"), p = require("node:path"); const bin = ${JSON.stringify(binI)}; fs.mkdirSync(bin, { recursive: true });
+fs.copyFileSync(${JSON.stringify(src)}, p.join(bin, ${JSON.stringify(exe)})); ${WINS ? `fs.copyFileSync(${JSON.stringify(src.replace(/\.exe$/, ".json"))}, p.join(bin, "claude.json"));` : `fs.chmodSync(p.join(bin, "claude"), 0o755);`}
+console.log("stand-in installer: claude placed");`);
+    const pk = WINS ? "Path" : "PATH", sepP = WINS ? ";" : ":"; // Windows keeps it as Path: a PATH key beside it would not count
+    const noClaude = (process.env.PATH ?? "").split(sepP).filter((d) => d && !existsSync(join(d, exe)) && !existsSync(join(d, "claude.cmd"))).join(sepP);
+    const cfI = join(base, "auto-install.md"); writeFileSync(cfI, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n`); // default command: claude
+    { // D2: outside a test run (no APAD_TEST=1) the installer stand-in is ignored — nothing is installed, nothing runs
+      const s0 = await startServer(cfI, join(base, "st-auto-install-off"), { [pk]: noClaude, HOME: hI, USERPROFILE: hI, LOCALAPPDATA: join(hI, "AppData", "Local"), APPDATA: join(hI, "AppData", "Roaming"), APAD_TEST_CLAUDE_INSTALLER: inst, APAD_PROBE_CAPS: "on", APAD_TEST: "" });
+      const H0 = { headers: { authorization: `Bearer ${s0.token}` } };
+      let st0: any = null; await until2(async () => { try { st0 = await (await fetch(`${s0.base}/api/claude?fresh=1`, H0)).json(); } catch {} return st0?.state === "missing"; }, WINS ? 30000 : 10000);
+      await Bun.sleep(1000);
+      const t0 = JSON.stringify(await (await fetch(`${s0.base}/api/sessions`, H0)).json());
+      await stopServer(s0);
+      check("test switches are ignored outside a test run: APAD_TEST_CLAUDE_INSTALLER without APAD_TEST=1 runs no installer (D2)", st0?.state === "missing" && !t0.includes("install-claude") && !existsSync(join(binI, exe)), `${st0?.state} ${t0.slice(0, 200)}`);
+    }
+    const sI = await startServer(cfI, join(base, "st-auto-install"), { [pk]: noClaude, HOME: hI, USERPROFILE: hI, LOCALAPPDATA: join(hI, "AppData", "Local"), APPDATA: join(hI, "AppData", "Roaming"), APAD_TEST_CLAUDE_INSTALLER: inst, APAD_PROBE_CAPS: "on" });
+    const cl = async () => { try { return await (await fetch(`${sI.base}/api/claude?fresh=1`, { headers: { authorization: `Bearer ${sI.token}` } })).json() as any; } catch { return null; } };
+    let last: any = null; const okI = await until2(async () => { last = await cl(); return last?.state === "ok" && last?.usable === true; }, WINS ? 40000 : 15000);
+    const tasks = await (await fetch(`${sI.base}/api/sessions`, { headers: { authorization: `Bearer ${sI.token}` } })).json() as any;
+    const ranTask = JSON.stringify(tasks).includes("install-claude");
+    await stopServer(sI);
+    check("no Claude Code on this computer: APAD installs it by itself (installer task), finds it in the user's .local/bin and it is usable in the same run — no click (D63a)", okI && ranTask && existsSync(join(binI, exe)), JSON.stringify({ state: last?.state, usable: last?.usable, path: last?.path, ranTask }));
+  }
+  check("probe: missing / not runnable / hangs / ok — plain details, no model request (R12)", missing.state === "missing" && /not installed/.test(missing.detail)
+    && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /did not answer within/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
+    JSON.stringify([missing.state, notexec.state, hangs.state, `${hangs.detail} after ${hangMs} ms, path ${hangs.path}`, good.state, good.usable, good.signIn, good.configDirIssue]));
+  // too old: each capability missing in turn → named effect
+  const lacking: string[] = [];
+  for (const [flag, cap] of [["--settings", "settings"], ["--session-id", "sessionId"], ["-r, --resume", "resume"], ["-c, --continue", "continue"], ["--allowedTools", "allowedTools"]] as const) {
+    const pr = await P(cfgWith(fake(`old-${cap}`, { flags: ALL.filter((x) => x !== flag) })));
+    if (!(pr.missingCaps.includes(cap) && pr.reduced.some((r: string) => r.includes(CL.CAP_EFFECT[cap])))) lacking.push(cap);
+  }
+  lap("old"); const noTok = await P(cfgWith(fake("old-cmds", { cmds: [] })));
+  check("probe: an old Claude Code lacking each capability in turn → which APAD feature is affected (R12)", lacking.length === 0 && noTok.missingCaps.includes("setupToken") && noTok.missingCaps.includes("authStatus") && noTok.signIn.state === "unknown", lacking.join(","));
+  const eat = await P(cfgWith(fake("eater", { eatFlags: true })));
+  check("probe: a command wrapper that rejects APAD's options is detected (R12)", eat.state === "rejects-flags" && /does not accept APAD's options/.test(eat.detail), eat.detail);
+  const eatL = await P(cfgWith(fake("eater-launch", { eatLaunch: true })));
+  const fl = [CL.featuresLine(eat, ["my-wrapper"]), CL.featuresLine(eatL, ["my-wrapper"])];
+  check("probe: a wrapper rejecting --continue/--resume is probed (no conversation); Health's features row names the options, not \"too old\" (QH-05)", eatL.caps.continue === false && eatL.caps.resume === false && eatL.rejected.join(",") === "--continue,--resume"
+    && fl.every((x: string) => /does not accept APAD's options \(--/.test(x) && !/too old|Update Claude/i.test(x)) && /--settings/.test(fl[0]) && /--continue, --resume/.test(fl[1]) && good.rejected.length === 0, JSON.stringify([eatL.state, eatL.rejected, fl]));
+  const none = await P(cfgWith(fake("signedout", { auth: '{"loggedIn":false,"authMethod":"none"}' })));
+  const exp = await P(cfgWith(fake("expired", { auth: '{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2020-01-01T00:00:00Z"}' })));
+  const tok = await P(cfgWith(fake("tok", { auth: '{"loggedIn":false}' }), "- oauth_token: sk-ant-oat01-fake-1234\n"));
+  check("probe: not signed in / expired / portable token (validity only on the first request) distinguished (R12)", none.signIn.state === "none" && !none.usable && exp.signIn.state === "expired" && tok.signIn.state === "token" && /first request/.test(tok.signIn.note));
+  // broken Claude settings + missing config dir + found elsewhere
+  const cdir = join(base, "claudecfg"); mkdirSync(cdir, { recursive: true }); writeFileSync(join(cdir, "settings.json"), "{ not json");
+  const br = await P(cfgWith(fake("good2"), `- config_dir: ${cdir}\n`));
+  const nd = await P(cfgWith(fake("good3"), `- config_dir: ${join(base, "no-such-dir")}\n`));
+  writeFileSync(join(base, "cfgdir-file"), "x");
+  const fd8 = await P(cfgWith(fake("good5"), `- config_dir: ${join(base, "cfgdir-file")}\n`));
+  check("config_dir that is a file is a Health issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
+  const homeBin = join(env.HOME, ".local", "bin"), CN = WINS ? "claude.exe" : "claude"; mkdirSync(homeBin, { recursive: true }); fs.copyFileSync(fake("x"), join(homeBin, CN)); fs.chmodSync(join(homeBin, CN), 0o755); if (WINS) fs.copyFileSync(join(base, "x.json"), join(homeBin, "claude.json")); // the compiled fake's knobs
+  const off = await CL.probeClaude(cfgWith("claude"), { ...env, PATH: WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin" });
+  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
+    && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
+  if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that
+    // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running
+    const OS = await import(join(APAD_DIR, "server", "os.ts")), pf = join(base, "e2e20-orphan.pid");
+    const lead = Bun.spawn(["setsid", "bash", "-c", `(sleep 300 & echo $! > ${pf}); exec sleep 300`], { stdout: "ignore", stderr: "ignore" });
+    for (let i = 0; i < 60 && !(existsSync(pf) && readFileSync(pf, "utf8").trim()); i++) await Bun.sleep(50);
+    const orphan = Number(readFileSync(pf, "utf8").trim()), alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
+    await OS.killTreeAsync(lead.pid); await Promise.race([lead.exited, Bun.sleep(2000)]);
+    const kept = alive(orphan), leaderGone = lead.exitCode !== null || lead.signalCode != null;
+    try { process.kill(orphan, "SIGKILL"); } catch {} try { process.kill(-lead.pid, "SIGKILL"); } catch {}
+    check("ending a session leaves a program it only launched (a browser) running, and ends its own processes", kept && leaderGone, JSON.stringify({ kept, leaderGone, orphan }));
+  }
+  { // E2E-11: Claude Code installed while APAD runs lands in <home>/.local/bin, which the server's PATH lacks — sessions and the probe reach it anyway
+    const SS = await import(join(APAD_DIR, "server", "sessions.ts"));
+    // process.env is shared with the phases running in parallel: changed and put back with no await in between
+    const sv = { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    let ce: Record<string, string>;
+    try { process.env.PATH = WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin"; process.env.HOME = env.HOME; process.env.USERPROFILE = env.HOME; ce = SS.childEnv(cfgWith("claude")); }
+    finally { for (const [k, v] of Object.entries(sv)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    const fresh = await CL.probeClaude(cfgWith("claude"), ce);
+    check("a Claude Code installed into the official place after APAD started is reached without any click (child PATH gets <home>/.local/bin)", fresh.state !== "missing" && fresh.path === join(homeBin, CN), JSON.stringify([fresh.state, fresh.path, fresh.detail]));
+    if (WINS) { // E2E-22: the Python APAD installed for the user is on every session's PATH (the helper runs the playbook's check with it)
+      const la = join(base, "localappdata"), pyDir = join(la, "Programs", "apad-python"); mkdirSync(pyDir, { recursive: true }); writeFileSync(join(pyDir, "python.exe"), "");
+      const sv2 = process.env.LOCALAPPDATA; let ce2: Record<string, string>;
+      try { process.env.LOCALAPPDATA = la; ce2 = SS.childEnv(cfgWith("claude")); } finally { if (sv2 === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = sv2; }
+      const pth = Object.entries(ce2).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+      check("sessions find the Python APAD installed (its folder on their PATH)", pth.toLowerCase().split(";").includes(pyDir.toLowerCase()), pth.slice(-200));
+    }
+  }
+
+  lap("probes done");
+  // server: reduced mode (old Claude Code), quick exit + retry without APAD's extras, "use this one"
+  const old = fake("srv-old", { flags: ALL.filter((x) => x !== "--settings" && x !== "--session-id") });
+  const cf = join(base, "srv.md"); writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${old}\n`);
+  const s = await startServer(cf, join(base, "st"), { APAD_PROBE_CAPS: "on" });
+  const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const cs = await get("/api/claude?fresh=1");
+  const se = (await post("/api/sessions", { path: proj })).j.session;
+  const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("FAKEARGV:"); await v.close();
+  const info = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id);
+  check("old Claude Code: sessions still launch without the unsupported flags, the portal is told what is reduced (R12)", cs.usable && cs.reduced.some((r: string) => /usage strip/.test(r)) && !/--settings|--session-id/.test(v.text) && info.dropped.includes("usage capture"), JSON.stringify({ red: cs.reduced, d: info.dropped }));
+  // QG-10: Health's promise for a Claude Code without --session-id = what the ended session actually offers
+  await post(`/api/sessions/${se.id}/kill`);
+  let ended: any = null; for (let i = 0; i < 60 && !(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended")); i++) await Bun.sleep(100);
+  const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
+  const pickBtn = /id="launch-pick"[^>]*>Choose in Claude Code…</.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8"));
+  check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to Choose in Claude Code…) (QG-10)", !!ended && ended.canResume === false && /Choose in Claude Code…/.test(ended.resumeWhy ?? "") && /Choose in Claude Code…/.test(promise) && !/falls back/.test(promise) && pickBtn,
+    JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
+  // QG-04: the Settings helper never starts without its safeguards
+  const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
+  writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${noDeny}\n`);
+  for (let i = 0; i < 60 && !((await get("/api/claude")).missingCaps ?? []).includes("disallowedTools"); i++) await Bun.sleep(100);
+  const hq = await post("/api/helper", { cols: 100, rows: 30 });
+  check("Settings helper refused (not started) when Claude Code cannot give it its deny list; the form is offered (QG-04)", hq.status === 409 && /was not started/.test(hq.j.error) && /Settings form/.test(hq.j.error) && !hq.j.session, JSON.stringify(hq.j).slice(0, 200));
+  // argv never through a shell: awkward extra arguments reach Claude Code byte for byte (Windows quoting, R11)
+  const goodS = fakeW("argv-good"); // the compiled fake on both systems (it prints its argv as JSON)
+  writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${goodS}\n`);
+  for (let i = 0; i < 40 && (await get("/api/info")).command !== goodS; i++) await Bun.sleep(100);
+  const weirdArgs = ["a b", 'q"uote', "back\\slash\\", "%PATH%", "^&|<>", "ü日本", "it's", "$(touch PWNED3)"];
+  const wa = (await post("/api/sessions", { path: proj, args: weirdArgs })).j.session;
+  let argvSeen: string[] = [];
+  const argvFile = goodS.replace(/\.exe$/i, ".argv.json");
+  if (wa) { for (let i = 0; i < 100 && !existsSync(argvFile); i++) await Bun.sleep(100); try { argvSeen = JSON.parse(readFileSync(argvFile, "utf8")); } catch {} }
+  check("extra arguments reach Claude Code exactly, never through a shell (spaces, quotes, backslashes, %VAR%, ^&|<>, non-ASCII)", weirdArgs.every((w) => argvSeen.includes(w)) && !existsSync(join(proj, "PWNED3")), JSON.stringify(argvSeen).slice(0, 400));
+  // QG-05: a setup-token task's screen (it prints the token) is never written to disk, not even at shutdown
+  const stt = (await post("/api/tasks/setup-token", { cols: 100, rows: 30 })).j.session;
+  if (stt) { const tv = new Viewer(`ws://${s.host}/ws/${stt.id}?token=${encodeURIComponent(s.token)}`); await tv.ready(); await tv.wait("FAKEARGV:"); await tv.close(); }
+  const secretId = stt?.id ?? "none";
+  if (stt) { // E2E-21: a token task that ends before printing a token is marked (the portal then says the browser page is no longer valid)
+    await post(`/api/sessions/${stt.id}/kill`, {});
+    let x: any = null; for (let i = 0; i < 40 && !(x = (await get("/api/sessions")).sessions.find((y: any) => y.id === stt.id && y.state === "ended")); i++) await Bun.sleep(100);
+    check("a token task that ended without printing a token is marked unfinished (no token text kept anywhere)", x?.tokenTask === "unfinished" && !JSON.stringify(x).includes("sk-ant"), JSON.stringify(x).slice(0, 300));
+  }
+  // D60: the claude-login task shows a sign-in link and code — its screen is never saved either
+  const clt = (await post("/api/tasks/claude-login", { cols: 100, rows: 30 })).j.session;
+  if (clt) for (let i = 0; i < 50 && (await get("/api/sessions")).sessions.find((x: any) => x.id === clt.id)?.state !== "ended"; i++) await Bun.sleep(100);
+  const loginId = clt?.id ?? "none";
+  // R10-01: a Claude Code that lists --remote-control but refuses it → started again without it, by itself;
+  // the session runs, says why, and later sessions of this run leave it out at once
+  const rcEater = fake("rc-eater", { eatRc: true });
+  writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${rcEater}\n`);
+  for (let i = 0; i < 40 && (await get("/api/info")).command !== rcEater; i++) await Bun.sleep(100);
+  const r1 = (await post("/api/sessions", { path: proj })).j.session;
+  let r2: any = null; for (let i = 0; i < 60 && !(r2 = (await get("/api/sessions")).sessions.find((x: any) => x.retryOf === r1?.id)); i++) await Bun.sleep(100);
+  await Bun.sleep((WINS ? 8000 : 4000) + 900);
+  const r2now = (await get("/api/sessions")).sessions.find((x: any) => x.id === r2?.id);
+  const r3 = (await post("/api/sessions", { path: proj })).j.session;
+  check("remote control refused by this Claude Code: the session is started again without it by itself and runs, the chip says why; the next session leaves it out at once (R10-01)",
+    r1?.rc?.on === true && !!r2 && r2now?.running === true && r2now.rc?.on === false && /stopped right away/.test(r2now.rc.why) && !(await get("/api/sessions")).sessions.some((x: any) => x.id === r1.id)
+    && r3?.rc?.on === false && r3.running, JSON.stringify({ r1: r1?.rc, r2: r2now && { running: r2now.running, rc: r2now.rc }, r3: r3?.rc }));
+  for (const x of [r2, r3]) if (x) await fetch(`${s.base}/api/sessions/${x.id}`, { method: "DELETE", headers: H });
+  const qe = fake("quick", { exitAtOnce: true });
+  writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${qe}\n`);
+  for (let i = 0; i < 40 && (await get("/api/info")).command !== qe; i++) await Bun.sleep(100);
+  let q = (await post("/api/sessions", { path: proj })).j.session;
+  let qi: any = null; // (it may first be started again without Remote Control, by itself: the last one counts)
+  for (let i = 0; i < 80 && q; i++) {
+    const all = (await get("/api/sessions")).sessions as any[], next = all.find((x: any) => x.retryOf === q.id);
+    if (next) { q = next; continue; }
+    if ((qi = all.find((x: any) => x.id === q.id && x.state === "ended")) && !qi.rc?.on) break;
+    await Bun.sleep(100);
+  }
+  const rr = await post(`/api/sessions/${q.id}/retry-reduced`, { cols: 100, rows: 30 });
+  check("a session that stops right away: marked, output kept, one retry without APAD's extras (R12)", qi?.quickExit === true && qi.hasScreen && rr.status === 201 && rr.j.session.reduced === true, JSON.stringify(qi).slice(0, 200));
+  let rr2: any = null;
+  if (rr.j.session) { for (let i = 0; i < 40 && (await get("/api/sessions")).sessions.find((x: any) => x.id === rr.j.session.id)?.state !== "ended"; i++) await Bun.sleep(100); rr2 = await post(`/api/sessions/${rr.j.session.id}/retry-reduced`, {}); }
+  // session-deny-personal: a project that is another APAD folder (its PERSONAL marker) is guarded — its rules in every
+  // session's guard, and a retry without APAD's extras (which drops the guard) is refused there (non-droppable)
+  const flaggedP = join(root, "other apad"); mkdirSync(join(flaggedP, "PERSONAL"), { recursive: true }); writeFileSync(join(flaggedP, "PERSONAL", ".apad-personal"), '{"format":1}\n');
+  const pvF = (await post("/api/sessions/preview", { path: flaggedP, mode: "new" })).j;
+  let qf = (await post("/api/sessions", { path: flaggedP })).j.session;
+  // D95: a session that stops right away with Remote Control asked for is started again without it, by itself
+  // (this stand-in stops at once either way): the reduced retry is offered on that last one
+  let qfi: any = null;
+  for (let i = 0; i < 80 && qf; i++) {
+    const all = (await get("/api/sessions")).sessions as any[], next = all.find((x: any) => x.retryOf === qf.id);
+    if (next) { qf = next; continue; }
+    if ((qfi = all.find((x: any) => x.id === qf.id && x.state === "ended")) && !qfi.rc?.on) break;
+    await Bun.sleep(100);
+  }
+  const rf = qf ? await post(`/api/sessions/${qf.id}/retry-reduced`, { cols: 100, rows: 30 }) : { status: 0, j: {} as any };
+  check("session-deny-personal: another APAD folder among the projects is guarded (its PERSONAL in the rules); a retry without the guard is refused there (409, plain reason)",
+    guardOf(pvF.argv ?? []).includes(`Read(${permOf(flaggedP)}/PERSONAL/**)`) && guardOf(pvF.argv ?? []).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && rf.status === 409 && /cannot take the rule that keeps your PERSONAL folder out of its reach/.test(rf.j.error ?? ""), JSON.stringify([guardOf(pvF.argv ?? []).length, rf.status, rf.j.error, qfi?.quickExit]));
+  check("one retry only, enforced by the server (QG-14)", rr2?.status === 409 && /already is the retry/.test(rr2.j.error ?? ""), JSON.stringify(rr2?.j ?? null).slice(0, 200));
+  await stopServer(s);
+  check("setup-token task: its screen is never saved (no final screen, no snapshot) (QG-05)", secretId !== "none" && !existsSync(join(base, "st", "screens", `${secretId}.bin`)), secretId);
+  check("claude-login-screen-not-saved: the sign-in task's screen (link + code) is never written to disk (D60)", loginId !== "none" && existsSync(join(base, "st", "screens")) && !existsSync(join(base, "st", "screens", `${loginId}.bin`)), loginId);
+
+  lap("server done");
+  // the real binary with a brand-new, empty config dir: no sign-in, no tokens — what does APAD see and show?
+  const fresh = join(base, "fresh-cfg"); mkdirSync(fresh, { recursive: true });
+  const real = Bun.which("claude");
+  if (real) {
+    const pf = await CL.probeClaude(cfgWith(real, `- config_dir: ${fresh}\n`), { ...env, PATH: process.env.PATH! });
+    const cf2 = join(base, "fresh.md"); writeFileSync(cf2, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: claude\n- config_dir: ${fresh}\n`);
+    const s2 = await startServer(cf2, join(base, "st2"));
+    const H2 = { authorization: `Bearer ${s2.token}`, "content-type": "application/json" };
+    const se2 = (await (await fetch(`${s2.base}/api/sessions`, { method: "POST", headers: H2, body: JSON.stringify({ path: proj, cols: 120, rows: 36 }) })).json() as any).session;
+    spawnedPids.push(se2.pid);
+    const v2 = new Viewer(`ws://${s2.host}/ws/${se2.id}?token=${encodeURIComponent(s2.token)}`); await v2.ready();
+    const onboard = await v2.wait(/text style|Choose|theme/i, 15000);
+    await v2.close(); await stopServer(s2);
+    check("real Claude Code, empty config dir: probe = installed, not signed in, first-run pending; an APAD session shows Claude's own onboarding (no input sent)", pf.state === "ok" && pf.signIn.state === "none" && pf.onboardingPending && !pf.usable && onboard,
+      JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending }));
+  }
+}
+
+// ================= D60: PERSONAL/ — where(), ensurePersonal(), checkWrite(), old-folder paths =================
+async function personal() {
+  const fs = require("node:fs");
+  const base = join(tmp, "personal ü"); mkdirSync(base, { recursive: true });
+  let L: any = {}; try { L = await import(join(APAD_DIR, "server", "layout.ts")); } catch {}
+  const mk = (name: string, parts: string[]) => { const d = join(base, name); mkdirSync(d, { recursive: true }); for (const p of parts) { const f = join(d, ...p.replace(/\/$/, "").split("/")); if (p.endsWith("/")) mkdirSync(f, { recursive: true }); else { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, `x ${p}\n`); } } return d; };
+  // a block that throws is a failed check, never a fatal error of the whole run (other phases are still mid-way)
+  const guard = async (n: string, f: () => Promise<void>) => { try { await f(); } catch (e) { check(`${n} ran to the end`, false, (e as Error).stack?.slice(0, 400) ?? String(e)); } };
+  const rel = (d: string, p: string) => require("node:path").relative(d, p).split(require("node:path").sep).join("/");
+  // layout-where: new / old / both / neither (+ half moved); backups, launch, work, update always under PERSONAL
+  await guard("personal block 1", async () => {
+    const cases: [string, string[], string, string, boolean, boolean][] = [
+      ["neither", [], "PERSONAL/state", "PERSONAL/APAD.config.md", false, false],
+      ["old", ["state/", "APAD.config.md"], "state", "APAD.config.md", true, true],
+      ["new", ["PERSONAL/state/", "PERSONAL/APAD.config.md"], "PERSONAL/state", "PERSONAL/APAD.config.md", false, false],
+      ["both", ["state/", "APAD.config.md", "PERSONAL/state/", "PERSONAL/APAD.config.md"], "PERSONAL/state", "PERSONAL/APAD.config.md", false, false],
+      ["half", ["state/", "PERSONAL/APAD.config.md"], "state", "PERSONAL/APAD.config.md", true, false],
+      ["state-file", ["state", "APAD.config.md/"], "PERSONAL/state", "PERSONAL/APAD.config.md", false, false],
+    ];
+    const bad: string[] = [];
+    for (const [n, parts, st, cf, ls, lc] of cases) {
+      const d = mk(`where-${n}`, parts);
+      let w: any = null; try { w = L.where.fresh(d); } catch {}
+      const ok = !!w && rel(d, w.state) === st && rel(d, w.config) === cf && w.legacyState === ls && w.legacyConfig === lc && rel(d, w.log) === `${st}/server.log`
+        && ["backups", "launch", "work", "update"].every((k) => rel(d, w[k]) === `PERSONAL/${k}`);
+      if (!ok) bad.push(`${n}: ${w ? JSON.stringify({ state: rel(d, w.state), config: rel(d, w.config), ls: w.legacyState, lc: w.legacyConfig, backups: rel(d, w.backups) }) : "no where()"}`);
+    }
+    check("layout-where: new / old / both / neither / half moved — state and settings where they are; backups, launch, work, update always under PERSONAL", bad.length === 0, bad.join(" | "));
+  });
+  // ensurePersonal: creates PERSONAL (+ launch, marker, README), private; a FILE named PERSONAL or in place of
+  // PERSONAL/state is set aside (QF-01); `Personal/` on a case-sensitive drive; a read-only folder → the one text
+  await guard("personal block 2", async () => {
+    const bad: string[] = [];
+    const d1 = mk("ep-fresh", []); const e1 = L.ensurePersonal?.(d1);
+    const P1 = join(d1, "PERSONAL");
+    if (e1 !== null || !fs.statSync(P1).isDirectory() || !existsSync(join(P1, "launch")) || !/"format":1/.test(readFileSync(join(P1, ".apad-personal"), "utf8")) || !/Do not share it/.test(readFileSync(join(P1, "README.txt"), "utf8"))) bad.push(`fresh: ${e1} ${existsSync(P1) ? fs.readdirSync(P1) : "-"}`);
+    if (!WINS && (fs.statSync(P1).mode & 0o777) !== 0o700) bad.push(`mode ${(fs.statSync(P1).mode & 0o777).toString(8)}`);
+    if (WINS) { const OS = await import(join(APAD_DIR, "server", "os.ts")); const o = OS.othersCanRead(P1); if (!Array.isArray(o) || o.length) bad.push(`ACL ${JSON.stringify(o)}`); }
+    const d2 = mk("ep-file", ["PERSONAL"]); const e2 = L.ensurePersonal?.(d2);
+    const kept2 = fs.readdirSync(d2).find((n: string) => n.startsWith("PERSONAL.not-a-folder-"));
+    if (e2 !== null || !kept2 || readFileSync(join(d2, kept2), "utf8") !== "x PERSONAL\n" || !fs.statSync(join(d2, "PERSONAL")).isDirectory()) bad.push(`file PERSONAL: ${e2} ${fs.readdirSync(d2)}`);
+    const d3 = mk("ep-statefile", ["PERSONAL/state"]); const e3 = L.ensurePersonal?.(d3);
+    const bk = join(d3, "PERSONAL", "backups"), st3 = existsSync(bk) ? fs.readdirSync(bk) : [];
+    if (e3 !== null || existsSync(join(d3, "PERSONAL", "state")) || st3.length !== 1 || readFileSync(join(bk, st3[0], "state"), "utf8") !== "x PERSONAL/state\n") bad.push(`file PERSONAL/state: ${e3} ${st3}`);
+    const probe = join(base, "CaseProbe"); writeFileSync(probe, ""); const caseSensitive = !existsSync(join(base, "caseprobe"));
+    if (caseSensitive) {
+      const d4 = mk("ep-case", ["Personal/APAD.config.md"]); L.ensurePersonal?.(d4);
+      if (!existsSync(join(d4, "PERSONAL", "APAD.config.md")) || existsSync(join(d4, "Personal"))) bad.push(`Personal/ → PERSONAL: ${fs.readdirSync(d4)}`);
+      const d5 = mk("ep-case2", ["Personal/notes.md", "PERSONAL/APAD.config.md"]); L.ensurePersonal?.(d5);
+      const b5 = join(d5, "PERSONAL", "backups"), s5 = existsSync(b5) ? fs.readdirSync(b5) : [];
+      if (existsSync(join(d5, "Personal")) || !existsSync(join(d5, "PERSONAL", "APAD.config.md")) || !s5.length || !existsSync(join(b5, s5[0], "Personal", "notes.md"))) bad.push(`Personal/ beside PERSONAL/: ${fs.readdirSync(d5)} ${s5}`);
+    }
+    const asRoot = !WINS && process.getuid?.() === 0; let readOnlyNote = "";
+    if (!asRoot) {
+      const d6 = mk("ep-readonly", []);
+      const sid = WINS ? (Bun.spawnSync(["whoami.exe", "/user", "/fo", "csv", "/nh"], { stdout: "pipe" }).stdout.toString().match(/"(S-1-[0-9-]+)"/) ?? [])[1] : "";
+      // Windows: only read and run left for this user (inheritance off). Not a deny entry: a session that holds the
+      // backup/restore privileges enabled (for example an elevated remote session) is not stopped by one
+      const lock = (on: boolean) => WINS ? Bun.spawnSync(["icacls.exe", d6, ...(on ? ["/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)(RX)`] : ["/reset"]), "/q"], { stdout: "pipe", stderr: "pipe" }).exitCode === 0 : (fs.chmodSync(d6, on ? 0o555 : 0o755), true);
+      lock(true); let e6: any, bypass = false;
+      // a session whose backup/restore privileges are enabled (for example an elevated remote session) writes through any folder
+      // permission: then this case cannot be built here and is skipped (said in the check's name)
+      try { if (WINS) { try { fs.mkdirSync(join(d6, "probe")); fs.rmdirSync(join(d6, "probe")); bypass = true; } catch {} } if (!bypass) e6 = L.ensurePersonal?.(d6); } finally { lock(false); }
+      if (bypass) readOnlyNote = " (read-only case skipped: this session's privileges ignore folder permissions)";
+      else if (e6 !== L.CANNOT_SAVE || !/PERSONAL folder cannot be written/.test(String(e6)) || fs.readdirSync(d6).length) bad.push(`read-only: ${e6} ${fs.readdirSync(d6)}`);
+    }
+    check(`ensurePersonal: creates a private PERSONAL (launch/, marker, README); a FILE named PERSONAL or PERSONAL/state is kept aside (QF-01)${caseSensitive ? "; Personal/ becomes PERSONAL or is set aside" : ""}; a read-only folder gives the one plain text${readOnlyNote}`, bad.length === 0, bad.join(" | "));
+    { // D84: the server has no console on Windows, so every program it starts without windowsHide opens a console window
+      const fsx = require("node:fs"); const badSpawn: string[] = [];
+      const files = [...fsx.readdirSync(join(APAD_DIR, "server")).filter((n: string) => n.endsWith(".ts") && n !== "selftest.ts").map((n: string) => join("server", n)), join("tools", "leak-check.ts"), join("tools", "update.ts")];
+      for (const f of files) {
+        const src: string = readFileSync(join(APAD_DIR, f), "utf8");
+        for (const m of src.matchAll(/Bun\.spawn(Sync)?\(/g)) {
+          let d = 1, j = m.index! + m[0].length; for (; d && j < src.length; j++) { if (src[j] === "(") d++; else if (src[j] === ")") d--; }
+          const call = src.slice(m.index!, j);
+          if (!/windowsHide|terminal|inherit/.test(call)) badSpawn.push(`${f}:${src.slice(0, m.index!).split("\n").length}`);
+        }
+      }
+      check("no console windows on Windows: every program the server's code starts is started hidden (windowsHide), in a terminal, or on the caller's own console (D84)", badSpawn.length === 0, badSpawn.join(" ")); }
+    { const vbs = readFileSync(join(APAD_DIR, "Start APAD (Windows).vbs"), "utf8"); // the double-click says it before Bun loads anything
+      check("Windows starter: a folder it cannot save in gets the same one plain text at once, before Bun loads APAD", !!L.CANNOT_SAVE && vbs.includes(`"${L.CANNOT_SAVE}"`) && vbs.indexOf("CanWrite()") < vbs.indexOf("bun = FindBun()"), "text or order differs"); }
+  });
+  // checkWrite: inside the folder only PERSONAL/, runtime/, the playbook (+ an old folder's root state/ and config
+  // while in use, + .git in a checkout); a refusal is traced (APAD_TEST_WRITE_TRACE) even when the caller swallows it
+  await guard("personal block 3", async () => {
+    const dn = mk("cw-new", ["PERSONAL/state/", "server/x.ts"]), dold = mk("cw-old", ["state/", "APAD.config.md", "server/x.ts"]), ddev = mk("cw-dev", ["PERSONAL/state/", ".git/", "server/x.ts"]);
+    const trace = join(base, "write-trace.tsv");
+    const script = `const L = await import(${JSON.stringify(join(APAD_DIR, "server", "layout.ts"))}); const r = {};
+for (const [d, p] of ${JSON.stringify([[dn, "PERSONAL/state/sessions.json"], [dn, "runtime/bun"], [dn, "agentic-pipeline-playbook/x.md"], [dn, "server/cache.txt"], [dn, "state/sessions.json"], [dn, "APAD.config.md"], [dn, "."], [dn, "../outside.txt"],
+  [dold, "state/sessions.json"], [dold, "APAD.config.md"], [dold, "APAD.config.md.apad-tmp"], [dold, "APAD.config.md.backup-1"], [dold, ".git/config"], [dn, "agent/private/x.md"], [ddev, "agent/private/x.md"], [ddev, "agent/x.md"]])}) {
+  const k = (d.endsWith("cw-new") ? "new:" : d.endsWith("cw-dev") ? "dev:" : "old:") + p;
+  try { L.checkWrite(require("node:path").join(d, p), "test", d); r[k] = "ok"; } catch (e) { r[k] = e.constructor.name; } }
+console.log(JSON.stringify(r));`;
+    const cr = Bun.spawnSync([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: trace } });
+    let r: any = {}; try { r = JSON.parse(cr.stdout.toString()); } catch {}
+    const want: Record<string, string> = { "new:PERSONAL/state/sessions.json": "ok", "new:runtime/bun": "ok", "new:agentic-pipeline-playbook/x.md": "ok", "new:server/cache.txt": "ProgramWriteError", "new:state/sessions.json": "ProgramWriteError",
+      "new:APAD.config.md": "ProgramWriteError", "new:.": "ProgramWriteError", "new:../outside.txt": "ok", "old:state/sessions.json": "ok", "old:APAD.config.md": "ok", "old:APAD.config.md.apad-tmp": "ok", "old:APAD.config.md.backup-1": "ProgramWriteError", "old:.git/config": "ProgramWriteError",
+      "new:agent/private/x.md": "ProgramWriteError", "dev:agent/private/x.md": "ok", "dev:agent/x.md": "ProgramWriteError" };
+    const tr = existsSync(trace) ? readFileSync(trace, "utf8").trim().split(/\r?\n/) : [];
+    check("checkWrite: a write into the program part (or a root state/ / config the folder no longer uses) is refused and traced; PERSONAL/, runtime/, the playbook, an old folder's own files in use and a development checkout's private notes (D101b) pass",
+      Object.entries(want).every(([k, v]) => r[k] === v) && tr.length === 8 && tr.every((l) => l.startsWith("test\t")) && tr.includes("test\tserver/cache.txt"), `${JSON.stringify(r)} trace ${JSON.stringify(tr)} ${cr.stderr.toString().slice(0, 300)}`);
+  });
+  // state-relative-config: an old folder's `config_dir: state/claude` follows the state folder (root state/ while it is
+  // used, PERSONAL/state once moved) without rewriting the file; a login folder elsewhere in the APAD folder is warned about
+  await guard("personal block 4", async () => {
+    const X = mk("relcfg", ["state/"]); fs.cpSync(join(APAD_DIR, "server"), join(X, "server"), { recursive: true });
+    const cf = join(base, "relcfg.md");
+    const probe = (cfgDir: string) => { writeFileSync(cf, `## Claude\n- config_dir: ${cfgDir}\n`); const r = Bun.spawnSync([process.execPath, "-e", `const c = await import(${JSON.stringify(join(X, "server", "config.ts"))}); const k = c.loadConfig(${JSON.stringify(cf)}); console.log(JSON.stringify({ dir: k.configDir, w: k.warnings }));`], { stdout: "pipe", stderr: "pipe" }); try { return JSON.parse(r.stdout.toString()); } catch { return { err: r.stderr.toString().slice(0, 200) }; } };
+    const a = probe("state/claude"), a2 = probe(join(X, "state", "claude")); mkdirSync(join(X, "PERSONAL", "state"), { recursive: true }); const b = probe("state/claude");
+    // the same old place written another way (./state/…, ".\\state\\…", the absolute path) follows the state folder too
+    const b2 = probe("./state/claude"), b3 = probe(join(X, "state", "claude")), b4 = probe(".\\state\\claude");
+    const inF = probe("my login"), inP = probe("PERSONAL/claude");
+    const warned = (x: any) => (x.w ?? []).some((w: string) => /must be inside the PERSONAL folder or outside the APAD folder/.test(w));
+    const inPS = join(X, "PERSONAL", "state", "claude");
+    check("state-relative-config: `config_dir: state/claude` (also ./state/claude or the absolute path) = the state folder wherever it is (root state/ of an old folder, then PERSONAL/state); a login folder elsewhere in the APAD folder is warned about, PERSONAL/ is fine",
+      a.dir === join(X, "state", "claude") && a2.dir === join(X, "state", "claude") && b.dir === inPS && b2.dir === inPS && b3.dir === inPS && (!WINS || b4.dir === inPS) && !warned(a) && !warned(b) && !warned(b2) && !warned(b3) && warned(inF) && !warned(inP) && inP.dir === join(X, "PERSONAL", "claude"), JSON.stringify([a, a2, b, b2, b3, b4, inF, inP]));
+  });
+  // resume-after-move: an old folder's session whose stored transcript path names the old place stays resumable once its
+  // login folder (config_dir: state/claude) lives in PERSONAL/state — sessions.json is not rewritten
+  await guard("personal block 5", async () => {
+    const X = mk("resume", []); fs.cpSync(join(APAD_DIR, "server"), join(X, "server"), { recursive: true });
+    const projR = join(base, "resume-projects"), pj = join(projR, "demo"); mkdirSync(pj, { recursive: true });
+    const sid = crypto.randomUUID(), cid = crypto.randomUUID(), t = new Date(Date.now() - 3600_000).toISOString();
+    const P = join(X, "PERSONAL"), td = join(P, "state", "claude", "projects", pj.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(td, { recursive: true });
+    writeFileSync(join(td, `${cid}.jsonl`), JSON.stringify({ type: "user", cwd: pj }) + "\n");
+    writeFileSync(join(P, "APAD.config.md"), `## Portal\n- port: 0\n## Projects\n- root: ${projR}\n## Claude\n- config_dir: state/claude\n`);
+    writeFileSync(join(P, "state", "sessions.json"), JSON.stringify({ version: 1, sessions: [{ id: sid, path: pj, name: "demo", label: "", mode: "new", resumeId: null, extra: [], claudeSessionId: cid,
+      transcriptPath: join(X, "state", "claude", "projects", pj.replace(/[^a-zA-Z0-9]/g, "-"), `${cid}.jsonl`), startedAt: t, endedAt: t, exitCode: 0, state: "ended" }] }));
+    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", ...PB_ENV } });
+    serverPids.push(p.pid);
+    let s: any = null, info = "";
+    try {
+      await until(() => existsSync(join(P, "state", "url")), 8000);
+      const u = readFileSync(join(P, "state", "url"), "utf8").trim(), tk = decodeURIComponent(u.split("token=")[1] ?? "");
+      s = ((await (await fetch(u.replace(/\/\?.*$/, "/api/sessions"), { headers: { "x-apad-token": tk } })).json()) as any).sessions?.find((x: any) => x.id === sid);
+    } catch (e) { info = (e as Error).message; }
+    finally { p.kill("SIGKILL"); await p.exited; }
+    check("resume-after-move: a session of an old folder stays resumable when its transcript is found where the login folder is now (stored path stale, config_dir: state/claude)", s?.canResume === true, `${JSON.stringify(s)?.slice(0, 300)} ${info}`);
+  });
+  // the Settings form refuses a login folder inside the program part (D60), accepts one in PERSONAL/
+  await guard("personal block 6", async () => {
+    const cf = join(base, "settings-cfgdir.md"); writeFileSync(cf, `## Portal\n- port: 0\n`);
+    const s = await startServer(cf, join(base, "settings-state"));
+    try {
+      const post = async (v: string) => { const r = await fetch(`${s.base}/api/settings`, { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ key: "config_dir", value: v }) }); return { status: r.status, j: await r.json() as any }; };
+      const inside = await post(join(APAD_DIR, "server", "login")), ok = await post(join(tmp, "elsewhere-login"));
+      check("settings: a Claude login folder inside the APAD folder but outside PERSONAL is refused with the plain rule; elsewhere is saved", inside.status === 400 && /must be inside the PERSONAL folder or outside the APAD folder/.test(inside.j.error) && ok.status === 200, JSON.stringify([inside, ok]));
+    } finally { await stopServer(s); }
+  });
+  // personal-statement (D60): what a copy of the whole folder carries — counts and yes/no, never a value
+  await guard("personal block 9", async () => {
+    const d = join(base, "stmt"), st = join(d, "PERSONAL", "state"); mkdirSync(join(st, "screens"), { recursive: true }); mkdirSync(join(st, "foreign-1"), { recursive: true }); mkdirSync(join(d, "PERSONAL", "backups", "261101-100000"), { recursive: true });
+    const acc = `acc-${crypto.randomUUID()}`, oat = `sk-ant-oat01-fake-${"z".repeat(50)}`;
+    const cf = join(d, "PERSONAL", "APAD.config.md"); writeFileSync(cf, `## Portal\n- port: 0\n- access_token: ${acc}\n## Claude\n- oauth_token: ${oat}\n`);
+    const t = new Date(Date.now() - 3600_000).toISOString(), ids = [crypto.randomUUID(), crypto.randomUUID()];
+    writeFileSync(join(st, "sessions.json"), JSON.stringify({ version: 1, sessions: ids.map((id) => ({ id, path: base, name: "x", label: "", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: t, endedAt: t, exitCode: 0, state: "ended" })) }));
+    for (const id of ids) writeFileSync(join(st, "screens", `${id}.bin`), "x".repeat(1000));
+    writeFileSync(join(st, "foreign-1", "token"), "theirs"); writeFileSync(join(d, "PERSONAL", "backups", "261101-100000", "APAD.config.md"), "old");
+    const sv = await startServer(cf, st);
+    try {
+      const r = await (await fetch(`${sv.base}/api/personal`, { headers: { authorization: `Bearer ${sv.token}` } })).json() as any;
+      const raw = JSON.stringify(r);
+      check("personal-statement: counts match the folder (secrets named, never their values; sessions, screens, settings backups, other computers)", r.parts?.sessions === 2 && r.parts.screens === 2 && r.parts.backups === 1 && r.parts.otherComputers === 1
+        && /Claude sign-in token/.test(r.text) && /portal access token/.test(r.text) && !/API key|GitHub token/.test(r.text) && /2 sessions and 2 saved screens/.test(r.text) && /1 settings backup/.test(r.text) && /1 other computer/.test(r.text)
+        && /use Claude as you/.test(r.text) && !raw.includes(acc) && !raw.includes(oat) && !raw.includes(sv.token), raw.slice(0, 500));
+    } finally { await stopServer(sv); }
+  });
+  // portable-copy (D60): "Make a copy…" — program only (exactly the program list + manifest, leak-checked, no personal
+  // path), the refusals, and the "with my settings" copy holding exactly the chosen parts; syncedFolder's heuristic
+  await guard("personal block 10", async () => {
+    const CP = await import(join(APAD_DIR, "server", "copy.ts")), OS = await import(join(APAD_DIR, "server", "os.ts")), fs = require("node:fs");
+    const X = join(base, "copy src", "APAD"), Y = join(base, "copy with", "APAD"), Z = join(base, "copy plain", "APAD");
+    const r1 = CP.makeCopy(X, {});
+    const prog = L.programFiles(APAD_DIR, "install") as string[];
+    const walkAll = (d: string, rel = ""): string[] => fs.readdirSync(join(d, rel)).flatMap((n: string) => { const r = rel ? `${rel}/${n}` : n; return fs.statSync(join(d, r)).isDirectory() ? walkAll(d, r) : [r]; });
+    const got = existsSync(X) ? walkAll(X).sort() : [];
+    const man = existsSync(join(X, "program-manifest.json")) ? JSON.parse(readFileSync(join(X, "program-manifest.json"), "utf8")) : {};
+    const manOk = Object.keys(man.files ?? {}).length === prog.length && Object.entries(man.files ?? {}).every(([f, v]: any) => require("node:crypto").createHash("sha256").update(readFileSync(join(X, ...f.split("/")))).digest("hex") === v.sha256);
+    const personalPath = got.find((f) => /^(personal|state|runtime|agent|\.github|\.claude|\.git)(\/|$)|^apad\.config(?!\.example\.md$)|^claude\.md$|server\.log$|\.pid$/i.test(f));
+    const refusals = [CP.checkTarget(join(APAD_DIR, "server", "x")).error, CP.checkTarget(X).error, CP.checkTarget("relative/path").error, CP.checkTarget(base).error];
+    check("portable-copy: program only = exactly the program list + a matching manifest, no personal or development path, leak-checked; refused inside the APAD folder, into a non-empty or a relative folder, or around this folder",
+      r1.ok && JSON.stringify(got) === JSON.stringify([...prog, "program-manifest.json"].sort()) && manOk && !personalPath && refusals.every((e) => typeof e === "string" && e.length > 10), JSON.stringify({ r1, extra: got.filter((f) => !prog.includes(f)).slice(0, 5), missing: prog.filter((f) => !got.includes(f)).slice(0, 5), personalPath, manOk, refusals }));
+    // D77: a copy never carries anything personal — the CLI refuses the old options instead of ignoring them
+    const P = join(X, "PERSONAL");
+    for (const [f, t] of Object.entries({ "APAD.config.md": "## Claude\n- config_dir: PERSONAL/claude\n", "claude/.credentials.json": "{}", "state/sessions.json": "{}", "state/token": "t" })) { mkdirSync(require("node:path").dirname(join(P, f)), { recursive: true }); writeFileSync(join(P, f), t); }
+    const cc = (t: string, ...f: string[]) => { const r = Bun.spawnSync([process.execPath, join(X, "server", "copy.ts"), t, ...f], { stdout: "pipe", stderr: "pipe" }); let j: any = {}; try { j = JSON.parse(r.stdout.toString().trim().split("\n").pop()!); } catch {} return { code: r.exitCode, j }; };
+    const W1 = join(base, "cli with", "APAD"), W2 = join(base, "cli share", "APAD");
+    const c1 = cc(W1, "--with-personal"), c2 = cc(W2, "--bun");
+    check("portable-copy (D77): the copy shrinks to \"share without my data\" — old personal options are refused (nothing made); --bun carries both systems' runtimes as this folder has them, never PERSONAL",
+      c1.code === 2 && /never carries your settings/.test(c1.j.error ?? "") && !existsSync(W1) && c2.code === 0 && !existsSync(join(W2, "PERSONAL")) && existsSync(join(W2, "runtime", WINS ? "bun.exe" : "bun")) && existsSync(join(W2, "runtime", "versions.json")), JSON.stringify([c1, c2]));
+    rmSync(P, { recursive: true, force: true });
+    const sd = join(base, "sync probe"); mkdirSync(join(sd, "deep", "er"), { recursive: true }); writeFileSync(join(sd, ".dropbox"), "");
+    check("syncedFolder: a OneDrive / Dropbox / Nextcloud folder or a sync marker above it is recognised; a plain folder is not",
+      OS.syncedFolder(join(base, "Dropbox", "APAD")) && OS.syncedFolder(join(base, "OneDrive - Contoso", "x")) && OS.syncedFolder(join(base, "Nextcloud", "x")) && OS.syncedFolder(join(sd, "deep", "er")) && !OS.syncedFolder(join(base, "plain", "x")));
+  });
+  // D77 the folder is always hybrid: a folder with no runtime fills in both (this system's copied, the other's from a
+  // stand-in mirror), a second run downloads nothing, a bad checksum places nothing; an old runtime/claude is never used
+  // and Health offers to remove it
+  await guard("runtimes", async () => {
+    const CP = await import(join(APAD_DIR, "server", "copy.ts")), M = await import(join(APAD_DIR, "tools", "bun-mirror.ts")), fs = require("node:fs");
+    const F = join(base, "hybrid src", "APAD"); CP.makeCopy(F, {});
+    const mine = WINS ? "bun.exe" : "bun", other = WINS ? "bun" : "bun.exe", rt = join(F, "runtime");
+    const keep = async (url: string) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), 90000); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; }; // async: the mirror answers from this process
+    const bad = M.bunMirror(M.fakeBin("bad"), { bad: true });
+    const k0 = await keep(bad.url); bad.stop();
+    const badOk = k0.code === 1 && /checksum/.test(k0.out) && !existsSync(join(rt, other)) && existsSync(join(rt, mine));
+    const mir = M.bunMirror(M.fakeBin("hybrid-test"));
+    const k1 = await keep(mir.url), hits1 = mir.stats.hits;
+    let v: any = {}; try { v = JSON.parse(readFileSync(join(rt, "versions.json"), "utf8")); } catch {}
+    const k2 = await keep(mir.url), hits2 = mir.stats.hits; mir.stop();
+    const otherBytes = existsSync(join(rt, other)) ? readFileSync(join(rt, other)).subarray(0, 11).toString() : "";
+    check("hybrid folder (D77): a folder without the other system's runtime fills it in (checksum verified, version recorded = the running Bun), this system's is copied in; a second run downloads nothing; a wrong checksum places nothing",
+      badOk && k1.code === 0 && hits1 === 1 && otherBytes === "hybrid-test" && v[mine] === Bun.version && v[other] === Bun.version && k2.code === 0 && hits2 === hits1 && !fs.readdirSync(rt).some((n: string) => /\.(new|old)-/.test(n)),
+      JSON.stringify({ k0, k1, k2, hits1, hits2, v, otherBytes, rt: fs.readdirSync(rt) }));
+    // D79 runtime upgrades: the pinned version is the one under test; a folder on another version stages the pinned one
+    // (self-checked), switches only at a start, keeps the one before, and never retries a version that failed here
+    const pin = readFileSync(join(APAD_DIR, "server", "bun.version"), "utf8").trim();
+    const ciPins = [".github/workflows/ci.yml", ".github/workflows/leak.yml", ".github/workflows/pr.yml"].filter((f) => existsSync(join(APAD_DIR, f))).map((f) => (readFileSync(join(APAD_DIR, f), "utf8").match(/BUN_VERSION: "([^"]+)"/) ?? [])[1]);
+    check("runtime pin (D79): this run is on the Bun version this APAD names (server/bun.version), and the workflows name the same", /^\d+\.\d+\.\d+$/.test(pin) && Bun.version === pin && ciPins.every((x) => x === pin), JSON.stringify({ pin, running: Bun.version, ciPins }));
+    {
+      const R = (c: string, env: Record<string, string> = {}) => { const r = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), c], { env: { ...process.env, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe", timeout: 90000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+      const keepA = async (url: string, env: Record<string, string> = {}) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), 90000); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; };
+      const head = (f: string) => { try { return readFileSync(f).subarray(0, 8).toString(); } catch { return ""; } };
+      const ver = (part = "") => { try { return JSON.parse(readFileSync(join(rt, part, "versions.json"), "utf8")); } catch { return {}; } };
+      const size0 = fs.statSync(join(rt, mine)).size;
+      // a newer pinned version whose download does not run here (stand-in bytes): the real self-check refuses it
+      writeFileSync(join(F, "server", "bun.version"), "9.9.9\n");
+      const m1 = M.bunMirror(M.fakeBin("refused!"));
+      const a1 = await keepA(m1.url), h1 = m1.stats.hits, v1 = ver();
+      const a2 = await keepA(m1.url), h2 = m1.stats.hits; m1.stop();
+      check("runtime upgrade (D79): a pinned version that does not run APAD here is refused by the self-check — nothing switched, nothing staged, the other system's file left alone, and it is not downloaded again",
+        a1.code === 0 && v1.rejected === "9.9.9" && !!v1["rejected-why"] && v1[mine] === Bun.version && v1[other] === Bun.version && fs.statSync(join(rt, mine)).size === size0 && !existsSync(join(rt, "next", mine)) && head(join(rt, other)) === "hybrid-t" && h1 === 1 && a2.code === 0 && h2 === 1,
+        JSON.stringify({ a1, a2, h1, h2, v1 }));
+      // one that passes (the check answered by the test switch): staged, not switched; switched by `apply` (= a start),
+      // the one before kept; `rollback` brings both systems back and the version is not tried again
+      writeFileSync(join(F, "server", "bun.version"), "9.9.8\n");
+      const m2 = M.bunMirror(M.fakeBin("staged!!"));
+      const b1 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb1 = m2.stats.hits, vn = ver("next"), vb = ver(), vp = ver("previous");
+      const stagedOk = b1.code === 0 && hb1 === 2 && head(join(rt, "next", mine)) === "staged!!" && vn[mine] === "9.9.8" && vn.checked === mine && fs.statSync(join(rt, mine)).size === size0 && vb[mine] === Bun.version
+        && head(join(rt, other)) === "staged!!" && vb[other] === "9.9.8" && head(join(rt, "previous", other)) === "hybrid-t" && vp[other] === Bun.version;
+      const b2 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb2 = m2.stats.hits;
+      const ap = R("apply"), va = ver(), vpa = ver("previous");
+      const appliedOk = ap.code === 0 && head(join(rt, mine)) === "staged!!" && va[mine] === "9.9.8" && fs.statSync(join(rt, "previous", mine)).size === size0 && vpa[mine] === Bun.version && !existsSync(join(rt, "next", mine));
+      const rb = R("rollback"), vr = ver();
+      const backOk = rb.code === 0 && fs.statSync(join(rt, mine)).size === size0 && vr[mine] === Bun.version && head(join(rt, other)) === "hybrid-t" && vr[other] === Bun.version && vr.rejected === "9.9.8" && !existsSync(join(rt, "previous", mine)) && !existsSync(join(rt, "previous", other));
+      const b3 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb3 = m2.stats.hits; m2.stop();
+      check("runtime upgrade (D79): a checked version waits in runtime/next (this system's file untouched, a second run downloads nothing); a start switches to it and keeps the one before; a rollback restores both systems and the version is not tried again",
+        stagedOk && b2.code === 0 && hb2 === hb1 && appliedOk && backOk && b3.code === 0 && hb3 === hb1 && !fs.readdirSync(rt).some((n: string) => /\.(new|old)-/.test(n)),
+        JSON.stringify({ stagedOk, appliedOk, backOk, b1, ap, rb, hb1, hb2, hb3, vn, vb, vp, va, vr }));
+      writeFileSync(join(F, "server", "bun.version"), pin + "\n"); fs.rmSync(join(rt, "versions.json"), { force: true }); fs.rmSync(join(rt, other), { force: true });
+      const m3 = M.bunMirror(M.fakeBin("hybrid-test")); await keepA(m3.url); m3.stop(); // back to a plain hybrid folder for the checks below
+    }
+    // an old Claude Code copy in runtime/ (an APAD before D77): never on the search path, named in Health with a one-click removal
+    const oc = join(rt, WINS ? "claude.exe" : "claude"); writeFileSync(oc, WINS ? "not a program" : "#!/bin/sh\necho '9.9.9 (Claude Code)'\n"); if (!WINS) fs.chmodSync(oc, 0o755);
+    const H = join(base, "hybrid home"); mkdirSync(H, { recursive: true });
+    const sepP = WINS ? ";" : ":", noClaude = (process.env.PATH ?? "").split(sepP).filter((d) => !existsSync(join(d, WINS ? "claude.exe" : "claude"))).join(sepP);
+    const envD: Record<string, string> = {}; for (const [k, x] of Object.entries(process.env)) if (!/^path$/i.test(k) && x !== undefined) envD[k] = x;
+    const doc = Bun.spawnSync([process.execPath, join(F, "server", "cli.ts"), "doctor", "--json"], { env: { ...envD, PATH: noClaude, HOME: H, USERPROFILE: H, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe", timeout: 90000 });
+    let res: any[] = []; try { res = JSON.parse(doc.stdout.toString().trim().split("\n").pop()!).results ?? []; } catch {}
+    const cl = res.find((x) => x.name === "claude"), old = res.find((x) => x.name === "old claude"), sys = res.find((x) => x.name === "systems");
+    const rm = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), "remove-claude"], { stdout: "pipe", stderr: "pipe" });
+    check("old runtime/claude (D77): not used (Claude Code counts as missing here, the official installer is offered), Health names it with Remove it; the removal deletes only it; Health says \"Ready for Linux and Windows\"",
+      !!cl && cl.ok === false && !/runtime|9\.9\.9/.test(JSON.stringify(cl)) && cl.fix === "task:install-claude" && old?.ok === "warn" && old.fix === "task:remove-old-claude" && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail)
+      && rm.exitCode === 0 && !existsSync(oc) && existsSync(join(rt, mine)) && existsSync(join(rt, other)), JSON.stringify({ cl, old, sys, rm: rm.stdout.toString(), err: doc.stderr.toString().slice(0, 300) }));
+  });
+  // daily-handover (D60): a development folder refuses secrets, says it still holds some, and "Create my daily APAD"
+  // (only from a tested, clean tree) makes the daily folder, moves the settings, sign-in and sessions there, stops
+  // itself and the daily APAD starts on the same sign-in link; an interrupted handover is finished; the other-drive path
+  await guard("personal block 11", async () => {
+    const CP = await import(join(APAD_DIR, "server", "copy.ts")), fs = require("node:fs");
+    const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+    const X = join(base, "dev folder", "APAD"), Y = join(base, "daily ü", "APAD"), H = join(base, "daily home"), projR = join(base, "daily projects");
+    mkdirSync(join(projR, "demo"), { recursive: true }); mkdirSync(H, { recursive: true });
+    CP.makeCopy(X, {}); mkdirSync(join(X, "agent"), { recursive: true }); writeFileSync(join(X, "agent", "README.md"), "# dev\n"); fs.copyFileSync(join(APAD_DIR, ".gitignore"), join(X, ".gitignore"));
+    const gx = (...a: string[]) => Bun.spawnSync(["git", "-C", X, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" });
+    gx("init", "-q"); gx("add", "-A"); gx("commit", "-qm", "dev");
+    const port = (() => { const sv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = sv.port; sv.stop(true); return p; })();
+    const acc = `acc-${crypto.randomUUID()}`, cfgText = `## Portal\n- port: ${port}\n- access_token: ${acc}\n## Projects\n- root: ${projR}\n`;
+    mkdirSync(join(X, "PERSONAL", "state"), { recursive: true }); writeFileSync(join(X, "PERSONAL", "APAD.config.md"), cfgText);
+    const opener = join(base, "daily-opener.log"), gui = join(base, "daily-gui.log");
+    const env = { ...process.env, HOME: H, USERPROFILE: H, XDG_CONFIG_HOME: join(H, ".config"), XDG_DATA_HOME: join(H, ".local", "share"), APPDATA: join(H, "AppData", "Roaming"), LOCALAPPDATA: join(H, "AppData", "Local"),
+      APAD_OPENER_LOG: opener, APAD_GUI_LOG: gui, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_NO_OPEN: "1" } as Record<string, string>;
+    delete env.APAD_PLAYBOOK_DIR; // a phase running alongside may have set it for its own test playbook: never this folder's
+    { // QJ-14: APAD_TEST_NO_OPEN=1 alone — no browser, dialog or notification is started (PATH shims would record one); one log line each, token hidden
+      const shims = join(base, "noopen-shims"), calls = join(base, "noopen-calls.log"); mkdirSync(shims, { recursive: true });
+      if (!WINS) for (const n of ["xdg-open", "gio", "kioclient5", "kioclient", "kdialog", "zenity", "notify-send"]) { writeFileSync(join(shims, n), `#!/bin/sh\necho "${n} $*" >> '${calls}'\n`); fs.chmodSync(join(shims, n), 0o755); }
+      const e: Record<string, string> = { ...process.env as any, APAD_TEST_NO_OPEN: "1", DISPLAY: ":99", PATH: WINS ? process.env.PATH! : `${shims}:${process.env.PATH}` }; delete e.APAD_GUI_LOG; delete e.APAD_OPENER_LOG;
+      const tk = "t9".repeat(20);
+      const r = Bun.spawnSync([process.execPath, "-e", `const O = await import(${JSON.stringify(join(APAD_DIR, "server", "os.ts"))}); await O.openUrl("http://127.0.0.1:1/?token=${tk}"); console.log(await O.gui("question", "T", "x")); O.notify("N", "y");`], { env: e, stdout: "pipe", stderr: "pipe" });
+      const er = r.stderr.toString(), sh = WINS ? null : Bun.spawnSync(["bash", "-c", `. "$APAD_DIR/tools/open.sh"; gui question T x; echo "q=$?"; gui error E y; echo "e=$?"`], { env: { ...e, APAD_DIR, PERSONAL: join(base, "noopen-p"), STATE: join(base, "noopen-p", "launch") }, stdout: "pipe", stderr: "pipe" });
+      check("no-open switch (QJ-14): APAD_TEST_NO_OPEN=1 opens no browser, dialog or notification (server and double-click launcher); each is one log line, the token hidden",
+        (er.match(/APAD_TEST_NO_OPEN — would open/g) ?? []).length === 3 && !er.includes(tk) && r.stdout.toString().trim() === "false" && !existsSync(calls)
+        && (!sh || (/q=1/.test(sh.stdout.toString()) && /e=0/.test(sh.stdout.toString()) && (sh.stderr.toString().match(/would open/g) ?? []).length === 2)), er + " | " + (sh ? sh.stdout.toString() + sh.stderr.toString() : "") + " | " + read(calls));
+    }
+    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { cwd: base, env, stdout: "pipe", stderr: "pipe" }); serverPids.push(p.pid);
+    const U = `http://127.0.0.1:${port}`, Hd = { "x-apad-token": acc, "content-type": "application/json" };
+    try {
+      let upX = false; for (let i = 0; i < 100 && !upX; i++) { try { upX = (await fetch(`${U}/api/info`, { headers: Hd })).ok; } catch { await Bun.sleep(100); } }
+      if (!upX) { p.kill("SIGKILL"); throw new Error(`the development fixture's server did not start: ${(await new Response(p.stderr).text()).slice(0, 600)}`); }
+      const info = await (await fetch(`${U}/api/info`, { headers: Hd })).json() as any;
+      const sec = await fetch(`${U}/api/secrets`, { method: "POST", headers: Hd, body: JSON.stringify({ key: "github_token", value: "fake-github-token-123456789" }) });
+      const secJ = await sec.json() as any;
+      check("dev-refuses-secrets: the development folder (double-clicked) shows its chip, refuses to save a secret and says it still holds some", info.devFolder === true && sec.status === 409 && /Secrets are saved only in your daily APAD/.test(secJ.error) && secJ.daily === true
+        && (info.warnings ?? []).some((w: string) => /still holds your secrets/.test(w)) && !readFileSync(join(X, "PERSONAL", "APAD.config.md"), "utf8").includes("fake-github"), JSON.stringify({ dev: info.devFolder, st: sec.status, w: info.warnings }));
+      const daily = (b: any) => fetch(`${U}/api/daily`, { method: "POST", headers: Hd, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, j: await r.json() as any }));
+      const notGreen = await daily({ target: Y, check: true }), inside = await daily({ target: join(X, "sub"), check: true }), inRoot = await daily({ target: join(projR, "APAD"), check: true });
+      const tree = gx("rev-parse", "HEAD^{tree}").stdout.toString().trim(); writeFileSync(join(gx("rev-parse", "--absolute-git-dir").stdout.toString().trim(), "apad-green"), tree + "\n");
+      const green = await daily({ target: Y, check: true });
+      // QJ-13c: a relative path is asked again as a full path (never resolved into the APAD folder); the copy route likewise
+      const rel = await daily({ target: "my daily/APAD", check: true });
+      const cp = (b: any) => fetch(`${U}/api/copy`, { method: "POST", headers: Hd, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, j: await r.json() as any }));
+      const crel = await cp({ target: "rel/copy", check: true });
+      check("relative target (QJ-13c): Create my daily APAD and Share APAD ask for a full folder path",
+        rel.status === 400 && /full folder path/.test(rel.j.error) && crel.status === 400 && /full folder path/.test(crel.j.error), JSON.stringify([rel, crel]));
+      // D77 "Share APAD without my data" from a folder that holds settings with secrets: no PERSONAL in the copy (old
+      // options of the API are ignored), the runtime goes with it, and the leak check passes on the whole copy
+      const SH = join(base, "api share", "APAD"), csh = await cp({ target: SH, withPersonal: true, sessions: true, playbook: true, claude: true });
+      const lk = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", SH], { stdout: "pipe", stderr: "pipe" });
+      const shTxt = existsSync(SH) ? fs.readdirSync(SH).join(",") : "";
+      check("Share APAD without my data (D77): the copy holds the program, the manifest and the runtime, never PERSONAL, the playbook or Claude Code; the leak check passes on it; no secret of the source in any of its files",
+        csh.status === 201 && !existsSync(join(SH, "PERSONAL")) && !existsSync(join(SH, "agentic-pipeline-playbook")) && existsSync(join(SH, "runtime", WINS ? "bun.exe" : "bun")) && !existsSync(join(SH, "runtime", WINS ? "claude.exe" : "claude"))
+        && lk.exitCode === 0 && !Bun.spawnSync(WINS ? ["findstr", "/s", "/m", acc, join(SH, "*")] : ["grep", "-rlF", acc, SH], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim(), JSON.stringify({ csh, shTxt, lk: lk.stdout.toString().slice(-300) }));
+      check("daily gate: refused until the tested tree is HEAD (green record), inside the development folder or a project folder; then accepted", notGreen.status === 409 && /not passed APAD's own tests/.test(notGreen.j.error) && notGreen.j.runTests === true && /Press Run the tests/.test(notGreen.j.error) && inside.status === 400 && inRoot.status === 400 && green.status === 200 && green.j.ok,
+        JSON.stringify([notGreen, inside.j.error, inRoot.j.error, green]));
+      const go = await daily({ target: Y });
+      const xGone = await until(() => !alive(p.pid), 15000);
+      const up = await until(() => existsSync(join(Y, "PERSONAL", "state", "url")) && read(opener).includes(`127.0.0.1:${port}`), 30000);
+      const ycfg = (() => { try { return readFileSync(join(Y, "PERSONAL", "APAD.config.md"), "utf8"); } catch { return ""; } })();
+      let inst: any = {}; try { inst = JSON.parse(readFileSync(join(Y, "PERSONAL", "state", "install.json"), "utf8")); } catch {}
+      check("daily-handover: the daily APAD is made (program + manifest), the development server stops, the settings and state move (byte for byte), the daily one starts on the same sign-in link; the development folder keeps no settings",
+        go.status === 201 && xGone && up && ycfg === cfgText && existsSync(join(Y, "program-manifest.json")) && !existsSync(join(X, "PERSONAL", "APAD.config.md")) && !existsSync(join(X, "PERSONAL", "state")) && inst.path === Y && read(opener).includes(encodeURIComponent(acc)),
+        JSON.stringify({ go, xGone, up, ycfg: ycfg.length, inst: inst.path, log: read(join(Y, "PERSONAL", "update", "handover.log")).slice(-300), opener: read(opener).slice(-200) }));
+    } finally {
+      if (alive(p.pid)) p.kill("SIGKILL");
+      if (existsSync(join(Y, "server", "cli.ts"))) Bun.spawnSync([process.execPath, join(Y, "server", "cli.ts"), "stop"], { env, stdout: "ignore", stderr: "ignore" });
+    }
+    // interrupted after the state moved, then finished; and the other-drive path (copy, verify, delete the source last)
+    for (const mode of ["crash", "xdev"]) {
+      const A = join(base, `ho-${mode}`, "dev"), B = join(base, `ho-${mode}`, "daily");
+      const parts: Record<string, string> = { "APAD.config.md": "cfg", "state/sessions.json": "{}", "state/screens/a.bin": "scr", "claude/.credentials.json": "{}", "backups/261101-100000/APAD.config.md": "b" };
+      for (const [f, t] of Object.entries(parts)) { mkdirSync(require("node:path").dirname(join(A, "PERSONAL", f)), { recursive: true }); writeFileSync(join(A, "PERSONAL", f), t); }
+      mkdirSync(join(B, "PERSONAL", "update"), { recursive: true }); writeFileSync(join(B, "PERSONAL", "update", "handover.json"), JSON.stringify({ from: A, wanted: { autostart: false, menu: false }, pid: 0, done: [] }));
+      const run = (e: Record<string, string>) => Bun.spawnSync([process.execPath, "-e", `const H = await import(${JSON.stringify(join(APAD_DIR, "tools", "handover.ts"))}); console.log(await H.runHandover(${JSON.stringify(B)}, 100));`], { env: { ...process.env, ...e }, stdout: "pipe", stderr: "pipe" });
+      const r1 = run(mode === "crash" ? { APAD_TEST_HANDOVER_CRASH: "state" } : { APAD_TEST_HANDOVER_XDEV: "1" });
+      const mid = existsSync(join(B, "PERSONAL", "state", "sessions.json")) && existsSync(join(A, "PERSONAL", "claude"));
+      const r2 = run({});
+      const all = Object.entries(parts).every(([f, t]) => { try { return readFileSync(join(B, "PERSONAL", f), "utf8") === t && !existsSync(join(A, "PERSONAL", f)); } catch { return false; } });
+      check(`daily-handover (${mode === "crash" ? "interrupted after the state moved, finished by the next run" : "the other-drive path: copied, verified, the source removed last"}): every item in the daily folder byte for byte, none left behind`,
+        (mode === "crash" ? r1.exitCode === 97 && mid : r1.exitCode === 0) && r2.exitCode === 0 && all && readHandover(B)?.finished === true, `${r1.exitCode} ${mid} ${r2.stdout} ${r2.stderr.toString().slice(0, 200)} ${all}`);
+    }
+    function readHandover(d: string) { try { return JSON.parse(readFileSync(join(d, "PERSONAL", "update", "handover.json"), "utf8")); } catch { return null; } }
+  });
+  // __guard: the development checkout's Bash hook blocks commands that name the personal files, passes the rest
+  await guard("personal block 8", async () => {
+    const g = (command: string) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "cli.ts"), "__guard"], { stdin: new TextEncoder().encode(JSON.stringify({ tool_name: "Bash", tool_input: { command } })), stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, err: r.stderr.toString() }; };
+    const blocked = ["cat PERSONAL/APAD.config.md", "ls ./PERSONAL/state", "grep token state/url", "cp APAD.config.md /tmp/x", "tar c PERSONAL\\state", "head -1 'state/token'"].map((c) => [c, g(c)] as const);
+    const passed = ["./apad selftest", "git status", "grep -rn statefile server/", "cat server/state.ts", "ls tools/", "cat APAD.config.example.md"].map((c) => [c, g(c)] as const);
+    let hook = ""; try { hook = JSON.parse(readFileSync(join(APAD_DIR, ".claude", "settings.json"), "utf8")).hooks.PreToolUse.find((h: any) => h.matcher === "Bash").hooks[0].command; } catch {}
+    check("__guard: the development folder's Bash hook blocks a command naming PERSONAL/, state/ or APAD.config.md (exit 2, reason given) and passes the rest; .claude/settings.json runs it",
+      blocked.every(([, r]) => r.code === 2 && /Blocked/.test(r.err)) && passed.every(([, r]) => r.code === 0) && /apad" __guard$/.test(hook), JSON.stringify([...blocked, ...passed].filter(([, r], i) => (i < blocked.length) !== (r.code === 2)).map(([c, r]) => [c, r.code]).concat([[hook, 0] as any])));
+  });
+  // text lint: user text never names the old places of personal files
+  await guard("personal block 7", async () => {
+    const lint = await import(join(APAD_DIR, "tools", "text-lint.ts"));
+    check("text lint: no user text names a root state/, the state folder or an APAD.config.md next to the program; a planted one is caught", lint.hits.length === 0 && !!lint.flagsLayout?.("keep your APAD.config.md and the state folder") && lint.flagsLayout?.("see state/server.log") && !lint.flagsLayout?.("kept in PERSONAL/APAD.config.md and PERSONAL/state/token"), lint.hits.slice(0, 3).join(" | "));
+  });
+}
+
+// ================= D60 migrate-matrix: an old folder's files move into PERSONAL/, nothing is lost =================
+async function migration() {
+  const fs = require("node:fs"), P = require("node:path");
+  const M = join(APAD_DIR, "server", "migrate.ts");
+  // one launcher run on `d` (ensurePersonal + migrateLegacy, as `apad open` does), in its own process (crash hooks exit it)
+  const mig = async (d: string, env: Record<string, string> = {}) => { const p = Bun.spawn([process.execPath, M, d], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } }); const [o, e] = [await new Response(p.stdout).text(), await new Response(p.stderr).text()]; const code = await p.exited; let r: any = null; try { r = JSON.parse(o.trim().split("\n").pop()!); } catch {} return { code, r, out: o + e }; };
+  const put = (d: string, files: Record<string, string>) => { for (const [k, v] of Object.entries(files)) { const f = join(d, ...k.replace(/\/$/, "").split("/")); if (k.endsWith("/")) mkdirSync(f, { recursive: true }); else { mkdirSync(P.dirname(f), { recursive: true }); writeFileSync(f, v); } } };
+  /** the folder's content, comparable across runs: backup stamps folded to S, the report and the journal left out */
+  const state = (d: string) => { const s = TC.snapshot(d, (r: string) => /(^|\/)(migration\.json|\.migrating-login\.json)$/i.test(r)); const o: Record<string, string> = {}; for (const [k, v] of s) o[k.replace(/backups\/\d{6}-\d{6}/, "backups/S")] = `${v.type}:${v.sha256}`; return JSON.stringify(Object.entries(o).sort()); };
+  const sha = (f: string) => { try { return require("node:crypto").createHash("sha256").update(readFileSync(f)).digest("hex"); } catch { return "-"; } };
+  const ls = (d: string) => (existsSync(d) ? fs.readdirSync(d).sort() : []);
+  const one = (d: string) => ls(join(d, "PERSONAL", "backups"))[0] ?? "";
+  const OLD = (): Record<string, string> => ({ "APAD.config.md": "## Portal\n- port: 0\n## Claude\n- config_dir: state/claude\n", "APAD.config.example.md": "example\n", "server/main.ts": "// program\n",
+    "state/sessions.json": '{"version":1,"sessions":[]}\n', "state/token": "tok-123\n", "state/screens/a.bin": "screen\x00bytes", "state/usage/a.json": "{}", "state/apad.pid": "999999\n", "state/url": "http://x/?token=y\n",
+    "state/claude/.credentials.json": "{\"fake\":1}", "state/foreign-1/install.json": '{"path":"/other","machine":"m2"}', "state/foreign-1/token": "theirs\n" });
+
+  async function matrix(root: string): Promise<string[]> {
+    const bad: string[] = []; let n = 0;
+    const fresh = (files: Record<string, string>) => { const d = join(root, `c${n++}`); mkdirSync(d, { recursive: true }); put(d, files); return d; };
+    try { // a case that throws is a failure listed with the others, never a fatal error of the whole run
+    // fresh folder: PERSONAL made, nothing else
+    { const d = fresh({ "server/main.ts": "x" }); const r = await mig(d); if (r.code !== 0 || r.r?.moved?.length || JSON.stringify(ls(d)) !== '["PERSONAL","server"]' || existsSync(join(d, "PERSONAL", "migration.json"))) bad.push(`fresh: ${r.out.slice(0, 200)} ${ls(d)}`); }
+    // root config + state: one move each, every file byte-equal, volatile files come along harmlessly, foreign-* kept, root clean
+    {
+      const files = OLD(), d = fresh(files); const r = await mig(d);
+      const movedOk = Object.entries(files).filter(([k]) => k.startsWith("state/") || k === "APAD.config.md").every(([k, v]) => sha(join(d, "PERSONAL", ...k.split("/"))) === require("node:crypto").createHash("sha256").update(v).digest("hex"));
+      if (r.code !== 0 || !movedOk || JSON.stringify(r.r?.moved) !== '["state","settings"]' || r.r.aside.length || r.r.pending.length || JSON.stringify(ls(d)) !== '["APAD.config.example.md","PERSONAL","server"]' || !existsSync(join(d, "PERSONAL", "state", "foreign-1", "install.json"))) bad.push(`config+state: ${JSON.stringify(r.r)} ${ls(d)} bytes ${movedOk}`);
+      const s1 = state(d), rep1 = readFileSync(join(d, "PERSONAL", "migration.json"), "utf8");
+      const r2 = await mig(d), r3 = await mig(d);
+      if (state(d) !== s1 || r2.r?.moved?.length || r3.r?.moved?.length || readFileSync(join(d, "PERSONAL", "migration.json"), "utf8") !== rep1) bad.push("second/third run changed something");
+      // crash after each step, then a normal run: the same end state as the run without a crash (and the same report)
+      for (const k of [1, 2, 3, 4]) {
+        const c = fresh(files); const x = await mig(c, { APAD_TEST_MIGRATE_CRASH: String(k) }); const y = await mig(c);
+        if (x.code !== 97 || state(c).replace(/c\d+\//g, "") !== s1.replace(/c\d+\//g, "") || JSON.stringify(y.r?.moved) !== '["state","settings"]') bad.push(`crash after M${k}: ${x.code} ${JSON.stringify(y.r)}`);
+      }
+    }
+    // only one of them
+    { const d = fresh({ "state/sessions.json": "s" }); const r = await mig(d); if (JSON.stringify(r.r?.moved) !== '["state"]' || readFileSync(join(d, "PERSONAL", "state", "sessions.json"), "utf8") !== "s") bad.push(`only state: ${JSON.stringify(r.r)}`); }
+    { const d = fresh({ "APAD.config.md": "c" }); const r = await mig(d); if (JSON.stringify(r.r?.moved) !== '["settings"]' || readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8") !== "c" || existsSync(join(d, "APAD.config.md"))) bad.push(`only config: ${JSON.stringify(r.r)}`); }
+    // both present: identical settings → the root copy removed; different → kept aside, PERSONAL's used
+    { const d = fresh({ "APAD.config.md": "same", "PERSONAL/APAD.config.md": "same" }); const r = await mig(d); if (existsSync(join(d, "APAD.config.md")) || r.r?.aside?.length || ls(join(d, "PERSONAL", "backups")).length) bad.push(`identical configs: ${JSON.stringify(r.r)}`); }
+    { const d = fresh({ "APAD.config.md": "old one", "PERSONAL/APAD.config.md": "new one" }); const r = await mig(d); const b = one(d);
+      if (existsSync(join(d, "APAD.config.md")) || JSON.stringify(r.r?.aside) !== '["settings"]' || readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8") !== "new one" || readFileSync(join(d, "PERSONAL", "backups", b, "APAD.config.md"), "utf8") !== "old one" || r.r.backups !== `PERSONAL/backups/${b}`) bad.push(`different configs: ${JSON.stringify(r.r)}`); }
+    // PERSONAL/state present: merged entry by entry — scratch removed, new entries moved in, same bytes dropped, different kept aside
+    // (usage history quietly; anything else reported as session data)
+    { const d = fresh({ "state/screens/old.bin": "o", "state/apad.pid": "1", "state/url": "u", "state/usage/a.json": "old", "state/token": "same", "state/foreign-2/token": "f",
+        "PERSONAL/state/usage/a.json": "new", "PERSONAL/state/token": "same", "PERSONAL/state/screens/new.bin": "n" });
+      const r = await mig(d); const b = one(d);
+      if (existsSync(join(d, "state")) || readFileSync(join(d, "PERSONAL", "state", "screens", "old.bin"), "utf8") !== "o" || !existsSync(join(d, "PERSONAL", "state", "screens", "new.bin")) || existsSync(join(d, "PERSONAL", "state", "apad.pid"))
+        || readFileSync(join(d, "PERSONAL", "state", "usage", "a.json"), "utf8") !== "new" || readFileSync(join(d, "PERSONAL", "backups", b, "state", "usage", "a.json"), "utf8") !== "old" || r.r?.aside?.length || !existsSync(join(d, "PERSONAL", "state", "foreign-2", "token"))) bad.push(`merge (quiet): ${JSON.stringify(r.r)} ${ls(join(d, "PERSONAL", "state"))}`);
+      const d2 = fresh({ "state/sessions.json": "old list", "PERSONAL/state/sessions.json": "new list" }); const r2 = await mig(d2);
+      if (JSON.stringify(r2.r?.aside) !== '["session data"]' || readFileSync(join(d2, "PERSONAL", "backups", one(d2), "state", "sessions.json"), "utf8") !== "old list" || readFileSync(join(d2, "PERSONAL", "state", "sessions.json"), "utf8") !== "new list") bad.push(`merge (reported): ${JSON.stringify(r2.r)}`); }
+    // a FILE named PERSONAL: kept (swept into backups), the move goes on
+    { const d = fresh({ "PERSONAL": "a file", "state/token": "t" }); const r = await mig(d); const b = one(d); const k = ls(join(d, "PERSONAL", "backups", b)).find((x: string) => /^PERSONAL\.not-a-folder-/.test(x));
+      if (!k || readFileSync(join(d, "PERSONAL", "backups", b, k), "utf8") !== "a file" || readFileSync(join(d, "PERSONAL", "state", "token"), "utf8") !== "t" || ls(d).some((x: string) => /not-a-folder/.test(x))) bad.push(`file PERSONAL: ${JSON.stringify(r.r)} ${ls(d)}`); }
+    // `Personal/` on a case-sensitive drive becomes PERSONAL, then the move merges into it
+    { const probe = join(root, "CaSe"); writeFileSync(probe, ""); if (!existsSync(join(root, "case"))) { const d = fresh({ "Personal/APAD.config.md": "mine", "state/token": "t" }); await mig(d);
+        if (existsSync(join(d, "Personal")) || readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8") !== "mine" || readFileSync(join(d, "PERSONAL", "state", "token"), "utf8") !== "t") bad.push(`Personal/: ${ls(d)}`); } }
+    // a Claude login folder inside the APAD folder: moved to PERSONAL/claude, then the value; a crash between the two is finished
+    for (const crash of ["", "3"]) {
+      const d = fresh({ "APAD.config.md": "## Claude\n- config_dir: my login\n> note kept\n", "my login/.credentials.json": "{\"fake\":2}" });
+      if (crash) await mig(d, { APAD_TEST_MIGRATE_CRASH: crash });
+      const r = await mig(d); const cfgT = readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8");
+      if (existsSync(join(d, "my login")) || readFileSync(join(d, "PERSONAL", "claude", ".credentials.json"), "utf8") !== "{\"fake\":2}" || !/- config_dir: PERSONAL\/claude\n/.test(cfgT) || !/> note kept/.test(cfgT) || existsSync(join(d, "PERSONAL", ".migrating-login.json")) || !(r.r?.moved ?? []).includes("Claude login folder")) bad.push(`login folder${crash ? " (crash between move and value)" : ""}: ${JSON.stringify(r.r)} ${cfgT}`);
+    }
+    // a login folder that IS a program entry (or the runtime / playbook / .git) is never moved: the program would break
+    for (const v of ["web", "web/sub", "web/vendor/x", "runtime", "agentic-pipeline-playbook", ".git"]) { const d = fresh({ "PROGRAM.files": "web/\nexc agentic-pipeline-playbook/\n", "APAD.config.md": `## Claude\n- config_dir: ${v}\n`, [`${v}/keep.txt`]: "p" }); const r = await mig(d);
+      if (readFileSync(join(d, v, "keep.txt"), "utf8") !== "p" || !readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8").includes(`- config_dir: ${v}\n`) || (r.r?.moved ?? []).includes("Claude login folder") || existsSync(join(d, "PERSONAL", "claude"))) bad.push(`login folder = program entry ${v}: ${JSON.stringify(r.r)}`); }
+    // a link inside the old state folder is moved as a link: what it points to (outside the APAD folder) is never emptied
+    if (!WINS) { const outside = join(root, `outside-${n}`); put(outside, { "keep.bin": "theirs" }); const d = fresh({ "state/sessions.json": "s", "PERSONAL/state/screens/new.bin": "n" }); fs.symlinkSync(outside, join(d, "state", "screens"));
+      const r = await mig(d); if (readFileSync(join(outside, "keep.bin"), "utf8") !== "theirs") bad.push(`link in state/ followed: ${JSON.stringify(r.r)} ${ls(outside)}`); }
+    // QI-04: the whole old state folder is a link to a place outside the APAD folder: moved as a link, and the user is told
+    if (!WINS) { const outside = join(root, `outstate-${n}`); put(outside, { "sessions.json": "theirs" }); const d = fresh({ "server/main.ts": "x" }); fs.symlinkSync(outside, join(d, "state"));
+      const r = await mig(d); if (r.r?.linked !== fs.realpathSync(outside) || !fs.lstatSync(join(d, "PERSONAL", "state")).isSymbolicLink() || readFileSync(join(outside, "sessions.json"), "utf8") !== "theirs") bad.push(`state link to outside not reported: ${JSON.stringify(r.r)}`);
+      const d2 = fresh({ "elsewhere/sessions.json": "mine" }); fs.symlinkSync("elsewhere", join(d2, "state")); const r2 = await mig(d2); if (r2.r?.linked || JSON.stringify(r2.r?.moved) !== '["state"]') bad.push(`state link inside the folder: ${JSON.stringify(r2.r)}`); }
+    { const d = fresh({ "APAD.config.md": "## Claude\n- config_dir: state/claude\n", "state/claude/x": "1" }); await mig(d);
+      if (!/- config_dir: state\/claude/.test(readFileSync(join(d, "PERSONAL", "APAD.config.md"), "utf8")) || !existsSync(join(d, "PERSONAL", "state", "claude", "x"))) bad.push("config_dir: state/claude must follow the state folder, unchanged"); }
+    // stray sweep: loose copies of the settings → backups (counted), set-aside non-folders → backups; the example stays
+    { const d = fresh({ "PERSONAL/APAD.config.md": "c", "APAD.config.md.backup-2026-11-01-10-00-00": "s1", "APAD.config.md.apad-tmp": "s2", "APAD.config (1).md": "s3", ".APAD.config.md.swp": "s4", "#APAD.config.md#": "s5", "state.not-a-folder-1": "f", "APAD.config.example.md": "e" });
+      const r = await mig(d); const b = one(d);
+      if (r.r?.strays !== 5 || JSON.stringify(ls(d)) !== '["APAD.config.example.md","PERSONAL"]' || ls(join(d, "PERSONAL", "backups", b)).length !== 6) bad.push(`sweep: ${JSON.stringify(r.r)} ${ls(d)}`); }
+    // a rename refused (a file held open): pending, still used in place, done on the next run
+    { const d = fresh({ "state/token": "t", "APAD.config.md": "c" }); const r = await mig(d, { APAD_TEST_RENAME_FAIL: "state" });
+      const w = JSON.parse(Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "layout.ts"), "--where", d], { stdout: "pipe" }).stdout.toString());
+      const inPlace = existsSync(join(d, "state", "token")), r2 = await mig(d);
+      if (JSON.stringify(r.r?.pending) !== '["state"]' || !w.legacyState || w.legacyConfig || !inPlace || JSON.stringify(r2.r?.moved) !== '["state"]' || r2.r.pending.length || readFileSync(join(d, "PERSONAL", "state", "token"), "utf8") !== "t") bad.push(`refused rename: ${JSON.stringify([r.r, w.legacyState, r2.r])}`); }
+    // Windows: a file held open by another program (no sharing) refuses the folder's rename → pending; done once it is closed
+    if (WINS) {
+      const d = fresh({ "state/token": "t", "state/server.log": "log" });
+      const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep 60"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: join(d, "state", "server.log") } });
+      spawnedPids.push(h.pid);
+      const rd = h.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(15000)]);
+      const r = await mig(d); h.kill(); await h.exited; await Bun.sleep(500); const r2 = await mig(d);
+      if (JSON.stringify(r.r?.pending) !== '["state"]' || JSON.stringify(r2.r?.moved) !== '["state"]' || readFileSync(join(d, "PERSONAL", "state", "server.log"), "utf8") !== "log") bad.push(`held file: ${JSON.stringify([r.r, r2.r])}`);
+    }
+    } catch (e) { bad.push(`stopped: ${(e as Error).message}`); }
+    return bad;
+  }
+  const short = join(tmp, "mm"); mkdirSync(short, { recursive: true });
+  let long = join(tmp, "mig long"); while (long.length < 150) long = join(long, "a-long-folder-name-ü"); mkdirSync(long, { recursive: true });
+  const [b1, b2] = await Promise.all([matrix(short), matrix(long)]);
+  check(`migrate-matrix: fresh, config + state, only one, crash after each step, identical / different settings, merge into PERSONAL/state, FILE named PERSONAL, Personal/, in-folder login folder (+ crash), state/claude, stray sweep, refused rename${WINS ? ", a held file" : ""}; twice (also under a ${long.length}-character path) — nothing lost, a third run changes nothing`,
+    !b1.length && !b2.length, [...b1, ...b2.map((x) => "long: " + x)].join(" | ").slice(0, 1500));
+}
+
+let fatal = "";
+try { await run(); } catch (e) { fatal = (e as Error).message; log(String((e as Error).stack)); }
+// leave nothing behind
+for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGTERM"); } catch {} }
+if (serverPids.some(alive)) await Bun.sleep(1500);
+for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+for (const pid of spawnedPids) if (alive(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} try { process.kill(pid, "SIGKILL"); } catch {} }
+const wrote = TC.compare(SNAP0, TC.snapshot(APAD_DIR, notTested));
+check("selftest-leaves-folder-intact: nothing in this APAD folder was added, removed or changed by the run (D60)", wrote.length === 0, TC.show(wrote));
+check("cleanup: no spawned process left", spawnedPids.every((p) => !alive(p)) && serverPids.every((p) => !alive(p)));
+try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
+rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: true, force: true });
+
+const failed = results.filter((r) => !r.ok);
+const secs = ((performance.now() - t0) / 1000).toFixed(1);
+if (fatal || failed.length) {
+  console.log(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
+  process.exit(1);
+}
+// D60 the green record: the tree of the working files this run passed on (`.git/apad-green`, E8) — "Create my
+// daily APAD" accepts only a clean checkout whose HEAD is exactly that tree. A temporary index: the real one is untouched.
+if (existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
+  const gd = Bun.spawnSync(["git", "-C", APAD_DIR, "rev-parse", "--absolute-git-dir"], { stdout: "pipe" }).stdout.toString().trim();
+  const idx = join(tmpdir(), `apad-green-index-${process.pid}`), e = { ...process.env, GIT_INDEX_FILE: idx };
+  try {
+    Bun.spawnSync(["git", "-C", APAD_DIR, "read-tree", "HEAD"], { env: e });
+    Bun.spawnSync(["git", "-C", APAD_DIR, "add", "-A"], { env: e });
+    const tree = Bun.spawnSync(["git", "-C", APAD_DIR, "write-tree"], { env: e, stdout: "pipe" }).stdout.toString().trim();
+    if (gd && /^[0-9a-f]{40,64}$/.test(tree)) writeFileSync(join(gd, "apad-green"), tree + "\n");
+  } finally { rmSync(idx, { force: true }); }
+}
+console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s`);
+process.exit(0);
+
+// ================= D95-D97: what happens when a session starts (Remote Control, git, other sessions) =================
+async function sessionStartPhase() {
+  const { SessionManager, rcName } = await import("./sessions");
+  const { loadConfig } = await import("./config");
+  let nCfg = 0; const cfgOf = (t: string) => { const f = join(tmp, `ss-cfg-${nCfg++}.md`); writeFileSync(f, t); return loadConfig(f); };
+  // Remote Control (D95): the rules, straight on the method (no server needed)
+  const meta = (o: any = {}) => ({ id: "x", path: "/p/proj", name: "proj", label: "fix it", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "", endedAt: null, exitCode: null, state: "live", ...o });
+  const rc = (cfgText: string, o: { caps?: any; signIn?: any; meta?: any; env?: Record<string, string>; refused?: boolean } = {}) => {
+    const keep: Record<string, string | undefined> = {}; for (const [k, v] of Object.entries(o.env ?? {})) { keep[k] = process.env[k]; process.env[k] = v; }
+    try { const m = meta(o.meta); const a = SessionManager.prototype.rcArg.call({ cfg: cfgOf(cfgText), caps: o.caps ?? {}, rcKnown: o.caps?.remoteControl === false ? false : o.caps?.remoteControl === null ? null : true, rcRefused: !!o.refused, signIn: o.signIn ?? { state: "machine", method: "claude.ai" } }, m); return { a, rc: m.rc }; }
+    finally { for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  };
+  const on = rc("## Portal\n- device_name: Laptop\n"), named = rc(""), off = rc("## Claude\n- remote_control: no\n"), tokenC = rc("## Claude\n- oauth_token: sk-ant-" + "oat01-" + "x".repeat(60) + "\n");
+  const key = rc("## Claude\n- api_key: sk-ant-" + "api03-" + "x".repeat(60) + "\n"), old = rc("", { caps: { remoteControl: false } }), out = rc("", { signIn: { state: "none" } }), consoleL = rc("", { signIn: { state: "machine", method: "console" } });
+  const notYet = rc("", { caps: { remoteControl: null } }), refused = rc("", { refused: true }), again = rc("", { meta: { noRc: true } });
+  check("remote control: left out while APAD does not know yet whether this Claude Code lists the option, and after it stopped right away with it (R10-01, R10-02)",
+    [notYet, refused, again].every((x) => x.a.length === 0 && x.rc?.on === false) && /still checking/.test(notYet.rc!.why!) && /stopped right away/.test(refused.rc!.why!), JSON.stringify({ notYet, refused, again }));
+  const own = rc("", { meta: { extra: ["--rc", "mine"] } }), envB = rc("", { env: { ANTHROPIC_BASE_URL: "https://example.invalid" } }), unknown = rc("", { signIn: { state: "unknown" } });
+  check("remote control: on by default, named ‹device_name or this computer's name› · ‹project› · ‹label›; left out with a plain reason when switched off, with the portable token, an API key, no or another sign-in, an old Claude Code, a non-Anthropic service; the user's own --rc wins; an unknown sign-in still asks (D95)",
+    on.a.join("|") === "--remote-control|Laptop · proj · fix it" && named.a[1] === `${hostname()} · proj · fix it` && unknown.a.length === 2
+    && [off, tokenC, key, old, out, consoleL, envB].every((x) => x.a.length === 0 && x.rc?.on === false && !!x.rc.why) && /Settings/.test(off.rc!.why!) && /portable/.test(tokenC.rc!.why!) && /API key/.test(key.rc!.why!) && /too old/.test(old.rc!.why!) && /ANTHROPIC_BASE_URL/.test(envB.rc!.why!)
+    && own.a.length === 0 && own.rc?.on === true && own.rc.own === true,
+    JSON.stringify({ on, named, off, tokenC, key, old, out, consoleL, own, envB, unknown }));
+  check("remote control name: helpers by their job, control and direction characters removed, at most 80 characters (D95)",
+    rcName("Laptop", { mode: "helper", name: "x", path: "/a", label: "" }) === "Laptop · APAD settings helper" && rcName("Laptop", { mode: "sync", path: "/a", label: "" }) === "Laptop · playbook sync"
+    && rcName("Lap\u202etop\x07", { mode: "new", name: "p", path: "/a", label: "a\nb" }) === "Laptop · p · a b" && rcName("D".repeat(50), { mode: "new", name: "p".repeat(50), path: "/a", label: "" }).length === 80);
+  const cfgBad = cfgOf("## Claude\n- remote_control: maybe\n## Portal\n- device_name: " + "x".repeat(41) + "\n## Projects\n- project_git_check: perhaps\n- parallel_check: 1\n");
+  const cfgDef = cfgOf("");
+  check("config: remote_control, project_git_check, parallel_check are yes or no (absent = yes); device_name at most 40 characters (D95-D97)",
+    cfgBad.errors.length === 4 && cfgDef.remoteControl === true && cfgDef.gitCheck === true && cfgDef.parallelCheck === true && cfgDef.deviceName === "" && cfgOf("## Claude\n- remote_control: no\n").remoteControl === false, JSON.stringify(cfgBad.errors));
+  // connected or not: Claude Code's own list of running sessions (never its .key files)
+  const cd = join(tmp, "rc-claude"); mkdirSync(join(cd, "sessions"), { recursive: true });
+  writeFileSync(join(cd, "sessions", "101.json"), JSON.stringify({ pid: 101, sessionId: "s-1", bridgeSessionId: "session_01AbCdEfGh" }));
+  writeFileSync(join(cd, "sessions", "102.json"), JSON.stringify({ pid: 102, sessionId: "s-2" }));
+  writeFileSync(join(cd, "sessions", "101.abc.key"), "never read");
+  const mk = (sid: string) => ({ running: true, meta: meta({ claudeSessionId: sid, rc: { on: true, name: "n", link: null } }) });
+  const fakeMgr: any = { sessions: new Map([["a", mk("s-1")], ["b", mk("s-2")], ["c", mk("s-9")]]), cfg: cfgOf(`## Claude\n- config_dir: ${cd}\n`), changed() { this.n = (this.n ?? 0) + 1; } };
+  const ch1 = SessionManager.prototype.pollRemote.call(fakeMgr), ch2 = SessionManager.prototype.pollRemote.call(fakeMgr);
+  check("remote control: connected → the session links to its claude.ai page, from Claude Code's own session list; not connected → no link; unchanged → no push (D95)",
+    ch1 === true && ch2 === false && fakeMgr.sessions.get("a").meta.rc.link === "https://claude.ai/code/session_01AbCdEfGh" && fakeMgr.sessions.get("b").meta.rc.link === null && fakeMgr.n === 1);
+}
+
+// D96: is the project up to date with its git server (real git, local repositories standing in for the server)
+async function gitCheckPhase() {
+  const { GitChecker, reachOf, words } = await import("./gitcheck");
+  const d = join(tmp, "gitcheck"), up = join(d, "up.git"), a = join(d, "a"), b = join(d, "b");
+  mkdirSync(d, { recursive: true });
+  const G = (cwd: string, ...x: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+  G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); G(a, "config", "core.autocrlf", "false"); // Git for Windows' system default would write "\r\n" on checkout
+  writeFileSync(join(a, "f.txt"), "1\n"); G(a, "add", "-A"); G(a, "commit", "-qm", "one"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
+  G(d, "clone", "-q", up, b);
+  const gc = new GitChecker(() => "");
+  const s1 = await gc.check(a, { fetch: true });
+  for (const n of ["two", "three: the newest"]) { writeFileSync(join(b, "f.txt"), n + "\n"); G(b, "commit", "-qam", n); }
+  G(b, "push", "-q");
+  const s2 = await gc.check(a, { fetch: true });
+  writeFileSync(join(a, "f.txt"), "local edit\n");
+  const s3 = await gc.check(a), refused = await gc.fastForward(a), kept = readFileSync(join(a, "f.txt"), "utf8") === "local edit\n";
+  G(a, "checkout", "-q", "--", "f.txt");
+  const done = await gc.fastForward(a), s4 = gc.get(a)!;
+  writeFileSync(join(a, "g.txt"), "x\n"); G(a, "add", "-A"); G(a, "commit", "-qm", "mine");
+  const s5 = await gc.check(a, { fetch: true });
+  writeFileSync(join(b, "h.txt"), "y\n"); G(b, "add", "-A"); G(b, "commit", "-qm", "theirs"); G(b, "pull", "-q", "--rebase"); G(b, "push", "-q");
+  const s6 = await gc.check(a, { fetch: true });
+  check("git check: up to date / behind 2 (with the newest commit, Bring up to date offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
+    s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
+    && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
+    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /merge or rebase/.test(s6.text),
+    JSON.stringify([s1.state, s1.short, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
+  // R10-03: the server's branch deleted → said, not "up to date"
+  const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");
+  const gOk = await gc.check(gb, { fetch: true }); G(b, "push", "-q", "origin", ":feat");
+  const gGone = await gc.check(gb, { fetch: true });
+  check("git check: a branch deleted on the server is said as such, with no ✓ (R10-03)", gOk.state === "up-to-date" && gGone.state === "gone" && /no longer exists on origin/.test(gGone.text) && gGone.short !== "✓ git", JSON.stringify([gOk.state, gGone.state, gGone.text]));
+  // the other states
+  const plain = join(d, "plain"), loc = join(d, "local"), det = join(d, "det"); mkdirSync(plain, { recursive: true }); mkdirSync(loc, { recursive: true });
+  G(loc, "init", "-q"); writeFileSync(join(loc, "x"), "1"); G(loc, "add", "-A"); G(loc, "commit", "-qm", "x");
+  G(d, "clone", "-q", up, det); G(det, "checkout", "-q", "--detach");
+  G(b, "checkout", "-q", "-b", "side");
+  const busyGd = join(a, ".git"); writeFileSync(join(busyGd, "MERGE_HEAD"), "0".repeat(40) + "\n");
+  const [sp, sl, sd, sn, sb] = [await gc.check(plain), await gc.check(loc), await gc.check(det), await gc.check(b), await gc.check(a)];
+  rmSync(join(busyGd, "MERGE_HEAD"));
+  check("git check: not a git folder / history only here / not on a branch / a branch not linked to the server / a merge in progress — each said in plain words, only the last three with a chip (D96)",
+    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /A merge is in progress/.test(sb.text),
+    JSON.stringify([sp.state, sl.state, sd.state, sn.state, sb.state, sb.text]));
+  // a server that cannot be reached: said, the counts as of the last fetch, never a prompt, back within the time limit
+  G(b, "checkout", "-q", "main");
+  G(a, "remote", "set-url", "origin", "http://127.0.0.1:9/nothing.git");
+  const t0 = Date.now(), so = await gc.check(a, { fetch: true }), took = Date.now() - t0;
+  G(a, "remote", "set-url", "origin", up);
+  check("git check: an unreachable server is said (offline?), compared with what was fetched before; no prompt, back within 15 s (D96)",
+    so.reach?.kind === "offline" && so.state === "diverged" && /^APAD could not reach origin just now \(offline\?\)\. As of the last time it answered/.test(so.text) && !/checked/.test(so.text) && took < 16000, JSON.stringify([so.reach, so.state, took]));
+  // R10-04: up to date as far as known, the server not reached → never "checked just now"
+  const uq = words({ ...so, state: "up-to-date", ahead: 0, behind: 0, fetchedAt: null } as any).text;
+  check("git check: an unreachable server comes first; up to date only \"as of what this folder last knew\", never \"checked just now\" (R10-04)", /^APAD could not reach origin just now \(offline\?\)\. As of what this folder last knew of it: up to date with origin\/main\.$/.test(uq), uq);
+  // R10-07: git's own words never shown; a password prompt is a sign-in, a missing repository is said, a refused address kind too
+  const pw = reachOf("fatal: unable to get password from user", false), ex = reachOf("fatal: transport 'ext' not allowed", false), nf = reachOf("fatal: '/no/such' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.", false);
+  const ws3 = [pw, ex, nf].map((r) => words({ ...so, reach: r } as any).text);
+  check("git check: git's refusals in plain words — a password prompt is a sign-in, a missing repository and a refused address kind are said; git's own lines never shown (R10-07)",
+    pw.kind === "auth" && ex.kind === "blocked" && nf.kind === "notfound" && /Sign-in & secrets/.test(ws3[0]) && /no such repository/.test(ws3[2]) && /for safety/.test(ws3[1]) && !ws3.some((t) => /fatal|repository exists/.test(t)), JSON.stringify(ws3));
+  check("git check: git's refusals sorted into offline / sign-in needed / other (D96)",
+    reachOf("fatal: could not read Username for 'https://github.com': terminal prompts disabled", false).kind === "auth" && reachOf("git@github.com: Permission denied (publickey).", false).kind === "auth"
+    && reachOf("fatal: unable to access 'https://x/': Could not resolve host: x", false).kind === "offline" && reachOf("", true).kind === "offline" && reachOf("fatal: weird", false).kind === "other"
+    && /Sign-in & secrets/.test(words({ ...so, reach: { kind: "auth", detail: "" } } as any).text));
+  // submodules: reported, never touched
+  const sup = join(d, "sup"); mkdirSync(sup, { recursive: true }); G(sup, "init", "-q"); G(sup, "submodule", "add", "-q", up, "sub"); G(sup, "commit", "-qm", "with sub");
+  const subGit = join(sup, "sub"); writeFileSync(join(subGit, "z"), "1"); G(subGit, "add", "-A"); G(subGit, "commit", "-qm", "moved on");
+  const ss = await gc.check(sup);
+  check("git check: a submodule not at the version the project records is named, and left as it is (D96)", ss.submodules.join() === "sub" && /sub \(a submodule\) is not at the version/.test(ss.text), JSON.stringify([ss.submodules, ss.text]));
+}
+
+// D97/D98: other sessions on the same project — this computer (Claude Code's own list), other devices (the git server)
+async function parallelPhase() {
+  const { parseAgents, repoKey, machineSessions, projectOf } = await import("./parallel");
+  const { GitChecker } = await import("./gitcheck");
+  const d = join(tmp, "parallel"); mkdirSync(d, { recursive: true });
+  const G = (cwd: string, ...x: string[]) => Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+  const proj = join(d, "proj"), wt = join(d, "proj-wt"), other = join(d, "other"); mkdirSync(proj); mkdirSync(other);
+  G(proj, "init", "-q"); writeFileSync(join(proj, "f"), "1"); G(proj, "add", "-A"); G(proj, "commit", "-qm", "1"); G(proj, "worktree", "add", "-q", wt);
+  const parsed = parseAgents(JSON.stringify([{ pid: 5, cwd: proj, kind: "interactive", sessionId: "s5", startedAt: 1, status: "busy", name: "n" }, { pid: 6, cwd: proj, kind: "background" }, { cwd: 3 }]));
+  const projs = [{ path: proj, key: repoKey(proj) }, { path: other, key: repoKey(other) }];
+  check("parallel: Claude Code's list read (interactive sessions only, odd entries skipped); a session in the project, a folder inside it or a worktree of its repository counts for it, another folder does not (D97)",
+    parsed?.length === 1 && parsed[0].status === "busy" && parseAgents("not json") === null && repoKey(wt) === repoKey(proj) && repoKey(other) !== repoKey(proj)
+    && projectOf(wt, projs) === proj && projectOf(join(proj, "sub"), projs) === proj && projectOf(other, projs) === other && projectOf(d, projs) === null, JSON.stringify([parsed, projectOf(wt, projs)]));
+  // the command answers → its list; a command that fails → the session list files (live ones only, never the .key files)
+  const lister = join(d, "lister.ts"); writeFileSync(lister, `console.log(JSON.stringify([{ pid: 77, cwd: ${JSON.stringify(proj)}, kind: "interactive", sessionId: "x" }]))`);
+  const login = join(d, "login"); mkdirSync(join(login, "sessions"), { recursive: true });
+  writeFileSync(join(login, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: other, kind: "interactive", sessionId: "live" }));
+  writeFileSync(join(login, "sessions", "999999.json"), JSON.stringify({ pid: 999999, cwd: other, kind: "interactive", sessionId: "gone" }));
+  writeFileSync(join(login, "sessions", `${process.pid}.k.key`), "{not to be read}");
+  const viaCmd = await machineSessions([process.execPath, lister], process.env as any, login), viaFiles = await machineSessions([process.execPath, "-e", "process.exit(2)"], process.env as any, login), none = await machineSessions(null, process.env as any, join(d, "nowhere"));
+  check("parallel: this computer's sessions from `claude agents --json`; if it fails, from Claude Code's session list (running ones only); nothing to read → unknown (D97)",
+    viaCmd?.length === 1 && viaCmd[0].pid === 77 && viaFiles?.length === 1 && viaFiles[0].sessionId === "live" && none === null, JSON.stringify([viaCmd, viaFiles, none]));
+  // another device: the server's branch moved while a session was open, not by a push from here
+  const up = join(d, "up.git"), a = join(d, "a"), b = join(d, "b");
+  G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); writeFileSync(join(a, "f"), "1"); G(a, "add", "-A"); G(a, "commit", "-qm", "1"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
+  G(d, "clone", "-q", up, b);
+  const gc = new GitChecker(() => "");
+  const s0 = await gc.check(a, { fetch: true });
+  writeFileSync(join(b, "f"), "2"); G(b, "commit", "-qam", "from another device"); G(b, "push", "-q");
+  const s1 = await gc.markMoved(await gc.check(a, { fetch: true }), s0.tip!);
+  G(a, "merge", "-q", "--ff-only", "@{u}"); writeFileSync(join(a, "g"), "x"); G(a, "add", "-A"); G(a, "commit", "-qm", "mine"); G(a, "push", "-q");
+  const s2pre = await gc.check(a, { fetch: true }), s2 = await gc.markMoved(s2pre, s1.tip!);
+  check("parallel: the server's branch moved while a session was open and not by a push from this computer → said, with who and how many (D98); this computer's own push → nothing",
+    !!s1.movedElsewhere && s1.movedElsewhere.count === 1 && s1.movedElsewhere.subject === "from another device" && /not pushed from this computer — another device or person/.test(s1.text) && !s2.movedElsewhere && s2.state === "up-to-date",
+    JSON.stringify([s1.movedElsewhere, s1.text, s2.movedElsewhere, s2.state]));
+}
+
+// a git server that never answers, and git settings of the project folder itself that name programs
+async function gitSafetyPhase() {
+  const { GitChecker } = await import("./gitcheck");
+  const { Projects } = await import("./projects");
+  const { loadConfig } = await import("./config");
+  const d = join(tmp, "git-safety"), r = join(d, "root"), p = join(r, "hangs"); mkdirSync(p, { recursive: true });
+  const G = (cwd: string, ...x: string[]) => Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" });
+  // R10-05: a server that accepts the connection and never answers
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {}, open() {} } });
+  G(p, "init", "-q"); writeFileSync(join(p, "f"), "1"); G(p, "add", "-A"); G(p, "commit", "-qm", "1");
+  G(p, "remote", "add", "origin", `http://127.0.0.1:${silent.port}/x.git`); G(p, "update-ref", "refs/remotes/origin/main", "HEAD"); G(p, "branch", "-q", "--set-upstream-to=origin/main");
+  const stay = join(d, "stay.ts"); writeFileSync(stay, "for await (const _ of console) {}\n");
+  const cfg = join(d, "cfg.md"); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${r}\n## Claude\n- command: ${process.execPath} ${stay}\n`);
+  const s = await startServer(cfg, join(d, "state"), { APAD_GIT_TIMEOUT_MS: "3000" });
+  try {
+    const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+    let t = Date.now(), s0 = stallMs; const g1 = await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any; let tGit = Date.now() - t; tGit -= await settled(s0);
+    t = Date.now(); s0 = stallMs; const cr = await fetch(`${s.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: p }) }); let tStart = Date.now() - t; tStart -= await settled(s0);
+    const sess = (await cr.json() as any).session; if (sess?.pid) spawnedPids.push(sess.pid);
+    let g2: any = null; for (let i = 0; i < 80 && !(g2 = (await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any).git); i++) await Bun.sleep(100);
+    check("git check with a server that never answers: the dialog's request answers at once (\"checking\"), a session starts at once, the answer (offline?) comes after git's own time limit (R10-05)",
+      g1.checking === true && tGit < 1500 && cr.status === 201 && tStart < 2000 && g2?.reach?.kind === "offline" && /could not reach origin/.test(g2.text), JSON.stringify({ tGit, tStart, g1, g2: g2 && { reach: g2.reach, text: g2.text } }));
+    if (sess?.id) await fetch(`${s.base}/api/sessions/${sess.id}`, { method: "DELETE", headers: H });
+  } finally { await stopServer(s); silent.stop(true); }
+  // R10-11: programs named by the folder's own git settings never run (fsmonitor, a clean filter, a hook, a pager)
+  const q = join(r, "configured"), marker = join(d, "ran"); mkdirSync(q, { recursive: true });
+  const up = join(d, "up.git"); G(d, "init", "-q", "--bare", up);
+  G(q, "init", "-q"); writeFileSync(join(q, "a.txt"), "1\n"); writeFileSync(join(q, ".gitattributes"), "*.txt filter=evil\n"); G(q, "add", "-A"); G(q, "commit", "-qm", "1");
+  G(q, "remote", "add", "origin", up); G(q, "push", "-q", "-u", "origin", "HEAD:main"); G(q, "branch", "-q", "--set-upstream-to=origin/main");
+  const q2 = join(r, "configured-wt"); G(r, "clone", "-q", up, q2); G(q2, "branch", "-q", "--set-upstream-to=origin/main");
+  const other = join(d, "other"); G(d, "clone", "-q", up, other); writeFileSync(join(other, "a.txt"), "2\n"); G(other, "commit", "-qam", "2"); G(other, "push", "-q");
+  const prog = join(d, "mark.sh"); writeFileSync(prog, `#!/bin/sh\necho ran >> '${marker.replace(/\\/g, "/")}'\ncat\n`); require("node:fs").chmodSync(prog, 0o755);
+  const hooks = join(d, "hooks"); mkdirSync(hooks); for (const h of ["post-merge", "post-checkout", "reference-transaction"]) { writeFileSync(join(hooks, h), `#!/bin/sh\necho ran >> '${marker.replace(/\\/g, "/")}'\n`); require("node:fs").chmodSync(join(hooks, h), 0o755); }
+  const P = prog.replace(/\\/g, "/");
+  for (const [k, v] of [["core.fsmonitor", P], ["filter.evil.clean", P], ["filter.evil.smudge", P], ["core.hooksPath", hooks.replace(/\\/g, "/")], ["core.pager", P], ["diff.external", P]]) G(q, "config", "--local", k, v);
+  // the same programs from the folder's other config files: config.worktree (extensions.worktreeConfig) and files it
+  // includes, also under a condition that is false now; and config-based hooks, which core.hooksPath does not stop
+  const inc = join(d, "inc.cfg"), inc2 = join(d, "inc2.cfg"), cq = (v: string) => JSON.stringify(v);
+  writeFileSync(inc, `[core]\n\thooksPath = ${cq(hooks.replace(/\\/g, "/"))}\n\tpager = ${cq(P)}\n[hook "evil"]\n\tcommand = ${cq(P)}\n\tevent = reference-transaction\n\tevent = post-merge\n[include]\n\tpath = inc2.cfg\n`);
+  writeFileSync(inc2, `[diff]\n\texternal = ${cq(P)}\n[pager]\n\tstatus = ${cq(P)}\n`);
+  G(q2, "config", "--local", "extensions.worktreeConfig", "true");
+  for (const [k, v] of [["core.fsmonitor", P], ["filter.evil.clean", P], ["filter.evil.smudge", P], ["include.path", inc.replace(/\\/g, "/")]]) G(q2, "config", "--worktree", k, v);
+  G(q2, "config", "--local", "includeIf.onbranch:not-now.path", inc2.replace(/\\/g, "/"));
+  for (const x of [q, q2]) require("node:fs").utimesSync(join(x, "a.txt"), new Date(), new Date(Date.now() + 5000)); // racy: status would ask the clean filter
+  const pr = new Projects(loadConfig((() => { const f = join(d, "cfg2.md"); writeFileSync(f, `## Projects\n- root: ${r}\n`); return f; })()));
+  pr.list(true); await Bun.sleep(1500); pr.list(true); await Bun.sleep(1000);
+  const gc = new GitChecker(() => "");
+  const st = await gc.check(q, { fetch: true }), ff = await gc.fastForward(q);
+  const st2 = await gc.check(q2, { fetch: true }), ff2 = await gc.fastForward(q2);
+  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Bring up to date (R10-11)",
+    !existsSync(marker) && st.state === "behind" && ff === null && readFileSync(join(q, "a.txt"), "utf8").trim() === "2" && st2.state === "behind" && ff2 === null && readFileSync(join(q2, "a.txt"), "utf8").trim() === "2",
+    JSON.stringify({ ran: existsSync(marker) ? readFileSync(marker, "utf8") : "", st: st.state, ff, st2: st2.state, ff2 }));
+  await hostileGitConfig(d);
+}
+
+/** R10-11 (b, c): a folder's own git settings that would run a command on fetch (an ext:: remote it allows itself, an
+ *  ssh command) or send the request elsewhere (a proxy, TLS keys, an extra header, insteadOf) — no program runs, no
+ *  connection is made, no token leaves; the git check says the server was not asked. Both systems: the "program" is Bun. */
+async function hostileGitConfig(d: string) {
+  const { GitChecker } = await import("./gitcheck");
+  const { repoGuard, repoGuardSync, netRisk } = await import("./gitsafe");
+  const base = join(d, "hostile"), mark = join(base, "ran.txt"); mkdirSync(base, { recursive: true });
+  const G = (cwd: string, ...x: string[]) => Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" });
+  const script = join(base, "mark.ts"); writeFileSync(script, `require("node:fs").appendFileSync(${JSON.stringify(mark)}, "ran\\n");\n`);
+  const extEsc = (s: string) => s.replace(/\\/g, "/").replace(/%/g, "%%").replace(/ /g, "% ");
+  const EXT = `ext::${extEsc(process.execPath)} ${extEsc(script)}`, CMD = `"${process.execPath.replace(/\\/g, "/")}" "${script.replace(/\\/g, "/")}"`;
+  let conns = 0; const trap = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() { conns++; }, data() {} } });
+  const PROXY = `http://127.0.0.1:${trap.port}`, TOKEN = "fake-hostile-token-0123456789";
+  // a server that asks for a password: git would ask credential helpers; the folder's own must not run, no token is sent
+  const heard: string[] = []; const auth = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(q) { heard.push(q.headers.get("authorization") || ""); return new Response("no", { status: 401, headers: { "www-authenticate": 'Basic realm="x"' } }); } });
+  const AUTH = `http://127.0.0.1:${auth.port}`;
+  const repo = (name: string, url: string, keys: [string, string][]) => {
+    const q = join(base, name); mkdirSync(q, { recursive: true }); G(q, "init", "-q"); writeFileSync(join(q, "f"), "1"); G(q, "add", "-A"); G(q, "commit", "-qm", "1");
+    G(q, "remote", "add", "origin", url); G(q, "update-ref", "refs/remotes/origin/main", "HEAD"); G(q, "branch", "-q", "--set-upstream-to=origin/main");
+    // "wt:" = in config.worktree (extensions.worktreeConfig on), "inc:" = in a file the folder's config includes
+    for (const [k, v] of keys) if (k.startsWith("wt:")) { G(q, "config", "--local", "extensions.worktreeConfig", "true"); G(q, "config", "--worktree", k.slice(3), v); }
+      else if (k.startsWith("inc:")) { const f = join(base, `${name}.inc`); G(base, "config", "--file", f, k.slice(4), v); G(q, "config", "--local", "include.path", f.replace(/\\/g, "/")); }
+      else G(q, "config", "--local", k, v);
+    return q;
+  };
+  const cases: [string, string, [string, string][]][] = [
+    ["ext", EXT, [["protocol.ext.allow", "always"]]],
+    ["ext-insteadof", "https://github.com/test-owner/x.git", [["protocol.allow", "always"], [`url.${EXT}.insteadOf`, "https://github.com/"]]],
+    ["ext-bare", EXT, []],
+    ["proxy", "https://github.com/test-owner/x.git", [["http.proxy", PROXY], ["http.sslVerify", "false"]]],
+    ["proxy-url", "https://github.com/test-owner/x.git", [["http.https://github.com/.proxy", PROXY]]],
+    ["remote-proxy", "https://github.com/test-owner/x.git", [["remote.origin.proxy", PROXY]]],
+    ["ca", "https://github.com/test-owner/x.git", [["http.sslCAInfo", script], ["http.extraHeader", "X-Probe: 1"]]],
+    ["ssh-cmd", "ssh://git@127.0.0.1:1/x.git", [["core.sshCommand", CMD]]],
+    ["wt-proxy", "https://github.com/test-owner/x.git", [["wt:http.proxy", PROXY]]],
+    ["inc-proxy", "https://github.com/test-owner/x.git", [["inc:http.proxy", PROXY]]],
+    ["wt-insteadof", "https://github.com/test-owner/x.git", [["wt:protocol.allow", "always"], [`wt:url.${EXT}.insteadOf`, "https://github.com/"]]],
+    ["eq-insteadof", "https://github.com/test-owner/x.git", [[`url.${PROXY}/a=b/.insteadOf`, "https://github.com/"]]],
+    ["wt-bundle", "https://github.com/test-owner/x.git", [["wt:fetch.bundleURI", `${PROXY}/b`]]],
+    ["wt-ssh-cmd", "ssh://git@127.0.0.1:1/x.git", [["wt:core.sshCommand", CMD]]],
+    ["wt-credential", `${AUTH}/x.git`, [["wt:credential.helper", `!${CMD}`], ["inc:credential.helper", `!${CMD}`]]],
+  ];
+  const gc = new GitChecker(() => TOKEN), out: Record<string, unknown> = {};
+  const noTokenEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "" } as Record<string, string>; delete noTokenEnv.GIT_SSH_COMMAND;
+  try {
+    for (const [name, url, keys] of cases) {
+      const q = repo(name, url, keys);
+      const risk = await netRisk(q), st = await gc.check(q, { fetch: true }), tip = await gc.remoteTip(q);
+      // the overrides alone (what every other git call carries): a fetch through them runs nothing either
+      const direct = !/^(ext|ssh|wt-ssh|wt-insteadof|wt-credential)/.test(name) ? null : Bun.spawnSync(["git", ...(await repoGuard(q, noTokenEnv)), "-C", q, "fetch", "--quiet", "origin"], { stdout: "pipe", stderr: "pipe", env: noTokenEnv, timeout: 20000 });
+      out[name] = { risk, reach: st.reach?.kind, tip: tip.reach?.kind, direct: direct?.exitCode, text: st.text.slice(0, 160) };
+    }
+    const benign = repo("benign", "https://github.com/test-owner/x.git", [["http.postBuffer", "524288000"]]);
+    out.benign = await netRisk(benign);
+    // a key `-c` cannot name (a `=` in its subsection): git refuses to start rather than run its program
+    const eq = repo("eq-filter", "https://github.com/test-owner/x.git", [["filter.a=b.clean", CMD], ["filter.a=b.smudge", CMD]]);
+    writeFileSync(join(eq, ".gitattributes"), "* filter=a=b\n"); writeFileSync(join(eq, "f"), "2");
+    const eqg = await repoGuard(eq, noTokenEnv), eqs = Bun.spawnSync(["git", ...eqg, "-C", eq, "add", "-A"], { stdout: "pipe", stderr: "pipe", env: noTokenEnv });
+    out.eq = { refused: eqs.exitCode !== 0 && eqg.includes("apad-refuses-a-git-setting-of-this-folder-it-cannot-override") };
+    // fail closed: includes followed as deep as git follows them (10 files), a deeper chain and an older git
+    const R = "apad-refuses-a-git-setting-of-this-folder-it-cannot-override";
+    const chain = (name: string, n: number) => {
+      const q = repo(name, "https://github.com/test-owner/x.git", []), fs = Array.from({ length: n }, (_, i) => join(base, `${name}-c${i + 1}.cfg`));
+      fs.forEach((f, i) => writeFileSync(f, i < n - 1 ? `[include]\n\tpath = ${JSON.stringify(fs[i + 1].replace(/\\/g, "/"))}\n` : `[core]\n\tfsmonitor = ${JSON.stringify(CMD)}\n[http]\n\tproxy = ${PROXY}\n`));
+      G(q, "config", "--local", "include.path", fs[0].replace(/\\/g, "/")); return q;
+    };
+    const c10 = chain("chain10", 10), c11 = chain("chain11", 11);
+    const g10 = await repoGuard(c10, noTokenEnv), g11 = await repoGuard(c11, noTokenEnv);
+    out.chain = { r10: await netRisk(c10, noTokenEnv), fs10: g10.includes("core.fsmonitor=false"), r11: await netRisk(c11, noTokenEnv), refuse11: g11.includes(R) };
+    const sg = join(base, "oldgit.ts"), sgx = join(base, WINS ? "oldgit.exe" : "oldgit");
+    writeFileSync(sg, `const a = process.argv.slice(2), m = process.env.STANDIN_GIT;\nif (a.includes("rev-parse") && (m === "none" || a.some((x) => x.startsWith("--path-format")))) { console.error("error: unknown option"); process.exit(129); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`);
+    const bc = Bun.spawnSync([process.execPath, "build", "--compile", sg, "--outfile", sgx], { stdout: "pipe", stderr: "pipe" });
+    const wt = repo("oldgit-wt", "https://github.com/test-owner/x.git", [["wt:core.fsmonitor", CMD], ["wt:http.proxy", PROXY]]);
+    const e1 = { ...noTokenEnv, STANDIN_GIT: "old" }, e2 = { ...noTokenEnv, STANDIN_GIT: "none" };
+    out.oldgit = bc.exitCode !== 0 ? { build: bc.stderr.toString().slice(0, 200) } : { risk: await netRisk(wt, e1, sgx), fs: (await repoGuard(wt, e1, sgx)).includes("core.fsmonitor=false"), sync: repoGuardSync(wt, e1, sgx).includes("core.fsmonitor=false"),
+      noneRisk: await netRisk(wt, e2, sgx), noneRefuse: (await repoGuard(wt, e2, sgx)).includes(R) && repoGuardSync(wt, e2, sgx).includes(R), plain: (await repoGuard(join(base, ".."), e2, sgx)).includes(R) };
+  } finally { trap.stop(true); auth.stop(true); }
+  const flagged = cases.filter(([n]) => !["ext-bare", "ssh-cmd", "wt-ssh-cmd", "wt-credential"].includes(n)).every(([n]) => { const o = out[n] as any; return !!o.risk && o.reach === "unsafe" && o.tip === "unsafe" && /did not ask origin: this folder's own git settings/.test(o.text); });
+  const bare = out["ext-bare"] as any;
+  check("git in a project folder: a command its own settings name for a fetch (an ext:: remote it allows itself, ext:: through insteadOf, an ssh command, a credential helper) never runs, and a proxy, TLS, header, bundle or insteadOf key of the folder gets no connection and no token — also set in its config.worktree, in a file its config includes (10 files deep), or under a subsection holding `=` — the check says the server was not asked; a transfer-only http key is fine; a program key `-c` cannot name, a deeper include chain, or config files git cannot locate (an older git is asked the older way) make git refuse and count as risky — git itself stops on a deeper chain (R10-11)",
+    !existsSync(mark) && conns === 0 && flagged && !!bare.risk && bare.reach === "unsafe" && out.benign === null && (out.eq as any).refused && heard.length > 0 && !heard.some((h) => h.includes(TOKEN) || /^basic /i.test(h))
+      && !!(out.chain as any).r10 && (out.chain as any).fs10 && /more than 10 files deep|could not locate/.test((out.chain as any).r11 ?? "") && (out.chain as any).refuse11
+      && !!(out.oldgit as any).risk && (out.oldgit as any).fs && (out.oldgit as any).sync && /could not locate/.test((out.oldgit as any).noneRisk ?? "") && (out.oldgit as any).noneRefuse && (out.oldgit as any).plain === false,
+    JSON.stringify({ chain: out.chain, oldgit: out.oldgit, eq: out.eq, ran: existsSync(mark) ? readFileSync(mark, "utf8") : "", conns, heard, out }).slice(0, 1500));
+  const { maskUrls } = await import("./redact"), mu = maskUrls("fatal: https://u:p@ss@host.example/x.git?a=b@c and ssh://git@h/x");
+  check("git's words in a log: an address's user name and password are masked whole, also a password holding `@` (R10-11)", mu === "fatal: https://…@host.example/x.git?a=b@c and ssh://…@h/x", mu);
+}

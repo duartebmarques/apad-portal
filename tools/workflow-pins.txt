@@ -1,0 +1,5 @@
+# The GitHub Actions the workflows of APAD and its playbook may use: action, its current major, the date that major
+# was last checked against the action's latest release (ISO). Read by tools/workflow-check.ts (SPEC D103).
+actions/checkout v7 2026-11-28
+actions/setup-python v7 2026-11-28
+actions/upload-artifact v7 2026-11-28

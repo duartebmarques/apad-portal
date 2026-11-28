@@ -1,0 +1,52 @@
+name: pr
+# Runs by itself on every pull request and every push to main: the leak guard over the tracked files and the new
+# commits (Linux), then the selftest on Linux and Windows. Read-only token, no secrets, never pull_request_target;
+# nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
+# leak.yml stay started by hand.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BUN_VERSION: "1.4.5"
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: leak check (tracked files + the new commits)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
+      - name: selftest
+        run: bun server/selftest.ts -v
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bun (official installer)
+        shell: pwsh
+        run: |
+          iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
+          "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: selftest
+        shell: pwsh
+        run: bun server/selftest.ts -v

@@ -1,0 +1,46 @@
+# APAD config
+Your own copy lives in the PERSONAL folder inside APAD (`PERSONAL/APAD.config.md`, never committed); the portal's **Settings helper** session or APAD menu → Settings fill it in. Everything in PERSONAL/ is yours: updates replace the program around it and never touch it.
+Format: `- key: value` bullets under headings. Blank value = default. Lines starting with `>` or plain prose are notes and are ignored. Relative paths resolve from the APAD folder; `~` = home.
+
+## Portal
+- bind: 127.0.0.1
+- port: 7717
+- access_token:
+- scrollback_bytes:
+- device_name:
+> access_token blank = one is generated on first start and kept in the PERSONAL folder; one written here needs 16+ characters.
+> scrollback_bytes = per-session replay buffer for reattach (default 2097152 = 2 MiB).
+> bind: keep 127.0.0.1 (this machine only; `localhost` means the same). Remote access is deliberately not set up yet; any other address exposes a shell to the network over plain HTTP, protected only by the access_token.
+> device_name = how this computer is named in Remote Control's session list (blank = this computer's own name).
+
+## Projects
+- root: ~/Projects
+- new_projects_root: ~/Projects
+- project_git_check:
+- parallel_check:
+> Repeat `- root:` for every folder that holds projects. Each direct sub-folder is listed as a project.
+> project_git_check blank = yes: when a session starts, APAD compares the project with its git server (reads only; it never changes your files by itself). no = never ask the server.
+> parallel_check blank = yes: APAD warns when another Claude Code session on this computer, or another device through the project's git server, is working on the same project.
+
+## Claude
+- command: claude
+- api_key:
+- oauth_token:
+- config_dir:
+- remote_control:
+> command = Claude Code itself, or a wrapper script that passes Claude Code's flags through (APAD adds --settings, --session-id, --resume …). Other programs will not work.
+> api_key blank = use the machine's existing Claude login (subscription). Setting a key means pay-per-token billing.
+> oauth_token = a portable sign-in for a USB copy: a one-year token from "Create a portable sign-in token" (APAD menu). It uses your subscription (not billed per token) and only makes model requests. Anyone holding this folder can use your plan until the token expires — how to revoke it early is not documented. Never set it together with api_key. Set secrets only in APAD menu → Sign-in & secrets.
+> config_dir = keep Claude's login/settings inside this folder (e.g. `PERSONAL/claude`) so they travel with a USB copy. Inside the APAD folder it must be in PERSONAL/.
+> remote_control blank = yes: every session APAD starts can also be seen and driven from claude.ai/code and the Claude app on your other devices signed in to the same Claude account (the portal itself stays on this computer). It needs this computer's claude.ai sign-in, not the portable token or an API key. no = sessions stay on this computer only.
+
+## Playbook
+- playbook_sync: notify
+- playbook_sync_min_hours: 12
+> Projects distil their own lessons into the playbook as they work. The Playbook sync session is a safety net that harvests what they missed.
+> notify = the rail shows "N projects have new learnings" and you start the sync; auto = APAD opens the sync session itself (visibly, in the rail) at most once per playbook_sync_min_hours, only when something changed.
+
+## GitHub
+- user:
+- token:
+> token blank = use the machine's `gh`/git credentials.

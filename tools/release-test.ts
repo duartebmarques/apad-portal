@@ -1,0 +1,286 @@
+// bun tools/release-test.ts [-v] — D68 the second update source (GitHub Releases, C12), both systems, headless, no
+// network: GitHub is a local stand-in (tools/github-standin.ts via APAD_TEST_GITHUB_API). An install made by Make a
+// copy… is checked and staged through server/release.ts; the swap, rollback and Undo of a staged release are the
+// update core's own (tools/update-test.ts runs them end to end through the portal). Cases: the package format
+// round trip and every refusal (`..`, absolute, drive, backslash, PERSONAL, a link, a duplicate, a list mismatch,
+// oversized, a gzip bomb, too many files); available / up to date / older / no repository known; 401, 403, rate
+// limit, 429, 404 with and without a token, offline → plain reasons, nothing staged; a wrong hash, no checksum, an
+// oversized asset, a package with a `..` entry → refused, nothing staged; the token only in the Authorization header
+// to the API (never to the storage host, in argv, answers or files); `gh auth token` as the fallback sign-in; the
+// release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
+// shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { githubStandIn } from "./github-standin";
+process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
+
+const WIN = process.platform === "win32";
+const APAD_DIR = resolve(import.meta.dir, "..");
+const verbose = process.argv.includes("-v");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} release: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+
+const gh = githubStandIn();
+process.env.APAD_TEST_GITHUB_API = gh.url;
+const R = await import("../server/release");
+const { makeCopy } = await import("../server/copy");
+const { programFiles } = await import("../server/layout");
+const core = await import("../server/update-core");
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-release-test-")));
+const TOKEN = `fake-release-token-${randomBytes(12).toString("hex")}`;
+const A = join(base, "daily APAD"), UPD = join(A, "PERSONAL", "update"), STAGING = join(UPD, "staging");
+const answers: unknown[] = []; // every result a caller (the portal) would see: the token must be in none
+const keep = <T>(x: T) => { answers.push(x); return x; };
+const o = { token: TOKEN, gh: null };
+
+/** a package written by hand: header + data, gzip — to build what pack() never would */
+function rawPkg(entries: any[], datas: Uint8Array[], manifestFiles?: Record<string, any>) {
+  const mf: Record<string, any> = manifestFiles ?? {};
+  if (!manifestFiles) entries.forEach((e, i) => { mf[e.path] = { sha256: createHash("sha256").update(datas[i] ?? new Uint8Array()).digest("hex"), size: e.size, exec: false }; });
+  const h = Buffer.from(JSON.stringify({ format: "apad-package", v: 1, manifest: { version: "x", commit: "x", files: mf }, entries }));
+  const len = Buffer.alloc(4); len.writeUInt32BE(h.length);
+  return gzipSync(Buffer.concat([Buffer.from("APADPKG1\n"), len, h, ...datas.map((d) => Buffer.from(d))]));
+}
+const one = (path: string, type = "file") => rawPkg([{ path, size: 3, exec: false, type }], [Buffer.from("abc")]);
+const empty = (d: string) => !existsSync(d) || readdirSync(d).length === 0;
+let gShim: string | null = null;
+
+try {
+  // ---- the package format ----
+  const files = [{ path: "server/main.ts", data: Buffer.from("console.log(1)\n"), exec: false }, { path: "apad", data: Buffer.from("#!/bin/sh\n"), exec: true }, { path: "web/a b/ü.txt", data: Buffer.from("x"), exec: false }];
+  const p1 = R.pack(files, { version: "v", commit: "c", committed: "2026-01-01T00:00:00Z", repo: "o/r" }), d1 = join(base, "u1");
+  const u1 = R.unpack(p1.pkg, d1);
+  check("package: what pack() writes unpacks to the same files, its manifest beside them (exec bit kept on Linux)", u1.ok && files.every((f) => read(join(d1, ...f.path.split("/"))) === f.data.toString()) && JSON.parse(read(join(d1, "program-manifest.json"))).repo === "o/r" && (WIN || (statSync(join(d1, "apad")).mode & 0o111) !== 0), JSON.stringify(u1));
+  const bad: [string, Uint8Array][] = [
+    ["a path with ..", one("web/../../evil.txt")], ["an absolute path", one("/etc/evil")], ["a drive path", one("C:/evil")], ["a backslash", one("web\\evil")],
+    ["a PERSONAL entry", one("PERSONAL/APAD.config.md")], ["the playbook", one("agentic-pipeline-playbook/x")], ["a link entry", one("web/link", "symlink")],
+    ["a reserved Windows name", one("web/NUL.txt")], ["a duplicate", rawPkg([{ path: "a", size: 1, type: "file" }, { path: "A", size: 1, type: "file" }], [Buffer.from("1"), Buffer.from("2")])],
+    ["a file that does not match the list", rawPkg([{ path: "a", size: 1, type: "file" }], [Buffer.from("1")], { a: { sha256: "0".repeat(64), size: 1 } })],
+    ["bytes no file accounts for", rawPkg([{ path: "a", size: 1, type: "file" }], [Buffer.from("1"), Buffer.from("extra")])],
+    ["not a package", gzipSync(Buffer.from("hello"))], ["not gzip", Buffer.from("plain bytes")],
+  ];
+  const refusedAll = bad.map(([n, pkg], i) => { const d = join(base, `bad${i}`), r = R.unpack(pkg, d); return { n, ok: !r.ok && empty(d), e: (r as any).error }; });
+  check("package: refused, nothing written — " + bad.map(([n]) => n).join(", "), refusedAll.every((x) => x.ok), JSON.stringify(refusedAll.filter((x) => !x.ok)));
+  const bomb = gzipSync(Buffer.concat([Buffer.from("APADPKG1\n"), Buffer.alloc(4), Buffer.alloc(50 * 1024 * 1024)]));
+  const lim = { download: 1024 * 1024, unpacked: 2 * 1024 * 1024, files: 2 };
+  const b1 = R.unpack(bomb, join(base, "bomb"), lim), b2 = R.unpack(p1.pkg, join(base, "many"), lim), b3 = R.unpack(Buffer.alloc(lim.download + 1), join(base, "big"), lim);
+  check("package: a gzip bomb, too many files and an oversized package are refused before anything is written", !b1.ok && /larger than APAD accepts/.test(b1.error) && !b2.ok && /more files/.test(b2.error) && !b3.ok && /larger/.test(b3.error) && empty(join(base, "bomb")) && empty(join(base, "many")), JSON.stringify([b1, b2, b3]));
+
+  // ---- an install, its newer version as a release ----
+  const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
+  const mfA = join(A, "program-manifest.json"), mA = JSON.parse(read(mfA));
+  Object.assign(mA, { version: "2026-01-01 1111111", commit: "1111111".padEnd(40, "0"), committed: "2026-01-01T10:00:00Z", repo: "test-owner/APAD" });
+  writeFileSync(mfA, JSON.stringify(mA, null, 1) + "\n");
+  const Nw = join(base, "newer"); if (!makeCopy(Nw, {}).ok) throw new Error("newer copy");
+  const MARK = "<!-- release-test: from GitHub -->";
+  writeFileSync(join(Nw, "web", "index.html"), read(join(Nw, "web", "index.html")) + MARK + "\n");
+  const pkgOf = (commit: string, committed: string, dir = Nw) => R.pack(R.folderFiles(dir, programFiles(dir, "install")), { version: `${committed.slice(0, 10)} ${commit.slice(0, 7)}`, commit, committed, repo: "test-owner/APAD" }).pkg;
+  const NEW = "2222222".padEnd(40, "0"), TAG = R.tagFor("2026-02-01T00:00:00Z", NEW), pkg = pkgOf(NEW, "2026-02-01T00:00:00Z");
+  const sums = (p: Uint8Array, name = `apad-${TAG}.apadpkg`) => Buffer.from(`${createHash("sha256").update(p).digest("hex")}  ${name}\n`);
+  const pub = (p = pkg, s: Uint8Array | null = sums(pkg), tag = TAG, size?: number, chunked = false) => gh.publish(tag, "Line one of the notes.\nLine two <b>stays text</b>.", [{ name: `apad-${tag}.apadpkg`, data: p, size, chunked }, ...(s ? [{ name: "SHA256SUMS", data: s }] : [])]);
+  pub();
+
+  // ---- check ----
+  const c1 = keep(await R.check(A, o));
+  check("check: a newer release → \"Version … is available.\" with its notes as plain text", c1.state === "available" && c1.text === "Version 2026-02-01 2222222 is available." && c1.notes === "Line one of the notes.\nLine two <b>stays text</b>.", JSON.stringify(c1));
+  gh.publish("v2026.01.01-1111111", "", []);
+  const c2 = keep(await R.check(A, o));
+  check("check: the release is this version → up to date, nothing offered", c2.state === "current" && /up to date \(version 2026-01-01 1111111\)/.test(c2.text), JSON.stringify(c2));
+  { // D90: pre-releases — only for an install whose settings ask for them; then the one published last wins, drafts never
+    const preTag = "v2026.02.05-5555555", draftTag = "v2026.02.09-6666666", po = { ...o, pre: true };
+    gh.publish(preTag, "pre notes", [], { prerelease: true, also: true, published: "2026-02-05T10:00:00Z" });
+    gh.publish(draftTag, "", [], { draft: true, also: true, published: "2026-02-09T10:00:00Z" });
+    const off = keep(await R.check(A, o)), on = keep(await R.check(A, po));
+    check("pre-release: not offered by default (the regular release stays the answer); with the setting on it is, and says it was not checked on Windows; a draft never", off.state === "current" && on.state === "available" && on.tag === preTag && on.pre === true && on.text === "Version 2026-02-05 5555555 is available." + R.PRE_NOTE && on.notes === "pre notes", JSON.stringify([off, on]));
+    gh.publish("v2026.02.07-7777777", "", [], { also: true, published: "2026-02-07T10:00:00Z" });
+    const reg = keep(await R.check(A, po)), regOff = keep(await R.check(A, o));
+    check("pre-release: a regular release published after it takes its place, with and without the setting, and carries no pre-release words", reg.tag === "v2026.02.07-7777777" && !reg.pre && !/pre-release/.test(reg.text) && regOff.tag === reg.tag, JSON.stringify([reg, regOff]));
+    gh.publish(preTag, "", [], { prerelease: true });
+    const only = keep(await R.check(A, o)), onlyOn = keep(await R.check(A, po));
+    check("pre-release: when it is the only release, an install without the setting is told there is none; with it, offered", only.state === "error" && /no release/.test(only.text) && onlyOn.state === "available" && onlyOn.pre === true, JSON.stringify([only, onlyOn]));
+    const fd = join(A, "PERSONAL", "update", "release-check.json"); rmSync(fd, { force: true });
+    const d1 = await R.checkDaily(A, po), d2 = await R.checkDaily(A, po), d3 = await R.checkDaily(A, o); rmSync(fd, { force: true });
+    check("pre-release: the once-a-day answer is not reused after the setting changed", d1.state === "available" && d2.cached === true && !d3.cached && d3.state === "error", JSON.stringify([d1, d2, d3]));
+  }
+  gh.publish("v2025.12.01-3333333", "", []);
+  const c3 = keep(await R.check(A, o)), d3 = keep(await R.download(A, o));
+  check("check: a release older than this APAD → said so, Download refused", c3.state === "older" && !d3.ok && /nothing to download/.test(d3.error!) && !existsSync(STAGING), JSON.stringify([c3, d3]));
+  const noRepo = join(base, "no-repo"); mkdirSync(noRepo); writeFileSync(join(noRepo, "program-manifest.json"), JSON.stringify({ version: "x", files: {} }));
+  const c4 = keep(await R.check(noRepo, o));
+  check("check: an install that does not know its repository → the plain way (Update from a folder… once)", c4.state === "error" && c4.text === R.NO_REPO && !/\.\/apad|terminal/.test(c4.text));
+  { // the same day: the tag carries only the date, so a commit made after the release was published is newer and must
+    // not be offered that release
+    const i = (c: string) => ({ version: "2026-03-10 a1b2c3d", commit: "a1b2c3d".padEnd(40, "0"), committed: c, repo: "o/r" });
+    const r = { sha7: "d4e5f60", date: "2026-03-10", published: "2026-03-10T12:00:00Z" };
+    const v = [R.compare(i("2026-03-10T12:30:00Z"), r), R.compare(i("2026-03-10T11:00:00Z"), r), R.compare(i(""), r), R.compare(i("2026-03-10T23:00:00Z"), { ...r, published: undefined })];
+    check("versions of the same day: newer than the release → nothing offered; older → offered; nothing to compare → offered (download still refuses an older package)", JSON.stringify(v) === '["older","available","available","available"]', JSON.stringify(v));
+  }
+  { // an APAD updated from a development folder by a version older than D68 (program list without repo): the folder it
+    // was updated from names it — the promise "Update from a folder… once" holds
+    const src = join(base, "dev-checkout"); mkdirSync(src); Bun.spawnSync(["git", "init", "-q", src]); Bun.spawnSync(["git", "-C", src, "remote", "add", "origin", "https://github.com/test-owner/APAD.git"]);
+    const old = join(base, "old-daily"); mkdirSync(join(old, "PERSONAL", "update"), { recursive: true }); writeFileSync(join(old, "program-manifest.json"), JSON.stringify({ version: "2026-01-01 1111111", commit: "1111111", files: {} }));
+    const before = R.installed(old).repo; writeFileSync(join(old, "PERSONAL", "update", "source.txt"), src + "\n");
+    const after = R.installed(old).repo; rmSync(src, { recursive: true, force: true }); const gone = R.installed(old).repo;
+    check("an APAD whose program list names no repository takes it from the development folder it was updated from (its origin); none known → still the plain way", before === "" && after === "test-owner/APAD" && gone === "", JSON.stringify({ before, after, gone }));
+  }
+  pub();
+
+  // ---- GitHub says no ----
+  const reasons: Record<string, RegExp> = { "401": /did not accept your GitHub token.*Sign-in & secrets/, "403": /refused access to the releases of test-owner\/APAD/, rate: /limiting how often APAD may ask right now\. Try again after \d\d:\d\d\./, "429": /limiting how often/, "500": /HTTP 500/ };
+  const got: Record<string, string> = {};
+  for (const m of Object.keys(reasons) as any[]) { gh.setMode(m); got[m] = keep(await R.download(A, o)).error ?? ""; }
+  gh.setMode("none"); got["404 with a token"] = keep(await R.download(A, o)).error ?? "";
+  got["404 without a token"] = keep(await R.download(A, { gh: null })).error ?? "";
+  gh.setMode("ok");
+  const offlineUrl = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const u = `http://127.0.0.1:${s.port}`; s.stop(true); return u; })();
+  process.env.APAD_TEST_GITHUB_API = offlineUrl; got.offline = keep(await R.download(A, o)).error ?? ""; process.env.APAD_TEST_GITHUB_API = gh.url;
+  const plainOk = Object.entries(reasons).every(([k, re]) => re.test(got[k])) && /no release of test-owner\/APAD that your GitHub token can open/.test(got["404 with a token"])
+    && /GitHub shows no release of .* without a sign-in: none is published yet, or the repository is private\..*enter a GitHub token.*APAD menu → Sign-in & secrets/.test(got["404 without a token"]) && /could not reach GitHub/.test(got.offline)
+    && Object.values(got).every((t) => !/\n|\.\/apad|gh auth|terminal|Error:|\bat \S+:\d+/.test(t));
+  check("GitHub says no — 401, 403, rate limit, 429, 500, 404 with and without a token, offline → one plain line each, nothing staged", plainOk && !existsSync(STAGING), JSON.stringify(got));
+
+  // ---- the download is checked ----
+  pub(pkg, Buffer.from(`${"0".repeat(64)}  apad-${TAG}.apadpkg\n`));
+  const w1 = keep(await R.download(A, o));
+  check("download: a package that does not match its published checksum is refused, nothing staged", !w1.ok && /does not match its published checksum/.test(w1.error!) && !existsSync(STAGING), JSON.stringify(w1));
+  pub(pkg, null); const w2 = keep(await R.download(A, o));
+  pub(pkg, sums(pkg, "apad-some-other.apadpkg")); const w2b = keep(await R.download(A, o));
+  check("download: no checksum asset, or a SHA256SUMS without a line for the package → refused, nothing staged", !w2.ok && /no APAD package with its checksum/.test(w2.error!) && !w2b.ok && /publishes no checksum for its package/.test(w2b.error!) && !existsSync(STAGING), JSON.stringify([w2, w2b]));
+  pub(pkg, sums(pkg), TAG, 10 ** 9); const w3 = keep(await R.download(A, o));
+  const small = { ...o, limits: { ...R.LIMITS, download: 4096 } };
+  pub(pkg, sums(pkg), TAG, 100); const w4 = keep(await R.download(A, small));
+  pub(pkg, sums(pkg), TAG, 100, true); const w4b = keep(await R.download(A, small));
+  check("download: a size above the limit — claimed by the release, by the download's length, or only met while reading → refused, nothing staged", [w3, w4, w4b].every((w) => !w.ok && /larger than APAD accepts, so it was not downloaded/.test(w.error!)) && !existsSync(STAGING), JSON.stringify([w3, w4, w4b]));
+  const evil = rawPkg([{ path: "../outside.txt", size: 3, type: "file" }], [Buffer.from("abc")]);
+  pub(evil, sums(evil)); const w5 = keep(await R.download(A, o));
+  check("download: a release whose package leads out of its folder is refused, nothing staged or written outside", !w5.ok && /leads out of the folder/.test(w5.error!) && !existsSync(STAGING) && !readdirSync(tmpdir()).some((n) => n === "outside.txt"), JSON.stringify(w5));
+  const old = pkgOf("4444444".padEnd(40, "0"), "2025-06-01T00:00:00Z"); gh.publish("v2026.03.01-4444444", "", [{ name: "apad-v2026.03.01-4444444.apadpkg", data: old }, { name: "SHA256SUMS", data: sums(old, "apad-v2026.03.01-4444444.apadpkg") }]);
+  const w6 = keep(await R.download(A, o));
+  check("download: a package whose commit is older than this APAD (its tag says newer) is refused", !w6.ok && /older than this APAD/.test(w6.error!) && !existsSync(STAGING), JSON.stringify(w6));
+  // more refusals: another repository, no date, files outside the install set, wrong name or size, no network in a test run
+  const fl = R.folderFiles(Nw, programFiles(Nw, "install")), meta = { version: `2026-02-01 ${NEW.slice(0, 7)}`, commit: NEW, committed: "2026-02-01T00:00:00Z", repo: "test-owner/APAD" };
+  const cases: [string, Uint8Array, RegExp][] = [
+    ["another repository", R.pack(fl, { ...meta, repo: "evil/other" }).pkg, /names another repository/],
+    ["no date", R.pack(fl, { ...meta, committed: "not a date" }).pkg, /does not say when it was made/],
+    ["a file outside the install set", R.pack([...fl, { path: "agent/evil.md", data: Buffer.from("x"), exec: false } as any], meta).pkg, /not part of an installed APAD \(agent\/evil\.md/],
+  ];
+  const qk: any[] = [];
+  for (const [n, p, re] of cases) { pub(p, sums(p)); const w = keep(await R.download(A, o)); qk.push([n, !w.ok && re.test(w.error!) && !existsSync(STAGING), w.error]); }
+  check("download: a package naming another repository, one without a date, one with files outside the install set → refused, nothing staged (QK-03/04)", qk.every((x) => x[1]), JSON.stringify(qk));
+  gh.publish(TAG, "", [{ name: "other-name.apadpkg", data: pkg }, { name: "SHA256SUMS", data: sums(pkg, "other-name.apadpkg") }]); const w7 = keep(await R.download(A, o));
+  pub(pkg, sums(pkg), TAG, pkg.length - 7); const w8 = keep(await R.download(A, o));
+  pub(pkg, Buffer.alloc(70 * 1024, 65)); const w9 = keep(await R.download(A, o));
+  check("download: a package named unlike the release, one of another size than stated → refused; an oversized checksum file is named as such (QK-05/06)",
+    !w7.ok && /does not look like an APAD release/.test(w7.error!) && !w8.ok && /not the size the release states/.test(w8.error!) && !w9.ok && /checksum file is larger/.test(w9.error!) && !existsSync(STAGING), JSON.stringify([w7, w8, w9]));
+  { const prev = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API; process.env.APAD_NO_FETCH = "1"; gh.seen.length = 0;
+    const w10 = keep(await R.download(A, o)), c10 = keep(await R.check(A, o)); delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = prev;
+    check("a test run (APAD_NO_FETCH, no stand-in) never contacts GitHub — neither Check nor Download and check (QK-01)", !w10.ok && /switched off \(test run\)/.test(w10.error!) && c10.state === "error" && /switched off/.test(c10.text) && gh.seen.length === 0, JSON.stringify([w10, c10])); }
+  pub();
+
+  // ---- the good one: staged by the update core ----
+  pub(); gh.seen.length = 0;
+  const tmpBefore = new Set(readdirSync(tmpdir()));
+  const ok1 = keep(await R.download(A, o)), st = core.status(A);
+  check("download → hash checked → unpacked → staged by the update core (verify + leak check), labelled as the release", ok1.ok && st.staged?.version === "2026-02-01 2222222" && st.staged?.source === `GitHub release ${TAG}` && read(join(STAGING, "web", "index.html")).includes(MARK) && core.verify(A) === null, JSON.stringify([ok1, st]));
+  check("download: the temp folder is gone; the release is not remembered as a folder to update from", !readdirSync(tmpdir()).some((n) => !tmpBefore.has(n) && n.startsWith("apad-release-")) && !existsSync(join(UPD, "source.txt")));
+  const apiReq = gh.seen.filter((s) => s.host === "api"), objReq = gh.seen.filter((s) => s.host === "objects");
+  check("token: only in the Authorization header, and only to the API (the storage host behind the redirect gets none)", apiReq.length >= 3 && apiReq.every((s) => s.auth === `Bearer ${TOKEN}`) && objReq.length === 2 && objReq.every((s) => s.auth === null), JSON.stringify(gh.seen));
+  const inFiles: string[] = []; const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(TOKEN)) inFiles.push(p); } }; walk(base);
+  check("token: in no answer and no file", !JSON.stringify(answers).includes(TOKEN) && inFiles.length === 0, inFiles.join(", "));
+  const ck = keep(await R.checkDaily(A, o)), n0 = gh.seen.length, ck2 = await R.checkDaily(A, o);
+  check("the portal opening asks at most once a day (the second answer is the kept one, GitHub is not asked)", ck.state === "available" && (ck2 as any).cached === true && gh.seen.length === n0 && !read(join(UPD, "release-check.json")).includes(TOKEN));
+
+  { // D102: a repository that moved (server/moved.json of the install's own program): asked at the new place
+    const mv = (name: string, map: unknown, repo = "test-owner/apad-old") => { const d = join(base, name); mkdirSync(join(d, "server"), { recursive: true }); writeFileSync(join(d, "program-manifest.json"), JSON.stringify({ version: "x", commit: "1", repo, files: {} })); if (map !== undefined) writeFileSync(join(d, "server", "moved.json"), typeof map === "string" ? map : JSON.stringify(map)); return d; };
+    const r = {
+      moved: R.installed(mv("mv1", { "test-owner/apad-old": "test-owner/APAD" }, "Test-Owner/APAD-old")).repo,
+      hops: R.installed(mv("mv2", { "test-owner/apad-old": "a/b", "a/b": "c/d", "c/d": "e/f", "e/f": "g/h" })).repo,
+      loop: R.installed(mv("mv3", { "test-owner/apad-old": "a/b", "a/b": "test-owner/apad-old" })).repo,
+      bad: R.installed(mv("mv4", { "test-owner/apad-old": "not a repository" })).repo,
+      unreadable: R.installed(mv("mv5", "{not json")).repo, none: R.installed(mv("mv6", undefined)).repo, other: R.installed(mv("mv7", { "x/y": "z/w" })).repo,
+    };
+    check("moved repository (D102): the manifest's old name is followed to the new one (any case, at most 3 hops); a loop, a bad value, an unreadable or missing file, or no entry → the manifest's name",
+      r.moved === "test-owner/APAD" && r.hops === "e/f" && r.loop === "test-owner/apad-old" && r.bad === "test-owner/apad-old" && r.unreadable === "test-owner/apad-old" && r.none === "test-owner/apad-old" && r.other === "test-owner/apad-old", JSON.stringify(r));
+    // an install on the old name: asks the new one, takes a package naming the new one (any case), refuses one naming a third
+    const B = join(base, "moved APAD"); if (!makeCopy(B, {}).ok) throw new Error("moved copy");
+    const mfB = join(B, "program-manifest.json"), mB = JSON.parse(read(mfB)); Object.assign(mB, { version: "2026-01-01 1111111", commit: "1111111".padEnd(40, "0"), committed: "2026-01-01T10:00:00Z", repo: "test-owner/apad-old" }); writeFileSync(mfB, JSON.stringify(mB, null, 1) + "\n");
+    writeFileSync(join(B, "server", "moved.json"), JSON.stringify({ "test-owner/apad-old": "test-owner/apad" }));
+    const third = R.pack(R.folderFiles(Nw, programFiles(Nw, "install")), { version: `2026-02-01 ${NEW.slice(0, 7)}`, commit: NEW, committed: "2026-02-01T00:00:00Z", repo: "test-owner/third" }).pkg;
+    pub(third, sums(third)); const m1 = keep(await R.download(B, o));
+    pub(); gh.seen.length = 0; const m2 = keep(await R.download(B, o)), stB = core.status(B);
+    check("moved repository (D102): an install that names the old repository asks the new one; a package naming the new one is staged, one naming a third is refused",
+      !m1.ok && /names another repository \(test-owner\/third\)/.test(m1.error!) && m2.ok && stB.staged?.version === "2026-02-01 2222222" && gh.seen.some((x) => x.path === "/repos/test-owner/apad/releases/latest") && !gh.seen.some((x) => /apad-old/.test(x.path)), JSON.stringify([m1, m2.error, gh.seen.map((x) => x.path)]));
+  }
+
+  // ---- gh auth token: the fallback sign-in ----
+  const fakeGh = join(base, "fake-gh.ts"), ghRec = join(base, "fake-gh.json"), GH_TOKEN_FAKE = `${"gh" + "o_"}fake${"x".repeat(30)}`;
+  writeFileSync(fakeGh, `require("node:fs").writeFileSync(${JSON.stringify(ghRec)}, JSON.stringify(process.argv.slice(2))); console.log(${JSON.stringify(GH_TOKEN_FAKE)});`);
+  const au = R.auth("", [process.execPath, fakeGh]); gh.seen.length = 0;
+  const c5 = keep(await R.check(A, { gh: [process.execPath, fakeGh] }));
+  check("sign-in: no token in the settings → the GitHub CLI's (`gh auth token`), sent the same way; settings win when set", au?.from === "gh" && au.token === GH_TOKEN_FAKE && JSON.parse(read(ghRec)).join(" ") === "auth token" && c5.state === "available" && gh.seen.every((s) => s.host !== "api" || s.auth === `Bearer ${GH_TOKEN_FAKE}`) && R.auth("mine", [process.execPath, fakeGh])?.from === "settings" && R.auth("", null) === null, JSON.stringify([au?.from, c5.state]));
+
+  // ---- the release tool: a development checkout of its own (a copy of these program files, committed, "pushed") ----
+  const T = join(base, "dev"), O = join(base, "origin.git"), hooks = join(base, "no-hooks"); mkdirSync(hooks);
+  const env: Record<string, string> = { ...process.env as any, APAD_RELEASE_USAGE_CHECK: "off", APAD_NO_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "APAD_TEST_GITHUB_API"]) delete env[k];
+  const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() + r.stderr.toString() }; };
+  for (const f of programFiles(APAD_DIR, "dev")) { const d = join(T, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, readFileSync(join(APAD_DIR, ...f.split("/")))); if (!WIN && (statSync(join(APAD_DIR, ...f.split("/"))).mode & 0o111)) chmodSync(d, 0o755); }
+  g(T, "init", "-q"); g(T, "add", "-A"); g(T, "commit", "-qm", "test release");
+  const PATHK = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH"; // Windows: `Path`
+  const shimDir = join(base, "shim"), ghArgv = join(base, "gh-argv.json"); mkdirSync(shimDir);
+  writeFileSync(join(base, "gh-rec.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ghArgv)}, JSON.stringify(process.argv.slice(2)));`);
+  if (WIN) { const c = Bun.spawnSync([process.execPath, "build", "--compile", join(base, "gh-rec.ts"), "--outfile", join(shimDir, "gh.exe")], { stdout: "pipe", stderr: "pipe" }); if (c.exitCode !== 0) throw new Error("could not build the stand-in gh"); }
+  else { gShim = join(shimDir, "gh"); writeFileSync(gShim, `#!/bin/sh\nexec "${process.execPath}" "${join(base, "gh-rec.ts")}" "$@"\n`); chmodSync(gShim, 0o755); }
+  env[PATHK] = shimDir + delimiter + (env[PATHK] ?? "");
+  const rel = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: 120000 }); const out = r.stdout.toString().trim().split("\n").pop() ?? ""; let j: any = {}; try { j = JSON.parse(out); } catch {} return { code: r.exitCode, j, err: r.stderr.toString() }; };
+  const n1 = rel("--dry-run", "--out", join(base, "n1"));
+  g(base, "init", "-q", "--bare", O); g(T, "remote", "add", "origin", O); g(T, "push", "-q", "origin", "HEAD:refs/heads/main"); g(T, "fetch", "-q", "origin");
+  g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");
+  const n2 = rel("--dry-run", "--out", join(base, "n2"));
+  const gd = resolve(T, g(T, "rev-parse", "--git-dir").out.split("\n")[0]), tree = g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0];
+  writeFileSync(join(gd, "apad-green"), tree + "\n"); writeFileSync(join(T, "README.md"), read(join(T, "README.md")) + "not committed\n");
+  const n3 = rel("--dry-run", "--out", join(base, "n3")); g(T, "checkout", "--", "README.md");
+  check("release tool: refuses a HEAD not on origin, one without the green record, and a tree that is not clean", n1.code === 1 && /not on origin/.test(n1.j.error) && n2.code === 1 && /green record/.test(n2.j.error) && n3.code === 1 && /not clean/.test(n3.j.error), JSON.stringify([n1.j, n2.j, n3.j]));
+  const out = join(base, "release-out"), dr = rel("--dry-run", "--out", out), head = g(T, "rev-parse", "HEAD").out.split("\n")[0];
+  const u2 = dr.code === 0 ? R.unpack(new Uint8Array(readFileSync(dr.j.package)), join(base, "dry-unpacked")) : { ok: false, error: dr.err };
+  const set = u2.ok ? Object.keys(u2.manifest.files).sort() : [], want = programFiles(T, "install");
+  const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", join(base, "dry-unpacked")], { stdout: "pipe", stderr: "pipe" });
+  const sumLine = read(join(out, "SHA256SUMS")).trim();
+  check("release tool --dry-run: a package of exactly the install set (no agent/, PERSONAL/, runtime/, playbook), leak check clean, its SHA256SUMS line, nothing published",
+    dr.code === 0 && dr.j.dryRun === true && JSON.stringify(set) === JSON.stringify(want) && !set.some((f) => /^(agent|PERSONAL|runtime|agentic-pipeline-playbook|\.git)(\/|$)|^CLAUDE\.md$/.test(f)) && lc.exitCode === 0
+      && u2.ok && u2.manifest.repo === "test-owner/APAD" && u2.manifest.commit === head && sumLine === `${dr.j.sha256}  apad-${dr.j.tag}.apadpkg` && !existsSync(ghArgv), JSON.stringify({ dr: dr.j, err: dr.err.slice(-300), extra: set.filter((f) => !want.includes(f)), missing: want.filter((f) => !set.includes(f)) }));
+  { // D103: the hosted checks are asked before publishing; an answer that is not a green HEAD refuses the release
+    const prev = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // nothing listens: GitHub cannot be asked
+    const wr = rel("--out", join(base, "release-out-wf")); if (prev === undefined) delete env.APAD_TEST_GITHUB_API; else env.APAD_TEST_GITHUB_API = prev;
+    check("release tool (D103): when the hosted checks of HEAD cannot be confirmed green, nothing is published and the reason is named", wr.code === 1 && /hosted checks are not ready/.test(wr.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(wr.j).slice(0, 400));
+  }
+  const notes = join(base, "notes.txt"); writeFileSync(notes, "What is new\n");
+  const pr = rel("--notes", notes, "--out", join(base, "release-out-2")), argv = JSON.parse(read(ghArgv) || "[]");
+  const tag = pr.j.tag, ver = pr.j.version;
+  { // D90
+    const pd = rel("--dry-run", "--prerelease", "--out", join(base, "release-out-3"));
+    check("release tool --prerelease: gh gets --prerelease and a title that says so; without the option neither", pd.code === 0 && pd.j.prerelease === true && pd.j.gh.includes("--prerelease") && pd.j.gh[pd.j.gh.indexOf("--title") + 1] === `APAD ${pd.j.version} (pre-release)` && pr.j.prerelease === false && !pr.j.gh.includes("--prerelease"), JSON.stringify([pd.j, pd.err.slice(-200)]));
+  }
+  check("release tool: the stand-in gh gets `release create <tag> <package> SHA256SUMS --repo <origin> --target <HEAD> --title … --notes-file …`",
+    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", resolve(notes)]) && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
+  { // D102: a release from a repository that moved is refused without --bridge
+    const key = Object.keys(JSON.parse(read(join(T, "server", "moved.json")) || "{}"))[0];
+    if (key) {
+      g(T, "remote", "set-url", "origin", `https://github.com/${key}.git`);
+      const b1 = rel("--dry-run", "--out", join(base, "bridge-1")), b2 = rel("--dry-run", "--bridge", "--out", join(base, "bridge-2"));
+      g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");
+      check("release tool (D102): a repository that moved (server/moved.json) → refused, naming where it moved; with --bridge it is made", b1.code === 1 && /moved\.json sends the installs/.test(b1.j.error) && b2.code === 0 && b2.j.dryRun === true, JSON.stringify([b1.j, b2.j, b2.err.slice(-300)]));
+    } else check("release tool (D102): server/moved.json names a moved repository", false, "no entry");
+  }
+} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+finally {
+  gh.stop();
+  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
+}
+const badN = results.filter((x) => !x).length;
+console.log(`release-test: ${results.length - badN}/${results.length} ok`);
+process.exit(badN ? 1 : 0);

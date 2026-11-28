@@ -1,0 +1,892 @@
+// Sessions: one PTY (Bun.spawn({terminal})) per session, raw bytes fanned out to WS viewers,
+// with a scrollback ring replayed on (re)attach. Sessions outlive their viewers.
+// M2: metadata persisted in PERSONAL/state/sessions.json, final screens in PERSONAL/state/screens/<id>.bin, so ended
+// and interrupted (server restart / ./apad stop) sessions stay viewable and resumable.
+import type { ServerWebSocket } from "bun";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants as osConstants, homedir, hostname } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { workDir, killTreeAsync, replaceFile, WIN } from "./os";
+import { apadPython } from "./python";
+import type { Config } from "./config";
+import { APAD_DIR, splitCommand } from "./config";
+import { checkWrite, ensureWork, isApadFolder } from "./layout";
+import { inside, key, permPath, real } from "./paths";
+
+export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
+// The helper never sees the raw config (it may hold secrets): it reads a redacted view and changes non-secret
+// values through `./apad config set` (which refuses secret keys). Reading/editing the file itself is denied.
+// D60: the helper works in PERSONAL/work (its `./apad` is a shim there) and reads the example through `config example`
+export const HELPER_TOOLS = ["Bash(./apad config example)", "Bash(./apad config show)", "Bash(./apad config set *)",
+  "Bash(./apad check-config)", "Bash(./apad doctor)"];
+// D60: the settings live in PERSONAL/ (an old folder: in the APAD folder itself until they move) — both denied
+export const HELPER_DENY = ["Read(./APAD.config.md)", "Edit(./APAD.config.md)", "Read(./PERSONAL/**)", "Edit(./PERSONAL/**)", "Bash(./apad config * --config*)", "Bash(cat *)", "Bash(grep *)", "Bash(head *)", "Bash(tail *)", "Bash(less *)", "Bash(more *)",
+  // QG-06 defence in depth (not airtight): the obvious ways to print the environment
+  "Bash(env)", "Bash(env *)", "Bash(printenv)", "Bash(printenv *)", "Bash(set)", "Bash(export)", "Bash(export -p)", "Bash(declare *)", "Bash(echo *)", "Bash(printf *)", "Bash(sed *)", "Bash(awk *)",
+  "Read(/proc/**)", "Read(//proc/**)"];
+/** R15: what the integration helper may never do — push, change remotes or git settings, reach the network, print
+ *  the environment (defence in depth, like the setup helper's list). Project code is not pre-approved either: every
+ *  other command asks the user in the session. */
+export const INTEGRATE_DENY = ["Bash(git push)", "Bash(git push *)", "Bash(git remote *)", "Bash(git config *)", "Bash(git -c *)", "Bash(git -C *)", "Bash(git --git-dir*)", "Bash(git --work-tree*)", "Bash(git diff --no-index*)", "Bash(git submodule *)",
+  "Bash(git reset --hard*)", "Bash(git clean *)", "Bash(git filter-branch *)", "Bash(git filter-repo *)", "Bash(gh *)", "Bash(curl *)", "Bash(wget *)", "WebFetch", "WebSearch",
+  "Bash(env)", "Bash(env *)", "Bash(printenv)", "Bash(printenv *)", "Bash(set)", "Bash(export)", "Bash(export -p)", "Bash(declare *)", "Read(/proc/**)", "Read(//proc/**)"];
+/** QJ-02/03: exact commands only, never a pattern — any free argument of git reads or writes files anywhere
+ *  (`diff --no-index <file>`, `--output=<file>`, `commit -F <file>`, `--pathspec-from-file=<file>`), and the helper
+ *  may meet instructions planted in a project. Everything else, also each commit, is asked of the user. */
+const INTEGRATE_GIT = ["git status", "git status --short", "git status --porcelain", "git diff", "git diff --stat", "git diff --cached", "git diff --cached --stat", "git diff --staged", "git diff --staged --stat",
+  "git log --oneline", "git log --oneline -5", "git log --oneline -10", "git log --oneline -20", "git log -1", "git log -1 --stat", "git log -5", "git show --stat", "git show --stat HEAD",
+  "git branch", "git branch --show-current", "git branch -a", "git stash list", "git add -A"];
+/** R15: pre-approved for the integration helper — reading the playbook, git's read commands, commits on the branch,
+ *  and the playbook's own stamper and adoption check (native and forward-slash spellings of its path). */
+export function integrateTools(pb: string, dir = "."): string[] {
+  const forms = [...new Set([pb, pb.replace(/\\/g, "/")])], where = [...new Set([".", dir, dir.replace(/\\/g, "/")])]; // the project: `.` or its full path
+  const check = ["", " --list", " --new", " --new --list"];
+  return [`Read(${permPath(pb)}/**)`, ...INTEGRATE_GIT.map((c) => `Bash(${c})`),
+    ...forms.flatMap((f) => [...["python3", "python", "py -3"].flatMap((py) => where.flatMap((w) => check.map((a) => `Bash(${py} ${f}/bin/adoption-check ${w}${a})`))), ...where.map((w) => `Bash(bash ${f}/bin/new-project ${w} --adopt)`)])];
+}
+/** D60: the rules that keep a Claude session out of the owner's personal files — of this APAD folder and of
+ *  every other APAD folder it can reach (`<dir>` in Claude Code's rule form): PERSONAL/, and an old folder's root
+ *  `state/` and `APAD.config.md*`. Passed twice: as `--disallowedTools` (the guard) and as `permissions.deny` in the
+ *  injected `--settings` (a second net). */
+export function personalDeny(dirs: string[]): string[] {
+  const out: string[] = [];
+  for (const d of dirs) { const p = permPath(d); out.push(`Read(${p}/PERSONAL/**)`, `Edit(${p}/PERSONAL/**)`,`Read(${p}/state/**)`, `Edit(${p}/state/**)`, `Read(${p}/APAD.config.md*)`, `Edit(${p}/APAD.config.md*)`); }
+  return [...new Set(out)];
+}
+/** The one text when the guard cannot be passed to Claude Code. */
+export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Health shows what to do.";
+/** The owner's own `--disallowedTools` / `--disallowed-tools` values in the extra options, taken out to be merged into APAD's list. */
+function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
+  const rest: string[] = [], own: string[] = [];
+  for (let i = 0; i < extra.length; i++) {
+    const m = extra[i].match(/^--disallowed-?tools(?:=(.*))?$/i);
+    if (!m) { rest.push(extra[i]); continue; }
+    if (m[1] !== undefined) { own.push(m[1]); continue; }
+    while (i + 1 < extra.length && !extra[i + 1].startsWith("-")) own.push(extra[++i]);
+  }
+  return { rest, own };
+}
+import { transcriptPath } from "./projects";
+import { claudeDir, statusLineSettings, type UsageStore } from "./usage";
+
+export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
+type Viewer = ServerWebSocket<ViewerData>;
+
+const MAX_VIEWER_BUFFER = 8 * 1024 * 1024; // drop a viewer that stops reading
+const CLAMP = (n: unknown, lo: number, hi: number, d: number) =>
+  typeof n === "number" && Number.isFinite(n) && n >= 1 ? Math.min(hi, Math.max(lo, Math.round(n))) : d;
+// sane terminal size range (QA-07): nonsense (missing, <1, NaN) = default/unchanged, extremes clamped
+export const COLS = [10, 500] as const, ROWS = [4, 300] as const;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Variables that identify a *parent* Claude Code session; a child must not inherit them
+// (APAD may itself be started from inside a claude session).
+const PARENT_SESSION_VAR = /^(CLAUDECODE|CLAUDE_PID|AI_AGENT|CLAUDE_EFFORT|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT|CHILD_SESSION|SESSION_\w+|MESSAGING_\w+|BRIDGE_\w+))$/;
+
+/** D69: which running sessions make "Stop APAD?" ask first — conversations (they can be resumed), not APAD's own
+ *  tasks (Claude HUD install on a folder's first start, installs, updates: not resumable, re-run when needed). */
+export function asksBeforeStop(m: { mode: string }): boolean { return m.mode !== "task"; }
+
+export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  // Windows: variable names are case-insensitive (Path / PATH) — every rule below matches them that way
+  const norm = (k: string) => (WIN ? k.toUpperCase() : k);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !PARENT_SESSION_VAR.test(norm(k))) env[k] = v;
+  }
+  const del = (name: string) => { for (const k of Object.keys(env)) if (norm(k) === name) delete env[k]; };
+  del("OLDPWD"); // the launcher's, meaningless in the project (QA-10)
+  if (cwd) env.PWD = cwd;
+  env.TERM = "xterm-256color";
+  env.COLORTERM = "truecolor";
+  // Credentials come from the settings (PERSONAL/APAD.config.md) only: an inherited API key / auth token / OAuth token in the server's
+  // own environment never reaches a session (it would silently change who pays, or whose plan is used).
+  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) del(k);
+  if (cfg.apiKey) env.ANTHROPIC_API_KEY = cfg.apiKey;
+  else if (cfg.oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = cfg.oauthToken; // portable subscription sign-in
+  if (cfg.configDir) { del("CLAUDE_CONFIG_DIR"); env.CLAUDE_CONFIG_DIR = cfg.configDir; }
+  { // E2E-11: Claude Code's official installer puts it in <home>/.local/bin, often not on PATH (Windows always says so):
+    // appended (the user's own order wins), looked up now — an install made while APAD runs is reached at once
+    const pk = Object.keys(env).find((k) => norm(k) === "PATH") ?? (WIN ? "Path" : "PATH"), sep = WIN ? ";" : ":";
+    const ub = join(env.USERPROFILE || env.HOME || homedir(), ".local", "bin"), parts = (env[pk] ?? "").split(sep);
+    const same = (p: string) => WIN ? p.toLowerCase().replace(/\\$/, "") === ub.toLowerCase() : p.replace(/\/$/, "") === ub;
+    if (existsSync(ub) && !parts.some(same)) env[pk] = [...parts.filter(Boolean), ub].join(sep);
+    // E2E-22 / D105: the Python APAD installed for the user (both systems) — sessions run the playbook's tools with it;
+    // appended, so a system Python on the user's own PATH wins
+    const ap = apadPython(), pd = ap ? dirname(ap) : "";
+    const sameDir = (p: string) => WIN ? p.toLowerCase().replace(/\\$/, "") === pd.toLowerCase() : p.replace(/\/$/, "") === pd;
+    if (pd && !(env[pk] ?? "").split(sep).some(sameDir)) env[pk] = env[pk] ? `${env[pk]}${sep}${pd}` : pd;
+  }
+  if (WIN) { // the status-line wrapper is started as plain `bun` (see usage.ts): APAD's Bun goes LAST on PATH
+    const pk = Object.keys(env).find((k) => norm(k) === "PATH") ?? "Path";
+    const dir = dirname(process.execPath), parts = (env[pk] ?? "").split(";");
+    if (!parts.some((p) => p.toLowerCase().replace(/\\$/, "") === dir.toLowerCase())) env[pk] = [...parts.filter(Boolean), dir].join(";");
+  }
+  return env;
+}
+
+// QG-05: tasks whose output carries a secret (setup-token prints the portable sign-in token; claude-login shows
+// a sign-in link and code, D60): their screen is never written to disk (no final screen, no periodic
+// snapshot) and leaves memory when the session is closed
+export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
+export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
+export const SPECIAL = new Set<Mode>(["helper", "playbook", "sync"]);
+export type State = "live" | "ended" | "interrupted";
+export interface Meta {
+  id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
+  reduced?: boolean; quickExit?: boolean; dropped?: string[];
+  mode: Mode; resumeId: string | null; extra: string[];
+  claudeSessionId: string | null; transcriptPath: string | null;
+  startedAt: string; endedAt: string | null; exitCode: number | null; state: State;
+  exitSignal?: string | null; closedByUser?: boolean; tokenShown?: boolean;
+  /** R15 integration helper: the playbook it applies, untrusted = the project's own Claude settings, hooks and MCP
+   *  servers are not loaded; opening = the first message (not repeated on resume) */
+  integrate?: { pb: string; untrusted: boolean; opening: string };
+  /** D95 Remote Control: asked for at the start (with the name it shows), or why not; `link` = Claude Code's own
+   *  session on claude.ai once its Remote Control is connected (read from Claude Code's session list) */
+  rc?: { on: boolean; name?: string; why?: string; own?: boolean; link?: string | null };
+  /** R10-01: started again without Remote Control after Claude Code stopped right away with it */
+  noRc?: boolean; retryOf?: string;
+}
+
+// Flags that pick which conversation runs; APAD's own mode flags must not be combined with them.
+const SESSION_FLAGS = new Set(["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--teleport"]);
+const takesValue = (a: string) => a === "--session-id";
+export const hasSessionFlag = (extra: string[]) => extra.some((a) => SESSION_FLAGS.has(a.split("=")[0]));
+/** Drop conversation-selection flags (for resume of a session launched with e.g. --continue). */
+export function stripSessionFlags(extra: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i], k = a.split("=")[0];
+    if (!SESSION_FLAGS.has(k)) { out.push(a); continue; }
+    if (a.includes("=")) continue;
+    if (takesValue(k) || ((k === "-r" || k === "--resume") && UUID.test(extra[i + 1] ?? ""))) i++;
+  }
+  return out;
+}
+
+/** Normalize user-supplied extra args: string → split without any shell; array → strings only.
+ *  Never rewritten (QB-02): conversation-selection flags and --settings are refused with the flag named
+ *  (APAD's launch options own those; --settings would break usage capture); unterminated quotes refused. */
+export function parseExtra(x: unknown): { args: string[] } | { error: string } {
+  if (x === undefined || x === null || x === "") return { args: [] };
+  let args: string[];
+  if (typeof x === "string") {
+    if (x.length > 4000) return { error: "extra arguments too long (max 4000 characters)" };
+    let q: string | null = null;
+    for (const ch of x) { if (q) { if (ch === q) q = null; } else if (ch === "'" || ch === '"') q = ch; }
+    if (q) return { error: `extra arguments: unterminated ${q === '"' ? "double" : "single"} quote` };
+    args = splitCommand(x);
+  } else if (Array.isArray(x) && x.length <= 100 && x.every((a) => typeof a === "string" && a.length <= 4000)) args = x as string[];
+  else return { error: "args must be a string or an array of strings" };
+  for (const a of args) {
+    const k = a.split("=")[0];
+    if (SESSION_FLAGS.has(k)) return { error: `extra arguments: ${k} picks the conversation — use the launch options (new / continue / resume / pick) instead` };
+    if (k === "--settings") return { error: "extra arguments: --settings is not allowed (APAD passes its own settings for the usage strip; put settings in your Claude settings files)" };
+  }
+  return { args };
+}
+// control chars + bidi overrides/isolates (QB-12): a label must display as typed
+export const cleanLabel = (l: unknown) => (typeof l === "string" ? l.replace(/[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80) : "");
+
+export class Session {
+  meta: Meta;
+  cols: number;
+  rows: number;
+  private ring: Uint8Array[] = [];
+  private ringBytes = 0;
+  truncated = false;
+  // Last-set state of DEC private modes (bracketed paste, focus events, mouse, alt screen, cursor...).
+  // TUIs set these once at start; once the ring drops that prefix, a replay would lose them.
+  private modes = new Map<string, string>();
+  private modeCarry = "";
+  readonly viewers = new Set<Viewer>();
+  // Exactly one viewer answers terminal queries (DA, DSR, OSC colour…) so the program gets one
+  // reply per query (QA-01): the one that last typed or resized — the same one that owns the size.
+  private responder: Viewer | null = null;
+  snapDirty = false; // output since the last periodic screen snapshot
+  proc: Bun.Subprocess | null = null;
+  argv: string[] = [];
+
+  /** someone typed into it or dismissed it (then a quick exit is theirs, not a refused option) */
+  typed = false;
+  constructor(meta: Meta, private mgr: SessionManager, cols = 120, rows = 32) {
+    this.meta = meta; this.cols = cols; this.rows = rows;
+  }
+
+  spawn(argv: string[], cfg: Config) {
+    this.argv = argv;
+    this.proc = Bun.spawn(argv, {
+      cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
+      env: this.envFor(cfg),
+      terminal: {
+        cols: this.cols, rows: this.rows, name: "xterm-256color",
+        data: (_t, data) => this.output(data, cfg.scrollbackBytes),
+      },
+      onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
+    });
+    queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
+  }
+
+  /** QG-06: the helper and the sync session get the portable token only when it is the ONLY sign-in (a machine
+   *  login present → they use that, and the token stays out of their environment). */
+  private envFor(cfg: Config): Record<string, string> {
+    const env: Record<string, string> = { ...childEnv(cfg, this.meta.path), APAD_USAGE_DIR: this.mgr.usageDir };
+    if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
+    // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
+    if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
+    if ((this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
+      const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
+      if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    }
+    return env;
+  }
+
+  /** A persisted (not running) session: its final screen comes from disk. */
+  loadScreen(bytes: Uint8Array) { if (bytes.byteLength) { this.ring = [bytes]; this.ringBytes = bytes.byteLength; } }
+
+  get id() { return this.meta.id; }
+  get name() { return this.meta.name || basename(this.meta.path); }
+  get running() { return this.meta.state === "live"; }
+
+  private tokTail = "";
+  private output(data: Uint8Array, cap: number) {
+    const copy = data.slice(); // callback buffer may be reused
+    if (this.meta.taskId === "setup-token" && !this.meta.tokenShown) { // E2E-21: only "a token was printed", never the token
+      this.tokTail = (this.tokTail + new TextDecoder().decode(copy).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")).slice(-64);
+      if (this.tokTail.includes("sk-ant-oat")) { this.meta.tokenShown = true; this.tokTail = ""; }
+    }
+    this.ring.push(copy);
+    this.ringBytes += copy.byteLength;
+    while (this.ringBytes > cap && this.ring.length > 1) {
+      this.ringBytes -= this.ring.shift()!.byteLength;
+      this.truncated = true;
+    }
+    this.trackModes(copy);
+    this.snapDirty = true;
+    for (const v of this.viewers) this.sendTo(v, copy);
+  }
+
+  private trackModes(data: Uint8Array) {
+    const text = this.modeCarry + new TextDecoder().decode(data, { stream: false });
+    for (const m of text.matchAll(/\x1b\[\?([0-9;]+)([hl])/g))
+      for (const n of m[1].split(";")) if (n) this.modes.set(n, m[2]);
+    this.modeCarry = text.slice(-16); // a sequence split across chunks is caught next time
+  }
+
+  /** Escape sequences re-establishing the tracked modes; prepended to every replay. */
+  private modePreamble(): string {
+    let out = "";
+    for (const [n, hl] of this.modes) if (n !== "1049" && n !== "47" && n !== "1047") out += `\x1b[?${n}${hl}`;
+    return out;
+  }
+
+  private sendTo(v: Viewer, data: Uint8Array | string) {
+    if (v.getBufferedAmount() > MAX_VIEWER_BUFFER) { v.close(1013, "viewer too slow"); return; }
+    v.send(data);
+  }
+
+  private ended(code: number, signal: string | null = null) {
+    if (this.meta.endedAt) return;
+    this.meta.endedAt = new Date().toISOString();
+    this.meta.exitCode = code;
+    this.meta.exitSignal = signal;
+    this.meta.state = this.mgr.stopping ? "interrupted" : "ended";
+    // R12: Claude Code stopped right away (not closed by the user) → the portal explains and offers a reduced retry
+    if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < (WIN ? 8000 : 4000)) this.meta.quickExit = true; // ConPTY + a cold start are slower on Windows
+    // let the last PTY output drain to viewers before closing it and announcing the exit
+    setTimeout(() => {
+      try { this.proc?.terminal?.close(); } catch {}
+      if (!this.mgr.stopping) this.mgr.saveScreen(this); // on shutdown the pre-kill screen was saved
+      this.mgr.changed();
+      const msg = JSON.stringify({ type: "exit", code, state: this.meta.state });
+      for (const v of this.viewers) this.sendTo(v, msg);
+      if (this.meta.mode === "task" && SECRET_TASKS.has(this.meta.taskId ?? "")) { this.ring = []; this.ringBytes = 0; } // QG-05: the token leaves memory
+      // R10-01: stopped right away with Remote Control asked for → once more without it, by itself (a
+      // Claude Code that lists the option may still refuse it); the setting must never keep a session from starting
+      if (this.meta.quickExit && !this.typed && code !== 0 && this.meta.rc?.on && !this.meta.rc.own && !this.meta.noRc && !this.meta.reduced) { try { this.mgr.retryWithoutRc(this.id); } catch {} }
+    }, 150);
+  }
+
+  /** Replay bytes: tracked modes (+ alt screen if the ring lost the switch) + the ring. */
+  scrollback(): Uint8Array {
+    const alt = this.truncated && this.modes.get("1049") === "h" ? "\x1b[?1049h" : "";
+    const pre = new TextEncoder().encode(alt + this.modePreamble());
+    const out = new Uint8Array(pre.byteLength + this.ringBytes);
+    out.set(pre);
+    let o = pre.byteLength;
+    for (const c of this.ring) { out.set(c, o); o += c.byteLength; }
+    return out;
+  }
+
+  private setResponder(v: Viewer | null) {
+    if (this.responder === v) return;
+    const old = this.responder;
+    this.responder = v;
+    if (old && this.viewers.has(old)) old.send(JSON.stringify({ type: "role", responder: false }));
+    if (v) v.send(JSON.stringify({ type: "role", responder: true }));
+  }
+
+  attach(v: Viewer) {
+    this.viewers.add(v);
+    v.data.nudgePending = this.running && this.ringBytes > 0;
+    v.send(JSON.stringify({ type: "attached", id: this.id, cols: this.cols, rows: this.rows,
+      running: this.running, state: this.meta.state, exitCode: this.meta.exitCode, truncated: this.truncated,
+      responder: !this.responder }));
+    if (!this.responder) this.responder = v;
+    // Modes go *before* the replay: the tail re-applies any it toggles itself, so the end state is right.
+    if (this.ringBytes) v.send(this.scrollback()); // one binary frame
+    v.send(JSON.stringify({ type: "replayed" })); // client: replies to queries inside the replay are dropped
+    if (!this.running) v.send(JSON.stringify({ type: "exit", code: this.meta.exitCode, state: this.meta.state }));
+  }
+
+  detach(v: Viewer) {
+    this.viewers.delete(v);
+    if (this.responder === v) this.setResponder([...this.viewers].at(-1) ?? null);
+  }
+
+  input(v: Viewer | null, data: Uint8Array | string) {
+    if (!this.running) return;
+    if (v) this.setResponder(v);
+    this.typed = true;
+    this.proc?.terminal?.write(data);
+  }
+
+  resize(v: Viewer, colsIn: unknown, rowsIn: unknown) {
+    if (!this.running) return;
+    const cols = CLAMP(colsIn, COLS[0], COLS[1], this.cols), rows = CLAMP(rowsIn, ROWS[0], ROWS[1], this.rows);
+    const nudge = v.data.nudgePending;
+    v.data.nudgePending = false;
+    this.setResponder(v);
+    if (cols !== this.cols || rows !== this.rows) {
+      this.cols = cols; this.rows = rows;
+      this.proc?.terminal?.resize(cols, rows); // SIGWINCH -> the TUI redraws
+      // every viewer learns the PTY size; one sized differently shows a "fit here" hint (QA-08)
+      const msg = JSON.stringify({ type: "size", cols, rows });
+      for (const o of this.viewers) this.sendTo(o, msg);
+    } else if (nudge) {
+      // Reattach at an unchanged size: force a SIGWINCH pair so the TUI repaints over the replay.
+      this.proc?.terminal?.resize(Math.max(2, cols - 1), rows);
+      setTimeout(() => { if (this.running) this.proc?.terminal?.resize(this.cols, this.rows); }, 80);
+    }
+  }
+
+  /** Kill the whole process group (the PTY child is a session leader). */
+  kill(): Promise<void> {
+    if (!this.running || !this.proc) return Promise.resolve();
+    const pid = this.proc.pid;
+    if (WIN) { // no process groups or signals: end the whole tree (claude.exe and what it started)
+      void killTreeAsync(pid);
+      const hardW = setTimeout(() => { try { this.proc?.terminal?.close(); } catch {} }, 3000); // pre-24H2 ConPTY: close() may be needed
+      return this.proc.exited.then(async () => { clearTimeout(hardW); await Bun.sleep(200); });
+    }
+    const sig = (s: NodeJS.Signals) => { try { process.kill(-pid, s); } catch { try { process.kill(pid, s); } catch {} } };
+    sig("SIGHUP"); sig("SIGTERM");
+    const hard = setTimeout(() => sig("SIGKILL"), 3000);
+    return this.proc.exited.then(async () => { clearTimeout(hard); sig("SIGKILL"); /* stragglers */ await Bun.sleep(200); });
+  }
+
+  /** How it ended, in words (QC-13): closed by you / stopped (SIGTERM) / finished / exit N. */
+  endReason(): string | null {
+    const m = this.meta;
+    if (m.state === "live") return null;
+    if (m.state === "interrupted") return "interrupted (APAD stopped or restarted)";
+    if (m.closedByUser) return "closed by you";
+    if (m.exitSignal) return `stopped (${m.exitSignal})`;
+    if (m.exitCode === 0) return "finished";
+    if (m.exitCode != null && m.exitCode > 128 && m.exitCode < 160) { const sig = Object.entries(osConstants.signals).find(([, n]) => n === m.exitCode! - 128)?.[0]; if (sig) return `stopped (${sig})`; }
+    return m.exitCode == null ? "ended" : `exited with code ${m.exitCode}`;
+  }
+
+  /** Why a finished session cannot be resumed (QB-09), null when it can or is live. */
+  resumeWhy(): string | null {
+    if (this.running || this.canResume()) return null;
+    if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
+    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — open a new one from the rail";
+    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; Choose in Claude Code… in the project's dialog lists Claude's own conversations"; // QG-10: same promise as Health
+    return "no conversation was recorded (no reply yet) — nothing to resume";
+  }
+
+  canResume() {
+    if (this.running || !this.meta.claudeSessionId || this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.mode === "task") return false; // just open a new one
+    if (this.mgr.caps && Object.keys(this.mgr.caps).length && this.mgr.caps.resume === false) return false; // QG-10: this Claude Code has no --resume
+    // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
+    // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
+    return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].some((t) => !!t && existsSync(t)); // no transcript = no conversation happened; `--resume` would just fail
+  }
+
+  /** D94: this session's transcript, if one exists (the recorded path first, else where Claude Code keeps it). */
+  transcriptFile(): string | null {
+    if (this.meta.mode === "task" || !this.meta.claudeSessionId) return null;
+    return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].find((t) => !!t && existsSync(t)) ?? null;
+  }
+
+  info() {
+    const m = this.meta;
+    return { id: m.id, name: this.name, path: m.path, label: m.label, mode: m.mode, extra: m.extra,
+      claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
+      startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+  }
+}
+
+export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string }
+
+export class SessionManager {
+  readonly sessions = new Map<string, Session>();
+  stopping = false;
+  private file: string;
+  private screens: string;
+  private changeTimer: Timer | null = null;
+  onChange: () => void = () => {};
+
+  get usageDir() { return dirname(this.usage.file("x")); }
+  /** `work`: the helper's and the tasks' working folder (PERSONAL/work; with --state: beside that folder) */
+  constructor(readonly cfg: Config, readonly state: string, readonly usage: UsageStore, readonly work = join(dirname(state), "work")) {
+    checkWrite(state, "sessions");
+    this.file = join(state, "sessions.json");
+    this.screens = join(state, "screens");
+    mkdirSync(this.screens, { recursive: true, mode: 0o700 });
+    this.load();
+    // Periodic snapshot of live screens that changed, so even a server crash leaves a final screen.
+    // Idle sessions cost nothing.
+    setInterval(() => { for (const s of this.sessions.values()) if (s.running && s.snapDirty) { s.snapDirty = false; this.saveScreen(s); } }, Number(process.env.APAD_SNAPSHOT_MS) || 30_000).unref?.();
+  }
+
+  /** Restore persisted sessions; whatever was live when the server went away is now interrupted. */
+  private load() {
+    let list: Meta[] = [];
+    let raw: string | null = null;
+    try { raw = readFileSync(this.file, "utf8"); } catch {}
+    if (raw !== null) {
+      try {
+        const j = JSON.parse(raw);
+        if (!j || !Array.isArray(j.sessions)) throw new Error("no sessions array");
+        list = j.sessions;
+      } catch (e) {
+        // QB-03: never discard silently — keep the bad file, keep the screens aside, tell the user
+        const ts = new Date().toISOString().replace(/[:.]/g, "-");
+        const bad = `${this.file}.bad-${ts}`;
+        try { renameSync(this.file, bad); } catch {}
+        const aside = join(this.screens, `orphaned-${ts}`);
+        let moved = 0;
+        try { for (const n of readdirSync(this.screens)) if (n.endsWith(".bin")) { mkdirSync(aside, { recursive: true }); renameSync(join(this.screens, n), join(aside, n)); moved++; } } catch {}
+        const msg = `The saved session list was unreadable (${(e as Error).message.split("\n")[0]}); it was kept as ${basename(bad)} in the PERSONAL folder${moved ? `, ${moved} saved screen(s) were set aside in ${basename(aside)}` : ""} — the session list starts empty`;
+        console.error("APAD: " + msg);
+        this.warnings.push(msg);
+      }
+    }
+    for (const m of list) {
+      if (!m?.id || !UUID.test(m.id) || typeof m.path !== "string") continue;
+      if (m.state === "live") { m.state = "interrupted"; m.endedAt ??= new Date().toISOString(); }
+      const s = new Session(m, this);
+      try { s.loadScreen(new Uint8Array(readFileSync(join(this.screens, `${m.id}.bin`)))); } catch {}
+      this.sessions.set(m.id, s);
+      this.usage.poll(m.id);
+    }
+    // screens without a session entry (dismissed while unwritable, crashes) are removed
+    try { for (const n of readdirSync(this.screens)) { const id = n.match(/^([0-9a-f-]{36})\.bin$/)?.[1]; if (id && !this.sessions.has(id)) rmSync(join(this.screens, n), { force: true }); } } catch {}
+    this.save();
+  }
+
+  /** Persistent problems with session state (QB-03/04), shown in the portal until resolved. */
+  warnings: string[] = [];
+  saveError: string | null = null;
+  private probe: Timer | null = null;
+  onStateWarning: () => void = () => {};
+  onStarted: (s: Session) => void = () => {};
+  stateWarnings() { return [...this.warnings, ...(this.saveError ? [this.saveError] : [])]; }
+  private setSaveError(e: unknown | null) {
+    const msg = e ? `cannot write session state in ${this.state} (${(e as any).code ?? (e as Error).message}) — sessions will not survive a restart` : null;
+    if (msg === this.saveError) return;
+    this.saveError = msg;
+    if (msg) console.error("APAD: " + msg);
+    this.onStateWarning();
+    // QC-18: while the warning is up, probe every 3 s so it clears soon after the cause is fixed
+    if (msg && !this.probe) this.probe = setInterval(() => this.save(), Number(process.env.APAD_STATE_PROBE_MS) || 3000);
+    if (!msg && this.probe) { clearInterval(this.probe); this.probe = null; }
+  }
+
+  save() {
+    const t = this.file + ".tmp";
+    try {
+      writeFileSync(t, JSON.stringify({ version: 1, sessions: [...this.sessions.values()].map((s) => s.meta) }, null, 1), { mode: 0o600 });
+      replaceFile(t, this.file);
+      this.setSaveError(null);
+    } catch (e) { try { rmSync(t, { force: true }); } catch {} this.setSaveError(e); }
+  }
+
+  saveScreen(s: Session) {
+    if (s.meta.mode === "task" && SECRET_TASKS.has(s.meta.taskId ?? "")) { try { rmSync(join(this.screens, `${s.id}.bin`), { force: true }); } catch {} return; }
+    try { writeFileSync(join(this.screens, `${s.id}.bin`), s.scrollback(), { mode: 0o600 }); } catch (e) { this.setSaveError(e); }
+  }
+
+  /** Persist + notify (coalesced). */
+  changed() {
+    this.save();
+    if (this.changeTimer) return;
+    this.changeTimer = setTimeout(() => { this.changeTimer = null; this.onChange(); }, 30);
+  }
+
+  /** R12: what the installed Claude Code supports (set from the probe); all true until known. */
+  caps: Record<string, boolean> = {};
+  rejectsFlags = false;
+  rejected: string[] = []; // QH-05: options the configured command (a wrapper) rejects
+  /** Drop optional APAD flags the installed Claude Code does not support, or all of them in reduced mode;
+   *  records what was dropped (shown to the user). */
+  private adapt(argv: string[], meta: Meta): string[] {
+    const no = (c: string) => meta.reduced || this.rejectsFlags || this.caps[c] === false;
+    const out: string[] = [], dropped = new Set<string>();
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === "--settings" && no("settings")) { i++; dropped.add("usage capture"); continue; }
+      if (a === "--remote-control" && no("remoteControl")) { i++; if (meta.rc) meta.rc = { on: false, why: "it was left out to start Claude Code without APAD's extras" }; continue; }
+      if (a === "--session-id" && no("sessionId")) { i++; meta.claudeSessionId = null; dropped.add("chosen conversation id"); continue; }
+      if (a === "--append-system-prompt-file" && (meta.reduced || this.caps.appendSystemPromptFile === false)) {
+        const f = argv[++i];
+        if (!meta.reduced && this.caps.appendSystemPrompt !== false) { try { out.push("--append-system-prompt", readFileSync(f, "utf8")); continue; } catch {} }
+        dropped.add("helper instructions"); continue;
+      }
+      if (a === "--disallowedTools" && no("disallowedTools") && this.guarded(meta)) throw Object.assign(new Error(DENY_REFUSED), { status: 409 }); // non-droppable
+      if ((a === "--allowedTools" && no("allowedTools")) || (a === "--disallowedTools" && no("disallowedTools"))) {
+        while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) i++;
+        dropped.add(a === "--allowedTools" ? "pre-approved helper actions" : "helper protections"); continue;
+      }
+      out.push(a);
+    }
+    meta.dropped = [...dropped];
+    return out;
+  }
+
+  /** This APAD folder and every other APAD folder among the projects (and the session's own folder). */
+  denyDirs(path?: string): string[] {
+    const dirs = [APAD_DIR];
+    const add = (d: string) => { if (!dirs.some((x) => key(x) === key(d)) && isApadFolder(d)) dirs.push(d); };
+    if (path) add(path);
+    for (const r of this.cfg.roots) { let names: string[] = []; try { names = readdirSync(r); } catch {} for (const n of names) add(join(r, n)); }
+    return dirs;
+  }
+  /** Must this session carry the PERSONAL guard (start refused without it)? The helper, sync, playbook and APAD-folder
+   *  sessions, and any session whose folder is, contains or lies inside an APAD folder. */
+  guarded(meta: Meta): boolean {
+    if (["helper", "sync", "playbook", "apaddir"].includes(meta.mode) || meta.integrate) return true;
+    const p = real(meta.path) ?? meta.path;
+    return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
+  }
+  private deny(meta: Meta): string[] { return personalDeny(this.denyDirs(meta.path)); }
+  /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. */
+  private settingsArg(meta: Meta, deny: string[]): string {
+    let j: Record<string, unknown> = {}; try { j = JSON.parse(statusLineSettings(this.cfg, meta.path, this.usage.file(meta.id), !meta.integrate?.untrusted)); } catch {}
+    // D93: Claude Code's built-in chart plugin ("easel") serves its tool from a web server on a random local port in
+    // each session; on systems that ask the user about every newly opened local port, that is one question per
+    // session, for a tool a terminal cannot show. Both of its names, since Claude Code's code uses both.
+    const plugins = { ...((j.enabledPlugins as Record<string, unknown>) ?? {}), "easel@builtin": false, "cc-plugin-easel@builtin": false };
+    return JSON.stringify({ ...j, enabledPlugins: plugins, permissions: { deny } });
+  }
+
+  /** R12: the probe's sign-in answer (set with caps). */
+  signIn: { state: string; method?: string } | null = null;
+  /** D95: does this Claude Code list --remote-control (null = not known yet); refused once in this run → no more tries */
+  rcKnown: boolean | null = null;
+  rcRefused = false; rcVersion: string | null = null;
+  /** D95: Remote Control at the start of every interactive Claude Code session APAD starts (setting remote_control,
+   *  default on), named "‹device› · ‹project› · ‹label›"; left out, with the reason, where Claude Code would refuse it
+   *  (it then starts without it anyway). */
+  rcArg(meta: Meta): string[] {
+    const off = (why: string) => { meta.rc = { on: false, why }; return []; };
+    const cfg = this.cfg, env = process.env;
+    if (meta.extra.some((a) => /^--(remote-control|rc)(=|$)/.test(a))) { meta.rc = { on: true, own: true }; return []; }
+    if (!cfg.remoteControl) return off("switched off in Settings");
+    // R10-02: only when this Claude Code is known to take it (the probe read its options), never on a guess
+    if (meta.noRc || this.rcRefused) return off("this Claude Code stopped right away with it, so the session was started without it");
+    if (this.rcKnown === null) return off("APAD was still checking which options this Claude Code takes");
+    if (this.rcKnown === false) return off("this Claude Code is too old for it (update Claude Code)");
+    if (cfg.apiKey) return off("Claude Code is signed in with an API key here; Remote Control needs this computer's own claude.ai sign-in");
+    if (cfg.oauthToken) return off("the portable sign-in token cannot use Remote Control (Claude Code allows it only with this computer's own claude.ai sign-in)");
+    const si = this.signIn;
+    if (si && (si.state === "none" || si.state === "expired")) return off("Claude Code is not signed in on this computer");
+    if (si && si.state === "machine" && si.method && si.method !== "claude.ai") return off(`Claude Code is signed in with ${si.method}; Remote Control needs a claude.ai sign-in`);
+    const v = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"].find((k) => env[k]);
+    if (v) return off(`${v} is set on this computer; Remote Control works only with Anthropic's own service and its feature checks`);
+    const name = rcName(cfg.deviceName || hostname(), meta);
+    meta.rc = { on: true, name, link: null };
+    return ["--remote-control", name];
+  }
+  /** D95: whether a session's Remote Control is connected, from Claude Code's own list of running sessions
+   *  (`<login folder>/sessions/<pid>.json`: `sessionId`, `bridgeSessionId`; never the `.key` files). Changed → true. */
+  pollRemote(): boolean {
+    const want = [...this.sessions.values()].filter((s) => s.running && s.meta.rc?.on && s.meta.claudeSessionId);
+    if (!want.length) return false;
+    const dir = join(claudeDir(this.cfg), "sessions"), bySid = new Map<string, string | null>();
+    let names: string[] = []; try { names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n)); } catch {}
+    for (const n of names) { try { const j = JSON.parse(readFileSync(join(dir, n), "utf8")); if (typeof j.sessionId === "string") bySid.set(j.sessionId, typeof j.bridgeSessionId === "string" && /^session_[A-Za-z0-9]{8,64}$/.test(j.bridgeSessionId) ? j.bridgeSessionId : null); } catch {} }
+    let changed = false;
+    for (const s of want) {
+      const b = bySid.get(s.meta.claudeSessionId!) ?? null, link = b ? `https://claude.ai/code/${b}` : null;
+      if (s.meta.rc!.link !== link) { s.meta.rc!.link = link; changed = true; }
+    }
+    if (changed) this.changed();
+    return changed;
+  }
+
+  buildArgv(meta: Meta): string[] {
+    if (meta.rawArgv) return meta.rawArgv; // portal task: a fixed command, not claude
+    return this.adapt(this.fullArgv(meta), meta);
+  }
+  /** argv = command + injected settings + the user's extra arguments + mode flags + the PERSONAL guard (last:
+   *  `--disallowedTools` takes every value up to the next option). Never passes through a shell. */
+  private fullArgv(meta: Meta): string[] {
+    const deny = this.deny(meta);
+    if (meta.mode === "helper") return this.helperArgv(meta, deny);
+    if (meta.integrate) return this.integrateArgv(meta, deny);
+    // the guard goes last: --disallowedTools takes every value up to the next option, so nothing may follow it
+    if (meta.argvOverride) return [...this.cfg.command, ...meta.argvOverride.flatMap((a) => (a === "@SETTINGS" ? ["--settings", this.settingsArg(meta, deny), ...this.rcArg(meta)] : [a])), "--disallowedTools", ...deny];
+    const mode: string[] = meta.mode === "continue" ? ["--continue"]
+      : meta.mode === "resume" ? ["--resume", meta.resumeId!]
+      : meta.mode === "pick" ? ["--resume"]
+      : meta.claudeSessionId ? ["--session-id", meta.claudeSessionId] : [];
+    const { rest, own } = takeDisallowed(meta.extra); // the owner's own list is merged into the guard's
+    return [...this.cfg.command, "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
+      ...rest, ...mode, "--disallowedTools", ...own, ...deny];
+  }
+
+  /** Setup helper (D7/D23): `claude "<opening>"` in PERSONAL/work with prompts/setup.md appended to the system
+   *  prompt; pre-allowed are only APAD's own `config example/show/set`, `check-config` and `doctor`; the settings
+   *  file itself is denied.
+   *  The opening message goes first: --allowedTools is variadic and would swallow a trailing prompt. */
+  helperArgv(meta: Meta, deny = this.deny(meta)): string[] {
+    return [...this.cfg.command, HELPER_OPENING,
+      "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
+      "--session-id", meta.claudeSessionId!,
+      "--append-system-prompt-file", join(APAD_DIR, "prompts", "setup.md"),
+      "--allowedTools", ...HELPER_TOOLS, "--disallowedTools", ...HELPER_DENY, ...deny];
+  }
+
+  /** R15 integration helper: the opening message first (a new conversation only), prompts/integrate.md, the allowed and
+   *  denied lists, the PERSONAL guard last; an untrusted project's own settings (hooks, permissions) and MCP servers off. */
+  integrateArgv(meta: Meta, deny = this.deny(meta)): string[] {
+    const i = meta.integrate!;
+    return [...this.cfg.command, ...(meta.resumeId ? [] : [i.opening]),
+      "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
+      ...(meta.resumeId ? ["--resume", meta.resumeId] : ["--session-id", meta.claudeSessionId!]),
+      "--append-system-prompt-file", join(APAD_DIR, "prompts", "integrate.md"),
+      ...(i.untrusted ? ["--setting-sources", "user", "--strict-mcp-config"] : []),
+      "--allowedTools", ...integrateTools(i.pb, meta.path), "--disallowedTools", ...INTEGRATE_DENY, ...deny];
+  }
+  /** The integration helper in a listed project: one live per folder (a second call returns it); `resumeId` continues
+   *  an earlier one of the same folder with the same instructions and lists. */
+  integrate(o: { path: string; name: string; pb: string; untrusted: boolean; opening: string; resumeId?: string | null; label?: string; cols?: unknown; rows?: unknown }): [Session, boolean] {
+    const live = [...this.sessions.values()].find((s) => s.meta.integrate && s.running && key(s.meta.path) === key(o.path));
+    if (live) return [live, false];
+    const meta: Meta = { id: crypto.randomUUID(), path: o.path, name: o.name, label: cleanLabel(o.label), mode: "integrate", resumeId: o.resumeId ?? null, extra: [],
+      claudeSessionId: o.resumeId ?? crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live",
+      integrate: { pb: o.pb, untrusted: o.untrusted, opening: o.opening } };
+    const argv = this.buildArgv(meta); // may refuse (409): the guard is not droppable
+    const s = new Session(meta, this, CLAMP(o.cols, COLS[0], COLS[1], 120), CLAMP(o.rows, ROWS[0], ROWS[1], 32));
+    s.spawn(argv, this.cfg);
+    this.sessions.set(meta.id, s);
+    this.changed();
+    return [s, true];
+  }
+
+  /** A portal task (R10): fixed argv in a visible PTY in PERSONAL/work; one live run per task id, the
+   *  previous (ended) run of the same task is replaced. */
+  task(taskId: string, title: string, argv: string[], cols?: unknown, rows?: unknown): [Session, boolean] {
+    const live = [...this.sessions.values()].find((s) => s.meta.mode === "task" && s.meta.taskId === taskId && s.running);
+    if (live) return [live, false];
+    for (const s of [...this.sessions.values()]) if (s.meta.mode === "task" && s.meta.taskId === taskId) void this.remove(s.id);
+    // D60: tasks run in PERSONAL/work — a Claude Code task's own .claude/ lands there, never in the program
+    const meta: Meta = { id: crypto.randomUUID(), path: ensureWork(this.work), name: title, label: "", mode: "task", resumeId: null, extra: [], rawArgv: argv, taskId,
+      claudeSessionId: null, transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" };
+    const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
+    s.spawn(argv, this.cfg);
+    this.sessions.set(meta.id, s);
+    this.changed();
+    return [s, true];
+  }
+
+  /** R12: relaunch a session that stopped right away, without APAD's optional flags. */
+  retryReduced(id: string, cols?: unknown, rows?: unknown): Session {
+    const old = this.sessions.get(id);
+    if (!old || old.running) throw Object.assign(new Error("only a session that has ended can be retried"), { status: 409 });
+    const m = old.meta;
+    // QG-14: one retry only, enforced here (not just in the portal)
+    if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Health"), { status: 409 });
+    let s: Session;
+    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
+      const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
+      const argv = this.buildArgv(meta); // refused (409) before the old entry goes: these always need the PERSONAL guard
+      void this.remove(id);
+      s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
+      s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
+    } else {
+      s = this.create({ path: m.path, name: m.name, cols, rows, mode: m.mode === "resume" ? "resume" : m.mode, resumeId: m.resumeId, extra: m.extra, label: m.label, reduced: true });
+      void this.remove(id);
+    }
+    return s;
+  }
+
+  /** R10-01: the same session again without --remote-control (same mode, label, options); the old entry goes. */
+  retryWithoutRc(id: string): Session | null {
+    const old = this.sessions.get(id);
+    if (!old || old.running) return null;
+    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
+    const meta: Meta = { ...m, id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
+      claudeSessionId: fresh ? crypto.randomUUID() : m.claudeSessionId, transcriptPath: fresh ? null : m.transcriptPath };
+    const argv = this.buildArgv(meta);
+    const s = new Session(meta, this, old.cols, old.rows);
+    void this.remove(id);
+    s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
+    // it runs without the option → this Claude Code refuses it: later sessions of this run leave it out at once
+    setTimeout(() => { if (s.running) this.rcRefused = true; }, (WIN ? 8000 : 4000) + 500);
+    return s;
+  }
+
+  /** At most one live helper; returns [session, created]. */
+  helper(cols?: unknown, rows?: unknown): [Session, boolean] {
+    return this.special("helper", ensureWork(this.work), "Settings helper", null, cols, rows); // D60: in PERSONAL/work
+  }
+
+  /** Special session kinds (helper / playbook / sync): fixed folder outside normal confinement, at most
+   *  one live per kind (a second call returns the live one), old entries of that kind replaced.
+   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default. */
+  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown): [Session, boolean] {
+    const live = [...this.sessions.values()].find((s) => s.meta.mode === kind && s.running);
+    if (live) return [live, false];
+    const meta: Meta = { id: crypto.randomUUID(), path, name, label: "", mode: kind, resumeId: null, extra: [],
+      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" };
+    if (argv) meta.argvOverride = argv.map((a) => (a === "@SESSION_ID" ? meta.claudeSessionId! : a));
+    else if (kind !== "helper") meta.argvOverride = ["@SETTINGS", "--session-id", meta.claudeSessionId!];
+    const full = this.buildArgv(meta); // may refuse (409) — before the old entry of this kind goes
+    for (const s of [...this.sessions.values()]) if (s.meta.mode === kind) void this.remove(s.id);
+    const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
+    s.spawn(full, this.cfg);
+    this.sessions.set(meta.id, s);
+    this.changed();
+    return [s, true];
+  }
+
+  /** The exact argv a launch would run (QB-02: shown in the launch dialog before anything runs). */
+  preview(o: LaunchOpts): string[] { return this.buildArgv(this.makeMeta(o)); }
+
+  create(o: LaunchOpts): Session {
+    // QG-02/QG-11: a launch mode or option this Claude Code (or wrapper) cannot take gets its own plain reason, before launch
+    const known = Object.keys(this.caps).length > 0;
+    const no = (msg: string) => Object.assign(new Error(msg), { status: 409 });
+    const wrap = (opt: string) => this.rejected.includes(opt) ? `the configured Claude command does not accept ${opt}` : `this Claude Code has no ${opt} option`;
+    const fix = (opt: string) => this.rejected.includes(opt) ? "change the command in APAD menu → Settings" : "Health shows how to update Claude Code";
+    if (known && o.mode === "continue" && this.caps.continue === false) throw no(`${wrap("--continue")}, so "continue the last conversation" is not available — start a new session (${fix("--continue")})`);
+    if (known && o.mode === "pick" && this.caps.resume === false) throw no(`${wrap("--resume")}, so "pick a past conversation" is not available — start a new session (${fix("--resume")})`);
+    if (this.rejectsFlags && (o.extra ?? []).some((a) => /^--(settings|session-id|append-system-prompt-file|allowed-?tools|disallowed-?tools)\b/i.test(a)))
+      throw no("the configured Claude command rejects options like this one (it is a wrapper that does not pass them on) — change the command in APAD menu → Settings, or leave the option out");
+    const meta = this.makeMeta(o);
+    const s = new Session(meta, this, CLAMP(o.cols, COLS[0], COLS[1], 120), CLAMP(o.rows, ROWS[0], ROWS[1], 32));
+    s.spawn(this.buildArgv(meta), this.cfg);
+    this.sessions.set(meta.id, s);
+    this.changed();
+    return s;
+  }
+
+  private makeMeta(o: LaunchOpts): Meta {
+    const mode: Mode = o.mode ?? "new";
+    if (mode === "resume" && !UUID.test(o.resumeId ?? "")) throw new Error("resumeId must be a session UUID");
+    const why = (opt: string) => this.rejected.includes(opt) ? `(the configured Claude command does not accept ${opt}) — change the command in APAD menu → Settings` : "(it is too old) — APAD menu → Health can update it";
+    if ((mode === "resume" || mode === "pick") && this.caps.resume === false) throw Object.assign(new Error(`This Claude Code cannot resume conversations ${why("--resume")}`), { status: 409 });
+    if (mode === "continue" && this.caps.continue === false) throw Object.assign(new Error(`This Claude Code cannot continue conversations ${why("--continue")}`), { status: 409 });
+    let extra = o.extra ?? [];
+    if (mode !== "new") extra = stripSessionFlags(extra); // only legacy entries (new input is refused upstream)
+    return {
+      id: crypto.randomUUID(), path: o.path, name: o.name, label: cleanLabel(o.label), mode,
+      resumeId: mode === "resume" ? o.resumeId! : null, extra,
+      // fresh session: its Claude session id is chosen up front (`--session-id`);
+      // otherwise it is learnt from the first status-line capture.
+      claudeSessionId: mode === "new" && !hasSessionFlag(extra) ? crypto.randomUUID() : mode === "resume" ? o.resumeId! : null,
+      transcriptPath: null,
+      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced,
+    };
+  }
+
+  /** Relaunch a non-live session as `claude --resume <its claude session id>`; replaces the old entry. */
+  async resume(id: string, cols?: unknown, rows?: unknown): Promise<Session> {
+    const old = this.sessions.get(id);
+    if (!old) throw Object.assign(new Error("no such session"), { status: 404 });
+    if (!old.canResume()) throw Object.assign(new Error("nothing to resume (no conversation recorded)"), { status: 409 });
+    if (old.meta.integrate) { // R15: the same instructions, lists and guard as when it started
+      const [s] = this.integrate({ path: old.meta.path, name: old.meta.name ?? basename(old.meta.path), ...old.meta.integrate, resumeId: old.meta.claudeSessionId, label: old.meta.label, cols, rows });
+      if (s.id !== id) await this.remove(id);
+      return s;
+    }
+    const s = this.create({ path: old.meta.path, name: old.meta.name, cols, rows, mode: "resume", resumeId: old.meta.claudeSessionId,
+      extra: old.meta.extra, label: old.meta.label });
+    await this.remove(id);
+    return s;
+  }
+
+  setLabel(id: string, label: unknown): boolean {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    s.meta.label = cleanLabel(label);
+    this.changed();
+    return true;
+  }
+
+  /** Learn Claude's session id / transcript from the status-line capture. */
+  pollUsage(): boolean {
+    let any = false;
+    for (const s of this.sessions.values()) {
+      if (!s.running || !this.usage.poll(s.id)) continue;
+      any = true;
+      const u = this.usage.sessions.get(s.id)!;
+      if (u.claudeSessionId && (u.claudeSessionId !== s.meta.claudeSessionId || u.transcriptPath !== s.meta.transcriptPath)) {
+        s.meta.claudeSessionId = u.claudeSessionId; s.meta.transcriptPath = u.transcriptPath;
+        this.changed();
+      }
+    }
+    return any;
+  }
+
+  list() { return [...this.sessions.values()].map((s) => s.info()); }
+
+  /** Kill a live session; it stays listed as ended (final screen viewable) until dismissed. */
+  async kill(id: string): Promise<boolean> {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    if (s.running) s.meta.closedByUser = true; // QC-13: the rail says "closed by you", not a signal exit code
+    await s.kill();
+    return true;
+  }
+
+  /** Kill (if running) and forget a session (dismiss). */
+  async remove(id: string): Promise<boolean> {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    s.typed = true; // dismissed: its end is the owner's doing (no retry without Remote Control)
+    await s.kill();
+    this.sessions.delete(id);
+    for (const v of s.viewers) v.close(1000, "session removed");
+    rmSync(join(this.screens, `${id}.bin`), { force: true });
+    this.usage.forget(id);
+    this.changed();
+    return true;
+  }
+
+  /** Server shutdown: live sessions end as "interrupted" (resumable), screens saved. */
+  async shutdown() {
+    this.stopping = true;
+    const live = [...this.sessions.values()].filter((s) => s.running);
+    // keep what the user last saw: claude clears its UI when it gets SIGHUP
+    for (const s of live) this.saveScreen(s);
+    await Promise.all(live.map((s) => s.kill()));
+    await Bun.sleep(200);
+    for (const s of live) if (s.meta.state === "live") { s.meta.state = "interrupted"; s.meta.endedAt = new Date().toISOString(); }
+    this.save();
+  }
+}
+
+/** D95: the name Remote Control shows for a session: "‹device› · ‹project› · ‹label›" (helpers by their job). */
+export function rcName(device: string, meta: Pick<Meta, "mode" | "name" | "path" | "label" | "integrate">): string {
+  const clean = (t: string) => t.replace(/\s+/g, " ").replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  const what = meta.mode === "helper" ? "APAD settings helper" : meta.mode === "sync" ? "playbook sync" : meta.mode === "playbook" ? "playbook"
+    : meta.integrate ? `integrate ${meta.name || basename(meta.path)}` : meta.name || basename(meta.path);
+  return [clean(device), clean(what), clean(meta.label || "")].filter(Boolean).join(" · ").slice(0, 80);
+}

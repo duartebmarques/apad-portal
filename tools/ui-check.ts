@@ -1,0 +1,848 @@
+// ./apad uicheck [-v] [--shots DIR] — browser-level checks the headless selftest cannot see
+// (real xterm.js in a headless Chromium-family browser via tools/ui-shot.ts). Spawns its own server on a free
+// port with temp state + a bash "program" that records every byte it receives; no claude, no tokens.
+// Covers: QA-01 (query replies once per query: reload replays, two tabs), QA-02 (server restart →
+// tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
+// QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { launchBrowser, type Page } from "./ui-shot";
+import { othersCanRead } from "../server/os";
+process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
+
+const APAD_DIR = resolve(import.meta.dir, "..");
+const PB_SRC = existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project")) ? join(APAD_DIR, "agentic-pipeline-playbook") : join(APAD_DIR, "server", "fixtures", "playbook");
+const verbose = process.argv.includes("-v");
+const shotsDir = process.argv.includes("--shots") ? resolve(process.argv[process.argv.indexOf("--shots") + 1]) : null;
+const t0 = performance.now();
+const results: { name: string; ok: boolean; detail?: string }[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
+const until = async (fn: () => boolean | Promise<boolean>, ms: number) => { const e = Date.now() + ms; while (Date.now() < e) { if (await fn()) return true; await Bun.sleep(100); } return fn(); };
+
+const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
+const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
+mkdirSync(proj, { recursive: true }); mkdirSync(cfgDir, { recursive: true });
+// M6 fixture: a fake playbook + a git project whose CLAUDE.md points at an old playbook location
+const fakePb = join(tmp, "pbhome", "agentic-pipeline-playbook"), oldProj = join(root, "oldptr");
+mkdirSync(join(fakePb, "bin"), { recursive: true }); mkdirSync(join(oldProj, "agent"), { recursive: true });
+writeFileSync(join(fakePb, "README.md"), "# fake\n");
+writeFileSync(join(fakePb, "bin", "new-project"), readFileSync(join(PB_SRC, "bin", "new-project"))); require("node:fs").cpSync(join(PB_SRC, "templates"), join(fakePb, "templates"), { recursive: true });
+writeFileSync(join(oldProj, "CLAUDE.md"), `Playbook: ${join(tmp, "gone", "agentic-pipeline-playbook")}\n`); writeFileSync(join(oldProj, "agent", "STATUS.md"), "# S\n");
+// QH-02: a project using a second APAD folder's (valid) playbook — info + opt-in switch, never the warning
+const pb2 = join(tmp, "apad2", "agentic-pipeline-playbook"), otherProj = join(root, "otherptr");
+mkdirSync(join(pb2, "bin"), { recursive: true }); mkdirSync(otherProj, { recursive: true });
+writeFileSync(join(pb2, "README.md"), "# other\n"); writeFileSync(join(pb2, "bin", "new-project"), "#!/bin/sh\n");
+writeFileSync(join(otherProj, "CLAUDE.md"), `Playbook: ${pb2}\n`);
+const gitEnv = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+// R10: machine integration must never touch the real home — HOME/XDG redirected, systemctl/gio shims record calls
+const fakeHome = join(tmp, "home"), shimDir = join(tmp, "shims"), shimLog = join(tmp, "shims.log");
+mkdirSync(join(fakeHome, "Desktop"), { recursive: true }); mkdirSync(shimDir, { recursive: true });
+for (const t of ["systemctl", "gio"]) { writeFileSync(join(shimDir, t), `#!/bin/sh\necho "${t} $*" >> '${shimLog}'\nexit 0\n`); require("node:fs").chmodSync(join(shimDir, t), 0o755); }
+const homeEnv = { HOME: fakeHome, XDG_CONFIG_HOME: join(fakeHome, ".config"), XDG_DATA_HOME: join(fakeHome, ".local", "share"), PATH: `${shimDir}${require("node:path").delimiter}${process.env.PATH}`, GIT_CONFIG_GLOBAL: join(tmp, "empty.gitconfig"),
+  ...(process.platform === "win32" ? { USERPROFILE: fakeHome, APPDATA: join(fakeHome, "AppData", "Roaming"), LOCALAPPDATA: join(fakeHome, "AppData", "Local"), APAD_TEST_DESKTOP: join(fakeHome, "Desktop") } : {}) };
+for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]]) Bun.spawnSync(["git", "-C", oldProj, ...a], { env: { ...process.env, ...gitEnv } });
+// D96: a project with a server (a local bare repository) that has a newer commit than the folder
+const gitUp = join(tmp, "gitup.git"), gitProj = join(root, "gitproj"), gitOther = join(tmp, "gitother");
+const GG = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-C", cwd, "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...a], { env: { ...process.env, ...gitEnv }, stdout: "ignore", stderr: "ignore" });
+GG(tmp, "init", "-q", "--bare", gitUp); GG(tmp, "clone", "-q", gitUp, gitProj); GG(gitProj, "config", "core.autocrlf", "false");
+writeFileSync(join(gitProj, "notes.txt"), "1\n"); GG(gitProj, "add", "-A"); GG(gitProj, "commit", "-qm", "first"); GG(gitProj, "push", "-q", "-u", "origin", "HEAD:main"); GG(gitProj, "branch", "-q", "--set-upstream-to=origin/main");
+GG(tmp, "clone", "-q", gitUp, gitOther);
+const pushOther = (msg: string) => { writeFileSync(join(gitOther, "notes.txt"), msg + "\n"); GG(gitOther, "commit", "-qam", msg); GG(gitOther, "push", "-q"); };
+pushOther("written on the other device");
+writeFileSync(ctl, "0\n"); writeFileSync(ctlOn, "");
+const prog = join(tmp, "prog.sh");
+// raw tty; every received byte → rec (cat -v); each new number in ctl.txt makes it emit DA1 + DSR + OSC 11 queries.
+// A polled counter file, not a fifo: on Windows (Git Bash) a fifo written by a native program turns into a plain
+// file and every session spun emitting queries (the runner then crawled). Only sessions started while ctl.on
+// exists poll, and they stop when it is removed after the reply checks.
+// APAD's Claude Code probe calls --version/--help/auth: answer at once (this test program is "not a working Claude Code")
+writeFileSync(prog, `case "$1" in --version|--help|auth) echo "not claude"; exit 1;; esac\nstty raw -echo\nif [ -f '${ctlOn}' ]; then ( last=0; while [ -f '${ctlOn}' ]; do n=; read -r n < '${ctl}'; if [ -n "$n" ] && [ "$n" != "$last" ]; then last=$n; printf '\\033[c\\033[5n\\033]11;?\\033\\\\'; fi; sleep 0.2; done ) & fi\nexec cat -v > '${rec}'\n`);
+const cfg = join(tmp, "cfg.md");
+const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
+writeFileSync(cfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${prog}\n- config_dir: ${cfgDir}\n`);
+const state = join(tmp, "state");
+
+let srvLogText = "";
+const srvLog = (t: string) => { srvLogText = (srvLogText + t).slice(-3000); };
+async function startServer() {
+  // D95's one-time note has its own check (the migration server); here it would appear mid-test and resize the terminal
+  mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
+  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", cfg, "--state", state], { stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
+  const reader = proc.stdout.getReader(); let out = "";
+  const end = Date.now() + 8000;
+  let pend: Promise<any> | null = null; // one pending read across timeouts (a re-issued read loses the other's chunk)
+  while (!/open (http:\S+)/.test(out) && Date.now() < end) { pend ??= reader.read(); const r = await Promise.race([pend, Bun.sleep(300).then(() => null)]); if (r === null) continue; pend = null; if (r.done) break; if (r.value) out += new TextDecoder().decode(r.value); }
+  // keep draining both pipes (a full pipe would stall the server's logging; the tail explains failures)
+  void (async () => { try { if (pend) { const r = await pend; if (!r.done && r.value) srvLog(new TextDecoder().decode(r.value)); } for (;;) { const r = await reader.read(); if (r.done) break; srvLog(new TextDecoder().decode(r.value)); } } catch {} })();
+  void (async () => { try { const er = proc.stderr.getReader(); for (;;) { const r = await er.read(); if (r.done) break; srvLog(new TextDecoder().decode(r.value)); } } catch {} })();
+  // stdout is a pipe, not a terminal: the login URL is in the state folder's url file, not in the output
+  const m = /open (http:\S+)/.test(out) ? readFileSync(join(state, "url"), "utf8").trim().match(/^(http:\/\/([^/]+)\/\?token=(\S+))$/) : null;
+  if (!m) throw new Error("server did not start");
+  return { proc, base: `http://${m[2]}`, token: decodeURIComponent(m[3]) };
+}
+const stopServer = async (s: { proc: Bun.Subprocess }) => { s.proc.kill("SIGTERM"); await Promise.race([s.proc.exited, Bun.sleep(6000)]); s.proc.kill("SIGKILL"); };
+let trig = 0;
+const trigger = () => writeFileSync(ctl, `${++trig}\n`);
+const replies = () => { try { return (readFileSync(rec, "utf8").match(/\^\[\[\?1;2c/g) ?? []).length; } catch { return 0; } };
+const recText = () => { try { return readFileSync(rec, "utf8"); } catch { return ""; } };
+const shot = async (p: Page, name: string) => { if (shotsDir) { mkdirSync(shotsDir, { recursive: true }); await p.shot(join(shotsDir, `${name}.png`)); } };
+
+let srv = await startServer();
+const b = await launchBrowser(join(tmp, "browser"));
+let fatal = "";
+let sessPid = 0;
+try {
+  // ---- QA-10: nothing before login; a rejected token is never stored ----
+  const p0 = await b.page(`${srv.base}/?token=wrong-token`);
+  await p0.waitFor("!document.getElementById('login').hidden", 8000);
+  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('rail')==='hidden'&&v('usage')==='hidden'&&v('login')!=='hidden'})()`);
+  const stored = await p0.ev(`localStorage.getItem('apad.token')`);
+  check("login: app chrome hidden before login", locked === true);
+  check("login: rejected ?token= not stored", stored === null, String(stored));
+  await p0.close();
+
+  // ---- session + page 1 ----
+  const r = await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, label: "qa" }) });
+  const sess = (await r.json() as any).session;
+  sessPid = sess.pid;
+  const url = `${srv.base}/?token=${encodeURIComponent(srv.token)}`;
+  const p1 = await b.page(url);
+  const openSession = async (p: Page) => {
+    await p.waitFor("document.querySelector('#sessions li.sess .item')", 8000);
+    await p.ev(`document.querySelector('#sessions li.sess .item').click()`);
+    await p.waitFor("document.getElementById('term').querySelector('.xterm-screen')", 5000);
+    await Bun.sleep(800);
+  };
+  await openSession(p1);
+  check("login: good token stored once accepted", (await p1.ev(`localStorage.getItem('apad.token')`)) === srv.token);
+
+  // ---- M6: Playbook entry, stale-pointer notice, repoint preview → repoint ----
+  const pbShown = await p1.waitFor(`document.getElementById('pb-state').textContent === 'read-only' && !document.getElementById('pb-notice').hidden`, 6000);
+  await p1.click("#pb-notice button");
+  const preview = await p1.waitFor(`document.getElementById('repoint-list').innerText.includes('oldptr/CLAUDE.md') && !document.getElementById('repoint-go').disabled`, 6000);
+  const untouched = /[\\/]gone[\\/]/.test(readFileSync(join(oldProj, "CLAUDE.md"), "utf8"));
+  await shot(p1, "repoint-preview");
+  await p1.click("#repoint-go");
+  await p1.waitFor(`/Done/.test(document.getElementById('repoint-msg').innerText)`, 6000);
+  const resultList = await p1.ev(`document.getElementById('repoint-list').textContent`);
+  check("repoint dialog shows the real per-file result after the run (QC-04)", /changed: oldptr\/CLAUDE\.md/.test(resultList ?? "") && /committed: oldptr/.test(resultList ?? ""), String(resultList).slice(0, 200));
+  await p1.click("#repoint-cancel");
+  const fixed = readFileSync(join(oldProj, "CLAUDE.md"), "utf8").includes(fakePb);
+  const noticeGone = await p1.waitFor(`document.getElementById('pb-notice').hidden`, 6000);
+  check("playbook: rail state (plain copy = not a git repo) + stale notice → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
+  const infoLine = await p1.waitFor(`!document.getElementById('pb-info').hidden && /1 project uses the playbook copy in another APAD folder/.test(document.getElementById('pb-info').textContent) && document.getElementById('pb-notice').hidden`, 6000);
+  const otherKept = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
+  await p1.click("#pb-info button");
+  const adoptPrev = await p1.waitFor(`document.getElementById('repoint-list').innerText.includes('will change: otherptr/CLAUDE.md') && /another APAD folder/.test(document.getElementById('repoint-why').textContent) && !document.getElementById('repoint-go').disabled`, 6000);
+  const adoptUntouched = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
+  await p1.click("#repoint-go");
+  await p1.waitFor(`/Done/.test(document.getElementById('repoint-msg').innerText)`, 6000);
+  await p1.click("#repoint-cancel");
+  const switched = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(fakePb), infoGone = await p1.waitFor(`document.getElementById('pb-info').hidden`, 6000);
+  check("another APAD folder's playbook: calm info line, no warning, untouched by repoint; opt-in switch lists the file first, then switches (QH-02)", infoLine && otherKept && adoptPrev && adoptUntouched && switched && infoGone,
+    JSON.stringify({ infoLine, otherKept, adoptPrev, adoptUntouched, switched, infoGone, info: await p1.ev(`document.getElementById('pb-info').textContent`) }));
+  const nNew = await p1.ev(`document.getElementById('pb-new').textContent`);
+  check("playbook: rail shows projects with new learnings", /1 project$/.test(nNew ?? ""), String(nNew));
+  await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
+  const addBrain = await p1.waitFor(`!document.getElementById('launch-brain').hidden && !document.getElementById('launch-git-wrap').hidden`, 3000);
+  await p1.click("#launch-addbrain");
+  const stamped = await until(() => existsSync(join(proj, "agent", "STATUS.md")), 5000);
+  await p1.click("#launch-cancel");
+  check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
+
+  // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (≤ 15 s) ----
+  const order0 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
+  writeFileSync(join(oldProj, "wip.txt"), "x\n");
+  const t15 = Date.now();
+  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.querySelector('.br.dirty'))`, 16000);
+  check("git info: new uncommitted change shown within 15 s, no ↻", dirtySeen && Date.now() - t15 <= 16000, `${Date.now() - t15} ms`);
+  // ---- QB-02: launch dialog shows the exact command line; conflicting flags refused inline ----
+  await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
+  await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--resume abc'; a.dispatchEvent(new Event('input'))})()`);
+  const refusedInline = await p1.waitFor(`document.getElementById('launch-err').textContent.includes('--resume') && document.getElementById('launch-new').disabled`, 4000);
+  await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--model haiku hello'; a.dispatchEvent(new Event('input'))})()`);
+  const shownCmd = await p1.waitFor(`document.getElementById('launch-cmd').textContent.includes(" --model haiku hello --session-id '<new-session-id>'") && !document.getElementById('launch-new').disabled`, 4000);
+  await shot(p1, "launch-preview");
+  const dlgDbg = JSON.stringify({ refusedInline, shownCmd, cmd: await p1.ev(`document.getElementById('launch-cmd').textContent.slice(-60)`), err: await p1.ev(`document.getElementById('launch-err').textContent`) });
+  await p1.click("#launch-cancel");
+  check("launch dialog: conflicting flag refused inline, exact command line shown", refusedInline && shownCmd, dlgDbg);
+  // ---- QB-07: usage strip — limit reached, passed reset (fake capture for the live session) ----
+  const nowS = Math.floor(Date.now() / 1000);
+  writeFileSync(join(state, "usage", `${sess.id}.json`), JSON.stringify({ session_id: sess.claudeSessionId, model: { display_name: "Fake" }, context_window: { used_percentage: 3 }, cost: { total_cost_usd: 1234.5 },
+    rate_limits: { five_hour: { used_percentage: 104, resets_at: nowS + 3000 }, seven_day: { used_percentage: 40, resets_at: nowS - 60 } } }));
+  const strip = await p1.waitFor(`(()=>{const m=[...document.querySelectorAll('#u-account .meter')];return m.length===2&&m[0].classList.contains('bad')&&/limit · back in/.test(m[0].textContent)&&/window reset/.test(m[1].textContent)&&document.getElementById('u-session').textContent.includes('$' + '1.2k')})()`, 5000);
+  check("usage meters (D72): at 100 % a red meter with \"limit · back in\", a passed reset says \"window reset\" (no number), big cost compact", strip, String(await p1.ev(`document.getElementById("usage").innerHTML`)));
+  { // D74d the strip's DOM is not replaced while nothing changed (the element under the mouse keeps its tooltip):
+    // the same capture pushed again (new mtime, same numbers) → no mutation of the strip
+    await p1.ev(`(()=>{window.__stripMut=0;window.__stripObs=new MutationObserver((l)=>{window.__stripMut+=l.length});window.__stripObs.observe(document.getElementById('u-account'),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+    const capF = join(state, "usage", `${sess.id}.json`), capT = readFileSync(capF, "utf8");
+    for (let i = 0; i < 3; i++) { await Bun.sleep(700); writeFileSync(capF, capT); }
+    await Bun.sleep(1500);
+    const muts = Number(await p1.ev(`window.__stripMut`));
+    check("usage strip (D74d): an unchanged push does not replace the strip's DOM (stable hover text)", muts === 0, String(muts));
+  }
+  // ---- D72 layout: rail header on one line, nothing wider than the screen, the home panel without a session ----
+  const layout = async (pg: Page) => pg.ev(`(()=>{const h=[...document.querySelectorAll('#rail h2')].find((e)=>/Projects/i.test(e.textContent));const r=h.getBoundingClientRect();
+    const tops=[...h.querySelectorAll('button')].map((b)=>b.getBoundingClientRect().top);const u=document.getElementById('usage');
+    return JSON.stringify({h:Math.round(r.height),oneLine:tops.every((t)=>Math.abs(t-tops[0])<3),docW:document.documentElement.scrollWidth,vw:innerWidth,uOver:u.scrollWidth-u.clientWidth,
+    meterOut:[...document.querySelectorAll('#u-account .meter, #u-account .u-upd')].some((m)=>m.getBoundingClientRect().right>innerWidth+1)})})()`).then((t: any) => JSON.parse(t));
+  const pH = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`);
+  await pH.waitFor(`document.querySelectorAll('#home-projects .home-chip').length > 0 && !document.getElementById('placeholder').hidden`, 8000);
+  const dL = await layout(pH);
+  const homeOk = await pH.ev(`document.querySelectorAll('#home-sessions .home-row').length >= 1 && document.querySelectorAll('#home-projects .home-chip').length >= 1`);
+  await pH.viewport(390, 844, 2, true); await Bun.sleep(500);
+  const pL = await layout(pH);
+  await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
+  check("layout (D72): Projects header on one line, no horizontal overflow on desktop and phone, every meter on screen; home panel lists sessions and projects",
+    dL.oneLine && dL.h < 26 && dL.docW <= dL.vw && dL.uOver <= 0 && !dL.meterOut && pL.docW <= pL.vw && pL.uOver <= 0 && !pL.meterOut && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
+  // D81: the sidebar's Tools (Playbook, Settings, APAD menu) stay on screen however long the lists above them and however
+  // tall the bottom bar is — on the desktop and, with the sidebar open, on a phone; the lists above scroll instead
+  const toolsOn = async (pg: Page) => {
+    await pg.ev(`(()=>{const sc=document.getElementById('rail-scroll');const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';sc.append(pad);
+      const tall=document.createElement('div');tall.id='t-tall';tall.style.cssText='flex-basis:100%;height:150px';document.getElementById('usage').append(tall);return 0})()`);
+    await Bun.sleep(400); // the page follows the bar's new height on its next frame
+    return pg.ev(`(()=>{const sc=document.getElementById('rail-scroll'),u=document.getElementById('usage');
+      const m=document.getElementById('apad-menu').getBoundingClientRect(),f=u.getBoundingClientRect(),r=document.getElementById('rail').getBoundingClientRect();
+      const top=document.elementFromPoint(m.left+10,m.top+m.height/2);
+      const out={menuBottom:Math.round(m.bottom),footTop:Math.round(f.top),vh:innerHeight,hit:!!(top&&top.closest('#apad-menu')),scrolls:sc.scrollHeight>sc.clientHeight+100,railBottom:Math.round(r.bottom)};
+      document.getElementById('t-pad').remove();document.getElementById('t-tall').remove();return JSON.stringify(out)})()`).then((t: any) => JSON.parse(t));
+  };
+  const tD = await toolsOn(pH);
+  await pH.viewport(390, 844, 2, true); await Bun.sleep(400);
+  await pH.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); 0`); await Bun.sleep(400);
+  const tP = await toolsOn(pH);
+  await pH.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click(); 0`); await pH.viewport(1280, 800); await Bun.sleep(300);
+  check("sidebar (D81): Playbook, Settings and APAD menu stay visible and clickable above the bottom bar with long lists and a tall bar, on the desktop and on a phone; the lists scroll",
+    tD.hit && tD.menuBottom <= tD.footTop + 1 && tD.scrolls && tP.hit && tP.menuBottom <= tP.footTop + 1 && tP.scrolls, JSON.stringify({ tD, tP }));
+  await pH.close();
+
+  // ---- QA-01: one reply per query ----
+  trigger();
+  const one = await until(() => replies() >= 1, 4000); await Bun.sleep(500);
+  if (process.platform !== "win32") check("replies: live query answered exactly once (one viewer)", one && replies() === 1, `${replies()} (${JSON.stringify(recText().slice(0, 80))})`);
+  for (let i = 0; i < 3; i++) { await p1.send("Page.reload"); await openSession(p1); }
+  await Bun.sleep(800);
+  if (process.platform !== "win32") check("replies: 3 reloads (replayed queries) add no replies", replies() === 1, String(replies()));
+  const p2 = await b.page(url);
+  await openSession(p2);
+  trigger();
+  await until(() => replies() >= 2, 4000); await Bun.sleep(800);
+  if (process.platform !== "win32") check("replies: two tabs → still exactly one reply per query", replies() === 2, String(replies()));
+  // the other tab takes over by typing (key bar Esc) → it answers the next query, still once
+  const before = recText().length;
+  await p1.click('#keys button[data-k="esc"]');
+  await until(() => recText().length > before, 2000);
+  trigger();
+  await until(() => replies() >= 3, 4000); await Bun.sleep(800);
+  if (process.platform !== "win32") check("replies: responder follows the typing tab, one reply", replies() === 3, String(replies()));
+  if (process.platform !== "win32") check("replies: OSC 11 colour query answered once per query too", (recText().match(/\]11;rgb:/g) ?? []).length === 3, String((recText().match(/\]11;rgb:/g) ?? []).length));
+  rmSync(ctlOn, { force: true }); // the pollers end; sessions started from here on never poll
+
+  // ---- QA-08: size hint ----
+  await p2.viewport(800, 500); await Bun.sleep(800); // p2 resizes → owns the size
+  await p1.ev("0"); await Bun.sleep(400);
+  const hint1 = await p1.ev(`!document.getElementById('size-hint').hidden`);
+  check("size hint: shown in the tab whose size differs", hint1 === true);
+  await shot(p1, "size-hint");
+  await p1.click("#size-fit"); await Bun.sleep(700);
+  check("size hint: 'fit to this window' takes the size back", (await p1.ev(`document.getElementById('size-hint').hidden`)) === true
+    && (await p2.ev(`!document.getElementById('size-hint').hidden`)) === true);
+  await p2.close();
+
+  // ---- QA-03: touch key bar on a phone-sized page ----
+  await p1.viewport(390, 844, 2, true); await Bun.sleep(900);
+  check("key bar: shown at phone width", ["flex", "grid"].includes(await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)));
+  await p1.ev(`window.apad.term.focus(); 0`);
+  const mark = recText().length;
+  const touch = await p1.ev(`[...document.querySelectorAll('#keys button')].every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=innerWidth+0.5)`);
+  check("key bar: 44 px targets, nothing clipped at phone width", touch === true);
+  // a lone Esc: Windows' console layer (ConPTY) waits a moment to tell it from the start of a key sequence — a key that
+  // follows too soon can swallow it (seen on CI), so the next key comes only after that wait
+  for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); await Bun.sleep(k === "esc" && process.platform === "win32" ? 600 : 60); }
+  await p1.click('#keys button[data-k="ctrl"]'); await p1.type("c");
+  await until(() => recText().length >= mark + 30, 3000);
+  const got = recText().slice(mark);
+  // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
+  check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", JSON.stringify(got));
+  check("key bar: buttons never take focus (soft keyboard stays)", (await p1.ev(`document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')`)) === true);
+  await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
+  const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";
+  await p1.click("#keys-toggle"); await Bun.sleep(300);
+  check("key bar: hideable and back via the top-bar toggle", hidden && ["flex", "grid"].includes(await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)));
+  await shot(p1, "phone-keys");
+
+  // ---- D89: a finger drag scrolls the terminal (xterm.js 6.0 has no touch scrolling of its own) ----
+  {
+    await p1.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const box = await p1.ev(`(()=>{const r=document.getElementById('term').getBoundingClientRect();return [Math.round(r.left+r.width/2),Math.round(r.top+r.height/2)]})()`);
+    const drag = async (dy: number) => { // a slow drag, held before lifting: no flick
+      const [x, y] = box as number[];
+      await p1.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let i = 1; i <= 8; i++) { await p1.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (dy * i) / 8 }] }); await Bun.sleep(25); }
+      await Bun.sleep(150);
+      await p1.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await Bun.sleep(150);
+    };
+    const vy = () => p1.ev(`window.apad.term.buffer.active.viewportY`);
+    await p1.ev(`new Promise(r=>window.apad.term.write(Array.from({length:200},(_,i)=>'history '+i).join('\\r\\n')+'\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
+    const bottom = await vy();
+    await drag(3); // a tap that wobbles
+    const afterTap = await vy();
+    await drag(160);
+    const up = await vy();
+    await drag(-80);
+    const down = await vy();
+    check("touch: a finger drag scrolls the screen history (down = older, up = newer; a tap does not)", bottom > 0 && afterTap === bottom && up < bottom - 3 && down > up && down < bottom, `${bottom} ${afterTap} ${up} ${down}`);
+    // a program that takes the mouse gets the drag as wheel reports, as from a real wheel
+    await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000h\\x1b[?1006h',()=>{window.apad.term.scrollToBottom();r(1)}))`);
+    const m2 = recText().length;
+    await p1.ev(`(()=>{window.__wheel='';window.__wheelOff=window.apad.term.onData(d=>{window.__wheel+=d});return 0})()`); // what the terminal sends for the drag
+    await drag(120);
+    // Windows: its console layer (ConPTY) passes mouse reports on only to a program that asked for the mouse itself; here the page was told, not the
+    // program, so there the reports are checked where they leave the terminal (from there on a drag is a real wheel's path). As the "replies:" checks.
+    const WIN = process.platform === "win32";
+    if (!WIN) await until(() => /\[<64;\d+;\d+M/.test(recText().slice(m2)), 3000);
+    const sent = String(await p1.ev(`(()=>{window.__wheelOff.dispose();return window.__wheel})()`)), wheel = WIN ? sent : recText().slice(m2);
+    check(`touch: with the mouse taken by the program the drag ${WIN ? "leaves the terminal" : "arrives"} as wheel-up reports, the history stays put`, /\[<64;\d+;\d+M/.test(sent) && /\[<64;\d+;\d+M/.test(wheel) && !wheel.includes("[<65;") && !sent.includes("[<65;") && (await vy()) === bottom, JSON.stringify([sent.slice(0, 60), wheel.slice(0, 80)]));
+    await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000l\\x1b[?1006l',()=>r(1)))`);
+    await p1.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+
+  // ---- D91: a phone keyboard's word rewrites arrive as exact edits (composition, autocorrect, backspace in a word) ----
+  {
+    // the box starts empty, as on a phone where this handling is on from the first key (earlier checks typed through xterm.js's own)
+    await p1.ev(`window.apad.imeOwn = true; window.apad.term.textarea.value = ''; window.apad.term.focus(); 0`);
+    const m3 = recText().length;
+    for (const t of ["t", "te", "teh"]) { await p1.send("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length }); await Bun.sleep(40); }
+    await p1.send("Input.insertText", { text: "the " }); await Bun.sleep(40); // autocorrect commits another word
+    for (const t of ["i", "im", "iml", "im", "i", "in", "inp", "inpu", "input"]) { await p1.send("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length }); await Bun.sleep(40); }
+    await p1.send("Input.insertText", { text: "input" });
+    await until(() => recText().length >= m3 + 14, 3000);
+    const ime = recText().slice(m3), shownIme = (() => { let r = ""; for (const c of ime.replace(/\^\?/g, "\x7f")) r = c === "\x7f" ? r.slice(0, -1) : r + c; return r; })();
+    check("phone keyboard: composed words, autocorrect and backspace inside a word end up as typed (\"the input\")", shownIme === "the input", JSON.stringify(ime));
+    await p1.ev(`window.apad.imeOwn = /Android/i.test(navigator.userAgent); 0`);
+  }
+
+  // ---- D92: select and copy on a phone (press-and-hold, the key bar's Copy) ----
+  {
+    await p1.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const tap = async (x: number, y: number, holdMs = 60) => {
+      await p1.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await Bun.sleep(holdMs);
+      await p1.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await Bun.sleep(250);
+    };
+    const mid = (sel: string) => p1.ev(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`) as Promise<number[]>;
+    const view = () => p1.ev(`(()=>{const v=document.getElementById('selview'),k=document.querySelector('#keys [data-k="select"]'),s=getSelection(),r=s.rangeCount?s.getRangeAt(0).getBoundingClientRect():null;
+      return {open:!!v&&!v.hidden,sel:s.toString(),left:r?r.left:-1,top:r?r.top:-1,h:r?r.height:-1,lit:k.classList.contains('on'),key:k.textContent,own:v?!v.querySelector('.sv-copy').hidden:null,
+        len:v?v.querySelector('pre').textContent.length:0,first:v?v.querySelector('pre').textContent.includes('history 0\\n'):false,focus:document.activeElement===window.apad.term.textarea}})()`) as Promise<any>;
+    // what the page hands to the clipboard, by either way it has (the clipboard itself, else the browser's copy)
+    await p1.ev(`(()=>{window.__d92=[];document.addEventListener('copy',()=>window.__d92.push(getSelection().toString()));
+      if(navigator.clipboard&&navigator.clipboard.writeText){const o=navigator.clipboard.writeText.bind(navigator.clipboard);navigator.clipboard.writeText=(t)=>{window.__d92.push(t);return o(t)}};return 0})()`);
+    await p1.ev(`new Promise(r=>{window.apad.term.focus();window.apad.term.write('\\r\\npick wordD92 here\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)})})`);
+    await Bun.sleep(150);
+    // the terminal cell that shows the word
+    const cell = await p1.ev(`(()=>{const t=window.apad.term,b=t.buffer.active,s=t.element.querySelector('.xterm-screen').getBoundingClientRect(),ch=s.height/t.rows,cw=s.width/t.cols;
+      for(let i=b.viewportY;i<b.viewportY+t.rows;i++){const l=b.getLine(i),c=l?l.translateToString(true).indexOf('wordD92'):-1;if(c>=0)return {x:s.left+(c+3.5)*cw,y:s.top+(i-b.viewportY+0.5)*ch,left:s.left+c*cw,top:s.top+(i-b.viewportY)*ch,ch}}return null})()`) as any;
+    await p1.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cell?.x ?? 0, y: cell?.y ?? 0 }] });
+    await Bun.sleep(800); // press and hold
+    const held = await view(), shown = await p1.ev(`(()=>{const r=getSelection().getRangeAt(0).getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!e&&e.tagName==='PRE'})()`);
+    await shot(p1, "select-hold");
+    // a phone makes no click when a long press ends; this browser's stand-in finger would (and a click on text drops the selection), so the finger is taken away as a cancelled touch
+    await p1.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await Bun.sleep(250);
+    const lifted = await view();
+    check("select: press-and-hold on a word opens the session's text with that word selected, at the place the terminal showed it; the keyboard focus stays",
+      !!cell && held.open && held.sel === "wordD92" && Math.abs(held.left - cell.left) <= 2 && Math.abs(held.top + held.h / 2 - (cell.top + cell.ch / 2)) <= 2 && held.lit && held.own === false && held.focus && lifted.sel === "wordD92" && lifted.focus,
+      JSON.stringify({ cell, held, lifted }));
+    check("select: a word held in the terminal's last rows is not behind the view's bar (the bar moves to the top)", shown === true, String(shown));
+    const [kx, ky] = await mid('#keys [data-k="select"]');
+    await tap(kx, ky); // a finger on the key bar's Copy: the selection must survive the tap
+    const copied = await view(), handed = await p1.ev(`window.__d92`) as string[];
+    check("select: a tap on the key bar's Copy copies the selected word, closes the view and shows a tick",
+      !copied.open && !copied.lit && copied.key === "✓" && handed.length >= 1 && handed.every((t) => t === "wordD92"), JSON.stringify({ copied, handed }));
+    await Bun.sleep(1600); // the tick goes away
+    await tap(kx, ky);
+    const opened = await view();
+    const [ax, ay] = await mid("#selview .sv-all");
+    await tap(ax, ay);
+    const all = await view();
+    await p1.ev(`getSelection().removeAllRanges(); 0`);
+    await tap(kx, ky); // nothing selected: the key just closes the view
+    const closed = await view(), handed2 = await p1.ev(`window.__d92.length`);
+    check("select: the key bar's Copy opens the whole text (history included) with nothing selected; All selects it; pressed with nothing selected it closes the view and copies nothing",
+      opened.open && opened.sel === "" && opened.first && opened.lit && opened.key === "Copy" && all.sel.length >= opened.len - 1 && all.sel.includes("history 0") && all.sel.includes("wordD92") && !closed.open && handed2 === handed.length,
+      JSON.stringify({ opened: { ...opened, sel: opened.sel.length }, all: all.sel.length, closed: { ...closed, sel: closed.sel.length }, handed2 }));
+    // ---- D94: copied text has no forced line breaks (the key bar's Copy and the browser's own copy alike) ----
+    {
+      const tdir94 = join(cfgDir, "projects", proj.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(tdir94, { recursive: true });
+      const cmd = 'find /srv/a -name "*.md" -exec grep -l TODO {} + | xargs cp -t /tmp/b/';
+      writeFileSync(join(tdir94, `${sess.claudeSessionId}.jsonl`), JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Run this:\n\n```bash\n" + cmd + "\n```\n\nThat **copies** every file." }] } }) + "\n"
+        // a tool output on two lines and, later, a reply with the same words on one line (R10-06); two messages (R10-09)
+        + JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "foo --bar\nbaz --qux" }] } }) + "\n"
+        + JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "It printed foo --bar baz --qux as expected." }] } }) + "\n"
+        + JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The first message wraps over two rows here" }] } }) + "\n"
+        + JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Here is the second one" }] } }) + "\n");
+      const cols = await p1.ev(`window.apad.term.cols`) as number;
+      // Claude Code's own wrapping (real line breaks, indented) and a row the terminal wrapped by itself
+      await p1.ev(`new Promise(r=>window.apad.term.write('\\r\\n\u25cf find /srv/a -name "*.md" -exec\\r\\n  grep -l TODO {} + | xargs cp -t\\r\\n  /tmp/b/\\r\\nwrapA${"x".repeat(Math.max(10, cols))}wrapZ\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
+      await Bun.sleep(150);
+      await tap(kx, ky); await Bun.sleep(400); // the view opens and asks for the session's text
+      const pick = (from: string, to: string) => p1.ev(`(()=>{const pre=document.querySelector('#selview pre'),t=pre.textContent,a=t.lastIndexOf(${JSON.stringify(from)}),z=t.lastIndexOf(${JSON.stringify(to)})+${to.length};
+        const r=document.createRange();r.setStart(pre.firstChild,a);r.setEnd(pre.firstChild,z);const s=getSelection();s.removeAllRanges();s.addRange(r);return s.toString()})()`) as Promise<string>;
+      // the browser's own copy (as the phone's Copy menu): what the clipboard is handed
+      await p1.ev(`(()=>{window.__d94=[];window.addEventListener('copy',(e)=>window.__d94.push(e.defaultPrevented?e.clipboardData.getData('text/plain'):'(page did not set it) '+getSelection().toString()));return 0})()`);
+      const shownCmd = await pick("\u25cf find", "/tmp/b/");
+      await p1.ev(`document.execCommand('copy')`);
+      await pick("wrapA", "wrapZ"); await p1.ev(`document.execCommand('copy')`);
+      const native = await p1.ev(`window.__d94`) as string[];
+      check("select: the browser's own copy of a command Claude Code wrapped gives the one-line command from the session's transcript; a row the terminal wrapped joins without a line break (D94)",
+        shownCmd.includes("\n") && native[0] === cmd && native[1] === `wrapA${"x".repeat(Math.max(10, cols))}wrapZ`, JSON.stringify({ shownCmd, native }));
+      const n0 = (await p1.ev(`window.__d92.length`)) as number;
+      await pick("\u25cf find", "/tmp/b/"); await tap(kx, ky); // the key bar's Copy
+      const viaKey = (await p1.ev(`window.__d92`) as string[]).slice(n0);
+      check("select: the key bar's Copy gives the same clean text (D94)", viaKey.length >= 1 && viaKey[viaKey.length - 1] === cmd, JSON.stringify(viaKey));
+      // not in the transcript: left exactly as shown (never a guess)
+      await p1.ev(`new Promise(r=>window.apad.term.write('\\r\\nnot in it one\\r\\n  two\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
+      await Bun.sleep(1600); await tap(kx, ky); await Bun.sleep(400);
+      await pick("not in it", "  two"); await p1.ev(`document.execCommand('copy')`);
+      const kept = (await p1.ev(`window.__d94`) as string[]).slice(-1)[0];
+      check("select: text not found in the transcript is copied as shown, line breaks kept (D94)", kept === "not in it one\n  two", JSON.stringify(kept));
+      await p1.ev(`new Promise(r=>window.apad.term.write('\\r\\n  \u23bf  foo --bar\\r\\n     baz --qux\\r\\n\\r\\n\u25cf The first message wraps\\r\\n  over two rows here\\r\\n\\r\\n\u25cf Here is the second one\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
+      await p1.ev(`window.apad.closeSelect(); 0`); await Bun.sleep(1600); await tap(kx, ky); await Bun.sleep(400);
+      await pick("foo --bar", "baz --qux"); await p1.ev(`document.execCommand('copy')`);
+      await pick("The first message", "second one"); await p1.ev(`document.execCommand('copy')`);
+      const [amb, two] = (await p1.ev(`window.__d94`) as string[]).slice(-2);
+      check("select: the same words in two messages, once on two lines and once on one → copied as shown, never joined (R10-06); the blank row between two messages stays (R10-09)",
+        amb === "foo --bar\n     baz --qux" && two === "The first message wraps over two rows here\n\nHere is the second one", JSON.stringify({ amb, two }));
+      await p1.ev(`window.apad.closeSelect(); 0`);
+    }
+    await p1.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+
+  // ---- D95: the Remote Control chip beside the session's name ----
+  {
+    const chipNow = () => p1.ev(`(()=>{const c=document.getElementById('rc-chip');return {shown:!c.hidden,text:c.textContent,ok:c.classList.contains('ok'),title:c.title}})()`) as Promise<any>;
+    const asked = await chipNow();
+    mkdirSync(join(cfgDir, "sessions"), { recursive: true });
+    writeFileSync(join(cfgDir, "sessions", "424242.json"), JSON.stringify({ pid: 424242, sessionId: sess.claudeSessionId, bridgeSessionId: "session_01UiCheckLink" }));
+    const linked = await p1.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`, 9000), conn = await chipNow();
+    await shot(p1, "session-rc-chip");
+    check("remote control chip: the session says it asked for Remote Control under its name; once Claude Code reports it connected, the chip links to the session's claude.ai page (D95)",
+      asked.shown && asked.text === "RC" && /asked for, as ".+ · demo · qa"/.test(asked.title) && linked && /open this session in the Claude app/.test(conn.title), JSON.stringify({ asked, conn }));
+    rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
+  }
+
+  // ---- D96: the project against its git server — the launch dialog's line, the chip, Bring up to date ----
+  {
+    await p1.waitFor(`[...document.querySelectorAll('#projects button.item')].some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
+    await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='gitproj').click(); 0`);
+    const line = await p1.waitFor(`document.getElementById('launch').open && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
+    await shot(p1, "launch-git-behind");
+    await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
+    const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
+    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Bring up to date fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
+      JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
+    await p1.ev(`document.getElementById('launch').close(); 0`);
+    pushOther("second from the other device");
+    const gs = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: gitProj, label: "git" }) })).json() as any).session;
+    await p1.waitFor(`window.apad.attachId(${JSON.stringify(gs.id)})`, 5000);
+    const chipBehind = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='↓1' && c.classList.contains('warn')})()`, 15000);
+    await shot(p1, "session-git-behind");
+    await p1.ev(`document.getElementById('git-chip').click(); 0`);
+    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Bring up to date')`, 5000);
+    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Bring up to date').click(); 0`);
+    const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
+    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
+    const chipOk = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='✓ git' && c.classList.contains('ok')})()`, 15000);
+    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Bring up to date, which asks first while Claude works there, then fast-forwards (D96)",
+      chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, t: await p1.ev(`document.getElementById('topnote').textContent`) }));
+    await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
+    await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
+    await p1.waitFor(`window.apad.attachId(${JSON.stringify(sess.id)})`, 5000);
+  }
+
+  // ---- D97: other sessions on the same project (this APAD; this computer, not started by this APAD) ----
+  {
+    const second = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, label: "second one" }) })).json() as any).session;
+    const parHere = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return !c.hidden && c.textContent==='⚠ 1' && /Another session in this APAD .*"second one"/.test(c.title)})()`, 8000);
+    // a Claude Code session on this computer that this APAD did not start (Claude Code's own session list: this test's own process stands in)
+    mkdirSync(join(cfgDir, "sessions"), { recursive: true });
+    writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: proj, kind: "interactive", sessionId: "not-apad", startedAt: Date.now() - 3600e3, status: "busy" }));
+    const parBoth = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return c.textContent==='⚠ 2' && /did not start/.test(c.title)})()`, 12000);
+    await shot(p1, "session-parallel");
+    await p1.ev(`document.getElementById('par-chip').click(); 0`);
+    const note = await p1.waitFor(`/Another session in this APAD/.test(document.getElementById('topnote').textContent) && /did not start/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Open it')`, 5000);
+    await p1.ev(`document.querySelector('#topnote button.quiet, #topnote button:last-child')?.click(); 0`);
+    // the project's dialog says it before a third session starts
+    await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='demo').click(); 0`);
+    const dlg = await p1.waitFor(`document.getElementById('launch').open && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
+    await shot(p1, "launch-parallel");
+    await p1.ev(`document.getElementById('launch').close(); 0`);
+    check("parallel: a second session of this APAD in the project and a Claude Code session on this computer that APAD did not start → the chip ⚠ 2 says both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
+      parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(`document.getElementById('par-chip').title`) }));
+    rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
+    await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
+    const gone = await p1.waitFor(`document.getElementById('par-chip').hidden`, 12000);
+    check("parallel: when the others end, the chip goes away (D97)", gone);
+  }
+
+  // ---- QA-02: server restart → the open tab shows interrupted (+ Resume when resumable) ----
+  await p1.viewport(1280, 800); await Bun.sleep(400);
+  // make the session resumable: a transcript for its preset claude session id
+  const tdir = join(cfgDir, "projects", proj.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(tdir, { recursive: true }); writeFileSync(join(tdir, `${sess.claudeSessionId}.jsonl`), "{}\n");
+  await stopServer(srv);
+  await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
+  const down = await p1.ev(`document.getElementById('banner').innerText`);
+  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('#sessions .dot.live')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(63, 185, 80)')`, 6000);
+  check("server down: no green live dots in the rail", offDots);
+  check("restart: while down the terminal is dimmed and says so", /connection lost/.test(down ?? ""), String(down));
+  srv = await startServer();
+  const back = await until(async () => /interrupted/.test((await p1.ev(`document.getElementById('banner').innerText`)) ?? ""), 8000);
+  const ban = await p1.ev(`document.getElementById('banner').innerText`);
+  const resume = await p1.ev(`!!document.querySelector('#banner .banner-act')`);
+  check("restart: tab shows interrupted + Resume, terminal stays dimmed", back && resume === true
+    && (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true,
+    String(ban) + " " + JSON.stringify(((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.map((x: any) => [x.state, x.canResume, x.claudeSessionId])));
+  await shot(p1, "restart");
+
+  // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
+  const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
+  await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
+  await until(async () => (await p1.ev(`document.querySelectorAll('#sessions li.sess').length`)) >= 21, 5000);
+  const reach = await p1.ev(`(()=>{const r=document.querySelector('#projects li.proj').getBoundingClientRect();return r.bottom < innerHeight - 40})()`);
+  check("rail: projects reachable with 21 sessions (collapsed list, one scroll container)", reach === true && (await p1.ev(`!!document.querySelector('#sessions li.more')`)) === true);
+  const order1 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
+  check("rail: project order stable when sessions start", order1 === order0, `${order0} → ${order1}`);
+  check("rail: project button accessible name = project name", (await p1.ev(`document.querySelector('#projects li.proj .item').getAttribute('aria-label')`)) === "demo");
+  await shot(p1, "many-sessions");
+
+  // ---- M5: new project from the rail dialog → stamped + session opened ----
+  await p1.click("#new-project"); await Bun.sleep(300);
+  // QC-14: rules stated + checked as you type (trailing dot, slash), create disabled until valid
+  await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='trail.'; n.dispatchEvent(new Event('input'))})()`);
+  const liveDot = await p1.ev(`document.getElementById('newproj-error').textContent.includes("must not end with '.'") && document.getElementById('newproj-create').disabled`);
+  await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='bad/name'; n.dispatchEvent(new Event('input'))})()`);
+  const liveSlash = await p1.ev(`/no spaces or slashes/.test(document.getElementById('newproj-error').textContent) && document.getElementById('newproj-create').disabled && /letters, digits, dots, dashes or underscores/.test(document.getElementById('newproj').textContent)`);
+  const npBad = liveDot === true && liveSlash === true && await p1.ev(`document.getElementById('newproj').open`);
+  // D88: the folder it will be made in is said in full, with the name as typed
+  await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='ui-proj'; n.dispatchEvent(new Event('input'))})()`);
+  const whereText = String(await p1.ev(`document.getElementById('newproj-where').textContent`) ?? "");
+  check("new project: the dialog says the full folder the project will be made in (D88)", whereText.startsWith("It will be made in: ") && whereText.endsWith("ui-proj") && whereText.includes(join(proj, "..").replace(/[\\/]+$/, "").split(/[\\/]/).pop()!) && /[\\/]/.test(whereText), whereText);
+  await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='ui-proj'; n.dispatchEvent(new Event('input')); document.getElementById('newproj-form').requestSubmit()})()`);
+  const npOk = await until(async () => /ui-proj/.test((await p1.ev(`document.getElementById('current').innerText`)) ?? ""), 6000);
+  check("new project: rules shown + validated as you type (QC-14), creates + opens a session", npBad === true && npOk && existsSync(join(proj, "..", "ui-proj", "agent", "STATUS.md")));
+  await shot(p1, "new-project");
+
+  // ---- R15: Integrate a project… — a link checked as you type; a folder elsewhere is asked about first ----
+  mkdirSync(join(tmp, "elsewhere", "theirs"), { recursive: true });
+  await p1.click("#integrate-project"); await Bun.sleep(300);
+  await p1.ev(`(()=>{document.getElementById('integ-src-github').click(); const n=document.getElementById('integ-link'); n.value='https://gitlab.com/a/b'; n.dispatchEvent(new Event('input'))})()`);
+  const linkBad = await until(async () => /Only GitHub/.test((await p1.ev(`document.getElementById('integ-error').textContent`)) ?? ""), 4000);
+  await p1.ev(`(()=>{const n=document.getElementById('integ-link'); n.value='https://github.com/octo/hello'; n.dispatchEvent(new Event('input'))})()`);
+  const linkOk = await until(async () => /octo\/hello →/.test((await p1.ev(`document.getElementById('integ-dest').textContent`)) ?? ""), 4000);
+  await p1.ev(`(()=>{document.getElementById('integ-src-local').click(); document.getElementById('integ-path').value=${JSON.stringify(join(tmp, "elsewhere", "theirs"))}; document.getElementById('integ-form').requestSubmit()})()`);
+  const asked = await until(async () => (await p1.ev(`!document.getElementById('integ-ask').hidden && /is not in your project folders/.test(document.getElementById('integ-ask').textContent) && document.getElementById('integ-go').textContent.startsWith('Add the folder')`)) === true, 4000);
+  check("integrate: dialog — a link is checked as you type, a folder outside the project folders is asked about before anything changes (R15)", linkBad && linkOk && asked && !existsSync(join(tmp, "elsewhere", "theirs", "agent")));
+  await shot(p1, "integrate");
+  await p1.ev(`document.getElementById('integ').close()`);
+
+  // ---- M4: first launch (no config file) → helper opens by itself, with a visible skip ----
+  // a usable fake Claude Code (answers --version/--help/auth status like the real one) → the helper auto-opens
+  writeFileSync(join(tmp, "idle.sh"), `for a in "$@"; do [ "$a" = --version ] && { echo "2.1.325 (Claude Code)"; exit 0; }; done
+case "$1" in --help) printf 'Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt[-file]\\n  --allowedTools\\n  --disallowedTools\\nCommands:\\n  setup-token\\n  auth\\n'; exit 0;; auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0;; esac
+echo HELPER-STANDIN; exec cat > /dev/null
+`);
+  const flState = new Map<Bun.Subprocess, string>(); // each server's state folder: its login URL is in the url file there
+  const startFl = (command: string, state: string) => { const pr = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", join(tmp, "absent.md"), "--state", join(tmp, state),
+    "--port", "0", "--command", command], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...homeEnv } }); flState.set(pr, join(tmp, state)); return pr; };
+  const urlOf = async (pr: Bun.Subprocess<any, "pipe", any>) => { const rd = pr.stdout.getReader(); let o = ""; const e2 = Date.now() + (process.platform === "win32" ? 25000 : 8000); /* a cold Windows runner starts slower */ let pd: Promise<any> | null = null;
+    while (!/open (http:\S+)/.test(o) && Date.now() < e2) { pd ??= rd.read(); const x = await Promise.race([pd, Bun.sleep(300).then(() => null)]); if (x === null) continue; pd = null; if (x.done) break; if (x.value) o += new TextDecoder().decode(x.value); }
+    return /open (http:\S+)/.test(o) ? readFileSync(join(flState.get(pr)!, "url"), "utf8").trim() : ""; };
+  // R12: no Claude Code at all → the Get started checklist, not the helper
+  const nc = startFl(join(tmp, "no-such-claude"), "state-nc");
+  try {
+    const p4 = await b.page(await urlOf(nc));
+    const gs = await p4.waitFor(`!document.getElementById('getstarted').hidden && /Get started/.test(document.getElementById('getstarted').textContent) && /not installed/.test(document.getElementById('getstarted').textContent) && [...document.querySelectorAll('#getstarted button')].some(b=>/Install Claude Code/.test(b.textContent))`, 10000);
+    const noHelper = await p4.ev(`!/Settings helper/.test(document.getElementById('current').textContent)`);
+    await shot(p4, "get-started");
+    await p4.ev(`[...document.querySelectorAll('#getstarted button')].find(b=>/Install Claude Code/.test(b.textContent)).click(); 0`);
+    const installConfirm = await p4.waitFor(`document.getElementById('task-confirm').open && document.getElementById('task-line').textContent.includes(${JSON.stringify(process.platform === 'win32' ? 'claude.ai/install.ps1' : 'claude.ai/install.sh')})`, 5000);
+    check("no Claude Code: Get started checklist instead of the helper; Install shows the official installer command first (R12)", gs && noHelper === true && installConfirm, JSON.stringify([gs, noHelper, installConfirm, await p4.ev(`document.getElementById('getstarted').textContent.slice(0, 300) + ' | ' + document.getElementById('task-line').textContent`)]));
+    await p4.close();
+  } finally { nc.kill("SIGTERM"); await Promise.race([nc.exited, Bun.sleep(6000)]); }
+  // D60: the launcher moved an old folder's files into PERSONAL/ → the portal says so once, until OK
+  {
+    const md = join(tmp, "mig"), mcfg = join(tmp, "cfg-mig.md"); mkdirSync(join(md, "state"), { recursive: true });
+    writeFileSync(mcfg, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n`);
+    writeFileSync(join(md, "migration.json"), JSON.stringify({ at: new Date().toISOString(), moved: ["state", "settings"], aside: ["settings"], strays: 2, pending: [], backups: "PERSONAL/backups/261115-120000", seen: false }));
+    const mp = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", mcfg, "--state", join(md, "state"), "--port", "0"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
+    flState.set(mp, join(md, "state"));
+    try {
+      const pm = await b.page(await urlOf(mp));
+      const shown = await pm.waitFor(`!document.getElementById('topnote').hidden && /one folder named PERSONAL/.test(document.getElementById('topnote').textContent) && /Two different copies of your settings/.test(document.getElementById('topnote').textContent) && /2 loose copies of your settings/.test(document.getElementById('topnote').textContent)`, 10000);
+      await shot(pm, "migration-notice");
+      await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`);
+      const gone = await pm.waitFor(`document.getElementById('topnote').hidden || !/one folder named PERSONAL/.test(document.getElementById('topnote').textContent)`, 5000);
+      await Bun.sleep(300);
+      const seen = JSON.parse(readFileSync(join(md, "migration.json"), "utf8")).seen === true;
+      // D95: then, once, what Remote Control by default means; OK hides it for good (also after a reload)
+      const rcShown = await pm.waitFor(`!document.getElementById('topnote').hidden && /sessions now start with Remote Control/.test(document.getElementById('topnote').textContent) && /stays on this computer/.test(document.getElementById('topnote').textContent)`, 5000);
+      await shot(pm, "remote-control-notice");
+      await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`);
+      const rcGone = await pm.waitFor(`document.getElementById('topnote').hidden`, 5000);
+      await pm.ev(`location.reload(); 0`); await Bun.sleep(1500);
+      const rcStays = (await pm.waitFor(`!document.body.classList.contains('locked')`, 5000)) && (await pm.ev(`document.getElementById('topnote').hidden || !/Remote Control/.test(document.getElementById('topnote').textContent)`)) === true;
+      const rcSeenFile = (await import("node:fs")).readdirSync(md, { recursive: true }).map(String).some((f) => f.endsWith("remote-control-notice-seen"));
+      check("remote control notice: said once after the update (what it means, that the page stays on this computer, where to turn it off); OK hides it for good (D95)", rcShown && rcGone && rcStays && rcSeenFile, JSON.stringify([rcShown, rcGone, rcStays, rcSeenFile]));
+      // the notice's other button, "Turn it off…", marks it seen too and opens Settings at the row
+      const fsx = await import("node:fs"), seenAt = fsx.readdirSync(md, { recursive: true }).map(String).find((f) => f.endsWith("remote-control-notice-seen"))!;
+      fsx.rmSync(join(md, seenAt)); await pm.ev(`location.reload(); 0`);
+      const again = await pm.waitFor(`/sessions now start with Remote Control/.test(document.getElementById('topnote').textContent)`, 8000);
+      await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Turn it off/.test(b.textContent)).click(); 0`);
+      const toSettings = await pm.waitFor(`document.getElementById('menu').open && !!document.getElementById('set-remote_control') && document.getElementById('topnote').hidden`, 8000);
+      check("remote control notice: \"Turn it off…\" hides it for good too and opens Settings with the Remote Control row", again && toSettings && fsx.existsSync(join(md, seenAt)), JSON.stringify([again, toSettings]));
+      await pm.ev(`document.getElementById('menu').close(); 0`);
+      check("D60 migration notice: the portal says once what moved into PERSONAL (and what was kept aside); OK hides it for good", shown && gone && seen, JSON.stringify([shown, gone, seen, await pm.ev(`document.getElementById('topnote').textContent.slice(0, 300)`)]));
+      await pm.close();
+    } finally { mp.kill("SIGTERM"); await Promise.race([mp.exited, Bun.sleep(6000)]); }
+  }
+  // R12: an old Claude Code (no --settings / --session-id) that also stops right away on launch
+  writeFileSync(join(tmp, "old.sh"), readFileSync(join(tmp, "idle.sh"), "utf8").replace("\\n  --settings\\n  --session-id", "").replace("echo HELPER-STANDIN; exec cat > /dev/null", "echo 'Error: this Claude Code cannot start'; exit 1"));
+  mkdirSync(join(fakeHome, "Projects", "demo2"), { recursive: true });
+  const oc = startFl(`bash ${join(tmp, "old.sh")}`, "state-old");
+  try {
+    const u5 = await urlOf(oc);
+    if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
+    const p5 = await b.page(u5);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /reduced/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && /Plan usage unavailable/.test(document.getElementById('u-account').textContent)`, 10000);
+    await shot(p5, "reduced");
+    const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
+    const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
+    await p5.waitFor(`document.querySelector('#sessions li.sess .item')`, 5000);
+    await p5.ev(`document.querySelector('#sessions li.sess .item').click(); 0`);
+    const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000);
+    check("old Claude Code: reduced-mode notice + usage strip says why; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
+    await p5.close();
+  } finally { oc.kill("SIGTERM"); await Promise.race([oc.exited, Bun.sleep(6000)]); }
+  // QG-16: with a session running, the folded Get started takes no terminal rows (a chip in the top strip)
+  writeFileSync(join(tmp, "old-idle.sh"), readFileSync(join(tmp, "idle.sh"), "utf8").replace("\\n  --settings\\n  --session-id", ""));
+  const oi = startFl(`bash ${join(tmp, "old-idle.sh")}`, "state-old-idle");
+  try {
+    const u6 = await urlOf(oi);
+    if (!u6) { oi.kill(); throw new Error(`the server for the folded Get started check did not start: ${(await new Response(oi.stderr).text()).slice(-400)}`); }
+    const p6 = await b.page(u6);
+    await p6.waitFor(`!document.getElementById('getstarted').hidden`, 10000);
+    const tok6 = decodeURIComponent(u6.match(/token=([^&]+)/)![1]), base6 = u6.split("/?")[0];
+    await fetch(`${base6}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok6}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) });
+    await p6.waitFor(`document.querySelector('#sessions li.sess .item')`, 5000);
+    await p6.ev(`document.querySelector('#sessions li.sess .item').click(); 0`);
+    const folded = await p6.waitFor(`(()=>{const t=document.getElementById('term').getBoundingClientRect(), g=document.getElementById('getstarted'), c=document.getElementById('gs-chip');
+      const over=(e)=>{if(!e||e.hidden||!e.offsetParent)return false;const r=e.getBoundingClientRect();return r.width>0&&r.left<t.right&&r.right>t.left&&r.top<t.bottom&&r.bottom>t.top;};
+      const bf=window.apad.term.buffer.active;let tx='';for(let i=0;i<bf.length;i++){const l=bf.getLine(i);tx+=l?l.translateToString(true):'';}
+      return /HELPER-STANDIN/.test(tx) && !!c && !c.hidden && /reduced/.test(c.textContent) && !over(g) && !over(c);})()`, 10000);
+    await shot(p6, "getstarted-folded");
+    await p6.ev(`document.getElementById('gs-chip').click(); 0`);
+    const reopened = await p6.waitFor(`!document.getElementById('getstarted').hidden && /usage strip/.test(document.getElementById('getstarted').textContent)`, 4000);
+    check("Get started over a running session: folded into the top strip, no terminal rows covered; one click shows the list (QG-16)", folded && reopened, String(await p6.ev(`JSON.stringify([document.getElementById('getstarted').getBoundingClientRect(), document.getElementById('term').getBoundingClientRect(), document.getElementById('gs-chip') && document.getElementById('gs-chip').outerHTML])`)));
+    await p6.close();
+  } finally { oi.kill("SIGTERM"); await Promise.race([oi.exited, Bun.sleep(6000)]); }
+  const fl = startFl(`bash ${join(tmp, "idle.sh")}`, "state-fl");
+  try {
+    const flUrl = await urlOf(fl);
+    const p3 = await b.page(flUrl);
+    const opened = await p3.waitFor(`/Settings helper/.test(document.getElementById('current').innerText) && !document.getElementById('topnote').hidden`, 10000);
+    const note = await p3.ev(`document.getElementById('topnote').innerText`);
+    await shot(p3, "first-launch");
+    await p3.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Skip/.test(b.textContent)).click(); 0`);
+    const skipped = await p3.waitFor(`document.getElementById('topnote').textContent.includes('Using defaults') && document.getElementById('topnote').textContent.includes('Settings helper')`, 4000);
+    check("first launch: helper opens automatically, explains the trust dialog, skip says which defaults", opened && /First launch/.test(note ?? "") && /trust/.test(note ?? "") && skipped, String(note));
+    await p3.close();
+  } finally { fl.kill("SIGTERM"); await Promise.race([fl.exited, Bun.sleep(6000)]); }
+
+  // ---- R10: APAD menu — health with fixes, task session, machine integration toggle, stop ----
+  await p1.viewport(1280, 800); await Bun.sleep(300);
+  await p1.click("#apad-menu");
+  // the test program is not a working Claude Code → the claude line carries a (re)install fix
+  const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Health runs PowerShell checks (drive type, ACL)
+  await shot(p1, "menu-health");
+  // every Health row shows its name and what was found (a row with only its fix button says nothing)
+  const hRows = JSON.parse(String(await p1.ev(`JSON.stringify([...document.querySelectorAll('#health li, #health-ok li')].map((l)=>({ c: l.dataset.check, b: (l.querySelector('b')||{}).textContent||'', d: (l.querySelector('.h-d')||{}).textContent||'' })))`))) as { c: string; b: string; d: string }[];
+  const hBad = hRows.filter((r) => r.b.trim().length < 3 || !r.d.trim());
+  check("Health: every row shows its name and its detail text", hRows.length > 3 && hBad.length === 0, JSON.stringify(hBad.slice(0, 4)));
+  // D79: Health → Advanced names the runtime's versions (what runs, what the folder carries)
+  const rtLine = await p1.ev(`(() => { const e = document.getElementById('health-rt'); return e.hidden ? '' : e.textContent; })()`) as string;
+  check("Health → Advanced (D79): the runtime's versions are shown — the one running and what the folder carries", rtLine.includes(`version ${Bun.version} is running`) && /This folder carries/.test(rtLine) && !/[\\/]runtime[\\/]|\.json|undefined|null/.test(rtLine), rtLine);
+  // git identity form from the Health list (fake playbook repo is not a repo here → use the form on any "git id" line if present)
+  // the login line's Fix opens the confirm with the exact sign-in command (not run here)
+  await p1.ev(`[...document.querySelectorAll('#health li')].find(l=>l.dataset.check === 'claude').querySelector('button.fix').click(); 0`);
+  const formShown = await p1.ev(`document.getElementById('task-confirm').open && document.getElementById('task-line').textContent.includes(${JSON.stringify(process.platform === 'win32' ? 'claude.ai/install.ps1' : 'claude.ai/install.sh')})`);
+  await p1.click("#task-cancel");
+  // a task: confirm shows the exact command, Run opens it as a visible session
+  await p1.ev(`document.querySelector('#menu [data-task="doctor"]').click(); 0`);
+  const confirmLine = await p1.ev(`document.getElementById('task-line').textContent`);
+  await p1.click("#task-run");
+  const taskSeen = await p1.waitFor(`/Health check/.test(document.getElementById('current').textContent) && [...document.querySelectorAll('#sessions li.sess')].some(l=>/Health check/.test(l.textContent))`, 5000);
+  // the task ran to its verdict: doctor exits 1 here (the test program is not a working Claude Code) — read from the API, not the screen
+  const doctorTask = async () => (((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions as any[]).find((x) => x.taskId === "doctor");
+  const taskOut = await until(async () => (await doctorTask())?.exitCode === 1, process.platform === "win32" ? 40000 : 15000);
+  const healthText = healthOk ? "" : String(await p1.ev(`document.getElementById('health').innerText`)).slice(0, 400);
+  check("APAD menu: health list with Fix buttons (the install fix shows its exact command), task confirm shows the exact command, runs as a visible session", healthOk && formShown === true && /cli\.ts doctor$/.test(confirmLine ?? "") && taskSeen && taskOut, JSON.stringify({ healthOk, formShown, confirmLine, taskSeen, taskOut, task: taskOut ? undefined : await doctorTask().then((t) => t && [t.state, t.exitCode, t.endReason]), healthText }));
+  // D76: the menu is one page per goal; no page shows a command line or a full path (only under "Show details");
+  // a task's confirmation is a focused modal of its own; on a phone the list comes first, a page has Back
+  await p1.click("#apad-menu");
+  await p1.waitFor(`document.getElementById('menu').open && !/Checking/.test(document.getElementById('health-sum').textContent)`, process.platform === "win32" ? 45000 : 15000);
+  const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('#menu .m-go')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
+  const leaky = Object.entries(menuPages).filter(([, v]: any) => /cli\.ts|runtime[\\/]bun|(^|[\s(])(\/(home|tmp|Users|root)\/|[A-Z]:\\)/m.test(v.text)).map(([k]) => k);
+  const oneEach = Object.entries(menuPages).every(([k, v]: any) => v.shown.length === 1 && v.shown[0] === k);
+  await p1.ev(`document.querySelector('#menu .m-go[data-page="playbook"]').click(); document.querySelector('#playbook-sec [data-task="playbook-status"]').click(); 0`);
+  const modal = await p1.waitFor(`document.getElementById('task-confirm').open && !document.getElementById('task-confirm').querySelector('details').open && document.activeElement && document.activeElement.id === 'task-run' && document.getElementById('task-run').textContent === 'Show the report'`, 4000);
+  const detailsHide = await p1.ev(`!document.getElementById('task-confirm').innerText.includes('cli.ts')`);
+  await p1.click("#task-cancel");
+  // D77: no system choice anywhere and no Claude Code bundling; the share page says how to move APAD yourself in one line
+  const d77 = await p1.ev(`(()=>{const m=document.getElementById('menu');const t=m.textContent;return !m.querySelector('input[type=radio][name=copy-os], input[name=copy-kind], #copy-claude, #copy-bun') && !/What does the other computer run|Bring Claude Code|Put Claude Code in this folder|start on Windows too|start on Linux too/.test(t) && /To move APAD with your settings, just copy the folder\./.test(document.getElementById('copy-sec').textContent) && /Share APAD without my data/.test(document.getElementById('copy-sec').textContent) && !!document.querySelector('#secrets-sec #token-new')})()`);
+  await p1.viewport(390, 844, 2, true); await Bun.sleep(300);
+  await p1.ev(`document.getElementById('menu').close(); document.getElementById('apad-menu').click(); 0`); await Bun.sleep(300);
+  const phoneList = await p1.ev(`getComputedStyle(document.querySelector('#menu .m-nav')).display !== 'none' && getComputedStyle(document.querySelector('#menu .m-pages')).display === 'none'`);
+  await p1.ev(`document.querySelector('#menu .m-go[data-page="update"]').click(); 0`); await Bun.sleep(200);
+  const phonePage = await p1.ev(`getComputedStyle(document.querySelector('#menu .m-nav')).display === 'none' && getComputedStyle(document.getElementById('menu-back')).display !== 'none' && !document.getElementById('update-sec').hidden`);
+  await p1.ev(`document.getElementById('menu').close(); 0`); await p1.viewport(1280, 800); await Bun.sleep(300);
+  check("APAD menu (D76, D77): one page per goal; no system choice or Claude Code bundling; no command line or full path on any page; a task asks in a focused modal (command only under Show details); phone: list first, then the page with Back",
+    leaky.length === 0 && oneEach && modal && detailsHide === true && d77 === true && phoneList === true && phonePage === true, JSON.stringify({ leaky, oneEach, modal, d77, detailsHide, phoneList, phonePage, sample: leaky.length ? (menuPages as any)[leaky[0]].text.slice(0, 300) : "" }));
+  // machine integration toggle → only the redirected home is touched
+  await p1.click("#apad-menu");
+  await p1.waitFor(`document.getElementById('int-kind').textContent.length > 0`, 5000);
+  await p1.ev(`(()=>{const c=document.getElementById('int-autostart'); c.checked=true; c.dispatchEvent(new Event('change'))})()`);
+  const WINU = process.platform === "win32"; // Windows: a Startup-folder shortcut instead of a systemd user service
+  const unitDir = WINU ? join(fakeHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup") : join(fakeHome, ".config", "systemd", "user");
+  const enabled = await until(() => existsSync(unitDir) && require("node:fs").readdirSync(unitDir).some((n: string) => n.toLowerCase().startsWith("apad-")), WINU ? 20000 : 4000);
+  await p1.ev(`(()=>{const c=document.getElementById('int-autostart'); c.checked=false; c.dispatchEvent(new Event('change'))})()`);
+  const removed = await until(() => !existsSync(unitDir) || !require("node:fs").readdirSync(unitDir).some((n: string) => n.toLowerCase().startsWith("apad-")), WINU ? 20000 : 4000);
+  const sl = existsSync(shimLog) ? readFileSync(shimLog, "utf8") : "";
+  check("APAD menu: start-with-this-computer toggle installs + removes a user service (redirected home, shimmed systemctl)", enabled && removed && (WINU || (/--user enable apad-/.test(sl) && /--user disable apad-/.test(sl))), sl.slice(-200));
+  // the doctor task ended → task wording + "Check again" (QE-05/14)
+  await p1.ev(`document.getElementById('menu').close(); 0`);
+  const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
+  check("task end: worded as a task with a Check again action, no Claude-session wording (QE-05/14)", taskBanner, String(await p1.ev(`document.getElementById('banner').textContent`)));
+  await p1.click("#apad-menu");
+  // Settings form: refused value shows the check-config reason; a valid one saves in place
+  await p1.waitFor(`document.querySelectorAll('#settings-form .set-row').length >= 10`, 5000);
+  // record each Settings request (status + time) for the failure detail
+  await p1.ev(`(()=>{ if (window.__st) return; window.__st = []; const of = window.fetch; window.fetch = (u, o) => { const t = Date.now(), pr = of(u, o); if (String(u).includes('/api/settings')) pr.then((r) => window.__st.push([String(u).split('/api/')[1], (o && o.method) || 'GET', r.status, Date.now() - t, document.querySelectorAll('#settings-form .set-row').length]), (e) => window.__st.push(['error', String(e)])); return pr; }; })()`);
+  // the form may re-render on a config push between typing and clicking: retry the attempt (not the expectation)
+  let refusedMsg = false;
+  for (let i = 0; i < 3 && !refusedMsg; i++) {
+    await p1.ev(`(()=>{document.getElementById('set-port').value='abc'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-port')).querySelector('button').click()})()`);
+    refusedMsg = await p1.waitFor(`/not a number from 0 to 65535/.test(document.getElementById('settings-msg').textContent)`, 4000);
+  }
+  await p1.ev(`(()=>{document.getElementById('set-playbook_sync').value='auto'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-playbook_sync')).querySelector('button').click()})()`);
+  const tSave = Date.now();
+  const savedSync = await until(() => /- playbook_sync: auto/.test(readFileSync(cfg, "utf8")), 4000);
+  let lateSave = "";
+  if (!savedSync) { // diagnosis: slow or lost? (the check still fails)
+    const late = await until(() => /- playbook_sync: auto/.test(readFileSync(cfg, "utf8")), 20000);
+    lateSave = JSON.stringify({ late, after: Date.now() - tSave, fetches: await p1.ev(`JSON.stringify(window.__st || [])`), server: srvLogText.slice(-800) });
+  }
+  check("Settings form: invalid value refused with the reason, valid value saved into the config (no Claude, no file editing)", refusedMsg && savedSync, JSON.stringify([refusedMsg, savedSync, await p1.ev(`document.getElementById("settings-msg").textContent`), `${Date.now() - tSave} ms`, savedSync ? "" : (readFileSync(cfg, "utf8").match(/^- playbook_sync:.*$/m) ?? ["no playbook_sync line"])[0], lateSave]));
+  // D95: Remote Control's row says Yes by default and saves No
+  const rcRow = await p1.ev(`(()=>{const i=document.getElementById('set-remote_control');return i?{v:i.value,shown:i.options[i.selectedIndex].textContent,label:i.closest('.set-row').querySelector('label').textContent}:null})()`) as any;
+  await p1.ev(`(()=>{document.getElementById('set-remote_control').value='no'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-remote_control')).querySelector('button').click()})()`);
+  const rcSaved = await until(() => /- remote_control: no/.test(readFileSync(cfg, "utf8")), 4000);
+  await p1.ev(`(()=>{document.getElementById('set-remote_control').value=''; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-remote_control')).querySelector('button').click()})()`);
+  const rcBack = await until(() => !/- remote_control: no/.test(readFileSync(cfg, "utf8")), 4000);
+  check("Settings: Remote Control shows Yes by default with what it means; No is saved, and back to the default (D95)", rcRow?.v === "" && rcRow.shown === "Yes" && /other devices/.test(rcRow.label) && rcSaved && rcBack, JSON.stringify({ rcRow, rcSaved, rcBack }));
+  // D60: the menu says what a copy of the whole folder would carry (counts only, no value)
+  const stmt = await p1.waitFor(`/copy this whole APAD folder yourself/.test(document.getElementById('personal-statement').textContent) && /use Claude as you/.test(document.getElementById('personal-statement').textContent)`, 5000);
+  const stmtText = await p1.ev(`document.getElementById('personal-statement').textContent`);
+  check("Portable copy: the statement of what a copy of the folder carries is shown (no secret value, no token)", stmt && !String(stmtText).includes(srv.token), String(stmtText).slice(0, 200));
+  // D82: the folder chooser beside a folder field — folders only (no files, no hidden ones), into a folder and back up,
+  // never above the stand-in "computer"; the choice lands in the field (Share adds the folder name APAD)
+  { const names = `[...document.querySelectorAll('#browse-list .b-row')].map((b)=>b.textContent)`;
+    await p1.ev(`document.querySelector('#menu .m-go[data-page=copy]').click(); document.querySelector('[data-browse=copy-target]').click(); 0`);
+    const opened = await p1.waitFor(`document.getElementById('browse').open && ${names}.includes('USB STICK')`, 6000);
+    const top = JSON.parse(await p1.ev(`JSON.stringify(${names})`) as string) as string[];
+    await p1.ev(`[...document.querySelectorAll('#browse-list .b-row')].find((b)=>b.textContent==='USB STICK').click(); 0`);
+    const inside = await p1.waitFor(`${names}.includes('inner folder') && ${names}.some((t)=>/Up one folder/.test(t)) && /USB STICK/.test(document.getElementById('browse-where').textContent)`, 6000);
+    await p1.click("#browse-ok");
+    const filled = String(await p1.ev(`document.getElementById('copy-target').value`));
+    const esc0 = await (await fetch(`${srv.base}/api/browse?path=${encodeURIComponent(tmp)}`, { headers: { authorization: `Bearer ${srv.token}` } })).json() as any;
+    const rel = await fetch(`${srv.base}/api/browse?path=relative/folder`, { headers: { authorization: `Bearer ${srv.token}` } });
+    const anon = await fetch(`${srv.base}/api/browse?path=`);
+    check("folder chooser (D82): Browse… lists folders only (no files, no hidden ones), goes into a folder and back up, and puts the choice into the field; it never leaves the test's stand-in computer, takes no relative path and nothing without the sign-in",
+      opened && top.includes("USB STICK") && !top.some((t) => /a file|hidden/.test(t)) && inside && filled === join(tmp, "this computer", "USB STICK", "APAD") && !(await p1.ev(`document.getElementById('browse').open`))
+      && esc0.path === join(tmp, "this computer") && rel.status === 400 && anon.status === 401, JSON.stringify({ opened, top, inside, filled, esc: esc0.path, rel: rel.status, anon: anon.status }));
+    await p1.ev(`document.getElementById('copy-target').value=''; 0`);
+  }
+  // D77: Share APAD without my data — the clean copy from the menu (no settings, no sign-in)
+  const copyTo = join(tmp, "copy from the menu", "APAD");
+  await p1.ev(`(()=>{const t=document.getElementById('copy-target'); t.value=${JSON.stringify(copyTo)}; document.getElementById('copy-go').click()})()`);
+  const copied = await p1.waitFor(`/The copy is ready in/.test(document.getElementById('copy-msg').textContent)`, 20000);
+  check("Share APAD without my data: a clean copy is made from the menu (program list + manifest + runtime, no PERSONAL)", copied && existsSync(join(copyTo, "program-manifest.json")) && existsSync(join(copyTo, "server", "main.ts")) && !existsSync(join(copyTo, "PERSONAL")),
+    String(await p1.ev(`document.getElementById('copy-msg').textContent`)).slice(0, 200));
+  await p1.click("#menu-log");
+  const logShown = await p1.waitFor(`!document.getElementById('log-box').hidden && document.getElementById('log-text').textContent.length > 0 && !document.getElementById('log-text').textContent.includes(${JSON.stringify(srv.token)})`, 4000);
+  await p1.click("#menu-link");
+  const linkShown = await p1.waitFor(`/login link|Login link/i.test(document.getElementById('link-msg').textContent)`, 4000);
+  check("Show log (secrets hidden) and Copy login link from the menu", logShown && linkShown, logShown && linkShown ? "" : JSON.stringify({ logShown, linkShown, logBox: await p1.ev(`document.getElementById('log-box').hidden`), logLen: await p1.ev(`document.getElementById('log-text').textContent.length`), link: await p1.ev(`document.getElementById('link-msg').textContent`) }));
+
+  // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
+  await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 4`, 5000);
+  const UI_TOKEN = ["sk", "ant", "oat01", "UIFAKE", "7777"].join("-"); // assembled at run time: no token-shaped literal in the file
+  const secBefore = await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent`);
+  await p1.ev(`(()=>{document.getElementById('secret-oauth_token').value='${UI_TOKEN}'; [...document.querySelectorAll('#secrets li[data-key="oauth_token"] button')].find(b=>b.textContent==='Save').click()})()`);
+  const saved = await p1.waitFor(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent.includes('set (…7777)')`, 5000);
+  const cfgText = readFileSync(cfg, "utf8");
+  const shown = await p1.ev(`document.getElementById('menu').textContent.includes('UIFAKE')`);
+  // private to the user: mode 600 on Linux; on Windows modes mean nothing — the owner-only ACL is the truth (server/os.ts)
+  const others = othersCanRead(cfg);
+  const privateCfg = process.platform === "win32" ? Array.isArray(others) && others.length === 0 : (require("node:fs").statSync(cfg).mode & 0o777) === 0o600;
+  check("Sign-in & secrets: write-only form saves the token into the config (last 4 shown, value never displayed, file private to the user)", /not set/.test(secBefore ?? "") && saved && cfgText.includes(`- oauth_token: ${UI_TOKEN}`) && shown === false
+    && privateCfg, JSON.stringify({ secBefore, saved, inCfg: cfgText.includes("UIFAKE-7777"), shown, privateCfg, others, lab: await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent + ' | ' + document.getElementById('secrets-msg').textContent`) }));
+  await p1.click("#token-new");
+  // waited for, not read once: the click is dispatched through the browser and its handler may run a moment later (CI)
+  const explained = await p1.waitFor(`!document.getElementById('token-explain').hidden && /Anyone who has a copy of this folder can use your plan/.test(document.getElementById('token-explain').textContent) && /cannot cancel it early/.test(document.getElementById('token-explain').textContent)`, 5000);
+  await shot(p1, "token-dialog");
+  await p1.click("#token-go");
+  const tokSession = await p1.waitFor(`/Create a portable sign-in token/.test(document.getElementById('current').textContent) && /Sign-in/.test(document.getElementById('topnote').textContent)`, 10000);
+  check("portable token dialog: explains (one year, plan, anyone holding the copy, revocation), runs setup-token as a visible task, then points to the paste field", explained === true && tokSession,
+    JSON.stringify({ explained, tokSession, current: await p1.ev(`document.getElementById('current').textContent.slice(0, 120)`), note: await p1.ev(`document.getElementById('topnote').textContent.slice(0, 160)`) }));
+
+  // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the
+  // password field, the Stop confirmation names the computer and this system's start item)
+  await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+  await p1.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, 30000);
+  const busyOff = await p1.ev(`(()=>{const b=document.getElementById('health-recheck');b.click();return b.disabled})()`);
+  await p1.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, 30000);
+  const d100 = JSON.parse(String(await p1.ev(`JSON.stringify({ busyOn: document.getElementById('health-recheck').disabled, git: [...document.querySelectorAll('li[data-check=git]')].map((l)=>l.parentElement.id+':'+l.textContent).join('|'), hide: document.querySelector('#keys button[data-k=hide]').textContent.trim(), pw: (document.getElementById('secret-access_token')||{}).placeholder ?? 'not shown' })`)));
+  await p1.ev(`document.getElementById('menu-stop').click(); 0`);
+  await p1.waitFor(`document.getElementById('ask').open && /Stop APAD/.test(document.getElementById('ask-yes').textContent)`, 4000); // D76: a focused modal, not the browser's box
+  const stopAsk = String(await p1.ev(`document.getElementById('ask-text') ? document.getElementById('ask-text').textContent : document.getElementById('ask').textContent`));
+  check("wording (D100): Check again is off while Health checks; the Git row says its version once; the key bar's Hide is a word; the password field asks to type; Stop says it starts again only at the computer, by this system's item",
+    busyOff === true && d100.busyOn === false && /Git\b.*\d+\.\d+/.test(d100.git) && !/Git\s+git/i.test(d100.git) && d100.hide === "Hide" && !/paste/.test(d100.pw) && /only at the computer that runs APAD/.test(stopAsk) && (process.platform === "win32" ? /Start APAD \(Windows\)/.test(stopAsk) : /double-click APAD/.test(stopAsk)),
+    JSON.stringify({ busyOff, ...d100, stopAsk: stopAsk.slice(0, 300) }));
+  await p1.ev(`document.getElementById('ask-yes').click(); 0`);
+  const stoppedPage = await p1.waitFor(`!document.getElementById('stopped').hidden && /double-click/.test(document.getElementById('stopped').textContent)`, 5000);
+  const tStop = Date.now();
+  const exited = await Promise.race([srv.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  await shot(p1, "stopped");
+  check("APAD menu: Stop → server exits, page explains how to start again (double-click APAD)", stoppedPage && exited, stoppedPage && exited ? `exit ${Date.now() - tStop} ms` : JSON.stringify({ stoppedPage, exited, stopped: await p1.ev(`document.getElementById('stopped').hidden + ' ' + document.getElementById('stopped').textContent.slice(0, 120)`), live: await fetch(`${srv.base}/api/alive`).then((r) => r.status, () => "down") }));
+} catch (e) { fatal = (e as Error).message; }
+finally {
+  await b.close();
+  await stopServer(srv);
+  if (sessPid) { try { process.kill(-sessPid, "SIGKILL"); } catch {} }
+  // Windows keeps files locked a moment after their processes end: retry, never let cleanup hide the verdict
+  try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
+  for (let i = 0; i < 10; i++) { try { rmSync(tmp, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
+}
+const failed = results.filter((r) => !r.ok);
+const secs = ((performance.now() - t0) / 1000).toFixed(1);
+if (fatal || failed.length) {
+  console.log(`apad uicheck: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
+  process.exit(1);
+}
+console.log(`apad uicheck: PASS — ${results.length}/${results.length} checks in ${secs}s`);
+process.exit(0);

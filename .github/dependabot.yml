@@ -1,0 +1,7 @@
+# Action version bumps arrive as pull requests on their own; tools/workflow-pins.txt in APAD follows them (SPEC D103).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

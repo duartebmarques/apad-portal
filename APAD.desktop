@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=APAD
+Comment=Start APAD and open it in your browser
+Exec=sh -c "f=\\"\\$1\\"; d=\\"\\$(dirname \\"\\$(readlink -f \\"\\$f\\")\\")\\"; [ -f \\"\\$d/apad\\" ] && exec bash \\"\\$d/apad\\" open; for h in \\"\\${XDG_DATA_HOME:-\\$HOME/.local/share}\\"/apad/*.folder; do [ -f \\"\\$h\\" ] || continue; d=\\"\\$(cat \\"\\$h\\")\\"; [ -f \\"\\$d/apad\\" ] && exec bash \\"\\$d/apad\\" open; done; m='This APAD icon only works inside the APAD folder. Open the APAD folder and double-click APAD there. For an icon that works anywhere, use APAD menu: Add APAD to the app menu and the desktop.'; kdialog --title APAD --error \\"\\$m\\" 2>/dev/null || zenity --error --title=APAD --text=\\"\\$m\\" 2>/dev/null || notify-send APAD \\"\\$m\\"" sh %k
+Icon=internet-web-browser
+Terminal=false
+Categories=Development;

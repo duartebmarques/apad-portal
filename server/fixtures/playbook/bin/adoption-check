@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""Report where a project stands against the playbook's requirements. Read-only.
+
+usage: python3 adoption-check <project folder> [--new] [--list] [--help]
+--new   the project was created by bin/new-project: no adoption plan is required (A2 is skipped).
+--list  first print one line per check: PASS|FAIL|BLOCKED|SKIP <id> <text>.
+Last line, always exactly one:
+  adoption-check: OK — <p>/<n> checks[, <b> blocked]                        exit 0: adoption is done
+  adoption-check: TODO — <p>/<n> checks; next: <id> <what to do> (<file>:<line>)  exit 1: do that item, run again
+  adoption-check: ERROR — <why>                                             exit 2: bad arguments, templates missing, crash
+Review reports in agent/review/runs/ are never checked. It opens files and runs only `git status --porcelain` and `git check-ignore`; it writes nothing and runs no project code.
+Standard library only; Linux and Windows.
+"""
+import os, re, shutil, subprocess, sys
+
+PB = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TPL = os.path.join(PB, "templates", "project")
+STATE = ["agent/README.md", "agent/RULES.md", "agent/STATUS.md", "agent/TOOLS.md", "agent/LEARNINGS.md",
+         "agent/KNOWN_ISSUES.md", "agent/ideas/BACKLOG.md", "agent/review/REVIEW_PROMPT.md", "agent/PIPELINE.md"]
+COMPARED = ["agent/STATUS.md", "agent/TOOLS.md", "agent/review/REVIEW_PROMPT.md"]  # must differ from templates
+RETIRED = ("Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.",)
+RETIRED_PREFIX = ("Reusable lessons (rules, workflows, tools another project could use)",)
+RULE = re.compile(r"^- ([A-Z]{2})(\d{1,2})( HARD)? WHEN (.+?) -> (.+)\. Why: (.+)\.$")
+VERIFIED = re.compile(r"(?<![A-Za-z])verified \d{4}-\d{2}-\d{2}")
+UNVERIFIED = re.compile(r"(?<![A-Za-z])unverified:")
+PLACEHOLDER = re.compile(r"\{\{[A-Z_]*\}\}")
+ADOPT = "run `<playbook>/bin/new-project <folder> --adopt`"
+MAX_TEXT = 2_000_000
+
+
+class Fail(Exception):
+    def __init__(self, todo, where):
+        super().__init__(todo)
+        self.todo, self.where = todo, where
+
+
+class Setup(Exception):
+    pass
+
+
+class Blocked(Exception):
+    pass
+
+
+class Skip(Exception):
+    pass
+
+
+def read_lines(path):
+    """Lines without line ends, or None when the file is missing, too large or not UTF-8 text."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > MAX_TEXT:
+            return None
+        with open(path, encoding="utf-8") as fh:
+            return [l.rstrip() for l in fh.read().splitlines()]
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def pattern_of(template_line):
+    """A template line as a regex: placeholders match any text, trailing space ignored."""
+    parts = re.split(r"(\{\{[A-Z_]+\}\})", template_line.rstrip())
+    return re.compile("^" + "".join(".+?" if PLACEHOLDER.fullmatch(p) else re.escape(p) for p in parts) + "$")
+
+
+def is_heading(line):
+    return line.lstrip().startswith("#")
+
+
+def git(proj, *args):
+    """Run a read-only git command; None when git is missing or fails to start."""
+    exe = shutil.which("git")
+    if not exe:
+        return None
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        return subprocess.run([exe, "-c", "core.fsmonitor=false", "-C", proj, *args], capture_output=True,
+                              encoding="utf-8", errors="replace", env=env, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class Project:
+    def __init__(self, root, new):
+        self.root, self.new = root, new
+        missing = [p for p in ["CLAUDE.md"] + COMPARED if not os.path.isfile(os.path.join(TPL, p))]
+        if missing:
+            raise Setup("templates missing in %s: %s" % (TPL, ", ".join(missing)))
+        self.tpl = {p: read_lines(os.path.join(TPL, p)) or [] for p in ["CLAUDE.md"] + STATE}
+        self.block = [l for l in self.tpl["CLAUDE.md"][1:] if l]
+        # fill-in lines: template lines holding "<" that are not headings; fragments: their <...> parts of
+        # two or more words, rejected in the same file even inside an edited line (`<command>` alone is not)
+        self.fill = []
+        for rel, lines in self.tpl.items():
+            for i, l in enumerate(lines):
+                if "<" in l and not is_heading(l):
+                    self.fill.append((rel, pattern_of(l.strip()), re.findall(r"<[^<>]* [^<>]*>", l)))
+
+    def lines(self, rel):
+        return read_lines(os.path.join(self.root, rel))
+
+    def need(self, rel):
+        lines = self.lines(rel)
+        if lines is None:
+            raise Fail("create %s: %s" % (rel, ADOPT), rel + ":1")
+        return lines
+
+    # ---- checks, in order; each returns a pass text or raises Fail / Blocked / Skip ----
+    def a1(self):
+        d = self.root
+        while True:
+            if os.path.exists(os.path.join(d, ".git")):
+                return "the folder is under version control"
+            up = os.path.dirname(d)
+            if up == d:
+                raise Fail("put the folder under version control: `git init` (ask the user first when the "
+                           "project is not new)", ".:1")
+            d = up
+
+    def a2(self):
+        if self.new:
+            raise Skip("adoption plan not needed with --new")
+        rel = "agent/tasks/adopt-playbook.md"
+        lines = self.lines(rel)
+        if lines is None:
+            raise Fail("survey the project and write the adoption plan to %s, then ask the user to approve "
+                       "it" % rel, rel + ":1")
+        for l in lines:
+            m = re.match(r"\s*Approved:\s*(.*)$", l)
+            if m and m.group(1).strip() and "<" not in m.group(1):
+                return "the adoption plan is approved"
+        raise Fail("get the user's approval of the plan, then add the line `Approved: <date>`", rel + ":1")
+
+    def a3(self):
+        lines = self.need("CLAUDE.md")
+        hits = [(i, l) for i, l in enumerate(lines) if l.startswith("Playbook (defaults): ")]
+        if len(hits) != 1:
+            if not hits:
+                raise Fail("add the playbook block to CLAUDE.md: " + ADOPT, "CLAUDE.md:1")
+            raise Fail("keep exactly one `Playbook (defaults):` line in CLAUDE.md: " + ADOPT,
+                       "CLAUDE.md:%d" % (hits[1][0] + 1))
+        i, l = hits[0]
+        path = l[len("Playbook (defaults): "):].split(" — ")[0].strip().strip("`").strip()
+        full = os.path.join(self.root, os.path.expanduser(path))
+        if not path or not (os.path.isfile(os.path.join(full, "README.md"))
+                            and os.path.isdir(os.path.join(full, "patterns"))):
+            raise Fail("correct the path on the `Playbook (defaults):` line: no playbook (README.md and "
+                       "patterns/) at %s" % (path or "<empty>"), "CLAUDE.md:%d" % (i + 1))
+        return "CLAUDE.md names an existing playbook folder"
+
+    def a4(self):
+        lines = self.need("CLAUDE.md")
+        for i, l in enumerate(lines):
+            if l in RETIRED or l.startswith(RETIRED_PREFIX):
+                raise Fail("remove the retired stamp line: " + ADOPT, "CLAUDE.md:%d" % (i + 1))
+        got = [(i, l) for i, l in enumerate(lines) if l.startswith("Playbook ")]
+        want = [pattern_of(b) for b in self.block]
+        for k in range(max(len(got), len(want))):
+            if k >= len(got) or k >= len(want) or not want[k].match(got[k][1]):
+                at = got[k][0] + 1 if k < len(got) else (got[-1][0] + 1 if got else 1)
+                raise Fail("the `Playbook ` lines differ from the current template: " + ADOPT, "CLAUDE.md:%d" % at)
+        return "the playbook block in CLAUDE.md is current"
+
+    def a5(self):
+        for rel in STATE:
+            if self.lines(rel) is None:
+                raise Fail("create %s (missing or not UTF-8 text): %s" % (rel, ADOPT), rel + ":1")
+        return "all state files exist"
+
+    def a6(self):
+        for rel in COMPARED:
+            got, tpl = self.lines(rel), self.tpl[rel]
+            if got is not None and len(got) == len(tpl) and all(pattern_of(t).match(g) for t, g in zip(tpl, got)):
+                at = next((i + 1 for i, t in enumerate(tpl) if "<" in t and not is_heading(t)), 1)
+                raise Fail("%s is the untouched template: replace each `<…>` with this project's facts, or delete "
+                           "a line that has none yet" % rel, "%s:%d" % (rel, at))
+        files = ["CLAUDE.md"]
+        agent = os.path.join(self.root, "agent")
+        for dp, dns, fns in os.walk(agent):
+            dns[:] = sorted(x for x in dns if os.path.join(dp, x) != os.path.join(agent, "review", "runs"))
+            files += sorted(os.path.relpath(os.path.join(dp, f), self.root).replace(os.sep, "/") for f in fns)
+        for rel in files:
+            for i, l in enumerate(self.lines(rel) or []):
+                if is_heading(l):
+                    continue
+                s = l.strip()
+                bad = PLACEHOLDER.search(s) or any(p.match(s) for _, p, _ in self.fill) or any(
+                    frag in s for trel, _, frags in self.fill if trel == rel for frag in frags)
+                if bad:
+                    raise Fail("replace this template fill-in line with facts from the project, or delete it",
+                               "%s:%d" % (rel, i + 1))
+        return "no template text is left"
+
+    def a7(self):
+        rel = "agent/STATUS.md"
+        lines = self.need(rel)
+        for key in ("Goal:", "State", "Next:"):
+            hit = [(i, l) for i, l in enumerate(lines) if l.startswith(key)]
+            if not hit or not hit[0][1].partition(":")[2].strip():
+                at = hit[0][0] + 1 if hit else len(lines) or 1
+                raise Fail("write a non-empty `%s` line in %s" % (key.rstrip(":") + ":", rel), "%s:%d" % (rel, at))
+        if len(lines) > 30:
+            raise Fail("shorten %s to at most 30 lines (move history to the files it belongs in)" % rel,
+                       "%s:31" % rel)
+        return "STATUS has Goal, State and Next, at most 30 lines"
+
+    def a8(self):
+        rel = "agent/TOOLS.md"
+        lines = self.need(rel)
+        for i, l in enumerate(lines):
+            if l.lstrip().startswith("- self-test"):
+                where = "%s:%d" % (rel, i + 1)
+                if "`" not in l:
+                    raise Fail("give the self-test line its command in backticks", where)
+                if VERIFIED.search(l):
+                    return "the self-test command is verified"
+                if UNVERIFIED.search(l) and any("blocked:" in s.lower() for s in self.lines("agent/STATUS.md") or []):
+                    raise Blocked("self-test unverified; agent/STATUS.md says blocked")
+                raise Fail("run the self-test command, see it work, then tag it `verified <date>`; if it cannot "
+                           "run, keep `unverified: <reason>` and write `blocked: <reason>` in agent/STATUS.md", where)
+        raise Fail("add a `- self-test` line with the project's fast test command to %s" % rel, rel + ":1")
+
+    def a9(self):
+        rel = "agent/TOOLS.md"
+        for i, l in enumerate(self.need(rel)):
+            if not is_heading(l) and "`" in l and not (VERIFIED.search(l) or UNVERIFIED.search(l)):
+                raise Fail("tag this command `verified <date>` after running it, or `unverified: <reason>`",
+                           "%s:%d" % (rel, i + 1))
+        return "every command in TOOLS is tagged"
+
+    def a10(self):
+        rules, pat = [], os.path.join(PB, "patterns")
+        sources = ["README.md"] + sorted("patterns/" + f for f in listdir(pat) if f.endswith(".md"))
+        for f in sources:
+            for l in read_lines(os.path.join(PB, f)) or []:
+                m = RULE.match(l)
+                if m:
+                    rules.append((m.group(1) + m.group(2), squash(m.group(4) + " -> " + m.group(5))))
+        agent = os.path.join(self.root, "agent")
+        targets = ["CLAUDE.md", "AGENTS.md"] + sorted("agent/" + f for f in listdir(agent) if f.endswith(".md"))
+        for rel in targets:
+            lines = self.lines(rel)
+            if not lines:
+                continue
+            flat = squash(" ".join(lines))
+            for rid, text in rules:
+                if text in flat:
+                    at = next((i + 1 for i, l in enumerate(lines) if squash(l) and squash(l) in text), 1)
+                    raise Fail("replace the copied text of playbook rule %s with a pointer to the playbook" % rid,
+                               "%s:%d" % (rel, at))
+        return "no playbook rule text is copied"
+
+    def a11(self):
+        if not os.path.isdir(os.path.join(self.root, "agent")) and not os.path.isfile(os.path.join(self.root, "CLAUDE.md")):
+            raise Skip("nothing to check")
+        ign = git(self.root, "check-ignore", "-q", "agent")
+        if ign is None:
+            raise Skip("git is not available")
+        if ign.returncode == 0:
+            raise Skip("agent/ is ignored on purpose")
+        st = git(self.root, "status", "--porcelain", "--", "CLAUDE.md", "agent", ":(exclude)agent/review/runs")
+        if st is None or st.returncode != 0:
+            raise Skip("git status does not run here: %s" % ((st.stderr.strip().splitlines() or ["?"])[0] if st else "?"))
+        if st.stdout.strip():
+            first = st.stdout.splitlines()[0][3:].strip().strip('"')
+            raise Fail("commit CLAUDE.md and agent/ (`git status` lists uncommitted changes)", first + ":1")
+        return "CLAUDE.md and agent/ are committed"
+
+
+def listdir(path):
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
+def squash(s):
+    return re.sub(r"\s+", "", s).lower()
+
+
+CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11"]
+
+
+def main(argv):
+    folder, new, listing = None, False, False
+    for a in argv:
+        if a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        if a == "--new":
+            new = True
+        elif a == "--list":
+            listing = True
+        elif a.startswith("-") or folder is not None:
+            return verdict("ERROR — usage: adoption-check <project folder> [--new] [--list]", 2)
+        else:
+            folder = a
+    if folder is None:
+        return verdict("ERROR — usage: adoption-check <project folder> [--new] [--list]", 2)
+    if not os.path.isdir(folder):
+        return verdict("ERROR — not a folder: %s" % folder, 2)
+    proj = Project(os.path.abspath(folder), new)
+    passed = blocked = total = 0
+    first = None
+    for name in CHECKS:
+        cid = name.upper()
+        try:
+            text, state = getattr(proj, name)(), "PASS"
+            passed += 1
+        except Fail as e:
+            text, state = e.todo + " (%s)" % e.where, "FAIL"
+            first = first or "%s %s (%s)" % (cid, e.todo, e.where)
+        except Blocked as e:
+            text, state = str(e), "BLOCKED"
+            blocked += 1
+        except Skip as e:
+            text, state = str(e), "SKIP"
+            total -= 1
+        total += 1
+        if listing:
+            print("%s %s %s" % (state, cid, text))
+    if first:
+        return verdict("TODO — %d/%d checks; next: %s" % (passed, total, first), 1)
+    return verdict("OK — %d/%d checks%s" % (passed, total, ", %d blocked" % blocked if blocked else ""), 0)
+
+
+def verdict(text, code):
+    print("adoption-check: " + text)
+    return code
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        code = main(sys.argv[1:])
+    except Setup as e:
+        code = verdict("ERROR — %s" % e, 2)
+    except Exception as e:  # a crash must never look like a verdict
+        sys.stdout.flush()
+        code = verdict("ERROR — %s: %s" % (type(e).__name__, e), 2)
+    sys.exit(code)

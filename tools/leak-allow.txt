@@ -1,0 +1,2 @@
+# tools/leak-check.ts allow list: one known false alarm per line — <sha256 of the value> <path> <reason>.
+# Only for values that are certainly not secrets; a test value should rather contain "fake" (test files only).

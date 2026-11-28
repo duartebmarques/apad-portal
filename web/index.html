@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0d1117">
+<title>APAD</title>
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="locked">
+<header id="strip">
+  <button id="rail-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="false">&#9776;</button>
+  <span id="brand">APAD</span>
+  <span id="current" title="">no session</span>
+  <span id="chips"><button id="rc-chip" class="chip" type="button" hidden></button><button id="git-chip" class="chip" type="button" hidden></button><button id="par-chip" class="chip" type="button" hidden></button></span>
+  <button id="gs-chip" type="button" title="Show the Get started list" hidden></button>
+  <span id="dev-chip" title="This APAD runs from its development folder: tests and trials only, no secrets" hidden>Development folder</span>
+  <button id="keys-toggle" type="button" title="Show/hide the touch key bar" aria-label="Touch key bar" aria-pressed="false">&#9000;</button>
+</header>
+<nav id="rail" aria-label="Projects and sessions">
+  <div id="rail-scroll">
+  <div id="notice" hidden></div>
+  <section id="sessions-sec">
+    <h2>Sessions <button id="clear-ended" type="button" title="Dismiss all ended sessions" hidden>clear ended</button></h2>
+    <ul id="sessions"><li class="empty">none yet</li></ul>
+  </section>
+  <section>
+    <h2>Projects <span><button id="new-project" type="button" title="Create a new project (stamped from the playbook)">+ new</button> <button id="integrate-project" type="button" title="Add a project you already have (a folder or a GitHub link) and bring it up to the playbook">+ existing</button> <button id="refresh" type="button" title="Refresh projects, git status and sessions" aria-label="Refresh projects">&#8635;</button></span></h2>
+    <input id="filter" type="search" placeholder="filter projects" aria-label="Filter projects" autocomplete="off">
+    <ul id="projects"><li class="empty">loading…</li></ul>
+  </section>
+  <div id="pb-notice" hidden></div>
+  <div id="pb-info" hidden></div>
+  </div>
+  <section id="rail-tools">
+    <h2>Tools</h2>
+    <ul>
+      <li id="pb-entry"><button id="pb-open" class="item" type="button" title="The playbook: its state, and a session in it">Playbook <span id="pb-state" class="tag">…</span> <span id="pb-new" class="live" hidden></span></button></li>
+      <li><button id="settings-helper" class="item" type="button" title="Project folders and the other settings (a form, or the Settings helper)">Settings</button></li>
+      <li><button id="apad-menu" class="item" type="button" title="Health, updates, this computer, copies, playbook, settings, restart and stop">APAD menu</button></li>
+    </ul>
+  </section>
+</nav>
+<main id="main">
+  <div id="term"></div>
+  <div id="placeholder"><div id="home"><h2>No session open</h2><p class="home-lead">Start a Claude Code session in a project, or pick one up again.</p><button id="home-warn" class="home-btn" type="button" hidden>&#9888; Your settings need a look: show me</button><div id="home-sessions"></div><div id="home-projects"></div></div></div>
+  <div id="banner" hidden></div>
+  <div id="topnote" hidden></div>
+  <div id="getstarted" hidden></div>
+  <div id="size-hint" hidden><span id="size-text"></span> <button id="size-fit" type="button">fit to this window</button></div>
+</main>
+<div id="keys" role="toolbar" aria-label="Terminal keys">
+  <button type="button" tabindex="-1" data-k="esc">Esc</button>
+  <button type="button" tabindex="-1" data-k="tab">Tab</button>
+  <button type="button" tabindex="-1" data-k="stab" aria-label="Shift+Tab">&#8679;Tab</button>
+  <button type="button" tabindex="-1" data-k="ctrl" id="key-ctrl" aria-pressed="false" title="Sticky Ctrl: applies to the next key">Ctrl</button>
+  <button type="button" tabindex="-1" data-k="left" aria-label="Left">&#8592;</button>
+  <button type="button" tabindex="-1" data-k="up" aria-label="Up">&#8593;</button>
+  <button type="button" tabindex="-1" data-k="down" aria-label="Down">&#8595;</button>
+  <button type="button" tabindex="-1" data-k="right" aria-label="Right">&#8594;</button>
+  <button type="button" tabindex="-1" data-k="enter" aria-label="Enter">&#9166;</button>
+  <button type="button" tabindex="-1" data-k="paste">Paste</button>
+  <button type="button" tabindex="-1" data-k="select" aria-label="Select and copy" title="Select and copy text (or press and hold on the terminal)">Copy</button>
+  <button type="button" tabindex="-1" data-k="hide" aria-label="Hide key bar" title="Hide (bring back with &#9000; in the top bar)">Hide</button>
+</div>
+<footer id="usage" aria-label="Usage" aria-live="polite">
+  <div id="usage-help" role="dialog" aria-label="What to do when plan usage keeps failing" hidden></div>
+  <span id="u-account"></span>
+  <span id="u-session"></span>
+</footer>
+<dialog id="launch" aria-labelledby="launch-title">
+  <h2 id="launch-title"></h2>
+  <p id="launch-path" class="dim"></p>
+  <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
+  <p id="launch-gitstate" class="dim" hidden></p>
+  <div id="launch-others" hidden></div>
+  <div class="row">
+    <button id="launch-new" type="button" class="primary">New session</button>
+    <button id="launch-continue" type="button" title="Continue the most recent conversation in this project">Continue the last conversation</button>
+    <button id="launch-pick" type="button" title="Claude Code shows its own list of past conversations">Choose in Claude Code…</button>
+  </div>
+  <h3>Resume a past conversation</h3>
+  <ul id="launch-convs"></ul>
+  <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.</p>
+    <p class="lb-opt"><label class="inline" id="launch-git-wrap"><input id="launch-git" type="checkbox"> also keep a history of its changes (git), so any change can be undone</label></p>
+    <div id="launch-append-wrap" hidden><p class="dim">It already has instructions for Claude (CLAUDE.md), which APAD never rewrites. To make sessions read the notes, this text can be <b>added at its end</b>:</p><pre id="launch-block"></pre><label class="inline"><input id="launch-append" type="checkbox"> add this text at the end</label></div>
+    <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
+    <p id="launch-brain-msg" class="dim"></p></div>
+  <details class="adv" id="launch-adv"><summary>Advanced</summary>
+  <p class="dim"><button id="launch-integrate" type="button">Bring up to the playbook…</button> a Claude Code helper applies the playbook to this project, step by step, with your approval.</p>
+  <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
+  <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>
+  <details><summary>Show details</summary><p class="dim cmd-label">How Claude Code is started in this project, with your options in it (a word without a leading <code>-</code> becomes Claude's first message):</p>
+  <pre id="launch-cmd"></pre></details></details>
+  <p id="launch-err" class="err"></p>
+  <div class="row end"><button id="launch-cancel" type="button">Cancel</button></div>
+</dialog>
+<dialog id="newproj" aria-labelledby="newproj-title">
+  <form method="dialog" id="newproj-form">
+    <h2 id="newproj-title">New project</h2>
+    <label>Name <input id="newproj-name" type="text" maxlength="64" required autocomplete="off" spellcheck="false" placeholder="my-project"></label>
+    <p class="dim" id="newproj-hint">One word: letters, digits, dots, dashes or underscores (no spaces).</p>
+    <label id="newproj-root-wrap">Create in <select id="newproj-root"></select></label>
+    <p class="dim where-line" id="newproj-where"></p>
+    <p class="dim">APAD makes the folder, sets it up with the playbook, starts a history of its changes, and opens a Claude Code session in it.</p>
+    <p id="newproj-error" class="err"></p>
+    <div class="row end"><button id="newproj-cancel" type="button">Cancel</button> <button id="newproj-create" type="submit" class="primary">Create</button></div>
+  </form>
+</dialog>
+<dialog id="integ" aria-labelledby="integ-title">
+  <form method="dialog" id="integ-form">
+    <h2 id="integ-title">Add a project you already have</h2>
+    <p class="dim">Sets up a project you already have to follow the playbook:</p>
+    <ol class="steps"><li>APAD prepares it: downloads it (for a GitHub link) and makes a separate copy of its history, so nothing of yours is lost.</li><li>A Claude Code helper goes through the playbook with you. Nothing changes until you approve its plan.</li></ol>
+    <div class="row"><label class="inline"><input type="radio" name="integ-src" id="integ-src-local" value="local" checked> A folder on this computer</label> <label class="inline"><input type="radio" name="integ-src" id="integ-src-github" value="github"> A GitHub link</label></div>
+    <div id="integ-local">
+      <label>Folder <span class="with-browse"><input id="integ-path" type="text" list="integ-projects" autocomplete="off" spellcheck="false" placeholder="pick a project, or choose a folder"> <button type="button" class="browse-btn" data-browse="integ-path">Browse…</button></span></label>
+      <datalist id="integ-projects"></datalist>
+      <label class="choice"><input id="integ-untrusted" type="checkbox"> <span>Someone else wrote this project<br><small>Its own Claude settings and tools stay switched off, for safety.</small></span></label>
+    </div>
+    <div id="integ-github" hidden>
+      <label>Link <input id="integ-link" type="text" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/name"></label>
+      <label id="integ-root-wrap">Download into <select id="integ-root"></select></label>
+      <p id="integ-dest" class="dim"></p>
+      <p class="dim">A private project needs your GitHub token (APAD menu → Sign-in &amp; secrets). A project of someone else is handled with care, and your copy does not send changes back to it.</p>
+    </div>
+    <p id="integ-ask" class="warn" hidden></p>
+    <p id="integ-error" class="err"></p>
+    <div class="row end"><button id="integ-cancel" type="button">Close</button> <button id="integ-go" type="submit" class="primary">Prepare the project</button></div>
+  </form>
+  <h3>Projects set up this way</h3>
+  <ul id="integ-list"><li class="empty">none yet</li></ul>
+</dialog>
+<dialog id="hud" aria-labelledby="hud-title">
+  <h2 id="hud-title">Claude HUD</h2>
+  <p id="hud-text"></p>
+  <div id="hud-changes-box" hidden><p class="dim">Nothing has been changed yet. If you choose the button below, APAD will:</p><ul id="hud-changes"></ul>
+    <p class="dim">Sessions that are open keep their status line; new sessions show the change. Undo is offered afterwards.</p></div>
+  <p id="hud-msg" class="dim"></p>
+  <div class="row end"><button id="hud-close" type="button">Close</button> <button id="hud-undo" type="button" hidden>Undo the last Claude HUD change</button> <button id="hud-leave" type="button" hidden>Leave it</button> <button id="hud-go" type="button" class="primary" hidden>Adjust now</button></div>
+</dialog>
+<dialog id="repoint" aria-labelledby="repoint-title">
+  <h2 id="repoint-title">Projects and this playbook</h2>
+  <p class="dim"><span id="repoint-why">These files point at an old playbook location.</span> <span id="repoint-note">APAD rewrites them to point to <code id="repoint-target"></code> (a project with history gets a commit of only these files). Nothing is written before you press the button below.</span></p>
+  <ul id="repoint-list"></ul>
+  <p id="repoint-msg" class="dim"></p>
+  <div class="row end"><button id="repoint-cancel" type="button">Close</button> <button id="repoint-go" type="button" class="primary">Repoint</button></div>
+</dialog>
+<dialog id="menu" aria-labelledby="menu-title">
+  <div class="m-top"><button type="button" id="menu-back" class="m-back" aria-label="Back to the list">&#8249; Back</button><h2 id="menu-title">APAD</h2><span id="menu-where"></span><button type="button" id="menu-close" class="m-x" aria-label="Close the APAD menu">&times;</button></div>
+  <div class="m-body">
+  <nav class="m-nav" aria-label="APAD menu sections">
+    <button type="button" class="m-go" data-page="health"><span class="m-n">Health</span><small id="nav-health">checking…</small></button>
+    <button type="button" class="m-go" data-page="update"><span class="m-n">Update</span><small id="nav-update">get the newest APAD</small></button>
+    <button type="button" class="m-go" data-page="computer"><span class="m-n">This computer</span><small>start with it, menu and desktop</small></button>
+    <button type="button" class="m-go" data-page="copy"><span class="m-n">Share APAD</span><small>a clean copy, without your data</small></button>
+    <button type="button" class="m-go" data-page="playbook"><span class="m-n">Playbook</span><small id="nav-playbook">…</small></button>
+    <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small>project folders and more</small></button>
+    <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">tokens for Claude and GitHub</small></button>
+    <div class="m-power"><button type="button" id="menu-restart">Restart APAD</button><button type="button" id="menu-stop">Stop APAD</button></div>
+  </nav>
+  <div class="m-pages">
+  <section class="m-page" data-page="health" id="health-sec"><h3>Health</h3>
+    <p id="health-sum" class="m-lead">Checking…</p>
+    <ul id="health"><li class="empty">checking…</li></ul>
+    <form id="gitid" hidden><p class="dim" id="gitid-scope"></p>
+      <label>Name <input id="gitid-name" type="text" maxlength="100" autocomplete="name"></label>
+      <label>E-mail <input id="gitid-email" type="email" maxlength="200" autocomplete="email"></label>
+      <label class="inline"><input id="gitid-global" type="checkbox"> use it for every git repository of this user on this computer</label>
+      <div class="row end"><button type="button" id="gitid-cancel">Cancel</button> <button type="submit" class="primary">Save name and e-mail</button></div>
+      <p id="gitid-msg" class="err"></p></form>
+    <details id="health-ok-box" hidden><summary id="health-ok-sum">Show the checks that passed</summary><ul id="health-ok"></ul></details>
+    <div class="row"><button type="button" id="health-recheck">Check again</button></div>
+    <details class="adv"><summary>Advanced</summary>
+      <p class="dim">For troubleshooting, or when someone helping you asks for it.</p>
+      <div class="row"><button type="button" data-task="doctor">Show the full report</button> <button type="button" id="menu-log">Show the log</button> <button type="button" id="menu-link">Copy the login link</button></div>
+      <p id="health-rt" class="dim" hidden></p>
+      <p id="link-msg" class="dim"></p><div id="log-box" hidden><pre id="log-text"></pre><div class="row"><button type="button" id="log-copy">Copy the log</button> <button type="button" id="log-refresh">Refresh</button></div></div>
+    </details>
+  </section>
+  <section class="m-page" data-page="update" id="update-sec" hidden><h3>Update APAD</h3>
+    <p class="m-lead">Gets the newest APAD. Your settings, sign-in and sessions stay as they are, and you can go back to the previous version.</p>
+    <p id="upd-ver" class="m-state"></p>
+    <div class="row"><button type="button" id="upd-check" class="primary">Check for updates</button> <button type="button" data-task="update" id="upd-go" hidden>Update now</button> <button type="button" data-task="update-stash" id="upd-stash" hidden>Keep my changes aside and update</button> <button type="button" id="upd-session" hidden>Open a session in the APAD folder</button> <button type="button" id="upd-release" class="primary" hidden>Download and check</button> <button type="button" id="upd-apply" class="primary" hidden>Restart to update</button> <button type="button" id="upd-undo" hidden>Go back to the previous version</button></div>
+    <pre id="upd-text" class="m-out" hidden></pre>
+    <details class="adv" id="upd-adv"><summary>Advanced</summary>
+      <div class="row"><button type="button" id="upd-folder">Update from another APAD folder…</button></div>
+      <div id="updf-form" hidden><p class="dim">Takes the program from a newer APAD folder (for example a copy on a USB stick). Only the program is replaced; you can go back afterwards.</p>
+        <label>Newer APAD folder <span class="with-browse"><input type="text" id="updf-source" placeholder="choose the newer APAD folder"> <button type="button" class="browse-btn" data-browse="updf-source">Browse…</button></span></label>
+        <p id="updf-msg" class="dim"></p>
+        <div id="updf-ready" hidden><p id="updf-ready-text"></p><div class="row end"><button type="button" id="updf-go" class="primary">Restart to update</button></div></div>
+        <div class="row end"><button type="button" id="updf-cancel">Close</button> <button type="button" id="updf-check">Copy and check it</button></div></div>
+    </details>
+  </section>
+  <section class="m-page" data-page="computer" id="computer-sec" hidden><h3>This computer</h3>
+    <label class="m-switch"><input id="int-autostart" type="checkbox"> <span><b>Start APAD when this computer starts</b><br><small id="int-kind"></small></span></label>
+    <label class="m-switch"><input id="int-menu" type="checkbox"> <span><b id="int-menu-label">Add APAD to the app menu and the desktop</b><br><small id="int-menu-sub">so you can start it from there</small></span></label>
+    <p id="int-msg" class="dim"></p>
+    <div id="daily-box" hidden><h4>Create my daily APAD</h4><p class="dim">This is the development folder, for tests only. A daily APAD is a separate folder for everyday use: your settings, sign-in and sessions move there. This APAD stops while they move; the new one opens by itself.</p>
+      <label>Folder for the daily APAD <input type="text" id="daily-target" placeholder="leave empty for APAD in your home folder"></label>
+      <p id="daily-msg" class="dim"></p>
+      <div class="row end"><button type="button" id="daily-tests" hidden>Run the tests</button><button type="button" id="daily-go" class="primary">Create my daily APAD</button></div></div>
+  </section>
+  <section class="m-page" data-page="copy" id="copy-sec" hidden><h3>Share APAD without my data</h3>
+    <p class="m-lead">Makes a clean copy of APAD to give to someone else: no settings, no sign-in, no sessions. It starts on Linux and Windows by double-click.</p>
+    <p class="m-note">To move APAD with your settings, just copy the folder. That copy carries your settings and sign-in, so keep it to yourself.</p>
+    <div id="copy-form">
+      <label for="copy-target"><b>Where should the copy go?</b></label>
+      <span class="with-browse"><input type="text" id="copy-target" placeholder="for example a folder on a USB stick"> <button type="button" class="browse-btn" data-browse="copy-target" data-browse-add="APAD">Browse…</button></span>
+      <div class="row" id="copy-places" hidden></div>
+      <p id="copy-where" class="dim"></p>
+      <p id="copy-msg" class="dim" role="status"></p>
+      <div class="row end"><button type="button" id="copy-go" class="primary">Make the copy</button></div>
+    </div>
+    <details class="m-more"><summary>What a copy of this whole folder carries</summary><p id="personal-statement" class="dim"></p></details>
+  </section>
+  <section class="m-page" data-page="playbook" id="playbook-sec" hidden><h3>Playbook</h3>
+    <p class="m-lead">The playbook holds the rules and lessons every project here follows. Sessions add new lessons to it.</p>
+    <p id="pbm-state" class="m-state"></p>
+    <div class="row"><button type="button" id="pbm-open" class="primary">Open the playbook</button> <button type="button" id="pbm-sync">Collect new lessons now</button></div>
+    <p class="dim" id="pbm-hint">Both open a Claude Code session you can watch.</p>
+    <details class="adv"><summary>Advanced</summary>
+      <div class="row"><button type="button" data-task="playbook-status">Show the full playbook report</button> <button type="button" id="pbm-repoint">Find project files that point to an old playbook…</button> <button type="button" data-task="playbook-bump" id="pbm-bump">Save its version in APAD (developers)</button></div>
+    </details>
+  </section>
+  <section class="m-page" data-page="settings" id="settings-sec" hidden><h3>Settings</h3>
+    <p class="m-lead">Changes apply within a few seconds; a few need a restart (APAD says so).</p>
+    <div class="row"><button type="button" id="settings-ai">Let the Settings helper do it…</button> <small class="dim">a Claude Code session that asks you a few questions</small></div>
+    <div id="settings-form"></div>
+    <p id="settings-msg" class="dim" role="status"></p>
+    <details class="adv"><summary>Advanced</summary><div class="row"><button type="button" id="settings-reset">Reset all settings to defaults…</button></div></details>
+  </section>
+  <section class="m-page" data-page="signin" id="secrets-sec" hidden><h3>Sign-in &amp; secrets</h3>
+    <p class="m-lead">Paste a key and save it. APAD keeps it private on this computer and never shows it again, only its last 4 characters.</p>
+    <ul id="secrets"></ul>
+    <p id="secrets-msg" class="dim" role="status"></p>
+    <h4>Signing in on another computer</h4>
+    <p id="copy-signin-text" class="dim"></p>
+      <div class="row"><button type="button" id="token-new">Create a portable sign-in token…</button></div>
+        <div id="token-explain" hidden><p><b>Portable sign-in token</b>: a copy of this APAD folder then uses your Claude plan on another computer without signing in there. Valid for one year, on your plan (not billed per token). Use it when you move APAD by copying the folder and do not want to sign in there. A clean copy made with Share APAD never carries it.</p>
+          <p class="m-warn"><b>Anyone who has a copy of this folder can use your plan until the token expires.</b> You cannot cancel it early, so keep copies of this folder to yourself. Every session can read it.</p>
+          <ol class="steps"><li>Press <b>Create the token</b>. APAD shows a session named "Create a portable sign-in token" in its main view, and your browser shows Claude's sign-in page: confirm there.<div class="row"><button type="button" id="token-go" class="primary">Create the token</button></div></li><li>When the long token appears in that session, select it with the mouse and press Ctrl+C (on a phone: press and hold, then Copy).</li><li>Come back here (APAD menu → Sign-in &amp; secrets), paste it and press <b>Save the token</b>. Then close the session with its × in the list on the left.<div class="row"><input type="password" id="token-paste" autocomplete="off" placeholder="paste the token here" aria-label="Portable sign-in token"> <button type="button" id="token-save">Save the token</button></div></li></ol>
+          <p id="token-msg" class="dim" role="status"></p>
+          <div class="row end"><button type="button" id="token-cancel">Hide these steps</button></div></div>
+  </section>
+  </div>
+  </div>
+</dialog>
+<dialog id="task-confirm" aria-labelledby="task-title"><h2 id="task-title"></h2><p id="task-desc"></p><p class="dim">Its progress shows in APAD as a session; you do not need to type anything.</p>
+  <details><summary>Show details</summary><p class="dim cmd-label">The exact command APAD runs, for someone helping you:</p><pre id="task-line"></pre></details>
+  <div class="row end"><button type="button" id="task-cancel">Cancel</button> <button type="button" id="task-run" class="primary">Start</button></div></dialog>
+<dialog id="browse" aria-labelledby="browse-title"><h2 id="browse-title">Choose a folder</h2>
+  <p id="browse-where" class="b-where"></p>
+  <ul id="browse-list"></ul>
+  <p id="browse-msg" class="dim"></p>
+  <div class="row end"><button type="button" id="browse-cancel">Cancel</button> <button type="button" id="browse-ok" class="primary">Choose this folder</button></div></dialog>
+<dialog id="ask" aria-labelledby="ask-text"><p id="ask-text"></p><div class="row end"><button type="button" id="ask-no">Cancel</button> <button type="button" id="ask-yes" class="primary">OK</button></div></dialog>
+<div id="stopped" hidden><div><h1>APAD is stopped</h1><p id="stopped-how">To start it again, double-click <b>APAD</b> in the APAD folder (or the APAD entry in your app menu, if you added one).</p><p class="dim">Sessions that were running can be resumed after the next start.</p></div></div>
+<div id="login" hidden>
+  <form id="login-form">
+    <h1>APAD</h1>
+    <p>Double-click <b>APAD</b> in the APAD folder — it opens this page already signed in. Or paste the access token: the one you set in APAD menu → Sign-in &amp; secrets, otherwise the generated one kept in the PERSONAL folder inside APAD.</p>
+    <input id="login-token" type="password" autocomplete="current-password" placeholder="access token" required>
+    <button type="submit">Unlock</button>
+    <p id="login-error" class="err"></p>
+  </form>
+</div>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/addon-fit/addon-fit.js"></script>
+<script src="vendor/addon-unicode11/addon-unicode11.js"></script>
+<script src="vendor/addon-web-links/addon-web-links.js"></script>
+<script src="vendor/addon-webgl/addon-webgl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
