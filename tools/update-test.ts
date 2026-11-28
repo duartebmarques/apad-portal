@@ -69,7 +69,7 @@ function newer(name: string, version: string, edit: (d: string) => void): string
 
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
   XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_START_MS: WIN ? "20000" : "10000", APAD_TEST_SWAP_LOCKFILE: lockFile,
+  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_LOCKFILE: lockFile,
   APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };

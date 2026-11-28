@@ -111,7 +111,9 @@ function killTree(pid: number) {
   if (WIN) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   else try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
 }
-/** Start the server as the restart does; true when it answers within the window. */
+/** Start the server as the restart does; true when it answers. A server that ends is a failure at once; one that
+ *  is still starting is waited for up to 120 s, a hang guard: a slow computer or drive takes 30-45 s to load APAD
+ *  (D83), and a shorter window rolled back an update that was fine. */
 export async function startServer(apad: string, j: Journal): Promise<boolean> {
   mkdirSync(j.stateDir, { recursive: true });
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
@@ -122,7 +124,7 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
     c.on("error", () => {}); c.unref(); pid = c.pid ?? 0;
   } finally { closeSync(fd); }
   const read = (f: string) => { try { return readFileSync(join(j.stateDir, f), "utf8").trim(); } catch { return ""; } };
-  const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 10000);
+  const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 120_000);
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 200));
     if (!alive(pid)) break;
