@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
+import { testPort } from "./test-port";
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
 const WIN = process.platform === "win32";
@@ -226,7 +227,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
 `); return f; };
   const ALLF = ["--settings", "--session-id", "-r, --resume", "-c, --continue", "--append-system-prompt-file", "--append-system-prompt", "--allowedTools", "--disallowedTools", "--setting-sources", "--strict-mcp-config", "--remote-control [name]"];
   const good = fake("fake-claude", ALLF), old2 = fake("fake-old", ALLF.filter((f) => f !== "--setting-sources" && f !== "--disallowedTools"));
-  const port = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; })();
+  const port = testPort();
   const conf = join(base, "apad.md"), st = join(base, "apad-state");
   const confText = (cmd: string) => `## Portal\n- port: ${port}\n- access_token: fake-int-test-token-0123456789\n## Projects\n- root: ${projects}\n- new_projects_root: ${projects}\n## Claude\n- command: ${cmd}\n- config_dir: ${cdir}\n## GitHub\n- token: ${TOKEN}\n`;
   writeFileSync(conf, confText(`${process.execPath} ${good}`));

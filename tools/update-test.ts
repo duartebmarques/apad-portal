@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { githubStandIn } from "./github-standin";
+import { testPort } from "./test-port";
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
 const WIN = process.platform === "win32";
@@ -97,7 +98,7 @@ try {
   mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
   const fake = join(base, "fake-claude.ts");
   writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);
-  const port = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; })();
+  const port = testPort();
   writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: fake-update-test-token-${Date.now()}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
   writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
   const st = cli("start", "-d"); pids.add(pidNow());

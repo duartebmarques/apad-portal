@@ -63,6 +63,8 @@ async function until(fn: () => boolean, ms: number) {
 // ---- fixture ----
 // real path: on Windows the temp folder is often written with an 8.3 short name (RUNNER~1); APAD works on real paths
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-selftest-")));
+process.env.APAD_TEST_PORT_DIR = join(tmp, "ports"); // tools/test-port.ts: the tests this run starts never pick the same port
+const { testPort } = await import(join(APAD_DIR, "tools", "test-port.ts"));
 // compiled fake Claude Code (R12/R11: a real .exe on Windows), built while the first phases run
 const FAKE_EXE = join(tmp, "fake-base.exe");
 const fakeBuilt = (() => {
@@ -188,7 +190,7 @@ class Viewer {
   close() { this.ws.close(); return until(() => this.closed, 2000); }
 }
 
-async function run() {
+async function phase1() {
   // ================= phase 1: protocol, auth, security (harmless bash session) =================
   const s1 = await startServer(cfgFile("cfg1.md", `bash ${script}`), join(tmp, "state1"));
   check("start: stdout not a terminal → the line names the address and the url file, never the token (F1)", /open http:\/\/[^\s?]+\/ \(login URL in /.test(s1.out) && !s1.out.includes("token=") && !s1.out.includes(s1.token), s1.out.replace(s1.token, "<token>").slice(0, 200));
@@ -307,9 +309,15 @@ async function run() {
   const stopped = await stopServer(s1);
   check("shutdown: server exits and kills its sessions", stopped && (await until(() => !alive(orphan.pid), 4000)));
 
+}
+/** A phase that throws is one failed check, never the end of the run: the phases beside it and after it still run
+ *  and are counted (an error here once hid half of the checks). */
+const phase = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600))); };
+async function run() {
+  await phase("phase 1", phase1);
   // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
-  const t12 = performance.now(); const r12p = r12().then(() => log(`  r12: ${((performance.now() - t12) / 1000).toFixed(1)}s`));
-  { const t = performance.now(); await m2m3(); log(`phase m2m3: ${((performance.now() - t) / 1000).toFixed(1)}s`); }
+  const r12p = phase("r12", r12);
+  await phase("phase m2m3", m2m3);
   // ================= phase 2: one real claude launch (no input sent) — runs alongside qc + m6 =================
   const claudePhase = async () => {
   if (NO_REAL_CLAUDE) { log("skip: real claude phase (claude not installed here)"); return; }
@@ -349,7 +357,7 @@ async function run() {
     try { fsx.linkSync(FAKE_EXE, join(bin, "claude.exe")); } catch { fsx.copyFileSync(FAKE_EXE, join(bin, "claude.exe")); }
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
-  { const t = performance.now(); const timed = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`)); };
+  { const t = performance.now(); const timed = phase;
     await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
@@ -762,7 +770,7 @@ async function m4m5() {
   await stopServer(s);
 
   // portal restart: a new background server takes over (same state), live sessions → interrupted
-  const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
+  const port = testPort();
   writeCfg("", String(port));
   s = await startServer(cfgPath, st, env);
   const live = await post("/api/sessions", { path: proj });
@@ -1015,7 +1023,7 @@ async function m6() {
 async function qc() {
   const fs = require("node:fs");
   const base = join(tmp, "qc"); mkdirSync(base, { recursive: true });
-  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const port = testPort;
   const startAt = async (cfgText: string, st: string, env: Record<string, string> = {}, extra: string[] = []) => {
     const f = join(base, `cfg-${Math.random().toString(36).slice(2)}.md`); writeFileSync(f, cfgText);
     return { s: await startServer(f, st, env, extra), f };
@@ -1125,7 +1133,7 @@ async function qc() {
 // QD-02 + non-022 umask: own servers, runs in parallel with the other late phases
 async function qd() {
   const base = join(tmp, "qd"); mkdirSync(base, { recursive: true });
-  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const port = testPort;
   // QD-02: safe mode keeps an individually valid port (never the bind/token)
   const pq = port(), fb2 = join(base, "broken2.md"); writeFileSync(fb2, `## Portal\n- port: ${pq}\n- bind: notanip\n- access_token: configured-token-123456\n## Projects\n- root: ${root}\n`);
   const sq = await startServer(fb2, join(base, "stq"), {}, ["--safe"]);
@@ -1310,7 +1318,9 @@ async function r10() {
     && G(pbr, "config", "--local", "user.name").stdout.toString().trim() === "Ada Lovelace" && !existsSync(join(home, ".gitconfig")));
   const t1 = await post("/api/tasks/doctor", { cols: 100, rows: 30 }), t404 = await post("/api/tasks/rm-rf");
   const tv = new Viewer(`ws://${s.host}/ws/${t1.j.session.id}?token=${encodeURIComponent(s.token)}`); await tv.ready();
-  const ran = await tv.wait("doctor:", 8000); await tv.close();
+  // the task's end, not a time: the doctor prints its verdict line last (each program it runs has its own 6 s limit;
+  // 120 s only stops a hung run from holding up the selftest)
+  const ran = await until(() => tv.msgs.some((m) => m.type === "exit"), 120000) && tv.text.includes("doctor:"); await tv.close();
   // task-cwd-in-personal: tasks run in the work folder beside the state folder (PERSONAL/work), never the program part
   check("task-cwd-in-personal: a portal task runs in the work folder (PERSONAL/work)", t1.j.session.path === join(base, "work") && existsSync(join(base, "work", "apad")), `${t1.j.session.path}`);
   // config-cli-refuses-config-for-helper: the helper's `./apad config … --config <file>` is refused; elsewhere it works
@@ -1494,7 +1504,7 @@ async function tok() {
 async function qe() {
   const fs = require("node:fs");
   const base = join(tmp, "qe"); mkdirSync(base, { recursive: true });
-  const port = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const port = testPort;
   const machine = (await import(join(APAD_DIR, "server", "os.ts"))).machineId();
   // QE-12: every occurrence validated, duplicates reported
   const dup = join(base, "dup.md"); writeFileSync(dup, `## Portal\n- port: 7719\n- port: abc\n## Projects\n- root: ${root}\n`);
@@ -1907,7 +1917,10 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
   const nRuns = () => usageRuns().length, lastRun = () => usageRuns().pop() ?? null;
   set("ok");
   const cfgN = cfgFile("native.md", `${process.execPath} ${fakeU}`, `- config_dir: ${ccfgN}\n`);
-  const env = { APAD_NATIVE_USAGE: "on", APAD_NATIVE_TIMEOUT_MS: "1500", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "200", ANTHROPIC_API_KEY: "fake-inherited-key-native" };
+  // the product's own timeout for a `/usage` run (30 s): a stand-in that answers is never cut off however slow this
+  // machine is; only the no-answer case below runs on a server with a short one, where any answer counts as none
+  const env = { APAD_NATIVE_USAGE: "on", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "200", ANTHROPIC_API_KEY: "fake-inherited-key-native" };
+  const RUN_END = 35000; // a run ends by itself within the product's timeout; waiting that long is a hang guard, not a speed limit
   const s = await startServer(cfgN, join(d, "st"), env);
   const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async () => (await fetch(`${s.base}/api/usage`, { headers: H })).json() as any;
@@ -1916,7 +1929,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
     await Bun.sleep(700);
     check("native usage: no portal connected → no background run", nRuns() === 0, String(nRuns()));
     const c1 = await Promise.all([click(), click(), click()]);
-    const ok1 = await until2(async () => (await get()).native?.state === "ok", 5000);
+    const ok1 = await until2(async () => (await get()).native?.state === "ok", RUN_END);
     const u1 = await get(), r1 = lastRun();
     check("native usage: a click runs `claude -p /usage` once (three clicks during a run → one run), with APAD's command, config dir and no API key",
       c1.every((c) => c === 200) && ok1 && nRuns() === 1 && JSON.stringify(r1?.a) === JSON.stringify(["-p", "/usage", "--output-format", "json", "--no-session-persistence"])
@@ -1928,7 +1941,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
     // odd but valid: no reset at 0 %, "only" in a model name, a time without a date, another zone
     set("ok", `Current session: 0% used\nCurrent week (all models): 12.5% used · resets ${fmt(min(now0 + 3600e3 * 20), "UTC", false)}\nCurrent week (Sonnet only): 4% used · resets ${fmt(rF, "Asia/Tokyo")}\n`);
     await click();
-    const ok2 = await until2(async () => (await get()).account?.sevenDay?.pct === 12.5, 5000), a2 = (await get()).account;
+    const ok2 = await until2(async () => (await get()).account?.sevenDay?.pct === 12.5, RUN_END), a2 = (await get()).account;
     check("native usage: odd formats (no reset, a time without a date, \"Sonnet only\", other zones) parse right", ok2 && a2.fiveHour?.pct === 0 && a2.fiveHour.resetsAt === null
       && a2.sevenDay.resetsAt === min(now0 + 3600e3 * 20) && a2.models?.[0]?.name === "Sonnet" && a2.models[0].resetsAt === rF, JSON.stringify(a2));
     // unknown formats: "unavailable", the numbers stay those of the last good answer (with their time), never a guess
@@ -1936,30 +1949,37 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
     const verdicts: string[] = [];
     for (const b of bads) {
       set("ok", b); const before = nRuns(); await click();
-      await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 5000);
+      await until2(async () => nRuns() > before && (await get()).native?.state !== "running", RUN_END);
       const u = await get(); verdicts.push(`${u.native?.state}:${u.account?.sevenDay?.pct}`);
     }
     check("native usage: unknown or implausible answers → unavailable, the last good numbers kept as they were", verdicts.every((v) => v === "unavailable:12.5"), verdicts.join(" "));
     const u3 = await get();
     check("native usage: after a failure the next background run waits (backoff)", typeof u3.native?.next === "number" && u3.native.next > Date.now() + 30e3, JSON.stringify(u3.native));
-    set("text"); let before = nRuns(); await click();
-    await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 5000);
+    set("text"); const before = nRuns(); await click();
+    await until2(async () => nRuns() > before && (await get()).native?.state !== "running", RUN_END);
     const u4 = await get();
-    set("hang"); before = nRuns(); const t0 = Date.now(); await click();
-    await until2(async () => nRuns() > before && (await get()).native?.state !== "running", 6000);
-    const u5 = await get(), took = Date.now() - t0;
-    check("native usage: not JSON / no answer within the timeout → failed with a plain reason, the stand-in ended", u4.native?.state === "failed" && /not JSON/.test(u4.native.why)
-      && u5.native?.state === "failed" && /did not answer/.test(u5.native.why) && took < 5000, JSON.stringify([u4.native, u5.native, took]));
-    // a portal connected → a background run by itself (data older than 5 minutes: here, a fresh server without any)
+    check("native usage: not JSON → failed with a plain reason", u4.native?.state === "failed" && /not JSON/.test(u4.native.why), JSON.stringify(u4.native));
     set("ok");
   } finally { await stopServer(s); }
+  { // no answer: a server whose timeout is 1.5 s; the stand-in never answers, so a slow start of it changes nothing
+    const s5 = await startServer(cfgN, join(d, "st5"), { ...env, APAD_NATIVE_TIMEOUT_MS: "1500" });
+    const H5 = { authorization: `Bearer ${s5.token}` }, get5 = async () => (await fetch(`${s5.base}/api/usage`, { headers: H5 })).json() as any;
+    try {
+      set("hang"); const before = nRuns(), s0 = stallMs, t0 = Date.now();
+      await fetch(`${s5.base}/api/usage/refresh`, { method: "POST", headers: H5 });
+      await until2(async () => nRuns() > before && (await get5()).native?.state !== "running", RUN_END);
+      const u5 = await get5(), took = Date.now() - t0 - (await settled(s0));
+      // took: the 1.5 s timeout applied, not the 30 s default (anything far below 30 s tells them apart on any machine)
+      check("native usage: no answer within the timeout → failed with a plain reason, the stand-in ended", u5.native?.state === "failed" && /did not answer/.test(u5.native.why) && took < 20000, JSON.stringify([u5.native, took]));
+    } finally { await stopServer(s5); set("ok"); }
+  }
   const s2 = await startServer(cfgN, join(d, "st2"), env);
   try {
     const before = nRuns();
     await Bun.sleep(800);
     const idle = nRuns() === before;
     const ev = new Viewer(`ws://${s2.host}/ws/events?token=${encodeURIComponent(s2.token)}`); await ev.ready();
-    const auto = await until(() => ev.msgs.some((m) => m.type === "usage" && m.usage?.native?.state === "ok" && m.usage?.account?.models?.[0]?.name === "Fable"), 6000);
+    const auto = await until(() => ev.msgs.some((m) => m.type === "usage" && m.usage?.native?.state === "ok" && m.usage?.account?.models?.[0]?.name === "Fable"), RUN_END);
     const once = nRuns() === before + 1;
     await Bun.sleep(800); // fresh data: no second run
     check("native usage: a connected portal starts a background run when the data is old, pushes the result, and does not repeat it while fresh", idle && auto && once && nRuns() === before + 1, JSON.stringify({ idle, auto, once, n: nRuns() - before }));
@@ -1973,15 +1993,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
     const click4 = () => fetch(`${s4.base}/api/usage/refresh`, { method: "POST", headers: H4 });
     try {
       set("ok"); let before = nRuns(); await click4();
-      const ok = await until2(async () => (await get4()).native?.state === "ok", 6000);
+      const ok = await until2(async () => (await get4()).native?.state === "ok", RUN_END);
       const first = usageRuns().slice(before).map((r) => !!r.tok);
       before = nRuns(); await click4();
-      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", 5000);
+      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", RUN_END);
       const second = usageRuns().slice(before).map((r) => !!r.tok), a = (await get4()).account;
       check("native usage: with a portable sign-in token the cost-only answer is asked again without the token (plan numbers), and later runs skip it",
         ok && JSON.stringify(first) === "[true,false]" && JSON.stringify(second) === "[false]" && a?.sevenDay?.pct === 50 && a?.from === "native", JSON.stringify({ ok, first, second, a }));
       set("nosignin"); before = nRuns(); await click4();
-      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", 5000);
+      await until2(async () => nRuns() > before && (await get4()).native?.state !== "running", RUN_END);
       const u = await get4();
       check("native usage: no sign-in that can see plan limits → state noplan (not an error to retry), the reason names the sign-in", u.native?.state === "noplan" && /doesn't report plan usage/.test(u.native.why), JSON.stringify(u.native));
     } finally { await stopServer(s4); set("ok"); }
@@ -2549,7 +2569,7 @@ console.log(JSON.stringify(r));`;
     CP.makeCopy(X, {}); mkdirSync(join(X, "agent"), { recursive: true }); writeFileSync(join(X, "agent", "README.md"), "# dev\n"); fs.copyFileSync(join(APAD_DIR, ".gitignore"), join(X, ".gitignore"));
     const gx = (...a: string[]) => Bun.spawnSync(["git", "-C", X, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" });
     gx("init", "-q"); gx("add", "-A"); gx("commit", "-qm", "dev");
-    const port = (() => { const sv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = sv.port; sv.stop(true); return p; })();
+    const port = testPort();
     const acc = `acc-${crypto.randomUUID()}`, cfgText = `## Portal\n- port: ${port}\n- access_token: ${acc}\n## Projects\n- root: ${projR}\n`;
     mkdirSync(join(X, "PERSONAL", "state"), { recursive: true }); writeFileSync(join(X, "PERSONAL", "APAD.config.md"), cfgText);
     const opener = join(base, "daily-opener.log"), gui = join(base, "daily-gui.log");

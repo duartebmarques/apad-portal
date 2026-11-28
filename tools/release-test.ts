@@ -15,6 +15,7 @@ import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
+import { testPort } from "./test-port";
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
 const WIN = process.platform === "win32";
@@ -136,7 +137,7 @@ try {
   gh.setMode("none"); got["404 with a token"] = keep(await R.download(A, o)).error ?? "";
   got["404 without a token"] = keep(await R.download(A, { gh: null })).error ?? "";
   gh.setMode("ok");
-  const offlineUrl = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const u = `http://127.0.0.1:${s.port}`; s.stop(true); return u; })();
+  const offlineUrl = `http://127.0.0.1:${testPort()}`; // claimed, never listened on: no server of a phase beside this one can be handed it
   process.env.APAD_TEST_GITHUB_API = offlineUrl; got.offline = keep(await R.download(A, o)).error ?? ""; process.env.APAD_TEST_GITHUB_API = gh.url;
   const plainOk = Object.entries(reasons).every(([k, re]) => re.test(got[k])) && /no release of test-owner\/APAD that your GitHub token can open/.test(got["404 with a token"])
     && /GitHub shows no release of .* without a sign-in: none is published yet, or the repository is private\..*enter a GitHub token.*APAD menu → Sign-in & secrets/.test(got["404 without a token"]) && /could not reach GitHub/.test(got.offline)

@@ -6,12 +6,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { testPort } from "./test-port";
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
 const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud: ${name}${!ok || verbose ? ` — ${detail.replace(/\s*\n\s*/g, " | ").slice(0, 900)}` : ""}`); }; // one line: the selftest reads it line by line
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const json = (f: string) => { try { return JSON.parse(read(f)); } catch { return undefined; } };
 const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
@@ -275,12 +276,13 @@ try {
   }
 
   // ---- the portal: INSTALL starts by itself as a visible task, banner, Seen; Health row ----
-  const w11 = world({}), port = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; })();
+  const w11 = world({}), port = testPort();
   writeFileSync(w11.conf, read(w11.conf) + `## Portal\n- port: ${port}\n- access_token: fake-hud-test-token-0123456789\n## Projects\n- root: ${base}\n`);
   const env11 = { ...ENV, APAD_PROBE_CAPS: "off", FAKE_SIGNED_OUT: "1" } as Record<string, string>; delete env11.APAD_HUD_AUTO; delete env11.APAD_NO_FETCH; // E2E-12: not signed in yet (a fresh computer) — the HUD is still set up
   const srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", w11.conf, "--state", w11.state], { env: env11, stdout: Bun.file(join(base, "srv11.log")), stderr: Bun.file(join(base, "srv11.err")) });
   try {
-    const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(20000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
+    // 90 s per request is a hang guard only: the server bounds its slowest answer (Health) at 20 s itself, plus the start of the health check's own process
+    const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(90000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
     const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 15000);
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
     const done = sawTask && await until(async () => { const i = (await api("/api/info")).j; return i.claude?.hud?.state === "ok" && !i.claude.hud.running; }, 60000);
@@ -295,7 +297,7 @@ try {
     const hl = await api("/api/health");
     check("Health has a 'claude hud' row in plain words", hl.j.results?.some((r: any) => r.name === "claude hud"), JSON.stringify(hl.j.results?.map((r: any) => r.name)));
   } finally { try { await fetch(`http://127.0.0.1:${port}/api/stop`, { method: "POST", headers: { authorization: "Bearer fake-hud-test-token-0123456789" } }); } catch {} await Promise.race([srv.exited, Bun.sleep(8000)]); try { srv.kill("SIGKILL"); } catch {} }
-} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+} catch (e) { check("ran to the end", false, String((e as Error).stack || e)); } // a timeout's error has an empty stack
 finally {
   web.stop(true);
   for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(400); } }
