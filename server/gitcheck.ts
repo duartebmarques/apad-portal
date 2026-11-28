@@ -99,7 +99,8 @@ export class GitChecker {
   private cache = new Map<string, GitState>();
   private inflight = new Map<string, Promise<GitState>>();
   private fetchedAt = new Map<string, number>();
-  constructor(private token: () => string = () => "", private git = "git") {}
+  /** limit: how long one git command may take (a server that never answers); the selftest gives its local stand-in servers, which always answer, a hang guard instead */
+  constructor(private token: () => string = () => "", private git = "git", private limit = LIMIT_MS) {}
   get(path: string): GitState | null { return this.cache.get(key(path)) ?? null; }
   all(): GitState[] { return [...this.cache.values()]; }
 
@@ -118,7 +119,7 @@ export class GitChecker {
   async markMoved(st: GitState, from: string): Promise<GitState> {
     if (!st.tip || st.tip === from || !st.behind || pushedFromHere(st.gitDir, st.upstream ?? "", st.tip)) return st;
     const env = checkEnv(); // local only: no token
-    const guard = await repoGuard(st.path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", st.path, ...a], st.path, env);
+    const guard = await repoGuard(st.path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", st.path, ...a], st.path, env, this.limit);
     const n = Number((await g("rev-list", "--count", `${from}..${st.tip}`)).out.trim()) || 0;
     const l = (await g("log", "-1", "--format=%an%x00%s%x00%ct", st.tip)).out.trim().split("\0");
     if (!n || l.length !== 3) return st;
@@ -129,7 +130,7 @@ export class GitChecker {
 
   private async run(path: string, fetch: boolean): Promise<GitState> {
     const risk = await netRisk(path, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined); // (c): no token, no network
-    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env);
+    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env, this.limit);
     const s: GitState = { path, at: Date.now(), state: "not-git", branch: null, upstream: null, ahead: 0, behind: 0, dirty: 0, latest: null, reach: null, fetchedAt: null, submodules: [], canUpdate: false, busy: null, tip: null, gitDir: "", text: "", short: "" };
     if (this.git === "git" && !Bun.which("git")) { s.state = "no-git"; return s; }
     const top = await g("rev-parse", "--show-toplevel", "--absolute-git-dir");
@@ -178,7 +179,7 @@ export class GitChecker {
   /** The branch's tip on the server, without fetching (ls-remote: writes nothing, takes no lock). null = unknown. */
   async remoteTip(path: string): Promise<{ tip: string | null; local: string | null; reach: GitState["reach"] }> {
     const risk = await netRisk(path, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined);
-    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env);
+    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env, this.limit);
     const st = this.get(path);
     if (!st?.upstream || !st.branch) return { tip: null, local: null, reach: null };
     const [remote, ...rest] = st.upstream.split("/"), rbranch = rest.join("/");

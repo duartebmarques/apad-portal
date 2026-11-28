@@ -124,6 +124,7 @@ const cfgFile = (name: string, command: string, extra = "") => {
 
 // ---- server process ----
 interface Srv { proc: Bun.Subprocess; base: string; host: string; token: string; out: string }
+const stopping = new Set<number>(), ended: string[] = []; // test servers stopped by stopServer / ended otherwise (a check's own stop included)
 /** Time this test process spent stalled (a phase's blocking spawnSync runs hold the event loop; seconds on a loaded Windows):
  *  subtracted from measured times, so a stall here never counts as slowness of the server under test. */
 let stallMs = 0;
@@ -139,6 +140,11 @@ async function startServer(cfg: string, state: string, extraEnv: Record<string, 
       return { ...e, ...extraEnv };
     })() });
   serverPids.push(proc.pid); // killed at the end even when a phase throws
+  void proc.exited.then(async (code) => { // evidence for a phase that fails on a refused connection: which test server had ended, how
+    if (stopping.has(proc.pid)) return;
+    let err = ""; try { err = await Promise.race([new Response(proc.stderr).text(), Bun.sleep(1000).then(() => "")]); } catch {} // read already by a failed start
+    ended.push(`${cfg} (pid ${proc.pid}) ended at +${((performance.now() - t0) / 1000).toFixed(1)}s, code ${code ?? proc.signalCode}${err.trim() ? ": " + err.trim().slice(-200) : ""}`);
+  });
   const reader = proc.stdout.getReader();
   let out = "";
   const deadline = Date.now() + (WINS ? 45000 : 10000); const t0s = Date.now(), s0 = stallMs; // a loaded Windows starts many servers at once slowly
@@ -161,6 +167,7 @@ async function startServer(cfg: string, state: string, extraEnv: Record<string, 
   return { proc, base: `http://${m[2]}`, host: m[2], token: decodeURIComponent(m[3]), out };
 }
 async function stopServer(s: Srv) {
+  stopping.add(s.proc.pid);
   // Windows has no SIGTERM (kill = hard stop, no clean shutdown): ask the server to stop, as `apad stop` does
   if (process.platform === "win32") { try { await fetch(`${s.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(3000) }); } catch {} }
   else s.proc.kill("SIGTERM");
@@ -312,7 +319,7 @@ async function phase1() {
 }
 /** A phase that throws is one failed check, never the end of the run: the phases beside it and after it still run
  *  and are counted (an error here once hid half of the checks). */
-const phase = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600))); };
+const phase = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600) + (/ECONNREFUSED|Unable to connect/.test(String(e)) ? ` | test servers that ended without stopServer: ${ended.slice(-4).join(" ; ") || "none"}` : ""))); };
 async function run() {
   await phase("phase 1", phase1);
   // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
@@ -2851,7 +2858,8 @@ async function gitCheckPhase() {
   G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); G(a, "config", "core.autocrlf", "false"); // Git for Windows' system default would write "\r\n" on checkout
   writeFileSync(join(a, "f.txt"), "1\n"); G(a, "add", "-A"); G(a, "commit", "-qm", "one"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
   G(d, "clone", "-q", up, b);
-  const gc = new GitChecker(() => "");
+  // the stand-in server is a local folder that always answers: 120 s is a hang guard; the product's 15 s is for a real server, and a local one that answers must not fail on machine speed
+  const gc = new GitChecker(() => "", "git", 120_000);
   const s1 = await gc.check(a, { fetch: true });
   for (const n of ["two", "three: the newest"]) { writeFileSync(join(b, "f.txt"), n + "\n"); G(b, "commit", "-qam", n); }
   G(b, "push", "-q");
@@ -2868,7 +2876,7 @@ async function gitCheckPhase() {
     s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
     && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /merge or rebase/.test(s6.text),
-    JSON.stringify([s1.state, s1.short, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
+    JSON.stringify([s1.state, s1.short, s1.reach, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
   // R10-03: the server's branch deleted → said, not "up to date"
   const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");
   const gOk = await gc.check(gb, { fetch: true }); G(b, "push", "-q", "origin", ":feat");
