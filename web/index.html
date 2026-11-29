@@ -45,7 +45,7 @@
 </nav>
 <main id="main">
   <div id="term"></div>
-  <div id="placeholder"><div id="home"><h2>No session open</h2><p class="home-lead">Start a Claude Code session in a project, or pick one up again.</p><button id="home-warn" class="home-btn" type="button" hidden>&#9888; Your settings need a look: show me</button><div id="home-sessions"></div><div id="home-projects"></div></div></div>
+  <div id="placeholder"><div id="home"><h2>No session open</h2><p class="home-lead">Start a Claude Code session in a project, or pick one up again.</p><button id="home-warn" class="home-btn" type="button" hidden>&#9888; Your settings need a look: show me</button><button id="home-pb" class="home-btn" type="button" hidden>Playbook: show me</button><div id="home-sessions"></div><div id="home-projects"></div></div></div>
   <div id="banner" hidden></div>
   <div id="topnote" hidden></div>
   <div id="getstarted" hidden></div>
@@ -60,7 +60,7 @@
   <button type="button" tabindex="-1" data-k="up" aria-label="Up">&#8593;</button>
   <button type="button" tabindex="-1" data-k="down" aria-label="Down">&#8595;</button>
   <button type="button" tabindex="-1" data-k="right" aria-label="Right">&#8594;</button>
-  <button type="button" tabindex="-1" data-k="enter" aria-label="Enter">&#9166;</button>
+  <button type="button" tabindex="-1" data-k="enter" aria-label="Enter">Enter</button>
   <button type="button" tabindex="-1" data-k="paste">Paste</button>
   <button type="button" tabindex="-1" data-k="select" aria-label="Select and copy" title="Select and copy text (or press and hold on the terminal)">Copy</button>
   <button type="button" tabindex="-1" data-k="hide" aria-label="Hide key bar" title="Hide (bring back with &#9000; in the top bar)">Hide</button>
@@ -113,8 +113,9 @@
   <form method="dialog" id="integ-form">
     <h2 id="integ-title">Add a project you already have</h2>
     <p class="dim" id="integ-intro">Sets up a project you already have to follow the playbook:</p>
-    <ol class="steps"><li>APAD prepares it: downloads it (for a GitHub link) and makes a separate copy of its history, so nothing of yours is lost.</li><li>A Claude Code helper goes through the playbook with you. Nothing changes until you approve its plan.</li></ol>
-    <div class="row"><label class="inline"><input type="radio" name="integ-src" id="integ-src-local" value="local" checked> A folder on this computer</label> <label class="inline"><input type="radio" name="integ-src" id="integ-src-github" value="github"> A GitHub link</label></div>
+    <ol class="steps"><li id="integ-step1">APAD prepares it: downloads it (for a GitHub link) and makes a separate copy of its history, so nothing of yours is lost.</li><li>A Claude Code helper goes through the playbook with you. Nothing changes until you approve its plan.</li></ol>
+    <div class="row" id="integ-src-row"><label class="inline"><input type="radio" name="integ-src" id="integ-src-local" value="local" checked> A folder on this computer</label> <label class="inline"><input type="radio" name="integ-src" id="integ-src-github" value="github"> A GitHub link</label></div>
+    <p id="integ-folder" class="where-line" hidden></p>
     <div id="integ-local">
       <label>Folder <span class="with-browse"><input id="integ-path" type="text" list="integ-projects" autocomplete="off" spellcheck="false" placeholder="pick a project, or choose a folder"> <button type="button" class="browse-btn" data-browse="integ-path">Browse…</button></span></label>
       <datalist id="integ-projects"></datalist>
@@ -130,7 +131,7 @@
     <p id="integ-error" class="err"></p>
     <div class="row end"><button id="integ-cancel" type="button">Close</button> <button id="integ-go" type="submit" class="primary">Prepare the project</button></div>
   </form>
-  <h3>Projects set up this way</h3>
+  <h3 id="integ-list-h">Projects set up this way</h3>
   <ul id="integ-list"><li class="empty">none yet</li></ul>
 </dialog>
 <dialog id="hud" aria-labelledby="hud-title">
@@ -150,16 +151,24 @@
 </dialog>
 <dialog id="suggest" aria-labelledby="suggest-title">
   <h2 id="suggest-title">Suggest your playbook changes</h2>
-  <p class="dim">This computer may not change the playbook on GitHub, so its own changes stay here until the playbook's maintainers take them. APAD can send them as one suggestion (a pull request) from your GitHub account: a copy of the playbook is made under your account, these commits go to it, and the maintainers see the suggestion. Nothing is sent until you press Send. The commits become public with the name and e-mail they were made with, shown below.</p>
-  <p id="suggest-open" class="dim" hidden></p>
-  <p class="m-label">What goes</p>
+  <div id="suggest-form">
+  <ul class="s-intro">
+    <li>This computer cannot change the shared playbook on GitHub, so changes saved here stay here until the playbook's maintainers take them.</li>
+    <li>APAD sends them to the maintainers as one suggestion from your GitHub account (it makes a copy of the playbook there for it).</li>
+    <li>Nothing is sent until you press Send.</li>
+  </ul>
+  <p id="suggest-open" hidden></p>
+  <p class="m-label">What will be sent</p>
   <ul id="suggest-commits"></ul>
-  <pre id="suggest-stat" class="dim"></pre>
-  <p id="suggest-dirty" class="h-sum-warn" hidden></p>
+  <details id="suggest-more"><summary>Show details</summary><ul id="suggest-hashes"></ul><pre id="suggest-stat"></pre></details>
+  <p id="suggest-public" class="s-public" hidden></p>
+  <div id="suggest-dirty" class="s-warn" hidden><p id="suggest-dirty-text"></p><button id="suggest-save" type="button">Save them in a playbook session…</button></div>
   <label for="suggest-title-in">Title</label> <input id="suggest-title-in" type="text" maxlength="200" autocomplete="off">
-  <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private)</label>
+  <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private, such as the names of your projects or customers)</label>
   <textarea id="suggest-body" rows="6" maxlength="20000"></textarea>
-  <p id="suggest-msg" class="dim" role="status"></p>
+  </div>
+  <div id="suggest-done" hidden><p class="s-done-h" id="suggest-done-h">Suggestion sent</p><p id="suggest-done-text"></p><p><a id="suggest-done-link" class="s-link" target="_blank" rel="noopener">Open it on GitHub</a></p></div>
+  <p id="suggest-msg" role="status"></p>
   <div class="row end"><button id="suggest-cancel" type="button">Close</button> <button id="suggest-go" type="button" class="primary">Send</button></div>
 </dialog>
 <dialog id="menu" aria-labelledby="menu-title">

@@ -37,7 +37,7 @@ small { color: var(--dim); }
 #term { position: absolute; inset: 4px 0 0 6px; touch-action: pinch-zoom; /* D89: a drag scrolls the terminal (app.js), not the page */ }
 #placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--dim); padding: 20px; text-align: center; }
-#banner { position: absolute; right: 12px; bottom: 12px; background: var(--sel); border: 1px solid var(--line);
+#banner { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); box-sizing: border-box; background: var(--sel); border: 1px solid var(--line);
   padding: 6px 10px; border-radius: 6px; color: var(--fg); }
 
 #login { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 10; }
@@ -139,7 +139,7 @@ body.keys-on #keys { display: flex; }
 #keys button { flex: 1 0 auto; min-width: 38px; min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px;
   background: var(--bg); font: 13px ui-monospace, monospace; }
 #keys button:active, #keys button.on { background: var(--accent); color: #111; border-color: var(--accent); }
-#keys button[data-k="hide"] { flex: 0 0 auto; min-width: 30px; color: var(--dim); }
+#keys button[data-k="hide"] { flex: 0 0 auto; min-width: 30px; }
 /* D92: the session's text as page text, for the phone's own select + copy */
 #selview { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg); }
 #selview[hidden] { display: none; }
@@ -191,7 +191,10 @@ dialog#newproj::backdrop { background: #0008; }
 
 /* ---- M6 playbook ---- */
 #pb-notice { margin: 6px 8px; padding: 6px 8px; border: 1px solid #d29922; border-radius: 5px; color: #e3b341; font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#pb-info { margin: 6px 8px; padding: 4px 8px; color: var(--dim, #8b949e); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#pb-info { margin: 6px 8px; padding: 0; color: var(--dim, #8b949e); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+#pb-info .pb-item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#pb-info .pb-item p { margin: 0; flex-basis: 100%; color: var(--fg); line-height: 1.35; }
+#pb-info .pb-item.pb-upd p { color: var(--dim); }
 #pb-notice[hidden], #pb-info[hidden], #launch-brain[hidden], #launch-git-wrap[hidden] { display: none; }
 .tag.pb-clean { color: var(--ok); } .tag.pb-uncommitted, .tag.pb-unpushed, .tag.pb-behind { color: #e3b341; } .tag.pb-missing { color: var(--bad); }
 #launch label.inline { display: inline; margin: 0; }
@@ -201,14 +204,24 @@ dialog#repoint, dialog#suggest { background: var(--panel); color: var(--fg); bor
 dialog#repoint::backdrop, dialog#suggest::backdrop { background: #0008; }
 #repoint h2, #suggest h2 { margin: 0 0 6px; font-size: 16px; color: var(--accent); }
 #repoint .dim, #suggest .dim { color: var(--dim); font-size: 12px; }
-#repoint ul, #suggest ul { list-style: none; margin: 6px 0; padding: 6px; border: 1px solid var(--line); border-radius: 4px; max-height: 40vh; overflow: auto; font: 12px ui-monospace, monospace; word-break: break-all; }
+#repoint ul, #suggest ul { list-style: none; margin: 6px 0; padding: 6px; border: 1px solid var(--line); border-radius: 4px; max-height: 40vh; overflow: auto; font: 12px ui-monospace, monospace; overflow-wrap: anywhere; }
 #repoint .row, #suggest .row { display: flex; gap: 8px; justify-content: flex-end; }
 #repoint .row button, #suggest .row button { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; }
 #repoint button.primary, #suggest button.primary { background: var(--accent); color: #111; font-weight: 600; border-color: var(--accent); }
 #suggest label { display: block; margin: 8px 0 2px; font-size: 12px; }
 #suggest input, #suggest textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: inherit; }
-#suggest pre { white-space: pre-wrap; word-break: break-all; max-height: 20vh; overflow: auto; font-size: 11px; margin: 0; }
+#suggest pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; font-size: 11px; margin: 0; color: var(--dim); }
 #suggest button:disabled { opacity: .4; }
+#suggest ul.s-intro { list-style: disc; border: 0; padding: 0 0 0 18px; font: 13px/1.4 inherit; font-family: inherit; max-height: none; }
+#suggest ul.s-intro li { margin: 2px 0; }
+#suggest #suggest-commits { font-family: inherit; font-size: 13px; }
+#suggest details { margin: 4px 0; font-size: 12px; color: var(--dim); } #suggest details summary { cursor: pointer; padding: 4px 0; }
+#suggest .s-public { border-left: 3px solid var(--warn); padding: 6px 8px; margin: 8px 0; background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
+#suggest .s-warn { border: 1px solid var(--warn); border-radius: 4px; padding: 8px; margin: 8px 0; } #suggest .s-warn p { margin: 0 0 6px; color: var(--warn); }
+#suggest .s-warn button { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; min-height: 36px; }
+#suggest .s-done-h { font-size: 15px; font-weight: 600; color: var(--ok); margin: 8px 0 4px; }
+#suggest a.s-link { display: inline-block; background: var(--accent); color: #111; font-weight: 600; border-radius: 4px; padding: 8px 12px; text-decoration: none; }
+#suggest #suggest-msg.err { color: var(--bad); }
 
 /* ---- branches, offline dots, touch targets ---- */
 .br.unknown { font-style: italic; opacity: .7; }
@@ -344,7 +357,8 @@ body:not(.has-session) #keys, body:not(.has-session) #keys-toggle { display: non
 body.has-notice #rail-toggle { position: relative; }
 body.has-notice #rail-toggle::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 #home-warn { display: none; margin-top: 12px; border-color: #d29922; color: var(--warn); }
-@media (max-width: 720px) { #home-warn:not([hidden]) { display: block; } }
+#home-pb { display: none; margin-top: 12px; border-color: var(--accent); }
+@media (max-width: 720px) { #home-warn:not([hidden]), #home-pb:not([hidden]) { display: block; } }
 body.offline #size-hint { display: none; }
 .u-limit { flex-basis: 100%; color: var(--bad); font-weight: 600; }
 /* old or offline numbers: grey, never faded below readable contrast; a reached limit keeps its red words */
@@ -574,3 +588,4 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--accent); }
 #launch-others .warn-line { color: var(--warn); margin: 4px 0; }
 /* while the page cannot reach APAD the chips are not current, and at phone width they push the bar wider than the screen */
 #strip.offline #chips { display: none; }
+#integ [hidden], #suggest [hidden] { display: none !important; }

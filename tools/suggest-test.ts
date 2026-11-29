@@ -41,10 +41,10 @@ try {
   up("rules.md", "- R1 one, sharper\n- R2 two\n- R3 three\n", "docs: sharpen R1");
   let st = await state();
   const busy = await PB.autoUpdate(st, true);
-  check("an open playbook session: nothing moves, the reason says so", !!busy && "why" in busy && /session is open/.test(busy.why) && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "1", JSON.stringify(busy));
+  check("an open playbook session: nothing moves, the reason says so", !!busy && "why" in busy && /after the playbook session ends/.test(busy.why) && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "1", JSON.stringify(busy));
   const a1 = await PB.autoUpdate(st);
   check("local commits + newer versions: combined by itself (rebase), the local commit on top, a copy of the state before kept",
-    !!a1 && "updated" in a1 && /1 local commit kept on top/.test(a1.updated) && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "0" && g(pb, "rev-list", "--count", "@{u}..HEAD").out === "1"
+    !!a1 && "updated" in a1 && /1 change saved here but not shared yet kept on top/.test(a1.updated) && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "0" && g(pb, "rev-list", "--count", "@{u}..HEAD").out === "1"
     && g(pb, "rev-list", "--merges", "--count", "HEAD").out === "0" && read(join(pb, "rules.md")).includes("sharper") && read(join(pb, "notes.md")) === "a local lesson\n" && backups() === 1, JSON.stringify(a1));
 
   // 2. a clash: everything stays as it was
@@ -94,12 +94,12 @@ try {
     && g(bare, "rev-parse", "master").out === g(other, "rev-parse", "HEAD").out, JSON.stringify(rN));
   const sstate = join(base, "state"); mkdirSync(sstate);
   const pv = await SG.preview(pb, A, sstate);
-  check("the preview lists the local commits and their change; nothing open yet", pv.commits.length === 1 && /a generic lesson/.test(pv.commits[0]) && /lesson\.md/.test(pv.stat) && pv.open === null && pv.right === "no", JSON.stringify(pv));
+  check("the preview lists the local commits, their authors and only their change (not GitHub's newer one); nothing open yet", pv.commits.length === 1 && /a generic lesson/.test(pv.commits[0].subject) && pv.authors.join() === "t <t@example.invalid>" && /lesson\.md/.test(pv.stat) && !/extra\.md/.test(pv.stat) && pv.open === null && pv.right === "no", JSON.stringify(pv));
   writeFileSync(join(pb, "dirty.md"), "x\n");
   const sd = await SG.send(pb, A, sstate, { title: "t", body: "" });
   rmSync(join(pb, "dirty.md"));
   const s0 = await SG.send(pb, null, sstate, { title: "t", body: "" });
-  check("not sent: with uncommitted changes, or without a GitHub sign-in (plain reasons)", !sd.ok && /uncommitted/.test(sd.why) && !s0.ok && /GitHub sign-in/.test(s0.why), JSON.stringify({ sd, s0 }));
+  check("not sent: with unsaved changes, or without a GitHub sign-in (plain reasons)", !sd.ok && /unsaved/.test(sd.why) && !s0.ok && /GitHub sign-in/.test(s0.why), JSON.stringify({ sd, s0 }));
   const sh0 = await SG.send(pb, A, sstate, { title: "t", body: "", head: "0".repeat(40) });
   check("not sent: the commits changed since the dialog showed them", !sh0.ok && /changed since/.test(sh0.why) && gh.pulls.length === 0, JSON.stringify(sh0));
   const s1 = await SG.send(pb, A, sstate, { title: "A generic lesson", body: "- what and why", head: pv.head });
@@ -108,8 +108,8 @@ try {
     s1.ok && !s1.updated && /\/keeper\/apad-playbook\/pull\/1$/.test(s1.url) && forkHead === g(pb, "rev-parse", "HEAD").out && gh.pulls.length === 1 && gh.pulls[0].title === "A generic lesson" && gh.pulls[0].head === `helper-user:${SG.SUGGEST_BRANCH}` && gh.pulls[0].base === "master",
     JSON.stringify({ s1, forkHead, pulls: gh.pulls }));
   local("lesson.md", "- L1 WHEN x -> y. Why: z, sharper.\n", "docs(lesson): sharpen");
-  const s2 = await SG.send(pb, A, sstate, { title: "ignored", body: "" });
-  check("sent again: the open suggestion is updated (same pull request, the new commit on the branch)", s2.ok && s2.updated && s2.url === (s1.ok ? s1.url : "") && gh.pulls.length === 1
+  const s2 = await SG.send(pb, A, sstate, { title: "A sharper lesson", body: "now sharper" });
+  check("sent again: the open suggestion is updated (same pull request, the new commit on the branch, the new title and text)", s2.ok && s2.updated && s2.url === (s1.ok ? s1.url : "") && gh.pulls.length === 1 && gh.pulls[0].title === "A sharper lesson" && gh.pulls[0].body === "now sharper"
     && g(join(hub, "helper-user", "apad-playbook.git"), "rev-parse", `refs/heads/${SG.SUGGEST_BRANCH}`).out === g(pb, "rev-parse", "HEAD").out && SG.loadSent(sstate)?.url === (s1.ok ? s1.url : ""), JSON.stringify(s2));
   check("the token went only to the GitHub API (never into a request elsewhere or a git remote setting)", gh.seen.every((x) => x.host === "api") && !read(join(pb, ".git", "config")).includes(TOKEN) && !g(pb, "remote", "-v").out.includes("helper-user"), "");
   gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: true } });
@@ -119,8 +119,10 @@ try {
   // 5. the maintainers squash-merge the suggestion: the local commits go by themselves
   writeFileSync(join(other, "lesson.md"), "- L1 WHEN x -> y. Why: z, sharper.\n"); g(other, "add", "-A"); g(other, "commit", "-qm", "docs(lesson): a generic lesson (#1)"); g(other, "push", "-q", "origin", "master");
   up("rules.md", "- R1 one, theirs\n- R2 two, later\n- R3 three\n", "docs: a later change on top"); // GitHub moved on after the merge
+  gh.pulls[0].state = "closed"; // merged
+  const pv5 = await SG.preview(pb, A, sstate);
   const a5 = await PB.autoUpdate(await state());
-  check("after the suggestion is merged (and GitHub moved on): the local commits are dropped, the playbook is GitHub's version again", !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify(a5));
+  check("after the suggestion is merged (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify(a5));
 } catch (e) { check("the suggestion test ran", false, (e as Error).stack ?? String(e)); }
 finally { gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
 const failed = results.filter((x) => !x).length;

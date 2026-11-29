@@ -880,11 +880,11 @@ async function m6() {
     const ffOk = b1.state === "behind" && b1.behind === 1 && a1 && "updated" in a1 && /add NEWS-1\.md/.test(a1.updated) && c1.state === "clean" && existsSync(join(pa, "NEWS-1.md"));
     pushNew("NEWS-2.md"); w(join(pa, "mine.txt"), "my work\n");
     g(pa, "fetch", "-q"); const b2 = await PB.playbookState(false, pa), a2 = await PB.autoUpdate(b2);
-    const dirtyKept = b2.state === "uncommitted" && a2 && "why" in a2 && /uncommitted change/.test(a2.why) && !existsSync(join(pa, "NEWS-2.md")) && readFileSync(join(pa, "mine.txt"), "utf8") === "my work\n";
+    const dirtyKept = b2.state === "uncommitted" && a2 && "why" in a2 && /unsaved change/.test(a2.why) && !existsSync(join(pa, "NEWS-2.md")) && readFileSync(join(pa, "mine.txt"), "utf8") === "my work\n";
     g(pa, "add", "-A"); g(pa, "commit", "-qm", "mine");
     g(pa, "fetch", "-q"); const b3 = await PB.playbookState(false, pa), a3 = await PB.autoUpdate(b3);
     // D108: local commits on a clean tree are put back on top of the newer versions by themselves
-    const aheadKept = b3.ahead === 1 && b3.behind === 1 && a3 && "updated" in a3 && /1 local commit kept on top/.test(a3.updated) && existsSync(join(pa, "NEWS-2.md")) && g(pa, "log", "-1", "--format=%s") === "mine" && g(pa, "rev-list", "--count", "HEAD..@{u}") === "0";
+    const aheadKept = b3.ahead === 1 && b3.behind === 1 && a3 && "updated" in a3 && /1 change saved here but not shared yet kept on top/.test(a3.updated) && existsSync(join(pa, "NEWS-2.md")) && g(pa, "log", "-1", "--format=%s") === "mine" && g(pa, "rev-list", "--count", "HEAD..@{u}") === "0";
     g(pa, "reset", "-q", "--hard", "@{u}"); const none = await PB.autoUpdate(await PB.playbookState(false, pa));
     g(pb, "fetch", "-q"); g(pb, "merge", "-q", "--ff-only", "@{u}"); // the shared clone ends where it did before: on the newest version
     check("playbook auto-update: only behind → fast-forwarded (named in the note); uncommitted changes → nothing touched, a plain reason; local commits → kept on top of the newer versions (D108); up to date → nothing (D75)",

@@ -265,13 +265,13 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
     return r.code === 0 ? { updated: `${(await git(st.path, "log", "-1", "--format=%h %s")).out.trim()}; your local changes are now on GitHub` } : null;
   }
   if (!st.behind) return null;
-  const n = `${st.behind} newer version${st.behind === 1 ? "" : "s"}`;
-  if (st.dirty) return { why: `${n} on GitHub not taken automatically: the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"} (kept; "Bring in the newer versions" combines them)` };
+  const n = `GitHub has ${st.behind === 1 ? "a newer version" : `${st.behind} newer versions`} of the playbook`;
+  if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Bring in the newer versions" takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
   if (st.ahead) {
     // D108: local commits are put back on top of the newer versions by themselves when that works without a clash
-    if (busy) return { why: `${n} on GitHub not taken automatically while a playbook session is open (your ${st.ahead} local commit${st.ahead === 1 ? "" : "s"} kept)` };
+    if (busy) return { why: `${n}, brought in after the playbook session ends (your ${st.ahead} change${st.ahead === 1 ? "" : "s"} saved here but not shared yet kept)` };
     const c = await combineNow(st, false);
-    return c.ok ? { updated: c.to } : { why: `${n} on GitHub not taken automatically: ${c.why}` };
+    return c.ok ? { updated: c.to } : { why: `${n}, not brought in: ${c.why}` };
   }
   const m = await git(st.path, "merge", "--ff-only", "--quiet", "@{u}");
   if (m.code !== 0) return { why: `${n} on GitHub not taken automatically: ${(m.err || m.out).trim().split("\n")[0].slice(0, 160) || "git could not fast-forward"}` };
@@ -329,8 +329,9 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
   if (!contained && !stashed && (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0) await G("reset", "--keep", "--quiet", "@{u}");
   await pruneBackups(pb);
   const left = Number((await G("rev-list", "--count", "@{u}..HEAD")).out.trim()) || 0;
-  const to = (await G("log", "-1", "--format=%h %s", "@{u}")).out.trim() || "the newest version";
-  return { ok: true, to: left ? `${to}; your ${left} local commit${left === 1 ? "" : "s"} kept on top` : stashed ? `${to}; your uncommitted changes kept` : to };
+  const to = "the newest version from GitHub";
+  const kept = [left ? `your ${left} change${left === 1 ? "" : "s"} saved here but not shared yet` : "", stashed ? "your unsaved changes" : ""].filter(Boolean).join(" and ");
+  return { ok: true, to: kept ? `${to}; ${kept} kept on top` : to };
 }
 const firstLine = (r: { out: string; err: string }) => ((r.err || r.out).trim().split("\n")[0] || "no reason given").slice(0, 160);
 /** The 20 newest backups stay. */

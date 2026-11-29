@@ -1118,9 +1118,11 @@
   // ---- R15 Integrate a project: plain steps as a visible task, then the AI helper session in the project ----
   let integAddRoot = false;
   const integSrc = () => ($("integ-src-github").checked ? "github" : "local");
+  let integUpdate = "";
+  const integGoLabel = () => (integUpdate ? `Update ${integUpdate}` : "Prepare the project");
   function integMode() {
     $("integ-local").hidden = integSrc() !== "local"; $("integ-github").hidden = integSrc() !== "github";
-    integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = "Prepare the project"; $("integ-error").textContent = "";
+    integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = integGoLabel(); $("integ-error").textContent = "";
   }
   function openInteg(path, update) {
     // D107: the same steps bring a project that was set up with an older playbook up to date
@@ -1133,6 +1135,12 @@
     $("integ-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
     $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false;
     integMode();
+    // U12–U14: updating a project already set up shows only that project; the add-a-project choices stay hidden
+    integUpdate = update ? String(update) : "";
+    for (const id of ["integ-src-row", "integ-local", "integ-list-h", "integ-list"]) $(id).hidden = !!update || (id === "integ-local" && integSrc() !== "local");
+    $("integ-folder").hidden = !update; $("integ-folder").textContent = update ? `Folder: ${path}` : "";
+    $("integ-step1").textContent = update ? "APAD prepares it: it makes a separate copy of its history, so nothing of yours is lost." : "APAD prepares it: downloads it (for a GitHub link) and makes a separate copy of its history, so nothing of yours is lost.";
+    $("integ-go").textContent = integGoLabel();
     if (info.playbook === false) $("integ-error").textContent = "The playbook folder is missing — APAD menu → Health shows how to get it back";
     if (!$("integ").open) $("integ").showModal();
     loadInteg();
@@ -1141,7 +1149,7 @@
   $("launch-integrate").onclick = () => { const p = launchProject; $("launch").close(); openInteg(p ? p.path : ""); };
   $("integ-cancel").onclick = () => $("integ").close();
   for (const id of ["integ-src-local", "integ-src-github"]) $(id).addEventListener("change", integMode);
-  $("integ-path").addEventListener("input", () => { integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = "Prepare the project"; });
+  $("integ-path").addEventListener("input", () => { integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = integGoLabel(); });
   let linkTimer = null;
   $("integ-link").addEventListener("input", () => { // checked as you type (the server checks the same again)
     clearTimeout(linkTimer);
@@ -1197,49 +1205,56 @@
   }
 
   // ---- playbook (M6): rail entry, sync, stale-pointer notice + repoint preview ----
-  let pb = {};
+  let pb = {}, pbWaiting = 0, warnShown = false;
   function setPlaybook(p) {
     pb = p || {};
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?";
     $("pb-state").textContent = pbTag(st, (pb.changed || []).length);
     $("pb-state").className = "tag pb-" + st;
     const pbWho = (pb.changed || []).length ? `New lessons to collect from: ${pb.changed.map((c) => c.name).join(", ")}. ` : "";
-    $("pb-state").title = pb.state ? pbWho + `${pb.state.path}${pb.state.branch ? " · " + pb.state.branch : ""}${pb.state.dirty ? ` · ${pb.state.dirty} uncommitted` : ""}${pb.state.ahead ? ` · ${pb.state.ahead} unpushed` : ""}${pb.state.behind ? ` · ${pb.state.behind} behind` : ""}${pb.state.offline ? " · offline" : ""}${pb.state.fetchedAt ? ` · ahead/behind as of ${dur(Date.now() - pb.state.fetchedAt)} ago` : pb.state.state !== "no-git" && pb.state.state !== "missing" ? " · remote not fetched yet" : ""}${pb.state.state === "no-git" ? " · a plain copy: lessons cannot be committed or pushed" : ""}${pb.state.identity === false ? " · no git identity: commits will fail" : ""}` : "";
+    $("pb-state").title = pb.state ? pbWho + `${pb.state.path}${pb.state.branch ? " · " + pb.state.branch : ""}${pb.state.dirty ? ` · ${pb.state.dirty} unsaved` : ""}${pb.state.ahead ? ` · ${pb.state.ahead} saved here, not shared yet` : ""}${pb.state.behind ? ` · ${pb.state.behind} behind` : ""}${pb.state.offline ? " · offline" : ""}${pb.state.fetchedAt ? ` · ahead/behind as of ${dur(Date.now() - pb.state.fetchedAt)} ago` : pb.state.state !== "no-git" && pb.state.state !== "missing" ? " · remote not fetched yet" : ""}${pb.state.state === "no-git" ? " · a plain copy: lessons cannot be committed or pushed" : ""}${pb.state.identity === false ? " · no git identity: commits will fail" : ""}` : "";
     const n = (pb.changed || []).length;
     $("pb-new").hidden = true; // the tag says the state; which projects wait is in its tooltip and on the Playbook page
     $("pb-new").textContent = `${n} project${n === 1 ? "" : "s"}`;
     $("pb-new").title = n ? `${n} project(s) have new learnings since the last playbook sync: ${pb.changed.map((c) => c.name).join(", ")}` : "";
     // QH-02: pointers at another APAD folder's (valid) playbook — one calm info line, switching is opt-in
     const others = pb.other || [], info = $("pb-info"), parts = [];
-    const line = (txt, cls = "") => { const t = document.createElement("span"); t.textContent = txt; if (cls) t.className = cls; parts.push(t); return t; };
+    // U5: one group per notice (its words, then its buttons), so each button sits with what it is for
+    let grp = null;
+    const line = (txt, cls = "") => { grp = document.createElement("div"); grp.className = "pb-item" + (cls ? " " + cls : ""); const t = document.createElement("p"); t.textContent = txt; grp.append(t); parts.push(grp); return t; };
+    const add = (b) => { if (grp) grp.append(b); else parts.push(b); };
+    let acts = 0; const act = (b) => { acts++; add(b); };
     // D75: the playbook keeps itself current; a short note when it did, the plain reason when it could not
     if (pb.updated) line(`Playbook updated to ${pb.updated.to} (${dur(Date.now() - pb.updated.at)} ago).`, "pb-upd");
-    if (pb.notAuto) line(`Playbook: ${pb.notAuto}.`, "pb-why");
+    if (pb.notAuto) line(/playbook/i.test(pb.notAuto) ? `${pb.notAuto}.` : `Playbook: ${pb.notAuto}.`, "pb-why");
     // D108: newer versions not taken because of local work → combine without a model; a clash → a session combines with you
     const pst = pb.state || {};
     if (pb.notAuto && pst.behind) {
-      if (/clash/.test(pb.notAuto)) parts.push(btn("banner-act quiet", "Combine them in a session…", "Opens the playbook sync session: it combines the newer versions with your changes, with you", () => openSpecial("/api/playbook/sync")()));
-      else if (pst.dirty) parts.push(btn("banner-act quiet", "Bring in the newer versions", "Takes the newer versions and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", combinePlaybook));
+      if (/clash/.test(pb.notAuto)) act(btn("banner-act quiet", "Combine them in a session…", "Opens the playbook sync session: it combines the newer versions with your changes, with you", () => openSpecial("/api/playbook/sync")()));
+      else if (pst.dirty) act(btn("banner-act quiet", pst.behind === 1 ? "Bring in the newer version" : "Bring in the newer versions", "Takes GitHub's newer version and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", combinePlaybook));
     }
     // D108: local commits this computer may not push → offered as one suggestion to the playbook's maintainers
     const push = pb.push;
     if (push && push.right === "no" && pst.ahead) {
-      line(push.open ? `Your suggestion to the playbook is open (${pst.ahead} local commit${pst.ahead === 1 ? "" : "s"}); it updates when you send again.` : `The playbook has ${pst.ahead} local commit${pst.ahead === 1 ? "" : "s"} that only this computer has.`, "pb-local");
-      parts.push(btn("banner-act quiet", push.open ? "Update the suggestion…" : "Suggest them to the playbook…", "Shows what would go to the playbook's maintainers; nothing is sent until you press Send", openSuggest));
+      const nc = `${pst.ahead} change${pst.ahead === 1 ? "" : "s"}`;
+      line(push.open ? `Your suggestion to the playbook's maintainers is open (${nc}); sending again updates it.` : `The playbook has ${nc} saved here but not shared yet: this computer cannot put ${pst.ahead === 1 ? "it" : "them"} on GitHub itself.`, "pb-local");
+      act(btn("banner-act quiet", push.open ? "Update the suggestion…" : "Suggest to the playbook's maintainers…", "Shows what would be sent to the playbook's maintainers, publicly on GitHub; nothing is sent until you press Send", openSuggest));
     }
     // D107: the playbook's templates changed since these projects were set up — the integration brings them up to date
     const behind = pb.behind || [];
     if (behind.length) {
       line(behind.length === 1 ? `${behind[0].name} was set up with an older version of the playbook${behind[0].file ? ` (${behind[0].file})` : ""}.`
         : `${behind.length} projects were set up with an older version of the playbook: ${behind.map((b) => b.name).join(", ")}.`, "pb-behind");
-      for (const b of behind) parts.push(btn("banner-act quiet", `Update ${esc(b.name)}…`, `Update ${b.name}: brings its playbook files up to date; your own work is kept, and nothing happens until you confirm`, () => openInteg(b.path, b.name)));
+      for (const b of behind) act(btn("banner-act quiet", `Update ${esc(b.name)}…`, `Update ${b.name}: brings its playbook files up to date; your own work is kept, and nothing happens until you confirm`, () => openInteg(b.path, b.name)));
     }
+    grp = null;
+    pbWaiting = acts; noticeDot();
     if (others.length) {
       const np = new Set(others.filter((o) => o.project).map((o) => o.project)).size, og = others.some((o) => !o.project);
       const who = [np ? `${np} project${np > 1 ? "s" : ""}` : "", og ? "your global Claude instructions" : ""].filter(Boolean).join(" and ");
       // D75d: which copy is used is the path in each project's own CLAUDE.md; this folder's playbook is not involved
       line(`${who} use${np === 1 && !og ? "s" : ""} the playbook copy in another APAD folder (${[...new Set(others.map((o) => o.target))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`);
-      parts.push(btn("banner-act quiet", "Switch to this folder&#39;s playbook…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)));
+      add(btn("banner-act quiet", "Switch to this folder&#39;s playbook…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)));
     }
     if (parts.length) { info.replaceChildren(...parts); info.hidden = false; } else info.hidden = true;
     renderPbPage();
@@ -1275,32 +1290,37 @@
   let suggestHead = "";
   async function openSuggest() {
     const go = $("suggest-go"), msg = $("suggest-msg"), ul = $("suggest-commits");
-    ul.replaceChildren(); $("suggest-stat").textContent = ""; msg.textContent = "checking…"; go.disabled = true; go.textContent = "Send";
-    $("suggest-dirty").hidden = true; $("suggest-open").hidden = true;
+    ul.replaceChildren(); $("suggest-hashes").replaceChildren(); $("suggest-stat").textContent = ""; msg.textContent = "checking…"; msg.className = "dim";
+    go.disabled = true; go.hidden = false; go.textContent = "Send"; $("suggest-cancel").textContent = "Close";
+    for (const id of ["suggest-dirty", "suggest-open", "suggest-public", "suggest-done"]) $(id).hidden = true;
+    $("suggest-form").hidden = false; $("suggest-more").open = false;
     if (!$("suggest").open) $("suggest").showModal();
     let r;
     try { r = await api("/api/playbook/suggest"); } catch (e) { msg.textContent = (e.body && e.body.error) || e.message; return; }
     suggestHead = r.head;
-    for (const c of r.commits) { const li = document.createElement("li"); li.textContent = c; ul.append(li); }
+    for (const c of r.commits) { const li = document.createElement("li"); li.textContent = c.subject; ul.append(li); const h = document.createElement("li"); h.textContent = `${c.hash} ${c.subject}`; $("suggest-hashes").append(h); }
     $("suggest-stat").textContent = r.stat || "";
-    if (r.dirty) { $("suggest-dirty").textContent = `The playbook also has ${r.dirty} uncommitted change${r.dirty === 1 ? "" : "s"}. They are not sent; save them first (a playbook session does it).`; $("suggest-dirty").hidden = false; }
-    if (r.open) { const p = $("suggest-open"); p.replaceChildren(); const a = document.createElement("a"); a.href = r.open; a.target = "_blank"; a.rel = "noopener"; a.textContent = r.open; p.append("Your open suggestion: ", a, ". Sending again updates it with these commits."); p.hidden = false; go.textContent = "Send the update"; }
-    if (!$("suggest-title-in").value) $("suggest-title-in").value = r.commits.length === 1 ? r.commits[0].replace(/^\S+ [^:]*: /, "") : "Playbook suggestions";
-    if (!$("suggest-body").value) $("suggest-body").value = r.commits.map((c) => "- " + c.replace(/^\S+ [^:]*: /, "")).join("\n");
+    if (r.authors && r.authors.length) { $("suggest-public").textContent = `Public on GitHub: these changes show the name and e-mail they were saved with — ${r.authors.join(", ")}.`; $("suggest-public").hidden = false; }
+    if (r.dirty) { $("suggest-dirty-text").textContent = `Send is off: the playbook also has ${r.dirty} unsaved change${r.dirty === 1 ? "" : "s"}. Save ${r.dirty === 1 ? "it" : "them"} first, then open this again; a playbook session saves ${r.dirty === 1 ? "it" : "them"} with you.`; $("suggest-dirty").hidden = false; }
+    if (r.open) { const p = $("suggest-open"); p.replaceChildren(); const a = document.createElement("a"); a.href = r.open; a.target = "_blank"; a.rel = "noopener"; a.textContent = "your open suggestion"; p.append("You already sent a suggestion: ", a, ". Sending again updates it; the title and text below replace the earlier ones."); p.hidden = false; go.textContent = "Send the update"; }
+    if (!$("suggest-title-in").value) $("suggest-title-in").value = r.commits.length === 1 ? r.commits[0].subject : "Playbook suggestions";
+    if (!$("suggest-body").value) $("suggest-body").value = r.commits.map((c) => "- " + c.subject).join("\n");
     const can = r.signedIn && r.right !== "yes" && r.commits.length > 0 && !r.dirty;
-    msg.textContent = !r.commits.length ? "There are no local commits to suggest." : !r.signedIn ? "Sending needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." : r.right === "yes" ? "This computer may change the playbook on GitHub itself: the playbook sync session sends these commits there." : r.dirty ? "" : "Check the title and text, then press Send.";
+    msg.textContent = !r.commits.length ? "There are no changes saved here but not shared yet to suggest." : !r.signedIn ? "Send is off: sending needs a GitHub sign-in. Enter a GitHub token in APAD menu → Sign-in & secrets." : r.right === "yes" ? "This computer may change the playbook on GitHub itself: the playbook sync session sends these changes there." : r.dirty ? "" : `Check the title and text, then press ${go.textContent}.`;
     go.disabled = !can;
   }
   $("suggest-cancel").onclick = () => $("suggest").close();
+  $("suggest-save").onclick = () => { $("suggest").close(); openSpecial("/api/playbook/session")(); };
   $("suggest-go").onclick = async () => {
     const go = $("suggest-go"), msg = $("suggest-msg");
-    go.disabled = true; msg.textContent = "sending… (making your copy on GitHub can take a minute)";
+    go.disabled = true; msg.className = "dim"; msg.textContent = "Sending… (making your copy on GitHub can take a minute)";
     try {
       const r = await api("/api/playbook/suggest", { method: "POST", body: JSON.stringify({ title: $("suggest-title-in").value, body: $("suggest-body").value, head: suggestHead }) });
-      msg.replaceChildren(); const a = document.createElement("a"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = r.url;
-      msg.append(r.updated ? "Suggestion updated: " : "Suggestion sent: ", a, ". The playbook keeps your commits until the maintainers take them, and keeps updating itself meanwhile.");
-      go.textContent = "Sent";
-    } catch (e) { msg.textContent = (e.body && (e.body.why || e.body.error)) || e.message; go.disabled = false; }
+      $("suggest-form").hidden = true; go.hidden = true; msg.textContent = "";
+      $("suggest-done-h").textContent = r.updated ? "Suggestion updated" : "Suggestion sent";
+      $("suggest-done-text").textContent = "The playbook's maintainers can now see it. Your changes stay in this playbook until they take them, and it keeps updating itself meanwhile.";
+      $("suggest-done-link").href = r.url; $("suggest-done").hidden = false;
+    } catch (e) { msg.className = "err"; msg.textContent = (e.body && (e.body.why || e.body.error)) || e.message; go.disabled = false; }
   };
   async function openRepoint(adopt) {
     repointAdopt = adopt === true;
@@ -1350,7 +1370,7 @@
     diverged: "Has its own lessons and newer ones exist elsewhere. Open the playbook and ask the session to combine them.",
     "no-git": "Read-only: this copy of the playbook came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared from here. To change that, update APAD (APAD menu → Update), or copy a whole APAD folder that has the full playbook.", missing: "The playbook folder is missing. APAD menu → Health shows how to get it back." };
   // one name per state, the same in the sidebar, the menu list and on the page; one primary action that matches the text
-  const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved lessons", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
+  const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
   const pbTag = (st, n) => (n && st === "clean" ? "lessons waiting" : PB_TAG[st] || (st === "…" || st === "?" ? "checking…" : st));
   function renderPbPage() {
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;
@@ -1907,8 +1927,17 @@
     n.hidden = false; noticeShown(true);
   }
   // on a phone the notice sits in the hidden sidebar — a dot on ☰ and a line on the home panel lead to it
-  function noticeShown(on) { document.body.classList.toggle("has-notice", on); $("home-warn").hidden = !on; $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (a warning is waiting)" : "Toggle sidebar"); }
-  $("home-warn").onclick = () => { document.body.classList.add("rail-open"); $("rail-toggle").setAttribute("aria-expanded", "true"); $("notice").scrollIntoView({ block: "nearest" }); };
+  function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
+  // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
+  function noticeDot() {
+    const on = warnShown || pbWaiting > 0;
+    document.body.classList.toggle("has-notice", on);
+    $("home-pb").hidden = !pbWaiting; $("home-pb").textContent = `Playbook: ${pbWaiting === 1 ? "1 thing needs" : `${pbWaiting} things need`} you — show me`;
+    $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");
+  }
+  const railTo = (id) => { document.body.classList.add("rail-open"); $("rail-toggle").setAttribute("aria-expanded", "true"); $(id).scrollIntoView({ block: "nearest" }); };
+  $("home-warn").onclick = () => railTo("notice");
+  $("home-pb").onclick = () => railTo("pb-info");
   $("rail-toggle").onclick = () => {
     const open = document.body.classList.toggle("rail-open");
     $("rail-toggle").setAttribute("aria-expanded", String(open));

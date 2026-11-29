@@ -60,6 +60,10 @@ export function githubStandIn() {
       const n = pulls.length + 1, pr: StandInPull = { number: n, html_url: `${url}/${rc[1]}/${rc[2]}/pull/${n}`, title: String(b.title ?? ""), body: String(b.body ?? ""), head: String(b.head ?? ""), base: String(b.base ?? ""), state: "open" };
       pulls.push(pr); return j(pr, 201);
     }
+    rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/);
+    if (rc) { const pr = pulls.find((p) => p.number === Number(rc![3])); if (!pr) return j({ message: "Not Found" }, 404);
+      if (req.method === "PATCH") { const b = await req.json().catch(() => ({})) as any; if (typeof b.title === "string") pr.title = b.title; if (typeof b.body === "string") pr.body = b.body; bodies.push(b); }
+      return j(pr); }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)$/);
     if (rc && req.method === "GET") { const r = repos.get(`${rc[1]}/${rc[2]}`.toLowerCase()); return r ? j(r) : j({ message: "Not Found" }, 404); }
     let m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/releases\/latest$/);

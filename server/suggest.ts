@@ -4,7 +4,7 @@
 // read from a name. The token goes only into the Authorization header of API calls and into the GIT_CONFIG_* env of
 // the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. The playbook's own hooks run on the
 // push (APAD's leak guard, D66). Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
@@ -56,20 +56,30 @@ export async function pushRight(pb: string, a: Auth | null, up: Upstream | null)
   return d.code === 0 ? put("yes") : put("no", "No GitHub sign-in on this computer can push to the playbook's repository.");
 }
 
-export interface Preview { upstream: Upstream | null; head: string; commits: string[]; stat: string; dirty: number; signedIn: boolean; right: Right; why: string; open: string | null }
+export interface Preview { upstream: Upstream | null; head: string; commits: { hash: string; subject: string }[]; authors: string[]; stat: string; dirty: number; signedIn: boolean; right: Right; why: string; open: string | null }
 /** What a suggestion would carry: the commits not on GitHub and their combined change; uncommitted work is never sent. */
 export async function preview(pb: string, a: Auth | null, state: string): Promise<Preview> {
   const up = await upstreamOf(pb);
-  const commits = up ? (await g(pb, ["log", "--format=%h %an <%ae>: %s", "@{u}..HEAD"])).out.split("\n").filter(Boolean) : [];
-  const stat = up ? (await g(pb, ["diff", "--stat=100", "@{u}", "HEAD"])).out.trimEnd() : "";
+  const rows = up ? (await g(pb, ["log", "--format=%h%x09%an <%ae>%x09%s", "@{u}..HEAD"])).out.split("\n").filter(Boolean).map((l) => l.split("\t")) : [];
+  const commits = rows.map(([h, , s]) => ({ hash: h, subject: s ?? "" })), authors = [...new Set(rows.map(([, a]) => a))];
+  const stat = up ? (await g(pb, ["diff", "--stat=100", "@{u}...HEAD"])).out.trimEnd() : ""; // three dots: only this computer's side (GitHub's newer versions are not part of it)
   const dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
   const pr = await pushRight(pb, a, up), head = (await g(pb, ["rev-parse", "HEAD"])).out.trim();
-  return { upstream: up, head, commits, stat, dirty, signedIn: !!a, right: pr.right, why: pr.why, open: loadSent(state)?.url ?? null };
+  return { upstream: up, head, commits, authors, stat, dirty, signedIn: !!a, right: pr.right, why: pr.why, open: up ? await stillOpen(state, up, a) : null };
 }
 
 /** Only a GitHub pull request page is ever shown as a link (a stand-in's in a test run). */
 const isPrUrl = (u: unknown): u is string => typeof u === "string" && (/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/.test(u) || (!!testSwitch("APAD_TEST_GITHUB_API") && /^http:\/\/127\.0\.0\.1:\d+\/[^\s]+\/pull\/\d+$/.test(u)));
 const sentFile = (state: string) => join(state, "playbook-suggestion.json");
+/** The suggestion sent from here, while GitHub still has it open (a merged or closed one is forgotten). */
+async function stillOpen(state: string, up: Upstream, a: Auth | null): Promise<string | null> {
+  const s = loadSent(state); if (!s) return null;
+  const n = /\/pull\/(\d+)$/.exec(s.url)?.[1]; if (!n || !a) return s.url;
+  const r = await api("GET", `/repos/${up.owner}/${up.repo}/pulls/${n}`, a);
+  if (r.ok && r.status === 200 && r.json?.state && r.json.state !== "open") { forgetSent(state); return null; }
+  return s.url; // not known (offline, an error): still shown
+}
+export function forgetSent(state: string) { try { rmSync(sentFile(state), { force: true }); } catch {} }
 export function loadSent(state: string): { url: string; at: number } | null { try { const j = JSON.parse(readFileSync(sentFile(state), "utf8")); return typeof j?.url === "string" ? j : null; } catch { return null; } }
 function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); const t = sentFile(state) + ".tmp"; writeFileSync(t, JSON.stringify(v), { mode: 0o600 }); renameSync(t, sentFile(state)); }
 
@@ -79,10 +89,10 @@ export async function send(pb: string, a: Auth | null, state: string, text: { ti
   const up = await upstreamOf(pb); if (!up) return { ok: false, why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." };
   const title = String(text.title ?? "").trim().slice(0, 200), body = String(text.body ?? "").trim().slice(0, 20000);
   if (!title) return { ok: false, why: "Give the suggestion a title." };
-  if ((await g(pb, ["status", "--porcelain"])).out.trim()) return { ok: false, why: "The playbook has uncommitted changes. Save them first (a playbook session does it), then send." };
-  if (!Number((await g(pb, ["rev-list", "--count", "@{u}..HEAD"])).out.trim())) return { ok: false, why: "There are no local commits to suggest." };
+  if ((await g(pb, ["status", "--porcelain"])).out.trim()) return { ok: false, why: "The playbook has unsaved changes. Save them first (a playbook session does it), then send." };
+  if (!Number((await g(pb, ["rev-list", "--count", "@{u}..HEAD"])).out.trim())) return { ok: false, why: "There are no changes saved here but not shared yet to suggest." };
   const head = (await g(pb, ["rev-parse", "HEAD"])).out.trim();
-  if (text.head !== undefined && text.head !== head) return { ok: false, why: "The playbook's commits changed since this list was shown. Close and open the dialog again to see what would go." }; // only what the user saw
+  if (text.head !== undefined && text.head !== head) return { ok: false, why: "The playbook's changes changed since this list was shown. Close and open the dialog again to see what would go." }; // only what the user saw
   const me = await whoami(a); if (!me.ok) return { ok: false, why: me.why };
   // the fork: GitHub answers 202 and makes it in the background; an existing fork is returned as it is
   const f = await api("POST", `/repos/${up.owner}/${up.repo}/forks`, a, { default_branch_only: true });
@@ -96,13 +106,17 @@ export async function send(pb: string, a: Auth | null, state: string, text: { ti
   const push = await g(pb, [...proto, "push", "--force", "--quiet", dest, `${head}:refs/heads/${SUGGEST_BRANCH}`], gitEnv(a.token), 120000);
   if (push.code !== 0) {
     const said = redact((push.err || push.out).trim().split("\n").slice(-3).join(" "), [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64")]).slice(0, 300);
-    return { ok: false, why: `The local commits could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };
+    return { ok: false, why: `Your changes could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };
   }
   const open = await api("GET", `/repos/${up.owner}/${up.repo}/pulls?state=open&head=${encodeURIComponent(`${fork.owner}:${SUGGEST_BRANCH}`)}`, a);
   const have = open.ok && open.status === 200 && Array.isArray(open.json) ? open.json.find((p: any) => isPrUrl(p?.html_url)) : null;
-  if (have) { saveSent(state, { url: have.html_url, at: Date.now() }); return { ok: true, url: have.html_url, updated: true }; }
+  if (have) { // the title and text the user gave replace the earlier ones
+    const ed = await api("PATCH", `/repos/${up.owner}/${up.repo}/pulls/${have.number}`, a, { title, body });
+    saveSent(state, { url: have.html_url, at: Date.now() });
+    return ed.ok && ed.status === 200 ? { ok: true, url: have.html_url, updated: true } : { ok: false, why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
+  }
   const pr = await api("POST", `/repos/${up.owner}/${up.repo}/pulls`, a, { title, body, head: `${fork.owner}:${SUGGEST_BRANCH}`, base: up.branch, maintainer_can_modify: true });
-  if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, why: `Your local commits are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
+  if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, why: `Your changes are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
   saveSent(state, { url: pr.json.html_url, at: Date.now() });
   return { ok: true, url: pr.json.html_url, updated: false };
 }

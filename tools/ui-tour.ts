@@ -338,22 +338,26 @@ try {
     gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: false } }); gh.setLogin("sample-user");
     try {
       const sL = await startServer(join(tmp, "stateL"), { APAD_PLAYBOOK_DIR: pbL, APAD_TEST_GITHUB_BASE: hub, APAD_TEST_GITHUB_API: gh.url }, cfg2);
-      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) });
       await Bun.sleep(1500); await sL.api("/api/playbook?fresh=1");
       const pL = await b.page(sL.url);
       await pL.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pL);
-      await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project was set up with an older playbook", async (pg) => { await pg.ev(closeAll); });
       const clickText = (t: string) => `(()=>{const b=[...document.querySelectorAll('#pb-info button')].find((x)=>x.textContent.trim()===${J(t)}&&x.getClientRects().length);if(b)b.click();return !!b})()`;
-      await shoot(pL, "suggest-dialog", "after a click on \"Suggest them to the playbook…\": what would be sent, before anything is", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Suggest them to the playbook…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
-      await shoot(pL, "integrate-update-dialog", "after a click on \"Update shop-api…\": the add-a-project flow, for a project already set up", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Update shop-api…")); await Bun.sleep(1200); }, "#integ");
-      await shoot(pL, "home-playbook-combined", "after a click on \"Bring in the newer versions\": the local commit and the unsaved work kept on top of GitHub's version", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Bring in the newer versions")); await Bun.sleep(4000); });
+      const railOpen = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") await pg.ev(`document.getElementById('home-pb').click(); 1`); await Bun.sleep(400); };
+      await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer", async (pg, size) => { await railOpen(pg, size); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
+      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) });
+      await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500); await hideGetStarted(pL);
+      await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project was set up with an older playbook", async (pg) => { await pg.ev(closeAll); });
+      await shoot(pL, "home-playbook-sidebar", "the same state with the sidebar open (a phone: after a tap on the start screen's \"Playbook: … show me\")", railOpen);
+      await shoot(pL, "suggest-dialog", "after a click on \"Suggest to the playbook's maintainers…\" (a phone: in the sidebar): what would be sent, before anything is; unsaved work keeps Send off", async (pg, size) => { await railOpen(pg, size); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
+      await shoot(pL, "integrate-update-dialog", "after a click on \"Update shop-api…\" (a phone: in the sidebar): the update of a project set up with an older playbook", async (pg, size) => { await railOpen(pg, size); await pg.ev(clickText("Update shop-api…")); await Bun.sleep(1200); }, "#integ");
+      await shoot(pL, "home-playbook-combined", "after a click on \"Bring in the newer version\" (a phone: in the sidebar): the local commit and the unsaved work kept on top of GitHub's version", async (pg, size) => { await railOpen(pg, size); await pg.ev(clickText("Bring in the newer version")); await Bun.sleep(4000); });
       // the unsaved work saved: Send can be pressed; sent (a stand-in fork); sent again = the open suggestion is updated
       G(pbL, "add", "-A"); G(pbL, "commit", "-qm", "docs: a second lesson");
       gh.onFork((_f, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); Bun.spawnSync(["git", "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)]); });
       await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500);
-      const openSug = async (pg: Page) => { await pg.ev(closeAll); await pg.ev(clickText("Suggest them to the playbook…") + "||" + clickText("Update the suggestion…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); };
+      const openSug = async (pg: Page, size: string) => { await railOpen(pg, size); await pg.ev(clickText("Suggest to the playbook's maintainers…") + "||" + clickText("Update the suggestion…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); };
       await shoot(pL, "suggest-ready", "the suggestion dialog with two saved local commits: ready to send", openSug, "#suggest");
-      await shoot(pL, "suggest-sent", "after Send: the suggestion is on GitHub (a stand-in), with its link", async (pg) => { await openSug(pg); await pg.ev(`document.getElementById('suggest-go').click(); 1`); await pg.waitFor(`/Suggestion (sent|updated)/.test(document.getElementById('suggest-msg').textContent)`, 30000); }, "#suggest");
+      await shoot(pL, "suggest-sent", "after Send: the suggestion is on GitHub (a stand-in), with its link (the phone shot sends again after the desktop one: updated)", async (pg, size) => { await openSug(pg, size); await pg.ev(`document.getElementById('suggest-go').click(); 1`); await pg.waitFor(`!document.getElementById('suggest-done').hidden`, 30000); }, "#suggest");
       await shoot(pL, "suggest-open", "the dialog opened again while that suggestion is open: sending updates it", openSug, "#suggest");
       await pL.close(); await stop(sL);
     } finally { gh.stop(); } }
