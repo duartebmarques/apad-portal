@@ -258,6 +258,10 @@ try {
   const mark = recText().length;
   const touch = await p1.ev(`[...document.querySelectorAll('#keys button')].every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=innerWidth+0.5)`);
   check("key bar: 44 px targets, nothing clipped at phone width", touch === true);
+  // D21: two rows of six, the arrows an inverted T — ↑ right above ↓, ← and → beside ↓, all on the right edge
+  const tee = await p1.ev(`(()=>{const r=(k)=>document.querySelector('#keys [data-k="'+k+'"]').getBoundingClientRect(),u=r('up'),d=r('down'),l=r('left'),g=r('right'),e=r('esc');
+    return Math.abs(u.left-d.left)<1 && u.bottom<=d.top+1 && Math.abs(l.top-d.top)<1 && Math.abs(g.top-d.top)<1 && l.right<=d.left+1 && g.left>=d.right-1 && Math.abs(u.top-e.top)<1 && g.right>=innerWidth-12})()`);
+  check("key bar: arrows as an inverted T at phone width", tee === true);
   // a lone Esc: Windows' console layer (ConPTY) waits a moment to tell it from the start of a key sequence — a key that
   // follows too soon can swallow it (seen on CI), so the next key comes only after that wait
   for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); await Bun.sleep(k === "esc" && process.platform === "win32" ? 600 : 60); }

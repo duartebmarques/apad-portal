@@ -223,7 +223,12 @@ li.more .item { color: var(--dim); font-size: 12px; }
 #keys button { min-height: 44px; min-width: 44px; }
 @media (max-width: 720px) {
   #keys { display: none; flex-wrap: wrap; }
-  body.keys-on #keys { display: grid; grid-template-columns: repeat(6, 1fr); }
+  body.keys-on #keys { display: grid; grid-template-columns: repeat(6, 1fr);
+    grid-template-areas: "esc tab stab ctrl up enter" "hide select paste left down right"; } /* D21: arrows as an inverted T */
+  #keys [data-k="esc"] { grid-area: esc; } #keys [data-k="tab"] { grid-area: tab; } #keys [data-k="stab"] { grid-area: stab; }
+  #keys [data-k="ctrl"] { grid-area: ctrl; } #keys [data-k="up"] { grid-area: up; } #keys [data-k="enter"] { grid-area: enter; }
+  #keys [data-k="hide"] { grid-area: hide; } #keys [data-k="select"] { grid-area: select; } #keys [data-k="paste"] { grid-area: paste; }
+  #keys [data-k="left"] { grid-area: left; } #keys [data-k="down"] { grid-area: down; } #keys [data-k="right"] { grid-area: right; }
   #keys button, #keys button[data-k="hide"] { min-width: 0; min-height: 44px; flex: none; padding: 2px; font-size: 13px; }
 }
 
