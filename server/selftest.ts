@@ -2297,6 +2297,13 @@ console.log("stand-in installer: claude placed");`);
   const real = Bun.which("claude");
   if (real) {
     const pf = await CL.probeClaude(cfgWith(real, `- config_dir: ${fresh}\n`), { ...env, PATH: process.env.PATH! });
+    // D109: the private test network has no internet; Claude Code's first screen then is its region notice, not onboarding
+    if (process.env.APAD_QUIET_NET) {
+      console.log("skip: real Claude Code's onboarding screen needs the internet (private test network; APAD_TEST_NET=host runs it)");
+      check("real Claude Code, empty config dir: probe = installed, not signed in or not known offline, first-run pending", pf.state === "ok" && /^(none|unknown)$/.test(pf.signIn.state) && pf.onboardingPending && !pf.usable,
+        JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending }));
+      return;
+    }
     const cf2 = join(base, "fresh.md"); writeFileSync(cf2, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: claude\n- config_dir: ${fresh}\n`);
     const s2 = await startServer(cf2, join(base, "st2"));
     const H2 = { authorization: `Bearer ${s2.token}`, "content-type": "application/json" };
@@ -2389,6 +2396,13 @@ async function personal() {
         }
       }
       check("no console windows on Windows: every program the server's code starts is started hidden (windowsHide), in a terminal, or on the caller's own console (D84)", badSpawn.length === 0, badSpawn.join(" ")); }
+    { // D109: test runs on Android's Linux terminal open their ports in a private network, below the forwarded range
+      const O = await import("./os"), { testPort } = await import("../tools/test-port");
+      if (O.ANDROID_VM && process.env.APAD_QUIET_NET) {
+        const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }), p0 = l.port; l.stop(true); const pt = testPort();
+        check("private test network (Android's Linux terminal): any free port and a test server's own port are below 1024, so the phone is not asked to forward them (D109)", p0 < 1024 && pt < 600, `${p0} ${pt}`);
+      } else check("private test network: not needed here or already in it — a command runs as it is (D109)", JSON.stringify(O.quietNetArgv(["x", "y"])) === JSON.stringify(["x", "y"]));
+    }
     { const vbs = readFileSync(join(APAD_DIR, "Start APAD (Windows).vbs"), "utf8"); // the double-click says it before Bun loads anything
       check("Windows starter: a folder it cannot save in gets the same one plain text at once, before Bun loads APAD", !!L.CANNOT_SAVE && vbs.includes(`"${L.CANNOT_SAVE}"`) && vbs.indexOf("CanWrite()") < vbs.indexOf("bun = FindBun()"), "text or order differs"); }
   });

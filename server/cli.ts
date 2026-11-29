@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSy
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
+import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
 import { maskUrls, redact } from "./redact";
@@ -238,6 +238,8 @@ async function cmdPrepare(a: string[]): Promise<number> {
 }
 
 const sub = async (file: string, a: string[]) => Bun.spawn([BUN, join(APAD_DIR, file), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+// D109: test runs that open ports, in the private test network where the machine needs one (Android's Linux terminal)
+const testSub = async (file: string, a: string[]) => Bun.spawn(quietNetArgv([BUN, join(APAD_DIR, file), ...a]), { stdio: ["inherit", "inherit", "inherit"] }).exited;
 
 const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
@@ -248,6 +250,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   playbook status | repoint [--dry-run] | mark <run> | bump | fetch
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
+  testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
   vendor-runtime                                 copy this system's Bun into runtime/ (the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
   runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
@@ -276,8 +279,8 @@ export async function main(argv: string[]): Promise<number> {
     case "start": return cmdStart(a);
     case "stop": return cmdStop();
     case "status": return cmdStatus();
-    case "selftest": return sub("server/selftest.ts", a);
-    case "ui-shot": return sub("tools/ui-shot.ts", a);
+    case "selftest": return testSub("server/selftest.ts", a);
+    case "ui-shot": return testSub("tools/ui-shot.ts", a);
     case "config": return sub("server/config-cli.ts", a);
     case "copy": return sub("server/copy.ts", a);
     case "check-config": case "doctor": return sub("server/doctor.ts", [cmd, ...a]);
@@ -291,9 +294,10 @@ export async function main(argv: string[]): Promise<number> {
     case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)
     case "agents": return sub("server/agents-cli.ts", a); // D104 the playbook's roles as agent types (developer command)
     case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
-    case "uicheck": return sub("tools/ui-check.ts", a);
-    case "ui-tour": return sub("tools/ui-tour.ts", a);
-    case "launchtest": return sub("tools/launch-test.ts", a);
+    case "uicheck": return testSub("tools/ui-check.ts", a);
+    case "ui-tour": return testSub("tools/ui-tour.ts", a);
+    case "launchtest": return testSub("tools/launch-test.ts", a);
+    case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
     case "__guard": return cmdGuard();
     default: say(USAGE); return 2;
   }

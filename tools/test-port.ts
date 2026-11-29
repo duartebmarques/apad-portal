@@ -8,7 +8,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const LOW = 20000, HIGH = 32000;
+// D109: in the private test network (Android's Linux terminal) the system's range is 600–1023 and the forwarder
+// skips ports below 1024: these then come from below that range
+const [LOW, HIGH] = process.env.APAD_QUIET_NET ? [100, 600] : [20000, 32000];
 const mine = new Set<number>();
 
 export function testPort(): number {

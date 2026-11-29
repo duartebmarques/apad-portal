@@ -528,3 +528,20 @@ export function addUserBin(): void {
   const cur = process.env.PATH ?? "", norm = (p: string) => (WIN ? p.toLowerCase() : p).replace(/[\\/]$/, "");
   if (existsSync(ub) && !cur.split(sep).some((p) => norm(p) === norm(ub))) process.env.PATH = cur ? `${cur}${sep}${ub}` : ub;
 }
+
+// D109: Android's Linux terminal (the Android Virtualization Framework's Debian VM) asks the phone to forward every TCP
+// port ≥ 1024 that starts listening anywhere in the VM, in any network namespace, and the phone shows a request for each.
+// Developer test runs open many short-lived ports, so there they run in a private network whose random ports are drawn
+// below 1024 (which the forwarder skips), as the user's own id again. Anything missing → the command runs as it is.
+export const ANDROID_VM = !WIN && existsSync("/usr/bin/linux_vm_manager");
+const QUIET_NET = `ip link set lo up && printf 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start && printf "600 1023" > /proc/sys/net/ipv4/ip_local_port_range || exit 97
+u=$1 g=$2; shift 2; exec unshare -U --map-user="$u" --map-group="$g" env APAD_QUIET_NET=1 "$@"`;
+let quietOk: boolean | null = null;
+/** The argv that runs `argv` in the private test network where one is needed and can be made; else `argv` itself. */
+export function quietNetArgv(argv: string[]): string[] {
+  if (!ANDROID_VM || process.env.APAD_QUIET_NET || process.env.APAD_TEST_NET === "host") return argv;
+  const u = process.getuid?.(), g = process.getgid?.(); if (u === undefined || g === undefined) return argv;
+  const wrap = (a: string[]) => ["unshare", "-rn", "sh", "-c", QUIET_NET, "sh", String(u), String(g), ...a];
+  quietOk ??= (() => { try { return Bun.spawnSync(wrap(["true"]), { stdout: "ignore", stderr: "ignore", windowsHide: true }).exitCode === 0; } catch { return false; } })();
+  return quietOk ? wrap(argv) : argv;
+}
