@@ -215,14 +215,44 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean): Promi
 }
 
 /** The playbook's own adoption check; its last line is the verdict. `line` null = it could not run (`why`). */
-export async function adoptionCheck(pb: string, dir: string): Promise<{ line: string | null; code: number; why?: string }> {
+export async function adoptionCheck(pb: string, dir: string, extra: string[] = []): Promise<{ line: string | null; code: number; why?: string }> {
   const tool = join(pb, "bin", "adoption-check");
   if (!existsSync(tool)) return { line: null, code: 2, why: "The playbook in the APAD folder has no adoption check." };
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Health → Install Python does it now)" : " (install it with your system's own installer)"}.` };
-  const r = await run([...py, tool, dir], dir, 120_000);
+  const r = await run([...py, tool, dir, ...extra], dir, 120_000);
   const line = (r.out.split(/\r?\n/).filter((l) => l.startsWith("adoption-check:")).pop() ?? "").trim();
   return line ? { line, code: r.code } : { line: null, code: r.code, why: `The adoption check did not give a verdict${r.err.trim() ? ` (${r.err.trim().split("\n").pop()})` : ""}.` };
+}
+
+// ---------------- D107: projects behind the playbook's standards ----------------
+export interface Behind { name: string; path: string; file: string | null }
+const behindCache = new Map<string, { key: string; behind: boolean; file: string | null }>();
+/** Change key of what the template check reads: the playbook's templates + check, and the project's copy of each template file. */
+function standardsKey(pb: string, dir: string): string {
+  const m = (p: string) => { try { const s = statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
+  const files = (d: string, deep: boolean): string[] => { try { return (readdirSync(d, { recursive: deep }) as string[]).map(String).sort().map((f) => join(d, f)); } catch { return []; } };
+  const tpl = join(pb, "templates", "project"), rels = files(tpl, true).map((f) => relative(tpl, f));
+  return [pb, m(join(pb, "bin", "adoption-check")), ...rels.map((r) => `${r}${m(join(tpl, r))}${m(join(dir, r))}`)].join("|"); // CLAUDE.md is a template file too
+}
+/** Each project whose pointer names a playbook: the playbook's own `adoption-check --templates` (only the checks a newer
+ *  playbook can fail). Run again only when the key changes; without Python nothing is reported (Health says it). */
+export async function behindStandards(projects: { name: string; path: string; pb: string }[]): Promise<Behind[]> {
+  const out: Behind[] = [];
+  for (const p of projects) {
+    if (!existsSync(join(p.pb, "bin", "adoption-check"))) continue;
+    const key = standardsKey(p.pb, p.path);
+    let c = behindCache.get(p.path);
+    if (c?.key !== key) {
+      const r = await adoptionCheck(p.pb, p.path, ["--templates"]);
+      if (!r.line) continue; // could not run: no verdict, nothing claimed
+      const file = r.line.match(/\(([^():]+):\d+\)$/)?.[1] ?? null;
+      c = { key, behind: r.code === 1 && r.line.startsWith("adoption-check: TODO"), file };
+      behindCache.set(p.path, c);
+    }
+    if (c.behind) out.push({ name: p.name, path: p.path, file: c.file });
+  }
+  return out;
 }
 
 // ---------------- the integration record (PERSONAL/state/integrations/<id>.json) ----------------

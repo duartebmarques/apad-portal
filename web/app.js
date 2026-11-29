@@ -1122,7 +1122,10 @@
     $("integ-local").hidden = integSrc() !== "local"; $("integ-github").hidden = integSrc() !== "github";
     integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = "Prepare the project"; $("integ-error").textContent = "";
   }
-  function openInteg(path) {
+  function openInteg(path, update) {
+    // D107: the same steps bring a project that was set up with an older playbook up to date
+    $("integ-title").textContent = update ? `Update ${update} to the current playbook` : "Add a project you already have";
+    $("integ-intro").textContent = update ? "The playbook changed since this project was set up. The same two steps bring its playbook files up to date:" : "Sets up a project you already have to follow the playbook:";
     const dl = $("integ-projects"); dl.replaceChildren();
     for (const p of lastProjects.projects || []) { const o = document.createElement("option"); o.value = p.path; o.label = p.name; dl.append(o); }
     const sel = $("integ-root"); sel.replaceChildren();
@@ -1212,6 +1215,13 @@
     // D75: the playbook keeps itself current; a short note when it did, the plain reason when it could not
     if (pb.updated) line(`Playbook updated to ${pb.updated.to} (${dur(Date.now() - pb.updated.at)} ago).`, "pb-upd");
     if (pb.notAuto) line(`Playbook: ${pb.notAuto}.`, "pb-why");
+    // D107: the playbook's templates changed since these projects were set up — the integration brings them up to date
+    const behind = pb.behind || [];
+    if (behind.length) {
+      line(behind.length === 1 ? `${behind[0].name} was set up with an older version of the playbook${behind[0].file ? ` (${behind[0].file})` : ""}.`
+        : `${behind.length} projects were set up with an older version of the playbook: ${behind.map((b) => b.name).join(", ")}.`, "pb-behind");
+      for (const b of behind) parts.push(btn("banner-act quiet", `Update ${esc(b.name)}…`, `Update ${b.name}: brings its playbook files up to date; your own work is kept, and nothing happens until you confirm`, () => openInteg(b.path, b.name)));
+    }
     if (others.length) {
       const np = new Set(others.filter((o) => o.project).map((o) => o.project)).size, og = others.some((o) => !o.project);
       const who = [np ? `${np} project${np > 1 ? "s" : ""}` : "", og ? "your global Claude instructions" : ""].filter(Boolean).join(" and ");

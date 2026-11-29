@@ -136,6 +136,25 @@ try {
   process.env.APAD_TEST_NO_PYTHON = "1"; const np = await pih.adoptionCheck(PB, old); delete process.env.APAD_TEST_NO_PYTHON;
   check("no Python: the check is reported as not run, with the reason", np.line === null && /Python 3/.test(np.why ?? ""), JSON.stringify(np));
 
+  // ---- 5a. D107: a project behind the playbook's templates ----
+  if (hasPy) {
+    const P = [{ name: "oldstyle", path: old, pb: PB }], ki = join(old, "agent", "KNOWN_ISSUES.md"), kiText = read(ki), cmText = read(join(old, "CLAUDE.md"));
+    const b0 = await pih.behindStandards(P);
+    rmSync(ki);
+    const b1 = await pih.behindStandards(P);
+    process.env.APAD_TEST_NO_PYTHON = "1"; const b2 = await pih.behindStandards(P); delete process.env.APAD_TEST_NO_PYTHON; // nothing changed: the stored verdict, no new run
+    writeFileSync(ki, kiText);
+    const b3 = await pih.behindStandards(P);
+    writeFileSync(join(old, "CLAUDE.md"), cmText + "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.\n");
+    const b4 = await pih.behindStandards(P);
+    writeFileSync(join(old, "CLAUDE.md"), cmText + "\n");
+    process.env.APAD_TEST_NO_PYTHON = "1"; const b5 = await pih.behindStandards(P); delete process.env.APAD_TEST_NO_PYTHON; // changed, but the check cannot run
+    writeFileSync(join(old, "CLAUDE.md"), cmText);
+    check("D107: a just-stamped project is current; a missing stamped file or an old playbook line makes it behind (with the file); nothing changed = no new run; no Python = nothing claimed",
+      b0.length === 0 && b1.length === 1 && b1[0].file === "agent/KNOWN_ISSUES.md" && b2.length === 1 && b3.length === 0 && b4.length === 1 && b4[0].file?.startsWith("CLAUDE.md") === true && b5.length === 0,
+      JSON.stringify({ b0, b1, b2, b3, b4, b5 }));
+  } else check("D107: the template check needs Python (not here: skipped, says nothing)", (await pih.behindStandards([{ name: "oldstyle", path: old, pb: PB }])).length === 0);
+
   // ---- 5b. QI-01: a project whose stamp paths are links ----
   {
     const fs = require("node:fs");

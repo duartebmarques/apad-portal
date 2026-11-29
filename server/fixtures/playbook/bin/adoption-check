@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Report where a project stands against the playbook's requirements. Read-only.
 
-usage: python3 adoption-check <project folder> [--new] [--list] [--help]
+usage: python3 adoption-check <project folder> [--new] [--templates] [--list] [--help]
 --new   the project was created by bin/new-project: no adoption plan is required (A2 is skipped).
+--templates  only the checks a newer playbook can make fail in a project that passed before: the playbook
+        block in CLAUDE.md and the stamped state files (A3 A4 A5). A tool that keeps projects current runs this.
 --list  first print one line per check: PASS|FAIL|BLOCKED|SKIP <id> <text>.
 Last line, always exactly one:
   adoption-check: OK — <p>/<n> checks[, <b> blocked]                        exit 0: adoption is done
@@ -279,30 +281,33 @@ def squash(s):
 
 
 CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11"]
+TEMPLATE_CHECKS = ["a3", "a4", "a5"]  # what bin/new-project --adopt repairs; --templates runs only these
 
 
 def main(argv):
-    folder, new, listing = None, False, False
+    folder, new, listing, only = None, False, False, CHECKS
     for a in argv:
         if a in ("-h", "--help"):
             print(__doc__)
             return 0
         if a == "--new":
             new = True
+        elif a == "--templates":
+            only = TEMPLATE_CHECKS
         elif a == "--list":
             listing = True
         elif a.startswith("-") or folder is not None:
-            return verdict("ERROR — usage: adoption-check <project folder> [--new] [--list]", 2)
+            return verdict("ERROR — usage: adoption-check <project folder> [--new] [--templates] [--list]", 2)
         else:
             folder = a
     if folder is None:
-        return verdict("ERROR — usage: adoption-check <project folder> [--new] [--list]", 2)
+        return verdict("ERROR — usage: adoption-check <project folder> [--new] [--templates] [--list]", 2)
     if not os.path.isdir(folder):
         return verdict("ERROR — not a folder: %s" % folder, 2)
     proj = Project(os.path.abspath(folder), new)
     passed = blocked = total = 0
     first = None
-    for name in CHECKS:
+    for name in only:
         cid = name.upper()
         try:
             text, state = getattr(proj, name)(), "PASS"

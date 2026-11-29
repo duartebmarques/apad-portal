@@ -680,6 +680,9 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       const au = await autoUpdate(state).catch((e) => ({ why: `could not update automatically: ${(e as Error).message}` }));
       if (au && "updated" in au) { pbUpdated = { to: au.updated, at: Date.now() }; console.log(`playbook: updated to ${au.updated}`); state = await playbookState(false); }
       const notAuto = au && "why" in au ? au.why : null;
+      // D107: a project whose stamped files fell behind the playbook it points at (its CLAUDE.md pointer first)
+      const behind = await pih.behindStandards(ptrs.flatMap((p) => { const ok = p.pointers.filter((x) => x.state !== "stale"), x = ok.find((y) => y.file === "CLAUDE.md") ?? ok[0];
+        return x ? [{ name: p.name, path: p.path, pb: x.state === "ok" || x.state === "ok-symlink" ? pbDir() : x.resolved }] : []; })).catch((e) => { console.error("standards check:", (e as Error).message); return []; });
       const stale = ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "stale").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text })));
       const g = globalPointers(cfg);
       // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
@@ -687,7 +690,7 @@ function scanPlaybook(fetch: boolean): Promise<void> {
         ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
       pbCache = { at: Date.now(), state, stale, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
-        updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
+        updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto, behind };
       broadcast({ type: "playbook", playbook: pbCache });
       const sync = loadSync(STATE);
       const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
