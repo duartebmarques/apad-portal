@@ -890,6 +890,28 @@ async function m6() {
     check("playbook auto-update: only behind → fast-forwarded (named in the note); uncommitted changes → nothing touched, a plain reason; local commits → kept on top of the newer versions (D108); up to date → nothing (D75)",
       !!ffOk && !!dirtyKept && !!aheadKept && none === null, JSON.stringify({ b1: b1.state, a1, c1: c1.state, b2: b2.state, a2, b3: [b3.ahead, b3.behind], a3, none }));
   }
+  { // D110: the playbook's repository moved (a new repository, a new history): the copy follows by itself
+    const md = join(base, "movemap"); w(join(md, "server", "moved.json"), JSON.stringify({ "a/old": "b/new" }));
+    const mapOk = PB.movedRemote("https://github.com/A/Old.git", md) === "https://github.com/b/new.git" && PB.movedRemote("git@github.com:a/old", md) === "git@github.com:b/new"
+      && PB.movedRemote("https://example.com/a/old.git", md) === null && PB.movedRemote("https://github.com/a/other.git", md) === null;
+    const repo = (name: string, files: Record<string, string>) => // the new history's commits differ by their messages
+ { const bare = join(base, `${name}.git`), wk = join(base, `${name}-work`);
+      Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "master", bare]); mkdirSync(wk, { recursive: true }); g(wk, "init", "-q", "-b", "master");
+      for (const [f, t] of Object.entries(files)) { w(join(wk, f), t); g(wk, "add", "-A"); g(wk, "commit", "-qm", `${name}: add ${f}`); }
+      g(wk, "remote", "add", "origin", bare); g(wk, "push", "-q", "-u", "origin", "master"); return bare; };
+    const same = { "README.md": "# playbook\n", "templates/project/CLAUDE.md": "x\n" };
+    const oldR = repo("pb-old", same), newR = repo("pb-new", { ...same, "NEW.md": "new\n" });
+    const copy = async (name: string, mine: boolean) => { const d = join(base, name); Bun.spawnSync(["git", "clone", "-q", oldR, d]); g(d, "config", "user.name", "t"); g(d, "config", "user.email", "t@t");
+      if (mine) { w(join(d, "mine.md"), "mine\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "mine"); }
+      const marked = await PB.markMoved(d, newR); g(d, "fetch", "-q"); const b = await PB.playbookState(false, d), a = await PB.autoUpdate(b), c = await PB.playbookState(false, d);
+      return { d, marked, b, a, c, base: g(d, "rev-parse", "--verify", "-q", PB.MOVED_BASE) }; };
+    const m1 = await copy("pb-moved-clean", false), m2 = await copy("pb-moved-mine", true);
+    const cleanOk = m1.marked && m1.b.moved === true && m1.b.ahead === 0 && m1.a && "updated" in m1.a && existsSync(join(m1.d, "NEW.md")) && g(m1.d, "rev-parse", "HEAD") === g(m1.d, "rev-parse", "@{u}") && !m1.c.moved && m1.c.state === "clean" && m1.base === "";
+    const mineOk = m2.marked && m2.b.moved === true && m2.b.ahead === 1 && m2.a && "updated" in m2.a && /1 change saved here but not shared yet kept on top/.test(m2.a.updated)
+      && existsSync(join(m2.d, "NEW.md")) && readFileSync(join(m2.d, "mine.md"), "utf8") === "mine\n" && g(m2.d, "rev-list", "--count", "@{u}..HEAD") === "1" && m2.c.ahead === 1 && !m2.c.moved && m2.base === "";
+    check("playbook repository moved (D110): the address follows the move map; a copy on the old history takes the new one by itself, its own commits kept on top",
+      mapOk && !!cleanOk && !!mineOk, JSON.stringify({ mapOk, m1: [m1.marked, m1.b.moved, m1.b.ahead, m1.a, m1.c.state, m1.base], m2: [m2.marked, m2.b.moved, m2.b.ahead, m2.a, m2.c.ahead, m2.base] }));
+  }
   // bump: superproject records the submodule commit, path-limited, despite ignore = all
   const sup = join(base, "super");
   mkdirSync(sup); g(sup, "init", "-q"); w(join(sup, "x.txt"), "x\n");

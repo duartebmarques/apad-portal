@@ -10,6 +10,7 @@ import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
 import { replaceFile } from "./os";
 import { repoGuard } from "./gitsafe";
+import { movedTo } from "./release";
 
 export const playbookDir = () => process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook");
 const HOME = () => process.env.HOME || homedir();
@@ -221,8 +222,31 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
 function writeAtomic(abs: string, text: string) { const t = abs + ".apad-tmp"; writeFileSync(t, text, { mode: statSync(abs).mode }); renameSync(t, abs); }
 
 // ---------------- playbook git state ----------------
-export interface PlaybookState { path: string; present: boolean; identity: boolean | null; branch: string | null; dirty: number; ahead: number | null; behind: number | null; offline: boolean; state: "missing" | "no-git" | "clean" | "uncommitted" | "unpushed" | "behind"; fetchedAt?: number | null }
-let lastFetch: number | null = null;
+export interface PlaybookState { path: string; present: boolean; identity: boolean | null; branch: string | null; dirty: number; ahead: number | null; behind: number | null; offline: boolean; state: "missing" | "no-git" | "clean" | "uncommitted" | "unpushed" | "behind"; fetchedAt?: number | null;
+  /** D110: GitHub's history is not this copy's (the repository moved); `ahead` counts only the commits made here since */
+  moved?: boolean; remote?: string; fetchError?: string | null }
+let lastFetch: number | null = null, lastFetchError: string | null = null;
+/** D110: the upstream tip from before the playbook's repository moved; the commits after it are this copy's own work */
+export const MOVED_BASE = "refs/apad/moved-from";
+const GH_URL = /^(https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}?)(\.git)?\/?$/i;
+/** D110: the playbook's origin as the program's move map (`server/moved.json`, D102) sends it, in the same form
+ *  (https or ssh, `.git` or not); null = not a GitHub address, or it did not move. */
+export function movedRemote(url: string, dir = APAD_DIR): string | null {
+  const m = url.trim().match(GH_URL); if (!m) return null;
+  const to = movedTo(m[2], dir);
+  return to.toLowerCase() === m[2].toLowerCase() ? null : `${m[1]}${to}${m[3] ?? ""}`;
+}
+/** D110: origin set to `url`; the upstream tip it had is kept as MOVED_BASE (the first one, if it moves again). */
+export async function markMoved(pb: string, url: string): Promise<boolean> {
+  const up = (await git(pb, "rev-parse", "--verify", "-q", "@{u}")).out.trim();
+  if (up && (await git(pb, "rev-parse", "--verify", "-q", MOVED_BASE)).code !== 0 && (await git(pb, "update-ref", MOVED_BASE, up)).code !== 0) return false;
+  return (await git(pb, "remote", "set-url", "origin", url)).code === 0;
+}
+async function followMove(pb: string) {
+  const url = (await git(pb, "remote", "get-url", "origin")).out.trim(), to = url ? movedRemote(url) : null;
+  if (to && await markMoved(pb, to)) console.log(`playbook: its repository moved; origin is now ${to}`);
+}
+const noUserinfo = (u: string) => u.replace(/^([a-z+]+:\/\/)[^@/]*@/i, "$1");
 /** git can commit here: user.name + user.email from config, or the GIT_AUTHOR/COMMITTER env variables. */
 export async function hasIdentity(dir: string) {
   const e = process.env;
@@ -239,10 +263,21 @@ export async function playbookState(fetch: boolean, pb = playbookDir()): Promise
   // commits need user.name + user.email (repo or global); the sync session must not improvise one
   s.identity = await hasIdentity(pb);
   s.dirty = (await git(pb, "status", "--porcelain")).out.split("\n").filter(Boolean).length;
-  if (fetch) { const f = await sh(["git", "-C", pb, "fetch", "--quiet"], { timeout: 6000 }); s.offline = f.code !== 0; if (!s.offline) lastFetch = Date.now(); }
+  if (fetch) {
+    await followMove(pb); // D110: before the fetch, so a moved repository is asked at its new address
+    const f = await sh(["git", "-C", pb, "fetch", "--quiet"], { timeout: 6000 }); s.offline = f.code !== 0;
+    if (!s.offline) { lastFetch = Date.now(); lastFetchError = null; } else lastFetchError = (f.err || f.out).trim().split("\n").find((l) => /\S/.test(l))?.slice(0, 200) ?? "git gave no reason";
+  }
   s.fetchedAt = lastFetch; // ahead/behind are relative to the last successful fetch (QC-02: shown as "as of")
+  s.fetchError = lastFetchError; s.remote = noUserinfo((await git(pb, "remote", "get-url", "origin")).out.trim()) || undefined;
   const c = await git(pb, "rev-list", "--left-right", "--count", "HEAD...@{u}");
   if (c.code === 0) { const [a, b] = c.out.trim().split(/\s+/).map(Number); s.ahead = a; s.behind = b; }
+  // D110: after a move, the copy's history is not GitHub's: only the commits after the old tip are its own work
+  const base = (await git(pb, "rev-parse", "--verify", "-q", MOVED_BASE)).out.trim();
+  if (base && c.code === 0) {
+    if ((await git(pb, "merge-base", "--is-ancestor", base, "HEAD")).code !== 0) await git(pb, "update-ref", "-d", MOVED_BASE); // on the new history: done
+    else if ((await git(pb, "merge-base", "HEAD", "@{u}")).code !== 0) { s.moved = true; s.ahead = Number((await git(pb, "rev-list", "--count", `${base}..HEAD`)).out.trim()) || 0; }
+  }
   s.state = s.dirty ? "uncommitted" : s.ahead ? "unpushed" : s.behind ? "behind" : "clean";
   return s;
 }
@@ -267,9 +302,17 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   if (!st.behind) return null;
   const n = `GitHub has ${st.behind === 1 ? "a newer version" : `${st.behind} newer versions`} of the playbook`;
   if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Bring in the newer version${st.behind === 1 ? "" : "s"}" takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
-  if (st.ahead) {
-    // D108: local commits are put back on top of the newer versions by themselves when that works without a clash
-    if (busy) return { why: `${n}, brought in after the playbook session ends (your ${st.ahead} change${st.ahead === 1 ? "" : "s"} saved here but not shared yet kept)` };
+  if (st.moved && !st.ahead && !busy) { // D110: nothing of this copy's own: it becomes GitHub's (no commit made, so no git identity needed)
+    const h = (await git(st.path, "rev-parse", "HEAD")).out.trim(); if (!h || (await git(st.path, "update-ref", backupName(), h)).code !== 0) return { why: `${n}, not brought in: git could not keep a copy of the current state, so nothing was changed` };
+    const r = await git(st.path, "reset", "--keep", "--quiet", "@{u}");
+    if (r.code !== 0) return { why: `${n}, not brought in: ${firstLine(r)}` };
+    await git(st.path, "update-ref", "-d", MOVED_BASE);
+    return { updated: (await git(st.path, "log", "-1", "--format=%h %s")).out.trim() || "the newest version" };
+  }
+  if (st.ahead || st.moved) {
+    // D108: local commits are put back on top of the newer versions by themselves when that works without a clash;
+    // D110: a copy whose repository moved takes the new history the same way (its own commits, if any, on top)
+    if (busy) return { why: `${n}, brought in after the playbook session ends${st.ahead ? ` (your ${st.ahead} change${st.ahead === 1 ? "" : "s"} saved here but not shared yet kept)` : ""}` };
     const c = await combineNow(st, false);
     return c.ok ? { updated: c.to } : { why: `${n}, not brought in: ${c.why}` };
   }
@@ -313,9 +356,12 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
   };
   // GitHub's version already holds every local change (a suggestion squash-merged, then perhaps more on top): replaying
   // the original commits would clash with their merged copy, so the branch simply becomes GitHub's (git ≥ 2.38 can tell)
-  const upTree = (await G("rev-parse", "@{u}^{tree}")).out.trim(), mt = await G("merge-tree", "--write-tree", "@{u}", "HEAD");
-  const contained = (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0 || (mt.code === 0 && !!upTree && mt.out.trim().split("\n")[0] === upTree);
-  const rb = contained ? await G("reset", "--keep", "--quiet", "@{u}") : await G("rebase", "--quiet", "@{u}");
+  // D110: a moved repository's new history shares no commit with this copy: only the commits after the old tip are replayed
+  const base = st.moved ? (await G("rev-parse", "--verify", "-q", MOVED_BASE)).out.trim() : "";
+  const upTree = (await G("rev-parse", "@{u}^{tree}")).out.trim(), mt = base ? null : await G("merge-tree", "--write-tree", "@{u}", "HEAD");
+  const contained = (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0 || (base ? (await G("rev-list", "--count", `${base}..HEAD`)).out.trim() === "0"
+    : mt!.code === 0 && !!upTree && mt!.out.trim().split("\n")[0] === upTree);
+  const rb = contained ? await G("reset", "--keep", "--quiet", "@{u}") : base ? await G("rebase", "--quiet", "--onto", "@{u}", base) : await G("rebase", "--quiet", "@{u}");
   if (rb.code !== 0) {
     await G("rebase", "--abort");
     if ((await G("rev-parse", "HEAD")).out.trim() !== head) await G("reset", "--hard", "--quiet", head); // an abort that could not finish
@@ -327,6 +373,7 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
     return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
   }
   if (!contained && !stashed && (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0) await G("reset", "--keep", "--quiet", "@{u}");
+  if (base) await G("update-ref", "-d", MOVED_BASE);
   await pruneBackups(pb);
   const left = Number((await G("rev-list", "--count", "@{u}..HEAD")).out.trim()) || 0;
   const to = "the newest version from GitHub";

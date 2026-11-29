@@ -680,7 +680,10 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       const pbBusy = [...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running); // D108: never move files under an open playbook session
       const au = await autoUpdate(state, pbBusy).catch((e) => ({ why: `could not update automatically: ${(e as Error).message}` }));
       if (au && "updated" in au) { pbUpdated = { to: au.updated, at: Date.now() }; console.log(`playbook: updated to ${au.updated}`); state = await playbookState(false); }
-      const notAuto = au && "why" in au ? au.why : null;
+      let notAuto = au && "why" in au ? au.why : null;
+      // D110: a fetch GitHub refuses (no such repository, or this GitHub user may not read it) is said, not just "offline"
+      if (!notAuto && state.fetchError && /not found|does not exist|authentication|could not read username|askpass|terminal prompts disabled|permission denied|\b40[134]\b/i.test(state.fetchError))
+        notAuto = `The playbook cannot be brought up to date: GitHub does not let this computer read its repository${state.remote ? ` (${state.remote})` : ""}, which does not exist there or is private to another GitHub user`;
       // D107: a project whose stamped files fell behind the playbook it points at (its CLAUDE.md pointer first)
       const behind = await pih.behindStandards(ptrs.flatMap((p) => { const ok = p.pointers.filter((x) => x.state !== "stale"), x = ok.find((y) => y.file === "CLAUDE.md") ?? ok[0];
         return x ? [{ name: p.name, path: p.path, pb: x.state === "ok" || x.state === "ok-symlink" ? pbDir() : x.resolved }] : []; })).catch((e) => { console.error("standards check:", (e as Error).message); return []; });
@@ -692,7 +695,7 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       // D108 (b): may this computer push the playbook's own commits? (asked only when there are some; kept 10 minutes)
       let push: { right: string; why: string; open: string | null } | null = null;
       if (state.ahead === 0) (await import("./suggest")).forgetSent(STATE); // QA-3: nothing of ours waits any more: the sent suggestion is done
-      if (state.ahead) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
+      if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
       pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto, behind };
