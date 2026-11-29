@@ -5,13 +5,15 @@
 // /user/repos` and the contents of a file, from a table of repositories the test fills (`repo()`), with hooks for a
 // created repository and for a file's bytes (the test keeps the git side in local bare repositories).
 export type Mode = "ok" | "none" | "401" | "403" | "rate" | "429" | "500" | "422";
-export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string }
+export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string; permissions?: { push: boolean } }
+export interface StandInPull { number: number; html_url: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
 export interface Seen { host: "api" | "objects"; path: string; auth: string | null }
 
 export function githubStandIn() {
   const seen: Seen[] = [], blobs = new Map<string, Uint8Array>(), chunked = new Set<string>();
   let release: any = null, mode: Mode = "ok"; const all: any[] = []; // every release published since the last reset (D90: the list)
   const repos = new Map<string, StandInRepo>(), bodies: any[] = []; let login = "test-owner", nextId = 5000;
+  const pulls: StandInPull[] = []; let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
@@ -42,6 +44,22 @@ export function githubStandIn() {
       if (c === null) return j({ message: rc[3] ? "Not Found" : "This repository is empty." }, 404);
       return j(Array.isArray(c) ? c.map((name) => ({ name, type: "file" })) : { content: Buffer.from(c).toString("base64"), encoding: "base64" });
     }
+    // D108: a fork (made at once here; GitHub answers 202 and makes it in the background) and pull requests
+    rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/forks$/);
+    if (rc && req.method === "POST") {
+      const from = repos.get(`${rc[1]}/${rc[2]}`.toLowerCase()); if (!from) return j({ message: "Not Found" }, 404);
+      const k = `${login}/${from.name}`.toLowerCase(); let to = repos.get(k);
+      if (!to) { to = { id: ++nextId, name: from.name, owner: { login }, private: false, description: from.description, permissions: { push: true } }; repos.set(k, to); onFork?.(from, to); }
+      return j(to, 202);
+    }
+    rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls$/);
+    if (rc && req.method === "GET") { const head = u.searchParams.get("head"), st = u.searchParams.get("state") ?? "open"; return j(pulls.filter((p) => (!head || p.head === head) && (st === "all" || p.state === st))); }
+    if (rc && req.method === "POST") {
+      let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
+      if (!repos.has(`${rc[1]}/${rc[2]}`.toLowerCase())) return j({ message: "Not Found" }, 404);
+      const n = pulls.length + 1, pr: StandInPull = { number: n, html_url: `${url}/${rc[1]}/${rc[2]}/pull/${n}`, title: String(b.title ?? ""), body: String(b.body ?? ""), head: String(b.head ?? ""), base: String(b.base ?? ""), state: "open" };
+      pulls.push(pr); return j(pr, 201);
+    }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)$/);
     if (rc && req.method === "GET") { const r = repos.get(`${rc[1]}/${rc[2]}`.toLowerCase()); return r ? j(r) : j({ message: "Not Found" }, 404); }
     let m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/releases\/latest$/);
@@ -54,7 +72,8 @@ export function githubStandIn() {
   } });
   const url = `http://127.0.0.1:${api.port}`;
   return {
-    url, seen, repos, bodies,
+    url, seen, repos, bodies, pulls,
+    onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */
     setLogin(x: string) { login = x; },

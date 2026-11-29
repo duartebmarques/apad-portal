@@ -250,14 +250,94 @@ export async function playbookState(fetch: boolean, pb = playbookDir()): Promise
 /** D75 R8 "auto-updated": a playbook that is only behind (no uncommitted change, no local commit) is fast-forwarded
  *  to its upstream by APAD itself. Anything local → never touched; `why` says plainly why (the sync session handles it).
  *  null = nothing to do (not behind, no upstream, a plain copy). */
-export async function autoUpdate(st: PlaybookState): Promise<{ updated: string } | { why: string } | null> {
-  if (!st.present || st.state === "missing" || st.state === "no-git" || !st.behind) return null;
+// D108: one git step at a time in the playbook — the scan's update and the user's button never run at once
+let pbLock: Promise<unknown> = Promise.resolve();
+function serial<T>(f: () => Promise<T>): Promise<T> { const r = pbLock.then(f, f); pbLock = r.catch(() => {}); return r; }
+const backupName = () => `refs/apad/backup/${new Date().toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, "$1")}-${Math.random().toString(36).slice(2, 6)}`;
+
+export function autoUpdate(st: PlaybookState, busy = false): Promise<{ updated: string } | { why: string } | null> { return serial(() => autoUpdateNow(st, busy)); }
+async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ updated: string } | { why: string } | null> {
+  if (!st.present || st.state === "missing" || st.state === "no-git") return null;
+  // D108: local commits whose changes GitHub already has (a suggestion that was merged) are dropped, even when not behind
+  if (!st.behind && st.ahead && !st.dirty && !busy && (await sh(["git", "-C", st.path, "diff", "--quiet", "@{u}", "HEAD"], { timeout: 10000 })).code === 0) {
+    const h = (await git(st.path, "rev-parse", "HEAD")).out.trim(); if (!h || (await git(st.path, "update-ref", backupName(), h)).code !== 0) return null; // the commits stay reachable
+    const r = await git(st.path, "reset", "--keep", "--quiet", "@{u}");
+    return r.code === 0 ? { updated: `${(await git(st.path, "log", "-1", "--format=%h %s")).out.trim()}; your local changes are now on GitHub` } : null;
+  }
+  if (!st.behind) return null;
   const n = `${st.behind} newer version${st.behind === 1 ? "" : "s"}`;
-  if (st.dirty) return { why: `${n} on GitHub not taken automatically: the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"} (kept; a playbook sync session can commit them first)` };
-  if (st.ahead) return { why: `${n} on GitHub not taken automatically: the playbook has ${st.ahead} local commit${st.ahead === 1 ? "" : "s"} not on GitHub yet (kept; a playbook sync session can combine and push them)` };
+  if (st.dirty) return { why: `${n} on GitHub not taken automatically: the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"} (kept; "Bring in the newer versions" combines them)` };
+  if (st.ahead) {
+    // D108: local commits are put back on top of the newer versions by themselves when that works without a clash
+    if (busy) return { why: `${n} on GitHub not taken automatically while a playbook session is open (your ${st.ahead} local commit${st.ahead === 1 ? "" : "s"} kept)` };
+    const c = await combineNow(st, false);
+    return c.ok ? { updated: c.to } : { why: `${n} on GitHub not taken automatically: ${c.why}` };
+  }
   const m = await git(st.path, "merge", "--ff-only", "--quiet", "@{u}");
   if (m.code !== 0) return { why: `${n} on GitHub not taken automatically: ${(m.err || m.out).trim().split("\n")[0].slice(0, 160) || "git could not fast-forward"}` };
   return { updated: (await git(st.path, "log", "-1", "--format=%h %s")).out.trim() || "the newest version" };
+}
+
+/** D108 (a): the newer versions from GitHub, with the playbook's own local changes put back on top of them (rebase, never a
+ *  merge commit). Before anything moves, the current commit (and, with `uncommitted`, the uncommitted work as a stash
+ *  commit) is kept under refs/apad/backup/; a clash leaves everything exactly as it was. Commits whose changes GitHub
+ *  already has are dropped (git drops a commit that becomes empty; a branch whose whole difference is gone goes back to
+ *  GitHub's). No model, no network (it uses the last fetch). */
+export function combine(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> { return serial(() => combineNow(st, uncommitted)); }
+async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
+  const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: 180000, env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
+  if (!st.present || st.state === "no-git" || st.behind === null) return { ok: false, why: "the playbook has no GitHub version to combine with" };
+  if (st.dirty && !uncommitted) return { ok: false, why: `the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}` };
+  if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Health → Set name + e-mail)" };
+  const gd = (await G("rev-parse", "--absolute-git-dir")).out.trim();
+  if (!gd || ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some((f) => existsSync(join(gd, f)))) return { ok: false, why: "git is in the middle of another step in the playbook (a playbook session can finish it)" };
+  const head = (await G("rev-parse", "HEAD")).out.trim(), bk = backupName();
+  if (!head || (await G("update-ref", bk, head, "")).code !== 0) return { ok: false, why: "git could not keep a copy of the current state, so nothing was changed" };
+  let stashed = false;
+  if (st.dirty) {
+    const s = await G("stash", "push", "--include-untracked", "--quiet", "-m", "APAD: before bringing in newer versions");
+    if (s.code !== 0) return { ok: false, why: `git could not set the uncommitted changes aside (${firstLine(s)}); nothing was changed` };
+    stashed = true; const w = (await G("rev-parse", "stash@{0}")).out.trim(); if (w) await G("update-ref", `${bk}-work`, w);
+  }
+  const KEPT = `your uncommitted work is kept in git's stash and in ${bk.replace("refs/", "")}-work; a playbook session can bring it back`;
+  // the uncommitted work back: applied, and dropped from the stash only once it is fully back. A failed apply may have
+  // written the stash's untracked files already; back to the commit from before, those copies removed (the stash still
+  // holds them), and applied again there, where it fits as it did.
+  const restore = async (): Promise<boolean> => {
+    if ((await G("stash", "apply", "--quiet", "stash@{0}")).code === 0) { await G("stash", "drop", "--quiet", "stash@{0}"); return true; }
+    await G("reset", "--hard", "--quiet", head);
+    const untracked = (await G("ls-tree", "-r", "-z", "--name-only", "stash@{0}^3")).out.split("\0").filter(Boolean);
+    for (const f of untracked) { try { rmSync(join(pb, ...f.split("/")), { force: true }); } catch {} }
+    if ((await G("stash", "apply", "--quiet", "stash@{0}")).code === 0) { await G("stash", "drop", "--quiet", "stash@{0}"); }
+    return false;
+  };
+  // GitHub's version already holds every local change (a suggestion squash-merged, then perhaps more on top): replaying
+  // the original commits would clash with their merged copy, so the branch simply becomes GitHub's (git ≥ 2.38 can tell)
+  const upTree = (await G("rev-parse", "@{u}^{tree}")).out.trim(), mt = await G("merge-tree", "--write-tree", "@{u}", "HEAD");
+  const contained = (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0 || (mt.code === 0 && !!upTree && mt.out.trim().split("\n")[0] === upTree);
+  const rb = contained ? await G("reset", "--keep", "--quiet", "@{u}") : await G("rebase", "--quiet", "@{u}");
+  if (rb.code !== 0) {
+    await G("rebase", "--abort");
+    if ((await G("rev-parse", "HEAD")).out.trim() !== head) await G("reset", "--hard", "--quiet", head); // an abort that could not finish
+    if (stashed && !(await restore()) && (await G("stash", "list")).out.includes("APAD: before bringing in newer versions")) return { ok: false, why: `your local changes clash with the newer versions; ${KEPT}` };
+    return { ok: false, why: "your local changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+  }
+  if (stashed && !(await restore())) {
+    const left = (await G("stash", "list")).out.includes("APAD: before bringing in newer versions");
+    return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+  }
+  if (!contained && !stashed && (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0) await G("reset", "--keep", "--quiet", "@{u}");
+  await pruneBackups(pb);
+  const left = Number((await G("rev-list", "--count", "@{u}..HEAD")).out.trim()) || 0;
+  const to = (await G("log", "-1", "--format=%h %s", "@{u}")).out.trim() || "the newest version";
+  return { ok: true, to: left ? `${to}; your ${left} local commit${left === 1 ? "" : "s"} kept on top` : stashed ? `${to}; your uncommitted changes kept` : to };
+}
+const firstLine = (r: { out: string; err: string }) => ((r.err || r.out).trim().split("\n")[0] || "no reason given").slice(0, 160);
+/** The 20 newest backups stay. */
+async function pruneBackups(pb: string) {
+  const refs = (await sh(["git", "-C", pb, "for-each-ref", "--format=%(refname)", "refs/apad/backup/"], { timeout: 10000 })).out.split("\n").filter(Boolean).sort();
+  const keep = new Set(refs.map((r) => r.replace(/-work$/, "")).filter((v, i, a) => a.indexOf(v) === i).slice(-20));
+  for (const r of refs) if (!keep.has(r.replace(/-work$/, ""))) await sh(["git", "-C", pb, "update-ref", "-d", r], { timeout: 10000 });
 }
 
 // ---------------- harvest: change detection + markers ----------------

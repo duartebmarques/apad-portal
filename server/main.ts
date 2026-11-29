@@ -29,7 +29,7 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { testSwitch } from "./testswitch";
-import { autoUpdate, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
+import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
 const args = process.argv.slice(2);
@@ -677,7 +677,8 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       let [state, ptrs, changed] = await Promise.all([playbookState(fetch), scanPointers(cfg), changedProjects(cfg, loadSync(STATE))]);
       try { syncProjects(ptrs); } catch (e) { console.error("agents:", (e as Error).message); } // D104: the role agents follow the playbook
       // D75: only behind → fast-forwarded here (at start, after each fetch, so also after an APAD update); local work → why not
-      const au = await autoUpdate(state).catch((e) => ({ why: `could not update automatically: ${(e as Error).message}` }));
+      const pbBusy = [...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running); // D108: never move files under an open playbook session
+      const au = await autoUpdate(state, pbBusy).catch((e) => ({ why: `could not update automatically: ${(e as Error).message}` }));
       if (au && "updated" in au) { pbUpdated = { to: au.updated, at: Date.now() }; console.log(`playbook: updated to ${au.updated}`); state = await playbookState(false); }
       const notAuto = au && "why" in au ? au.why : null;
       // D107: a project whose stamped files fell behind the playbook it points at (its CLAUDE.md pointer first)
@@ -688,7 +689,10 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
       const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
         ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
-      pbCache = { at: Date.now(), state, stale, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
+      // D108 (b): may this computer push the playbook's own commits? (asked only when there are some; kept 10 minutes)
+      let push: { right: string; why: string; open: string | null } | null = null;
+      if (state.ahead) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
+      pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto, behind };
       broadcast({ type: "playbook", playbook: pbCache });
@@ -726,12 +730,18 @@ async function openSync(cols?: unknown, rows?: unknown) {
   const pb = pbDir();
   const doneFile = join(runDir, `${runId}.done`);
   const st = await playbookState(false);
-  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed. When done, create the file ${doneFile} (Write tool) with a one-line summary.`
+  // D108: what is local in the playbook itself, and whether this computer may push it
+  const SG = await import("./suggest"), R = await import("./release");
+  const right = (st.ahead || st.dirty) ? (await SG.pushRight(pb, R.auth(githubToken()), await SG.upstreamOf(pb)).catch(() => ({ right: "unknown" as const, why: "" }))).right : "unknown";
+  const local = st.ahead || st.dirty ? ` The playbook itself has ${st.ahead ?? 0} local commit(s) not on GitHub and ${st.dirty} uncommitted change(s): review them as the prompt's "Local changes" says.` : "";
+  const behindNote = st.behind && (st.ahead || st.dirty) ? ` GitHub has ${st.behind} newer version(s) that could not be combined with them by APAD: combine them first as the prompt says.` : "";
+  const pushNote = right === "yes" ? " This computer may push to the playbook's GitHub repository." : right === "no" ? " This computer may NOT push to the playbook's GitHub repository: commit, never push; APAD then offers the user to send the local commits as one suggestion (a pull request)." : " Whether this computer may push is not known: push once; if GitHub refuses, leave the commits and say that APAD offers to send them as a suggestion.";
+  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
     + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Health (Set name + e-mail).` : "");
   // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
   const abs = permPath;
   const tools = [...cfg.roots.map((r) => `Read(${abs(r)}/**)`), `Read(${abs(pb)}/**)`, `Read(${abs(runDir)}/**)`, `Edit(${abs(pb)}/**)`,
-    "Bash(git status)", "Bash(git diff)", "Bash(git diff *)", "Bash(git log *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git push)", "Bash(python3 bin/playbook-lint *)", "Bash(python bin/playbook-lint *)", `Edit(${abs(doneFile)})`]; // the playbook's own lint (its CONTRIBUTING.md) before each commit
+    "Bash(git status)", "Bash(git diff)", "Bash(git diff *)", "Bash(git log *)", "Bash(git add *)", "Bash(git commit *)", ...(right === "no" ? [] : ["Bash(git push)"]), "Bash(git rebase @{u})", "Bash(git rebase --continue)", "Bash(git rebase --abort)", "Bash(git stash push *)", "Bash(git stash pop)", "Bash(git checkout -- *)", "Bash(git restore *)", "Bash(python3 bin/playbook-lint *)", "Bash(python bin/playbook-lint *)", `Edit(${abs(doneFile)})`]; // the playbook's own lint (its CONTRIBUTING.md) before each commit
   const [s, created] = sessions.special("sync", pb, "Playbook sync", [opening, "@SETTINGS", "--session-id", "@SESSION_ID",
     "--append-system-prompt-file", join(APAD_DIR, "prompts", "playbook-sync.md"), "--allowedTools", ...tools], cols, rows);
   return { s, created };
@@ -1193,6 +1203,30 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json(pbCache);
   }
   if (p === "/api/playbook/rescan" && req.method === "POST") { await scanPlaybook(true); return json(pbCache); }
+  // D108 (d): what a suggestion would carry, and sending it — only on the user's click in the dialog that showed it
+  if (p === "/api/playbook/suggest" && req.method === "GET") {
+    const SG = await import("./suggest"), R = await import("./release");
+    return json(await SG.preview(pbDir(), R.auth(githubToken()), STATE));
+  }
+  if (p === "/api/playbook/suggest" && req.method === "POST") {
+    const b = (await body(req)) ?? {};
+    if (typeof b.title !== "string" || typeof (b.body ?? "") !== "string") return json({ error: "title (string) is required" }, 400);
+    const SG = await import("./suggest"), R = await import("./release");
+    const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", head: typeof b.head === "string" ? b.head : undefined });
+    if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
+    void scanPlaybook(false);
+    return json(r, r.ok ? 200 : 409);
+  }
+  // D108 (a): "Bring in the newer versions" — the local changes, uncommitted ones too, put back on top (no model)
+  if (p === "/api/playbook/combine" && req.method === "POST") {
+    if ([...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running)) return json({ error: "A playbook session is open. Close it first, so no file changes under it." }, 409);
+    const st = await playbookState(true);
+    if (!st.behind) { await scanPlaybook(false); return json({ ok: true, to: null, playbook: pbCache }); }
+    const r = await combine(st, true);
+    if (r.ok) pbUpdated = { to: r.to, at: Date.now() };
+    await scanPlaybook(false);
+    return json({ ...r, playbook: pbCache }, r.ok ? 200 : 409);
+  }
   if (p === "/api/playbook/repoint" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const r = await repoint(cfg, b.dryRun !== false, pbDir(), b.adopt === true);

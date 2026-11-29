@@ -1215,6 +1215,18 @@
     // D75: the playbook keeps itself current; a short note when it did, the plain reason when it could not
     if (pb.updated) line(`Playbook updated to ${pb.updated.to} (${dur(Date.now() - pb.updated.at)} ago).`, "pb-upd");
     if (pb.notAuto) line(`Playbook: ${pb.notAuto}.`, "pb-why");
+    // D108: newer versions not taken because of local work → combine without a model; a clash → a session combines with you
+    const pst = pb.state || {};
+    if (pb.notAuto && pst.behind) {
+      if (/clash/.test(pb.notAuto)) parts.push(btn("banner-act quiet", "Combine them in a session…", "Opens the playbook sync session: it combines the newer versions with your changes, with you", () => openSpecial("/api/playbook/sync")()));
+      else if (pst.dirty) parts.push(btn("banner-act quiet", "Bring in the newer versions", "Takes the newer versions and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", combinePlaybook));
+    }
+    // D108: local commits this computer may not push → offered as one suggestion to the playbook's maintainers
+    const push = pb.push;
+    if (push && push.right === "no" && pst.ahead) {
+      line(push.open ? `Your suggestion to the playbook is open (${pst.ahead} local commit${pst.ahead === 1 ? "" : "s"}); it updates when you send again.` : `The playbook has ${pst.ahead} local commit${pst.ahead === 1 ? "" : "s"} that only this computer has.`, "pb-local");
+      parts.push(btn("banner-act quiet", push.open ? "Update the suggestion…" : "Suggest them to the playbook…", "Shows what would go to the playbook's maintainers; nothing is sent until you press Send", openSuggest));
+    }
     // D107: the playbook's templates changed since these projects were set up — the integration brings them up to date
     const behind = pb.behind || [];
     if (behind.length) {
@@ -1247,6 +1259,49 @@
     note.hidden = false;
   }
   let repointAdopt = false;
+  // ---- D108: local playbook changes — combine with the newer versions; suggest them when this computer may not push ----
+  async function combinePlaybook() {
+    banner("Bringing in the newer versions of the playbook…");
+    try {
+      const r = await api("/api/playbook/combine", { method: "POST", body: "{}" });
+      if (r.playbook) setPlaybook(r.playbook);
+      banner(r.to ? `Playbook updated to ${r.to}.` : "The playbook is already up to date.");
+    } catch (e) {
+      if (e.body && e.body.playbook) setPlaybook(e.body.playbook);
+      const why = (e.body && (e.body.why || e.body.error)) || e.message;
+      banner(`The newer versions were not taken: ${why}.`, /clash/.test(why) ? { label: "Combine them in a session…", run: () => { banner(""); openSpecial("/api/playbook/sync")(); } } : null);
+    }
+  }
+  let suggestHead = "";
+  async function openSuggest() {
+    const go = $("suggest-go"), msg = $("suggest-msg"), ul = $("suggest-commits");
+    ul.replaceChildren(); $("suggest-stat").textContent = ""; msg.textContent = "checking…"; go.disabled = true; go.textContent = "Send";
+    $("suggest-dirty").hidden = true; $("suggest-open").hidden = true;
+    if (!$("suggest").open) $("suggest").showModal();
+    let r;
+    try { r = await api("/api/playbook/suggest"); } catch (e) { msg.textContent = (e.body && e.body.error) || e.message; return; }
+    suggestHead = r.head;
+    for (const c of r.commits) { const li = document.createElement("li"); li.textContent = c; ul.append(li); }
+    $("suggest-stat").textContent = r.stat || "";
+    if (r.dirty) { $("suggest-dirty").textContent = `The playbook also has ${r.dirty} uncommitted change${r.dirty === 1 ? "" : "s"}. They are not sent; save them first (a playbook session does it).`; $("suggest-dirty").hidden = false; }
+    if (r.open) { const p = $("suggest-open"); p.replaceChildren(); const a = document.createElement("a"); a.href = r.open; a.target = "_blank"; a.rel = "noopener"; a.textContent = r.open; p.append("Your open suggestion: ", a, ". Sending again updates it with these commits."); p.hidden = false; go.textContent = "Send the update"; }
+    if (!$("suggest-title-in").value) $("suggest-title-in").value = r.commits.length === 1 ? r.commits[0].replace(/^\S+ [^:]*: /, "") : "Playbook suggestions";
+    if (!$("suggest-body").value) $("suggest-body").value = r.commits.map((c) => "- " + c.replace(/^\S+ [^:]*: /, "")).join("\n");
+    const can = r.signedIn && r.right !== "yes" && r.commits.length > 0 && !r.dirty;
+    msg.textContent = !r.commits.length ? "There are no local commits to suggest." : !r.signedIn ? "Sending needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." : r.right === "yes" ? "This computer may change the playbook on GitHub itself: the playbook sync session sends these commits there." : r.dirty ? "" : "Check the title and text, then press Send.";
+    go.disabled = !can;
+  }
+  $("suggest-cancel").onclick = () => $("suggest").close();
+  $("suggest-go").onclick = async () => {
+    const go = $("suggest-go"), msg = $("suggest-msg");
+    go.disabled = true; msg.textContent = "sending… (making your copy on GitHub can take a minute)";
+    try {
+      const r = await api("/api/playbook/suggest", { method: "POST", body: JSON.stringify({ title: $("suggest-title-in").value, body: $("suggest-body").value, head: suggestHead }) });
+      msg.replaceChildren(); const a = document.createElement("a"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = r.url;
+      msg.append(r.updated ? "Suggestion updated: " : "Suggestion sent: ", a, ". The playbook keeps your commits until the maintainers take them, and keeps updating itself meanwhile.");
+      go.textContent = "Sent";
+    } catch (e) { msg.textContent = (e.body && (e.body.why || e.body.error)) || e.message; go.disabled = false; }
+  };
   async function openRepoint(adopt) {
     repointAdopt = adopt === true;
     $("repoint-why").hidden = false; $("repoint-why").textContent = repointAdopt ? "These files use the playbook of another APAD folder (that works as it is). Switching makes them use this folder's playbook instead." : "These files point at an old playbook location.";

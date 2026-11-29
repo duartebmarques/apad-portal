@@ -365,7 +365,7 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -883,10 +883,11 @@ async function m6() {
     const dirtyKept = b2.state === "uncommitted" && a2 && "why" in a2 && /uncommitted change/.test(a2.why) && !existsSync(join(pa, "NEWS-2.md")) && readFileSync(join(pa, "mine.txt"), "utf8") === "my work\n";
     g(pa, "add", "-A"); g(pa, "commit", "-qm", "mine");
     g(pa, "fetch", "-q"); const b3 = await PB.playbookState(false, pa), a3 = await PB.autoUpdate(b3);
-    const aheadKept = b3.ahead === 1 && b3.behind === 1 && a3 && "why" in a3 && /local commit/.test(a3.why) && !existsSync(join(pa, "NEWS-2.md")) && g(pa, "log", "-1", "--format=%s") === "mine";
+    // D108: local commits on a clean tree are put back on top of the newer versions by themselves
+    const aheadKept = b3.ahead === 1 && b3.behind === 1 && a3 && "updated" in a3 && /1 local commit kept on top/.test(a3.updated) && existsSync(join(pa, "NEWS-2.md")) && g(pa, "log", "-1", "--format=%s") === "mine" && g(pa, "rev-list", "--count", "HEAD..@{u}") === "0";
     g(pa, "reset", "-q", "--hard", "@{u}"); const none = await PB.autoUpdate(await PB.playbookState(false, pa));
     g(pb, "fetch", "-q"); g(pb, "merge", "-q", "--ff-only", "@{u}"); // the shared clone ends where it did before: on the newest version
-    check("playbook auto-update: only behind → fast-forwarded (named in the note); uncommitted changes or local commits → nothing touched, a plain reason; up to date → nothing (D75)",
+    check("playbook auto-update: only behind → fast-forwarded (named in the note); uncommitted changes → nothing touched, a plain reason; local commits → kept on top of the newer versions (D108); up to date → nothing (D75)",
       !!ffOk && !!dirtyKept && !!aheadKept && none === null, JSON.stringify({ b1: b1.state, a1, c1: c1.state, b2: b2.state, a2, b3: [b3.ahead, b3.behind], a3, none }));
   }
   // bump: superproject records the submodule commit, path-limited, despite ignore = all
@@ -934,7 +935,7 @@ async function m6() {
   const runId = sa.argv[0].match(/run ([0-9a-f]{8})/)?.[1] ?? "";
   const doneFile = sa.argv[0].match(/create the file (\S+) \(Write tool\)/)?.[1] ?? "";
   const RP = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
-  const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
+  const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push|rebase @\{u\}|rebase --continue|rebase --abort|stash push \*|stash pop|checkout -- \*|restore \*)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
     && tools.includes(`Read(${RP(r6)}/**)`) && tools.includes(`Edit(${RP(pb)}/**)`) && tools.includes("Bash(python3 bin/playbook-lint *)") && !tools.some((t) => /Bash\(git \*\)|Edit\(\/\/\*\*\)|Bash\(\*\)/.test(t));
   check("sync session: opening with digest + mark command, prompt appended, only narrow tools, cwd = playbook", sy.status === 201 && existsSync(digest) && readFileSync(digest, "utf8").includes(join(pA, "agent", "LEARNINGS.md"))
     && sa.argv.includes(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.cwd === pb, JSON.stringify(tools));
@@ -1605,6 +1606,15 @@ async function notesPhase() {
   const lines = out.split("\n").filter((l) => /^(ok  |FAIL) notes: /.test(l));
   for (const l of lines) { const m = l.match(/^(ok  |FAIL) (notes: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
   if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("notes: the notes test ran", false, (out + err).slice(-600));
+}
+
+// ================= D108 the playbook's own local changes: tools/suggest-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================
+async function suggestPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "suggest-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) suggest: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (suggest: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("suggest: the suggestion test ran", false, (out + err).slice(-600));
 }
 
 // ================= D103 hosted checks kept current: tools/workflow-test.ts (sample workflows, a stand-in GitHub), its checks as ours =================

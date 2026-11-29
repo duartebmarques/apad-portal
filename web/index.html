@@ -148,6 +148,20 @@
   <p id="repoint-msg" class="dim"></p>
   <div class="row end"><button id="repoint-cancel" type="button">Close</button> <button id="repoint-go" type="button" class="primary">Repoint</button></div>
 </dialog>
+<dialog id="suggest" aria-labelledby="suggest-title">
+  <h2 id="suggest-title">Suggest your playbook changes</h2>
+  <p class="dim">This computer may not change the playbook on GitHub, so its own changes stay here until the playbook's maintainers take them. APAD can send them as one suggestion (a pull request) from your GitHub account: a copy of the playbook is made under your account, these commits go to it, and the maintainers see the suggestion. Nothing is sent until you press Send. The commits become public with the name and e-mail they were made with, shown below.</p>
+  <p id="suggest-open" class="dim" hidden></p>
+  <p class="m-label">What goes</p>
+  <ul id="suggest-commits"></ul>
+  <pre id="suggest-stat" class="dim"></pre>
+  <p id="suggest-dirty" class="h-sum-warn" hidden></p>
+  <label for="suggest-title-in">Title</label> <input id="suggest-title-in" type="text" maxlength="200" autocomplete="off">
+  <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private)</label>
+  <textarea id="suggest-body" rows="6" maxlength="20000"></textarea>
+  <p id="suggest-msg" class="dim" role="status"></p>
+  <div class="row end"><button id="suggest-cancel" type="button">Close</button> <button id="suggest-go" type="button" class="primary">Send</button></div>
+</dialog>
 <dialog id="menu" aria-labelledby="menu-title">
   <div class="m-top"><button type="button" id="menu-back" class="m-back" aria-label="Back to the list">&#8249; Back</button><h2 id="menu-title">APAD</h2><span id="menu-where"></span><button type="button" id="menu-close" class="m-x" aria-label="Close the APAD menu">&times;</button></div>
   <div class="m-body">
