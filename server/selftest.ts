@@ -569,13 +569,13 @@ for await (const line of console) {
   // D94: the select view's copy takes Claude Code's own text from the session's transcript
   writeFileSync(transcript, [ // the transcript Claude Code reported for this session
     { type: "user", message: { role: "user", content: "print the command" } },
-    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls -la /tmp\n```" }, { type: "tool_use", input: { command: "echo hi", description: "Say hi" } }] } },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "Shown thinking, wrapped on screen." }, { type: "thinking", thinking: "", signature: "x" }, { type: "text", text: "```bash\nls -la /tmp\n```" }, { type: "tool_use", input: { command: "echo hi", description: "Say hi" } }] } },
     { type: "user", message: { role: "user", content: [{ type: "tool_result", content: [{ type: "text", text: "hi" }] }] } },
     { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "a subagent's" }] } },
     { type: "ai-title", aiTitle: "not a message" }].map((x) => JSON.stringify(x)).join("\n") + "\n{broken\n");
   const st94 = await get(`/api/session-text?id=${a.s.id}`), miss94 = await fetch(`${s3.base}/api/session-text?id=nope`, { headers: H() });
-  check("session text: a session's prompts, replies, tool commands and their output from its transcript, newest last; subagents and other lines skipped; an unknown session 404 (D94)",
-    JSON.stringify(st94.texts) === JSON.stringify(["print the command", "```bash\nls -la /tmp\n```", "echo hi", "Say hi", "hi"]) && miss94.status === 404, JSON.stringify(st94));
+  check("session text: a session's prompts, thinking, replies, tool commands and their output from its transcript, newest last; subagents and other lines skipped; an unknown session 404 (D94)",
+    JSON.stringify(st94.texts) === JSON.stringify(["print the command", "Shown thinking, wrapped on screen.", "```bash\nls -la /tmp\n```", "echo hi", "Say hi", "hi"]) && miss94.status === 404, JSON.stringify(st94));
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 
   // stop -> live sessions marked interrupted, screens saved; restart -> restored

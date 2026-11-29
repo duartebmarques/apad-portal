@@ -218,6 +218,7 @@ export function transcriptTexts(f: string | null, max = 256 * 1024): string[] {
     if (!Array.isArray(c)) continue;
     for (const p of c) {
       if (p?.type === "text") add(p.text);
+      else if (p?.type === "thinking") add(p.thinking); // shown on screen when Claude Code shows its thinking
       else if (p?.type === "tool_use" && p.input && typeof p.input === "object") { for (const k of ["command", "description", "file_path", "pattern", "url", "prompt", "content", "new_string"]) add(p.input[k]); }
       else if (p?.type === "tool_result") { if (typeof p.content === "string") add(p.content); else if (Array.isArray(p.content)) for (const q of p.content) if (q?.type === "text") add(q.text); }
     }
