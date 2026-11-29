@@ -239,7 +239,7 @@ async function cmdPrepare(a: string[]): Promise<number> {
 
 const sub = async (file: string, a: string[]) => Bun.spawn([BUN, join(APAD_DIR, file), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited;
 // D109: test runs that open ports, in the private test network where the machine needs one (Android's Linux terminal)
-const testSub = async (file: string, a: string[]) => Bun.spawn(quietNetArgv([BUN, join(APAD_DIR, file), ...a]), { stdio: ["inherit", "inherit", "inherit"] }).exited;
+const testSub = async (file: string, a: string[], internet = false) => Bun.spawn(quietNetArgv([BUN, join(APAD_DIR, file), ...a], { internet }), { stdio: ["inherit", "inherit", "inherit"] }).exited;
 
 const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
@@ -288,7 +288,7 @@ export async function main(argv: string[]): Promise<number> {
     case "prepare": return cmdPrepare(a);
     case "runtime": return sub("server/runtimes.ts", a);
     case "update": return sub("tools/update.ts", a);
-    case "release": return sub("tools/release.ts", a);
+    case "release": return testSub("tools/release.ts", a, true); // its real /usage check starts servers; it needs the internet
     case "integrate": return sub("server/integration.ts", a);
     case "playbook": return sub("server/playbook-cli.ts", a);
     case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)

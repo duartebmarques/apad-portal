@@ -532,16 +532,32 @@ export function addUserBin(): void {
 // D109: Android's Linux terminal (the Android Virtualization Framework's Debian VM) asks the phone to forward every TCP
 // port ≥ 1024 that starts listening anywhere in the VM, in any network namespace, and the phone shows a request for each.
 // Developer test runs open many short-lived ports, so there they run in a private network whose random ports are drawn
-// below 1024 (which the forwarder skips), as the user's own id again. Anything missing → the command runs as it is.
+// below 1024 (which the forwarder skips), as the user's own id again. With pasta (package passt) that network reaches
+// the internet (outgoing only: no port of the VM is opened for it); without, it has none. Anything missing → as it is.
 export const ANDROID_VM = !WIN && existsSync("/usr/bin/linux_vm_manager");
-const QUIET_NET = `ip link set lo up && printf 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start && printf "600 1023" > /proc/sys/net/ipv4/ip_local_port_range || exit 97
-u=$1 g=$2; shift 2; exec unshare -U --map-user="$u" --map-group="$g" env APAD_QUIET_NET=1 "$@"`;
-let quietOk: boolean | null = null;
-/** The argv that runs `argv` in the private test network where one is needed and can be made; else `argv` itself. */
-export function quietNetArgv(argv: string[]): string[] {
-  if (!ANDROID_VM || process.env.APAD_QUIET_NET || process.env.APAD_TEST_NET === "host") return argv;
-  const u = process.getuid?.(), g = process.getgid?.(); if (u === undefined || g === undefined) return argv;
-  const wrap = (a: string[]) => ["unshare", "-rn", "sh", "-c", QUIET_NET, "sh", String(u), String(g), ...a];
-  quietOk ??= (() => { try { return Bun.spawnSync(wrap(["true"]), { stdout: "ignore", stderr: "ignore", windowsHide: true }).exitCode === 0; } catch { return false; } })();
-  return quietOk ? wrap(argv) : argv;
+const LOW_PORTS = `printf 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start && printf "600 1023" > /proc/sys/net/ipv4/ip_local_port_range`;
+const BACK_TO_USER = `u=$1 g=$2 net=$3; shift 3; exec unshare -U --map-user="$u" --map-group="$g" env APAD_QUIET_NET="$net" "$@"`;
+const PASTA = ["pasta", "--config-net", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "-q", "--"]; // no forwards in either direction
+type Quiet = { wrap: (a: string[]) => string[]; internet: boolean } | null;
+let quiet: Quiet | undefined;
+function quietWay(): Quiet {
+  if (quiet !== undefined) return quiet;
+  const u = process.getuid?.(), g = process.getgid?.(); if (u === undefined || g === undefined) return (quiet = null);
+  const ok = (w: (a: string[]) => string[]) => { try { return Bun.spawnSync(w(["true"]), { stdout: "ignore", stderr: "ignore", windowsHide: true }).exitCode === 0; } catch { return false; } };
+  // pasta started with a command would also give it its own process and mount namespaces (process ids then differ from
+  // /proc); so the network namespace is made here and pasta joins it from outside, by the process that holds it
+  const inner = `i=0; while ! ip route 2>/dev/null | grep -q default; do i=$((i+1)); [ $i -gt 200 ] && exit 98; sleep 0.05; done; ${LOW_PORTS} || exit 97\n${BACK_TO_USER}`;
+  const outer = `exec 3<&0; unshare -rn sh -c '${inner.replace(/'/g, `'\\''`)}' sh "$@" <&3 & c=$!; me=$(readlink /proc/self/ns/net); j=0; while [ "$(readlink /proc/$c/ns/net 2>/dev/null)" = "$me" ] && [ $j -lt 200 ]; do j=$((j+1)); sleep 0.02; done; ${PASTA.slice(0, -1).join(" ")} -f "$c" >/dev/null 2>&1 </dev/null & p=$!; wait "$c"; r=$?; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; exit $r`;
+  const viaPasta = (a: string[]) => ["sh", "-c", outer, "sh", String(u), String(g), "internet", ...a];
+  const offline = (a: string[]) => ["unshare", "-rn", "sh", "-c", `ip link set lo up && ${LOW_PORTS} || exit 97\n${BACK_TO_USER}`, "sh", String(u), String(g), "offline", ...a];
+  return (quiet = Bun.which("pasta") && !process.env.APAD_TEST_NO_PASTA && ok(viaPasta) ? { wrap: viaPasta, internet: true } : ok(offline) ? { wrap: offline, internet: false } : null);
 }
+/** The argv that runs `argv` in the private test network where one is needed and can be made; else `argv` itself.
+ *  `internet`: the command needs it — run as it is when the private network would have none. */
+export function quietNetArgv(argv: string[], o: { internet?: boolean } = {}): string[] {
+  if (!ANDROID_VM || process.env.APAD_QUIET_NET || process.env.APAD_TEST_NET === "host") return argv;
+  const q = quietWay();
+  return q && (q.internet || !o.internet) ? q.wrap(argv) : argv;
+}
+/** Inside the private test network without the internet (APAD_QUIET_NET=offline). */
+export const quietOffline = () => process.env.APAD_QUIET_NET === "offline";

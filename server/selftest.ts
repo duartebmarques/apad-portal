@@ -2298,8 +2298,8 @@ console.log("stand-in installer: claude placed");`);
   if (real) {
     const pf = await CL.probeClaude(cfgWith(real, `- config_dir: ${fresh}\n`), { ...env, PATH: process.env.PATH! });
     // D109: the private test network has no internet; Claude Code's first screen then is its region notice, not onboarding
-    if (process.env.APAD_QUIET_NET) {
-      console.log("skip: real Claude Code's onboarding screen needs the internet (private test network; APAD_TEST_NET=host runs it)");
+    if (process.env.APAD_QUIET_NET === "offline") {
+      console.log("skip: real Claude Code's onboarding screen needs the internet (private test network without it: install passt, or APAD_TEST_NET=host)");
       check("real Claude Code, empty config dir: probe = installed, not signed in or not known offline, first-run pending", pf.state === "ok" && /^(none|unknown)$/.test(pf.signIn.state) && pf.onboardingPending && !pf.usable,
         JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending }));
       return;
