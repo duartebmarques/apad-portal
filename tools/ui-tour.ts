@@ -316,6 +316,47 @@ try {
     await shoot(pR, "menu-playbook-readonly", "APAD menu → Playbook when the playbook folder came without its history (a plain copy)", menuAt("playbook"), PAGES);
     await shoot(pR, "menu-health-readonly", "APAD menu → Health in that same state", menuAt("health"), PAGES);
     await pR.close(); await stop(sR); }
+  // 3c) D107 + D108: a playbook whose GitHub version moved on while it has a local commit and unsaved work, which this
+  // computer may not push (a stand-in GitHub), and a project set up with an older playbook
+  { const hub = join(tmp, "hub"), bare = join(hub, "keeper", "apad-playbook.git"), other = join(tmp, "pb-other"), pbL = join(tmp, "local", "agentic-pipeline-playbook");
+    const G = (dir: string, ...a: string[]) => Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Sample User", "-c", "user.email=sample@example.invalid", ...a], { stdout: "ignore", stderr: "ignore" });
+    mkdirSync(join(hub, "keeper"), { recursive: true }); mkdirSync(join(tmp, "local"), { recursive: true });
+    Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "master", bare]);
+    cpSync(pbDir, other, { recursive: true, filter: (f) => !/[\\/]\.git([\\/]|$)/.test(f) });
+    G(other, "init", "-q", "-b", "master"); G(other, "add", "-A"); G(other, "commit", "-qm", "playbook"); G(other, "remote", "add", "origin", bare); G(other, "push", "-q", "origin", "master");
+    Bun.spawnSync(["git", "clone", "-q", bare, pbL]); G(pbL, "config", "user.name", "Sample User"); G(pbL, "config", "user.email", "sample@example.invalid");
+    writeFileSync(join(other, "NEWER.md"), "# A newer note\n"); G(other, "add", "-A"); G(other, "commit", "-qm", "docs: a newer note"); G(other, "push", "-q", "origin", "master");
+    G(pbL, "fetch", "-q");
+    writeFileSync(join(pbL, "LOCAL-LESSON.md"), "# A lesson learned on this computer\n"); G(pbL, "add", "-A"); G(pbL, "commit", "-qm", "docs: a lesson learned on this computer");
+    writeFileSync(join(pbL, "UNSAVED.md"), "# Not saved yet\n");
+    const root2 = join(tmp, "Projects2"), shop = join(root2, "shop-api"); mkdirSync(shop, { recursive: true });
+    G(shop, "init", "-q", "-b", "main"); writeFileSync(join(shop, "README.md"), "# shop-api\n"); G(shop, "add", "-A"); G(shop, "commit", "-qm", "first");
+    const { stamp } = await import("../server/playbook"); stamp(pbL, shop, true, true); G(shop, "add", "-A"); G(shop, "commit", "-qm", "playbook files");
+    rmSync(join(shop, "agent", "KNOWN_ISSUES.md"), { force: true }); // a file a newer playbook stamps, missing here
+    const cfg2 = join(tmp, "cfg2.md"); writeFileSync(cfg2, readFileSync(cfg, "utf8").replace(/- root: .*\n- root: .*\n/, `- root: ${root2}\n`));
+    const { githubStandIn } = await import("./github-standin"); const gh = githubStandIn();
+    gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: false } }); gh.setLogin("sample-user");
+    try {
+      const sL = await startServer(join(tmp, "stateL"), { APAD_PLAYBOOK_DIR: pbL, APAD_TEST_GITHUB_BASE: hub, APAD_TEST_GITHUB_API: gh.url }, cfg2);
+      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) });
+      await Bun.sleep(1500); await sL.api("/api/playbook?fresh=1");
+      const pL = await b.page(sL.url);
+      await pL.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pL);
+      await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project was set up with an older playbook", async (pg) => { await pg.ev(closeAll); });
+      const clickText = (t: string) => `(()=>{const b=[...document.querySelectorAll('#pb-info button')].find((x)=>x.textContent.trim()===${J(t)}&&x.getClientRects().length);if(b)b.click();return !!b})()`;
+      await shoot(pL, "suggest-dialog", "after a click on \"Suggest them to the playbook…\": what would be sent, before anything is", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Suggest them to the playbook…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
+      await shoot(pL, "integrate-update-dialog", "after a click on \"Update shop-api…\": the add-a-project flow, for a project already set up", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Update shop-api…")); await Bun.sleep(1200); }, "#integ");
+      await shoot(pL, "home-playbook-combined", "after a click on \"Bring in the newer versions\": the local commit and the unsaved work kept on top of GitHub's version", async (pg) => { await pg.ev(closeAll); await pg.ev(clickText("Bring in the newer versions")); await Bun.sleep(4000); });
+      // the unsaved work saved: Send can be pressed; sent (a stand-in fork); sent again = the open suggestion is updated
+      G(pbL, "add", "-A"); G(pbL, "commit", "-qm", "docs: a second lesson");
+      gh.onFork((_f, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); Bun.spawnSync(["git", "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)]); });
+      await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500);
+      const openSug = async (pg: Page) => { await pg.ev(closeAll); await pg.ev(clickText("Suggest them to the playbook…") + "||" + clickText("Update the suggestion…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); };
+      await shoot(pL, "suggest-ready", "the suggestion dialog with two saved local commits: ready to send", openSug, "#suggest");
+      await shoot(pL, "suggest-sent", "after Send: the suggestion is on GitHub (a stand-in), with its link", async (pg) => { await openSug(pg); await pg.ev(`document.getElementById('suggest-go').click(); 1`); await pg.waitFor(`/Suggestion (sent|updated)/.test(document.getElementById('suggest-msg').textContent)`, 30000); }, "#suggest");
+      await shoot(pL, "suggest-open", "the dialog opened again while that suggestion is open: sending updates it", openSug, "#suggest");
+      await pL.close(); await stop(sL);
+    } finally { gh.stop(); } }
   // 4) never any data, the answer not understood
   const s3 = await startServer(join(tmp, "state3"));
   const p3 = await b.page(s3.url);
