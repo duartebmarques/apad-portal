@@ -9,5 +9,5 @@ Machine changes (outside this folder, each with how to undo it): none.
 Pending restore: none.
 In flight (started, not finished; with its task file): none.
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere.
-Next: the Windows suites for D21, D107, D108, D109 before the next regular release; an independent QA pass and a UX review of D107/D108.
+Next: the Windows suites for D21, D107, D108, D109 before the next regular release (published so far as a pre-release). QA and UX review of D107/D108 done; their findings fixed and re-checked.
 Private notes: `agent/private/` (never committed; missing = none).
