@@ -266,7 +266,7 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   }
   if (!st.behind) return null;
   const n = `GitHub has ${st.behind === 1 ? "a newer version" : `${st.behind} newer versions`} of the playbook`;
-  if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Bring in the newer versions" takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
+  if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Bring in the newer version${st.behind === 1 ? "" : "s"}" takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
   if (st.ahead) {
     // D108: local commits are put back on top of the newer versions by themselves when that works without a clash
     if (busy) return { why: `${n}, brought in after the playbook session ends (your ${st.ahead} change${st.ahead === 1 ? "" : "s"} saved here but not shared yet kept)` };
