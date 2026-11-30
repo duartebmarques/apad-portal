@@ -522,6 +522,18 @@ for await (const line of console) {
   const d3 = await until(() => stops() === 3, 4000) && await until(() => dones() === 2, 3000);
   check("done sound: Claude Code's Stop hook (silent, exit 0) → \"done\" pushed to the open pages; switched off in Settings → nothing, at once, for a live session; back on → pushed again (D111)",
     hookSet?.type === "command" && d1 && dOff.status === 200 && d2 && offCount === 1 && d3, JSON.stringify([hookSet, d1, dOff.status, d2, offCount, d3, vb.text.slice(-80)]));
+  {
+    // two turn ends within one timestamp tick (FAT/exFAT keep 2 s mtimes): the second is still seen
+    const { UsageStore } = await import("./usage.ts");
+    const { utimesSync } = await import("node:fs");
+    const us = new UsageStore(mkdtempSync(join(tmpdir(), "apad-done-")), () => "subscription");
+    const mark = us.doneFile("t"), tick = new Date(Math.floor(Date.now() / 2000) * 2000 + 60000), t0 = Date.now() + 1000;
+    mkdirSync(join(mark, ".."), { recursive: true });
+    writeFileSync(mark, `${t0}\n`); utimesSync(mark, tick, tick); const p1 = us.pollDone("t"), p1b = us.pollDone("t");
+    writeFileSync(mark, `${t0 + 700}\n`); utimesSync(mark, tick, tick); const p2 = us.pollDone("t");
+    check("done sound: a second turn end with the same file time (coarse FAT/exFAT timestamps) is still pushed once (D111)",
+      p1 === t0 && p1b === null && p2 === t0 + 700, JSON.stringify([p1, p1b, p2, t0]));
+  }
 
   // modes
   // QB-02: never rewritten — conflicting flags / --settings / unterminated quotes refused, flag named
