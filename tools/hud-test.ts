@@ -295,7 +295,7 @@ try {
     const tasks0 = (await api("/api/sessions")).j.sessions?.length, ins = await api("/api/hud/install", "POST");
     check("QJ-10: POST /api/hud/install when the probe is not 'install' → 409 with the probe's own text, no task started", ins.status === 409 && /is installed and set up/.test(ins.j.error ?? "") && (await api("/api/sessions")).j.sessions?.length === tasks0, JSON.stringify(ins));
     const hl = await api("/api/health");
-    check("Health has a 'claude hud' row in plain words", hl.j.results?.some((r: any) => r.name === "claude hud"), JSON.stringify(hl.j.results?.map((r: any) => r.name)));
+    check("Health has a 'claude hud' row in plain words", hl.j.results?.some((r: any) => r.name === "claude hud"), JSON.stringify({ status: hl.status, names: hl.j.results?.map((r: any) => r.name), j: hl.j.results ? undefined : hl.j }).slice(0, 800));
   } finally { try { await fetch(`http://127.0.0.1:${port}/api/stop`, { method: "POST", headers: { authorization: "Bearer fake-hud-test-token-0123456789" } }); } catch {} await Promise.race([srv.exited, Bun.sleep(8000)]); try { srv.kill("SIGKILL"); } catch {} }
 } catch (e) { check("ran to the end", false, String((e as Error).stack || e)); } // a timeout's error has an empty stack
 finally {
