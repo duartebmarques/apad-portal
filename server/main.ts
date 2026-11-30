@@ -295,13 +295,15 @@ setInterval(async () => { // D96: the folders sessions work in, re-checked: chea
 }, Number(process.env.APAD_GIT_POLL_MS) || 5 * 60e3);
 setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
+// D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
+setInterval(() => { for (const d of sessions.pollDone()) if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); }, 1000);
 
 const PLAYBOOK = playbookDir(); // env APAD_PLAYBOOK_DIR: tests only
 const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -356,7 +358,7 @@ function updateNote() {
 function configInfo() {
   const mig = migrationInfo();
   return { devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +

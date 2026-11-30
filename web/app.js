@@ -1482,6 +1482,7 @@
   // ---- Settings (non-secret keys) ----
   const SETTING_UI = [ // D76: plain labels; the rare ones under "More settings"
     ["root", "Project folders (one per line)", "multi"], ["new_projects_root", "Where new projects go", "multi"], ["playbook_sync", "Collect new lessons for the playbook", "sync"], ["user", "GitHub user name (optional)", "text"],
+    ["done_sound", "Play a short sound when Claude finishes and waits for you (on this page, also on a phone; tap the page once so the browser allows sound)", "noyes"],
     ["remote_control", "Remote Control for new sessions (Yes: you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account; this page itself stays on this computer)", "noyes"],
     ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
     ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
@@ -1862,6 +1863,50 @@
     if (window.ResizeObserver) { const ro = new ResizeObserver(fh); ro.observe($("usage")); ro.observe($("keys")); } fh(); }
   function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); renderSessions(); }
 
+  // ---- D111 done sound: a session's Claude Code finished its turn (its Stop hook, pushed as "done") → a short
+  // fanfare, C5 E5 G5 C6, made here (no sound file). Browsers let a page play sound only after the user has
+  // touched it: the first tap or key unlocks it; before that, or when the browser refuses, nothing plays.
+  const doneSound = (() => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const RATE = 44100, NOTES = [[523.25, 0.13], [659.25, 0.13], [783.99, 0.13], [1046.5, 0.45]];
+    /** mono samples: per note sum over k=1..3 of sin(2π·f·k·t)/k · 0.28 · min(1, i/400) · (1 − i/n)^0.6, clipped */
+    function samples() {
+      const out = [];
+      for (const [f, d] of NOTES) {
+        const n = Math.floor(RATE * d);
+        for (let i = 0; i < n; i++) {
+          const t = i / RATE, env = Math.min(1, i / 400) * Math.pow(1 - i / n, 0.6);
+          let v = 0; for (let k = 1; k <= 3; k++) v += Math.sin(2 * Math.PI * f * k * t) / k;
+          out.push(Math.max(-1, Math.min(1, v * 0.28 * env)));
+        }
+      }
+      return out;
+    }
+    let ctx = null, buf = null;
+    const st = { played: 0, samples };
+    function unlock() {
+      if (!AC) return;
+      try {
+        if (!ctx) { ctx = new AC(); const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); } // a silent sample: what some phones need to count the tap
+        if (ctx.state !== "running") ctx.resume().catch(() => {});
+      } catch {}
+    }
+    for (const ev of ["pointerdown", "keydown", "touchend"]) document.addEventListener(ev, unlock, { capture: true, passive: true });
+    st.play = () => {
+      if (!ctx) return; // never touched: the browser would refuse anyway
+      const go = () => {
+        if (ctx.state !== "running") return;
+        try {
+          if (!buf) { const a = samples(); buf = ctx.createBuffer(1, a.length, RATE); buf.getChannelData(0).set(a); }
+          const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination); s.start(); st.played++;
+        } catch {}
+      };
+      if (ctx.state === "running") go(); else ctx.resume().then(go, () => {});
+    };
+    return st;
+  })();
+  window.apad.doneSound = doneSound; // tests
+
   let offlineHelp = null, offlineNote = false;
   let events = null, eventsRetry = null, projTimer = null, integTimer = null;
   function openEvents() {
@@ -1875,6 +1920,7 @@
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
       else if (m.type === "usage") setUsage(m.usage);
+      else if (m.type === "done") { if (info.doneSound !== false) doneSound.play(); }
       else if (m.type === "config") setInfo(m.info);
       else if (m.type === "playbook") setPlaybook(m.playbook);
       else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}), 200); }

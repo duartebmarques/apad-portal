@@ -8,10 +8,12 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 - access_token:
 - scrollback_bytes:
 - device_name:
+- done_sound:
 > access_token blank = one is generated on first start and kept in the PERSONAL folder; one written here needs 16+ characters.
 > scrollback_bytes = per-session replay buffer for reattach (default 2097152 = 2 MiB).
 > bind: keep 127.0.0.1 (this machine only; `localhost` means the same). Remote access is deliberately not set up yet; any other address exposes a shell to the network over plain HTTP, protected only by the access_token.
 > device_name = how this computer is named in Remote Control's session list (blank = this computer's own name).
+> done_sound blank = yes: when Claude finishes its turn in a session and waits for you, every open APAD page plays a short fanfare (also on a phone). Browsers allow sound only after you have tapped or typed on the page once. no = silent.
 
 ## Projects
 - root: ~/Projects

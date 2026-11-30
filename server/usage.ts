@@ -47,10 +47,22 @@ export function originalStatusLine(cfg: Config, projectDir: string, projectSetti
  *  original command travel as [A-Za-z0-9_-] only; null = this folder's path cannot be written that way. */
 export function wrapperCommand(usageFile: string, origCmd: string): string | null {
   const id = basename(usageFile).replace(/\.json$/, ""), b64 = origCmd ? Buffer.from(origCmd, "utf8").toString("base64url") : "-";
-  if (!WIN) return `${shq(process.execPath)} ${shq(WRAPPER)} ${id} ${b64}`;
-  const script = WRAPPER.replace(/\\/g, "/");
+  return bunCommand(WRAPPER, [id, b64]);
+}
+/** `<bun> '<script>' <args>` read the same way by sh, Git Bash and PowerShell (see wrapperCommand); args are
+ *  [A-Za-z0-9_-] only. null = the script's path cannot be written that way on Windows. */
+function bunCommand(file: string, args: string[]): string | null {
+  if (!WIN) return [shq(process.execPath), shq(file), ...args].join(" ");
+  const script = file.replace(/\\/g, "/");
   if (script.includes("'")) return null; // a ' in the folder path: neither shell's quoting covers both
-  return `bun '${script}' ${id} ${b64}`;
+  return [`bun '${script}'`, ...args].join(" ");
+}
+
+/** D111: Claude Code's Stop hook (it has finished its turn and waits for the user) → server/donehook.ts marks
+ *  <usage dir>/<id>.done; the server sees the mark change and the portal plays the done sound (setting done_sound). */
+export const DONE_HOOK = join(APAD_DIR, "server", "donehook.ts");
+export function doneHookCommand(usageFile: string): string | null {
+  return bunCommand(DONE_HOOK, [basename(usageFile).replace(/\.json$/, "")]);
 }
 
 /** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
@@ -170,8 +182,27 @@ export class UsageStore {
   }
 
   forget(id: string) {
-    this.sessions.delete(id); this.mtimes.delete(id);
-    rmSync(this.file(id), { force: true });
+    this.sessions.delete(id); this.mtimes.delete(id); this.doneSeen.delete(id);
+    rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true });
+  }
+
+  /** D111: the turn-end mark of a session (written by server/donehook.ts). */
+  doneFile(id: string) { return join(this.dir, `${id}.done`); }
+  private doneSeen = new Map<string, { m: number; at: number }>();
+  private readonly started = Date.now();
+  /** The time of a turn end newer than the last one seen (and than this server's start), else null. A cheap stat
+   *  each time; the file (the hook's clock time, so a coarse file system's mtime does not matter) only on a change. */
+  pollDone(id: string): number | null {
+    const f = this.doneFile(id), prev = this.doneSeen.get(id);
+    let m: number;
+    try { m = statSync(f).mtimeMs; } catch { return null; }
+    if (prev && prev.m === m) return null;
+    let at: number;
+    try { at = Number(readFileSync(f, "utf8").trim()); } catch { return null; }
+    if (!Number.isFinite(at)) return null; // partial file: next poll
+    const last = prev?.at ?? this.started;
+    this.doneSeen.set(id, { m, at: Math.max(at, last) });
+    return at > last ? at : null;
   }
 
   snapshot() {
