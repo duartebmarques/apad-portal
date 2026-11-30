@@ -772,12 +772,14 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(`document.activeElement && document.activeElement.blur(); 0`); await p1.key("Shift", { code: "ShiftLeft", vk: 16 }); // the user's gesture that lets the page play sound
     const p0 = await played(); mark();
     const playedOn = await p1.waitFor(`window.apad.doneSound.played === ${p0 + 1}`, 4000);
+    const asleep = await p1.waitFor(`window.apad.doneSound.state() === "suspended"`, 5000); // D114: no stream held open after it
     await p1.ev(`(()=>{document.getElementById('set-done_sound').value='no'; ${row("done_sound")}.querySelector('button').click()})()`);
     const dsSaved = await until(() => /- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
     await Bun.sleep(600); mark(); await Bun.sleep(2000); const pOff = await played();
     await p1.ev(`(()=>{document.getElementById('set-done_sound').value=''; ${row("done_sound")}.querySelector('button').click()})()`);
     const dsBack = await until(() => !/- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
-    check("Settings: done sound shows Yes by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
+    check("Done sound: the page's audio is suspended again shortly after the fanfare, so no audio stream stays open (D114)", asleep, String(await p1.ev(`window.apad.doneSound.state()`)));
+  check("Settings: done sound shows Yes by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
       dsRow?.v === "" && dsRow.shown === "Yes" && /finishes/.test(dsRow.label) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,
       JSON.stringify({ dsRow, same, got: { n: got.n, peak: got.peak }, live: !!live, p0, playedOn, dsSaved, pOff, dsBack, ctx: await p1.ev(`(()=>{try{return typeof AudioContext}catch(e){return String(e)}})()`) }));
   }

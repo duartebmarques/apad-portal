@@ -1882,13 +1882,17 @@
       }
       return out;
     }
-    let ctx = null, buf = null;
-    const st = { played: 0, samples };
+    let ctx = null, buf = null, rest = null, playing = 0;
+    const st = { played: 0, samples, state: () => (ctx ? ctx.state : "none") };
+    // D114: a running context holds an audio stream open (the sound device stays awake and the computer looks as if it
+    // plays sound), so it is suspended shortly after each tap and each fanfare; a page touched once may resume it later
+    const sleepSoon = (ms) => { clearTimeout(rest); rest = setTimeout(() => { if (ctx && !playing && ctx.state === "running") ctx.suspend().catch(() => {}); }, ms); };
     function unlock() {
       if (!AC) return;
       try {
         if (!ctx) { ctx = new AC(); const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); } // a silent sample: what some phones need to count the tap
         if (ctx.state !== "running") ctx.resume().catch(() => {});
+        sleepSoon(2000);
       } catch {}
     }
     for (const ev of ["pointerdown", "keydown", "touchend"]) document.addEventListener(ev, unlock, { capture: true, passive: true });
@@ -1898,7 +1902,9 @@
         if (ctx.state !== "running") return;
         try {
           if (!buf) { const a = samples(); buf = ctx.createBuffer(1, a.length, RATE); buf.getChannelData(0).set(a); }
-          const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination); s.start(); st.played++;
+          const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination);
+          playing++; clearTimeout(rest); s.onended = () => { playing = Math.max(0, playing - 1); sleepSoon(500); };
+          s.start(); st.played++;
         } catch {}
       };
       if (ctx.state === "running") go(); else ctx.resume().then(go, () => {});
