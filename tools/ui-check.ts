@@ -57,7 +57,11 @@ const prog = join(tmp, "prog.sh");
 // file and every session spun emitting queries (the runner then crawled). Only sessions started while ctl.on
 // exists poll, and they stop when it is removed after the reply checks.
 // APAD's Claude Code probe calls --version/--help/auth: answer at once (this test program is "not a working Claude Code")
-writeFileSync(prog, `case "$1" in --version|--help|auth) echo "not claude"; exit 1;; esac\nstty raw -echo\nif [ -f '${ctlOn}' ]; then ( last=0; while [ -f '${ctlOn}' ]; do n=; read -r n < '${ctl}'; if [ -n "$n" ] && [ "$n" != "$last" ]; then last=$n; printf '\\033[c\\033[5n\\033]11;?\\033\\\\'; fi; sleep 0.2; done ) & fi\nexec cat -v > '${rec}'\n`);
+// D116/D117: the paste checks read input as Claude Code does (a Bun program in raw mode that asks for bracketed paste;
+// on Windows it gets the console layer's own VT input, which Git Bash's cat does not): each chunk as JSON text → rec2
+const bunRec = join(tmp, "bunrec.js"), rec2 = join(tmp, "rec2.txt");
+writeFileSync(bunRec, `const fs = require("fs"); process.stdin.setRawMode(true); process.stdout.write("\\x1b[?2004hBUNREC\\r\\n");\nprocess.stdin.on("data", (d) => fs.appendFileSync(${JSON.stringify(rec2)}, JSON.stringify(d.toString("utf8")).slice(1, -1)));\n`);
+writeFileSync(prog, `case "$1" in --version|--help|auth) echo "not claude"; exit 1;; esac\nfor a in "$@"; do [ "$a" = --bunrec ] && exec "${process.execPath.replace(/\\/g, "/")}" "${bunRec.replace(/\\/g, "/")}"; done\nstty raw -echo\nif [ -f '${ctlOn}' ]; then ( last=0; while [ -f '${ctlOn}' ]; do n=; read -r n < '${ctl}'; if [ -n "$n" ] && [ "$n" != "$last" ]; then last=$n; printf '\\033[c\\033[5n\\033]11;?\\033\\\\'; fi; sleep 0.2; done ) & fi\nexec cat -v > '${rec}'\n`);
 const cfg = join(tmp, "cfg.md");
 const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
 writeFileSync(cfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${prog}\n- config_dir: ${cfgDir}\n`);
@@ -274,22 +278,32 @@ try {
   // ---- D116: Ctrl+V pastes the browser's clipboard (not the ^V byte); no text and no image, or no paste event → ^V ----
   // ---- D117: a pasted image is saved by the server and its path pasted, marked as a paste ----
   if (process.platform !== "darwin") {
-    await p1.ev(`window.__kd = []; document.addEventListener('keydown', (e) => { if (e.code === 'KeyV') window.__kd.push(e.defaultPrevented); }); 0`);
+    const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
+    const psr = await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: "paste-rec", args: "--bunrec" }) }), psj = await psr.json() as any, ps = psj.session ?? {};
+    await p1.waitFor(`[...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000);
+    await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('paste-rec')).querySelector('.item').click(); 0`);
+    const moded = await p1.waitFor(`window.apad.term.modes.bracketedPasteMode === true`, 8000);
+    await p1.ev(`window.apad.term.focus(); window.__kd = []; document.addEventListener('keydown', (e) => { if (e.code === 'KeyV') window.__kd.push(e.defaultPrevented); }); 0`);
+    const r2 = () => { try { return readFileSync(rec2, "utf8"); } catch { return ""; } };
     const ta = `document.querySelector('.xterm-helper-textarea')`;
     const pasteEv = (fill: string) => p1.ev(`(()=>{const d=new DataTransfer();${fill};${ta}.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));return 0})()`);
-    const after = async (act: () => Promise<unknown>, settle = 700) => { const m0 = recText().length; await act(); await until(() => recText().length > m0, 4000); await Bun.sleep(settle); return recText().slice(m0); };
+    const after = async (act: () => Promise<unknown>, settle = 700) => { const m0 = r2().length; await act(); await until(() => r2().length > m0, 4000); await Bun.sleep(settle); return r2().slice(m0); };
     const realKey = await after(() => p1.key("v", { code: "KeyV", vk: 86, mod: 2 })); // headless: a real paste event with an empty clipboard
-    const text = await after(() => pasteEv(`d.setData('text/plain','pasted words')`));
+    const text = await after(() => pasteEv(`d.setData('text/plain','pasted\\nwords')`));
     const noEvent = await after(() => p1.ev(`${ta}.dispatchEvent(new KeyboardEvent('keydown',{key:'v',code:'KeyV',keyCode:86,ctrlKey:true,bubbles:true,cancelable:true}))`));
     const kd = await p1.ev(`JSON.stringify(window.__kd.slice(0,1))`);
-    check("Ctrl+V (D116): the browser's paste is not cancelled; its text arrives as typed text, not ^V; an empty paste or no paste event sends ^V once",
-      kd === "[false]" && realKey === "^V" && text === "pasted words" && noEvent === "^V", JSON.stringify({ kd, realKey, text, noEvent }));
+    const B0 = "\\u001b[200~", B1 = "\\u001b[201~"; // as JSON text
+    check("Ctrl+V (D116): the browser's paste is not cancelled; its text reaches the program as one marked paste (its bracketed-paste mode reached the page), not ^V; an empty paste or no paste event sends ^V once",
+      moded && kd === "[false]" && realKey === "\\u0016" && text === `${B0}pasted\\rwords${B1}` && noEvent === "\\u0016", JSON.stringify({ moded, kd, realKey, text, noEvent, start: psr.status, err: psj.error }));
     const png = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
     const img = await after(() => pasteEv(`d.items.add(new File([new Uint8Array(${JSON.stringify(png)})],'shot.png',{type:'image/png'}))`), 300);
-    const path = img.match(/^\^\[\[200~(.+)\^\[\[201~$/)?.[1] ?? "";
+    const path = img.startsWith(B0) && img.endsWith(B1) ? JSON.parse(`"${img.slice(B0.length, -B1.length)}"`) : "";
     let saved = false; try { saved = Buffer.compare(readFileSync(path), Buffer.from(png)) === 0; } catch {}
-    check("image paste (D117): the image is saved outside the APAD folder and its path pasted with the paste marks", saved && !path.startsWith(APAD_DIR) && /paste-.*\.png$/.test(path), JSON.stringify({ img, saved }));
+    check("image paste (D117): the image is saved outside the APAD folder and its path reaches the program as one marked paste", saved && !path.startsWith(APAD_DIR) && /paste-.*\.png$/.test(path), JSON.stringify({ img, saved }));
     try { rmSync(path, { force: true }); } catch {}
+    await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: H });
+    await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('qa')).querySelector('.item').click(); 0`);
+    await p1.waitFor(`![...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
   }
   await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
   const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";

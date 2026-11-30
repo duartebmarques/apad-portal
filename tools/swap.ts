@@ -32,7 +32,13 @@ const P = (root: string, rel: string) => join(root, ...rel.split("/"));
 export function readJournal(apad: string): Journal | null { try { return JSON.parse(readFileSync(jfile(apad), "utf8")); } catch { return null; } }
 export function saveJournal(apad: string, j: Journal) {
   mkdirSync(upd(apad), { recursive: true, mode: 0o700 });
-  const f = jfile(apad), t = `${f}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(j, null, 1) + "\n", { mode: 0o600 }); renameSync(t, f);
+  const f = jfile(apad), t = `${f}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(j, null, 1) + "\n", { mode: 0o600 });
+  // Windows refuses to replace a file another program is reading at that moment (the server and the portal read the
+  // journal while it changes): a short retry, as for the program files
+  for (const t0 = Date.now(); ;) {
+    try { renameSync(t, f); return; }
+    catch (e) { if (!["EPERM", "EBUSY", "EACCES"].includes((e as any)?.code) || Date.now() - t0 >= 5000) { try { rmSync(t, { force: true }); } catch {} throw e; } sleep(50); }
+  }
 }
 export const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return (e as any)?.code === "EPERM"; } };
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");

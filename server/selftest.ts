@@ -797,7 +797,8 @@ async function m4m5() {
   const nd = join(root2, "fresh-one");
   const nv = np.j.session ? await view(np.j.session.id) : null;
   check("new project: stamped from the playbook (CLAUDE.md, agent/, git) + session opened in it", np.status === 201 && existsSync(join(nd, "CLAUDE.md"))
-    && existsSync(join(nd, "agent", "STATUS.md")) && existsSync(join(nd, ".git")) && !!nv?.text.includes(`CWD:${nd}`), np.j.error ?? "");
+    && existsSync(join(nd, "agent", "STATUS.md")) && existsSync(join(nd, ".git")) && !!nv?.text.includes(`CWD:${nd}`),
+    JSON.stringify({ status: np.status, error: np.j.error, files: ["CLAUDE.md", "agent/STATUS.md", ".git"].filter((f) => !existsSync(join(nd, f))), screen: nv?.text.slice(-300) }));
   check("new project: listed afterwards", (await get("/api/projects")).projects.some((p: any) => p.name === "fresh-one"));
   const um = process.umask();
   check("new project files get the user's umask, not 077 (QC-10)", (require("node:fs").statSync(join(nd, "CLAUDE.md")).mode & 0o777) === (0o666 & ~um), (require("node:fs").statSync(join(nd, "CLAUDE.md")).mode & 0o777).toString(8));
