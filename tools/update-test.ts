@@ -207,7 +207,7 @@ try {
   check("a held program file: rolled back and named — \"‹file› is in use by another program. Close it, then choose Retry.\"", ok4 && info4?.file === held && info4?.error === `${held} is in use by another program. Close it, then choose Retry.` && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
   if (holder) { holder.kill(); await holder.exited; holder = null; heldNow = ""; } else rmSync(lockFile, { force: true });
   const ok5 = await restartVia("/api/update/apply", "done");
-  check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, diff(tree(B), tree(A)).join(", "));
+  check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }).slice(0, 1500));
 
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
@@ -227,7 +227,7 @@ try {
   SW.saveJournal(A, j); SW.place(A, j); j.state = "swapping"; SW.saveJournal(A, j); // all files placed, then the swapper "died"
   const mid = diff(T0, tree(A)).length;
   const st2 = cli("start", "-d"); pids.add(pidNow());
-  check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state]));
+  check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state, ok6 ? null : lastApply]));
 
   // ---- no old manifest → nothing is deleted ----
   rmSync(join(A, "program-manifest.json"));
