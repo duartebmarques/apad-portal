@@ -144,7 +144,7 @@ export interface Meta {
   integrate?: { pb: string; untrusted: boolean; opening: string };
   /** D95 Remote Control: asked for at the start (with the name it shows), or why not; `link` = Claude Code's own
    *  session on claude.ai once its Remote Control is connected (read from Claude Code's session list) */
-  rc?: { on: boolean; name?: string; why?: string; own?: boolean; link?: string | null };
+  rc?: { on: boolean; name?: string; why?: string; own?: boolean; link?: string | null; machineLogin?: boolean };
   /** R10-01: started again without Remote Control after Claude Code stopped right away with it */
   noRc?: boolean; retryOf?: string;
 }
@@ -239,6 +239,7 @@ export class Session {
       const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
       if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
     }
+    if (this.meta.rc?.on && this.meta.rc.machineLogin) delete env.CLAUDE_CODE_OAUTH_TOKEN; // D113
     return env;
   }
 
@@ -590,6 +591,8 @@ export class SessionManager {
 
   /** R12: the probe's sign-in answer (set with caps). */
   signIn: { state: string; method?: string } | null = null;
+  /** D113: this computer's own login when a portable token is set (probe) */
+  machineSignIn: { state: string; method?: string } | null = null;
   /** D95: does this Claude Code list --remote-control (null = not known yet); refused once in this run → no more tries */
   rcKnown: boolean | null = null;
   rcRefused = false; rcVersion: string | null = null;
@@ -606,14 +609,16 @@ export class SessionManager {
     if (this.rcKnown === null) return off("APAD was still checking which options this Claude Code takes");
     if (this.rcKnown === false) return off("this Claude Code is too old for it (update Claude Code)");
     if (cfg.apiKey) return off("Claude Code is signed in with an API key here; Remote Control needs this computer's own claude.ai sign-in");
-    if (cfg.oauthToken) return off("the portable sign-in token cannot use Remote Control (Claude Code allows it only with this computer's own claude.ai sign-in)");
-    const si = this.signIn;
+    // D113: the portable token cannot use Remote Control; this computer's own claude.ai login can, so the session uses that one
+    const ms = this.machineSignIn, own = !!cfg.oauthToken && ms?.state === "machine" && (!ms.method || ms.method === "claude.ai");
+    if (cfg.oauthToken && !own) return off("the portable sign-in token cannot use Remote Control, and this computer has no claude.ai sign-in of its own (sign in once in a session with /login)");
+    const si = own ? ms : this.signIn;
     if (si && (si.state === "none" || si.state === "expired")) return off("Claude Code is not signed in on this computer");
     if (si && si.state === "machine" && si.method && si.method !== "claude.ai") return off(`Claude Code is signed in with ${si.method}; Remote Control needs a claude.ai sign-in`);
     const v = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"].find((k) => env[k]);
     if (v) return off(`${v} is set on this computer; Remote Control works only with Anthropic's own service and its feature checks`);
     const name = rcName(cfg.deviceName || hostname(), meta);
-    meta.rc = { on: true, name, link: null };
+    meta.rc = { on: true, name, link: null, ...(own ? { machineLogin: true } : {}) };
     return ["--remote-control", name];
   }
   /** D95: whether a session's Remote Control is connected, from Claude Code's own list of running sessions

@@ -2901,9 +2901,9 @@ async function sessionStartPhase() {
   let nCfg = 0; const cfgOf = (t: string) => { const f = join(tmp, `ss-cfg-${nCfg++}.md`); writeFileSync(f, t); return loadConfig(f); };
   // Remote Control (D95): the rules, straight on the method (no server needed)
   const meta = (o: any = {}) => ({ id: "x", path: "/p/proj", name: "proj", label: "fix it", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "", endedAt: null, exitCode: null, state: "live", ...o });
-  const rc = (cfgText: string, o: { caps?: any; signIn?: any; meta?: any; env?: Record<string, string>; refused?: boolean } = {}) => {
+  const rc = (cfgText: string, o: { caps?: any; signIn?: any; machineSignIn?: any; meta?: any; env?: Record<string, string>; refused?: boolean } = {}) => {
     const keep: Record<string, string | undefined> = {}; for (const [k, v] of Object.entries(o.env ?? {})) { keep[k] = process.env[k]; process.env[k] = v; }
-    try { const m = meta(o.meta); const a = SessionManager.prototype.rcArg.call({ cfg: cfgOf(cfgText), caps: o.caps ?? {}, rcKnown: o.caps?.remoteControl === false ? false : o.caps?.remoteControl === null ? null : true, rcRefused: !!o.refused, signIn: o.signIn ?? { state: "machine", method: "claude.ai" } }, m); return { a, rc: m.rc }; }
+    try { const m = meta(o.meta); const a = SessionManager.prototype.rcArg.call({ cfg: cfgOf(cfgText), caps: o.caps ?? {}, rcKnown: o.caps?.remoteControl === false ? false : o.caps?.remoteControl === null ? null : true, rcRefused: !!o.refused, signIn: o.signIn ?? { state: "machine", method: "claude.ai" }, machineSignIn: o.machineSignIn ?? null }, m); return { a, rc: m.rc, m }; }
     finally { for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
   };
   const on = rc("## Portal\n- device_name: Laptop\n"), named = rc(""), off = rc("## Claude\n- remote_control: no\n"), tokenC = rc("## Claude\n- oauth_token: sk-ant-" + "oat01-" + "x".repeat(60) + "\n");
@@ -2917,6 +2917,18 @@ async function sessionStartPhase() {
     && [off, tokenC, key, old, out, consoleL, envB].every((x) => x.a.length === 0 && x.rc?.on === false && !!x.rc.why) && /Settings/.test(off.rc!.why!) && /portable/.test(tokenC.rc!.why!) && /API key/.test(key.rc!.why!) && /too old/.test(old.rc!.why!) && /ANTHROPIC_BASE_URL/.test(envB.rc!.why!)
     && own.a.length === 0 && own.rc?.on === true && own.rc.own === true,
     JSON.stringify({ on, named, off, tokenC, key, old, out, consoleL, own, envB, unknown }));
+  { // D113: with the portable token, Remote Control uses this computer's own claude.ai login, and the session gets no token
+    const tok = "## Claude\n- oauth_token: sk-ant-" + "oat01-" + "y".repeat(60) + "\n", tCfg = cfgOf(tok);
+    const tOwn = rc(tok, { signIn: { state: "token" }, machineSignIn: { state: "machine", method: "claude.ai" } });
+    const tCon = rc(tok, { signIn: { state: "token" }, machineSignIn: { state: "machine", method: "console" } }), tExp = rc(tok, { signIn: { state: "token" }, machineSignIn: { state: "expired", method: "claude.ai" } });
+    const tOff = rc(tok + "- remote_control: no\n", { signIn: { state: "token" }, machineSignIn: { state: "machine", method: "claude.ai" } });
+    const { Session } = await import("./sessions") as any;
+    const envOf = (m: any) => Session.prototype.envFor.call({ meta: m, mgr: { usageDir: tmp } }, tCfg);
+    check("remote control with the portable token: on with this computer's own claude.ai login, and that session starts without the token; off (with the reason) with no, an expired or a non-claude.ai own login, or when switched off (D113)",
+      tOwn.a[0] === "--remote-control" && tOwn.rc?.machineLogin === true && !("CLAUDE_CODE_OAUTH_TOKEN" in envOf(tOwn.m)) && tokenC.rc?.on === false && /no claude\.ai sign-in of its own/.test(tokenC.rc!.why!)
+      && [tCon, tExp, tOff].every((x) => x.a.length === 0 && x.rc?.on === false) && /^sk-ant-oat01-/.test(envOf(tOff.m).CLAUDE_CODE_OAUTH_TOKEN ?? "") && /^sk-ant-oat01-/.test(envOf(tCon.m).CLAUDE_CODE_OAUTH_TOKEN ?? ""),
+      JSON.stringify({ tOwn: tOwn.rc, tCon: tCon.rc, tExp: tExp.rc, tOff: tOff.rc }));
+  }
   check("remote control name: helpers by their job, control and direction characters removed, at most 80 characters (D95)",
     rcName("Laptop", { mode: "helper", name: "x", path: "/a", label: "" }) === "Laptop · APAD settings helper" && rcName("Laptop", { mode: "sync", path: "/a", label: "" }) === "Laptop · playbook sync"
     && rcName("Lap\u202etop\x07", { mode: "new", name: "p", path: "/a", label: "a\nb" }) === "Laptop · p · a b" && rcName("D".repeat(50), { mode: "new", name: "p".repeat(50), path: "/a", label: "" }).length === 80);

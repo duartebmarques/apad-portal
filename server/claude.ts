@@ -43,6 +43,8 @@ export interface Probe {
   state: "ok" | "missing" | "not-runnable" | "hangs" | "error" | "rejects-flags";
   detail: string; version: string | null; caps: Record<Cap, boolean>; missingCaps: Cap[];
   signIn: { state: "machine" | "token" | "api_key" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null; note?: string };
+  /** D113: with a portable token, this computer's own login (null = not asked: no token, an API key, or no `auth status`) */
+  machineSignIn?: { state: "machine" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null } | null;
   onboardingPending: boolean; claudeJson: string;
   settingsIssue: string | null; statusLineBlocked: string | null; configDirIssue: string | null;
   usable: boolean; reduced: string[]; at: number;
@@ -162,6 +164,13 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
         else if (st.loggedIn) r.signIn = { state: "machine", method: st.authMethod, expiresAt: st.loginExpiresAt ?? null };
         else r.signIn = { state: "none" };
       } else r.signIn = { state: "unknown", note: "this Claude Code cannot report its sign-in without starting a session" };
+      if (!cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
+        const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env;
+        const a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
+        let st: any = null; try { st = JSON.parse(a.out); } catch {}
+        r.machineSignIn = !st ? { state: "unknown" } : !st.loggedIn ? { state: "none" }
+          : { state: st.loginExpiresAt && Date.parse(st.loginExpiresAt) < Date.now() ? "expired" : "machine", method: st.authMethod, expiresAt: st.loginExpiresAt ?? null };
+      }
     }
   }
   // onboarding (fresh config): Claude Code shows a theme choice and a login-method screen first — even with a token

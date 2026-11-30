@@ -451,7 +451,7 @@ function reprobe(): Promise<void> {
       const apply = process.env.APAD_PROBE_CAPS !== "off"; // tests with fake programs keep every flag unless they test reduced mode
       sessions.caps = apply && (claudeProbe.state === "ok" || claudeProbe.state === "rejects-flags") ? claudeProbe.caps : {};
       sessions.rejectsFlags = apply && claudeProbe.state === "rejects-flags";
-      sessions.signIn = claudeProbe.signIn;
+      sessions.signIn = claudeProbe.signIn; sessions.machineSignIn = claudeProbe.machineSignIn ?? null;
       // D95: Remote Control only when this Claude Code lists it and takes APAD's options; a new version tries again
       if (sessions.rcVersion !== claudeProbe.version) { sessions.rcRefused = false; sessions.rcVersion = claudeProbe.version; }
       sessions.rcKnown = claudeProbe.state === "ok" ? !!claudeProbe.caps.remoteControl : claudeProbe.state === "rejects-flags" ? false : null;
