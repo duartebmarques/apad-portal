@@ -84,8 +84,9 @@ const page = async () => { const u = read(join(STATE, "url")).trim(); try { retu
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
 const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); } catch { return null; } };
 /** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
+let lastApply: unknown = null; // the answer of the last apply/undo, named in a failed check's detail
 async function restartVia(path: string, want: string): Promise<boolean> {
-  const before = pidNow(), r = await api(path, "POST");
+  const before = pidNow(), r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
   const ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 150000 : 60000);
   pids.add(pidNow()); return ok;
@@ -230,9 +231,9 @@ try {
 
   // ---- no old manifest → nothing is deleted ----
   rmSync(join(A, "program-manifest.json"));
-  await api("/api/update/stage", "POST", { source: B });
+  const stage7 = await api("/api/update/stage", "POST", { source: B });
   const ok7 = await restartVia("/api/update/apply", "done");
-  check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, journal: journal()?.state, log: read(join(U, "swap.log")).slice(-300) }));
+  check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, stage: { status: stage7.status, j: stage7.j }, apply: lastApply, journal: journal(), log: read(join(U, "swap.log")).slice(-300) }).slice(0, 1500));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   try { gh.stop(); } catch {}
