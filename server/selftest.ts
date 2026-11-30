@@ -946,9 +946,9 @@ async function m6() {
     const m1 = await copy("pb-moved-clean", false), m2 = await copy("pb-moved-mine", true);
     const cleanOk = m1.marked && m1.b.moved === true && m1.b.ahead === 0 && m1.a && "updated" in m1.a && existsSync(join(m1.d, "NEW.md")) && g(m1.d, "rev-parse", "HEAD") === g(m1.d, "rev-parse", "@{u}") && !m1.c.moved && m1.c.state === "clean" && m1.base === "";
     const mineOk = m2.marked && m2.b.moved === true && m2.b.ahead === 1 && m2.a && "updated" in m2.a && /1 change saved here but not shared yet kept on top/.test(m2.a.updated)
-      && existsSync(join(m2.d, "NEW.md")) && readFileSync(join(m2.d, "mine.md"), "utf8") === "mine\n" && g(m2.d, "rev-list", "--count", "@{u}..HEAD") === "1" && m2.c.ahead === 1 && !m2.c.moved && m2.base === "";
+      && existsSync(join(m2.d, "NEW.md")) && existsSync(join(m2.d, "mine.md")) && readFileSync(join(m2.d, "mine.md"), "utf8").replace(/\r\n/g, "\n") === "mine\n" && g(m2.d, "rev-list", "--count", "@{u}..HEAD") === "1" && m2.c.ahead === 1 && !m2.c.moved && m2.base === ""; // Git for Windows checks files out with CRLF (core.autocrlf)
     check("playbook repository moved (D110): the address follows the move map; a copy on the old history takes the new one by itself, its own commits kept on top",
-      mapOk && !!cleanOk && !!mineOk, JSON.stringify({ mapOk, m1: [m1.marked, m1.b.moved, m1.b.ahead, m1.a, m1.c.state, m1.base], m2: [m2.marked, m2.b.moved, m2.b.ahead, m2.a, m2.c.ahead, m2.base] }));
+      mapOk && !!cleanOk && !!mineOk, JSON.stringify({ mapOk, m1: [m1.marked, m1.b.moved, m1.b.ahead, m1.a, m1.c.state, m1.base], m2: [m2.marked, m2.b.moved, m2.b.ahead, m2.a, m2.c.ahead, m2.base, existsSync(join(m2.d, "NEW.md")), existsSync(join(m2.d, "mine.md")) ? readFileSync(join(m2.d, "mine.md"), "utf8") : null, g(m2.d, "rev-list", "--count", "@{u}..HEAD"), m2.c.moved] }));
   }
   // bump: superproject records the submodule commit, path-limited, despite ignore = all
   const sup = join(base, "super");
