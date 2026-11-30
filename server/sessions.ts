@@ -67,7 +67,7 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { transcriptPath } from "./projects";
-import { claudeDir, statusLineSettings, type UsageStore } from "./usage";
+import { claudeDir, doneHookCommand, statusLineSettings, type UsageStore } from "./usage";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -581,7 +581,11 @@ export class SessionManager {
     // each session; on systems that ask the user about every newly opened local port, that is one question per
     // session, for a tool a terminal cannot show. Both of its names, since Claude Code's code uses both.
     const plugins = { ...((j.enabledPlugins as Record<string, unknown>) ?? {}), "easel@builtin": false, "cc-plugin-easel@builtin": false };
-    return JSON.stringify({ ...j, enabledPlugins: plugins, permissions: { deny } });
+    // D111: a Stop hook marks each finished turn for the done sound; always there (the setting is read when the mark
+    // is seen, so switching it applies to live sessions). Claude Code adds it to the user's own hooks.
+    const done = doneHookCommand(this.usage.file(meta.id));
+    const hooks = done ? { hooks: { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } } : {};
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { deny } });
   }
 
   /** R12: the probe's sign-in answer (set with caps). */
@@ -828,6 +832,13 @@ export class SessionManager {
     s.meta.label = cleanLabel(label);
     this.changed();
     return true;
+  }
+
+  /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. */
+  pollDone(): { id: string; at: number }[] {
+    const out: { id: string; at: number }[] = [];
+    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at }); }
+    return out;
   }
 
   /** Learn Claude's session id / transcript from the status-line capture. */

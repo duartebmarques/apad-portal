@@ -41,6 +41,7 @@ Each step re-checks itself when its task ends. An older Claude Code works too: A
 - **Sessions**: click a project's **+** for a plain `claude` session, or its name for options (continue the last conversation, resume a past one, extra arguments — the dialog shows the exact command line first). Sessions keep running when you close the tab. After a restart they show as *interrupted* with one-click **Resume**.
 - **New project**: **+ new** in the rail creates the folder, stamps `CLAUDE.md` + an `agent/` brain from the playbook, sets up git and opens a session in it. Publishing to GitHub stays your call, inside the session.
 - **Usage strip** (bottom): plan limits (5-hour and weekly %, time to reset) and, for the open session, model, context % and cost. Cost is *API-equivalent, not billed* on a subscription login.
+- **Done sound**: when Claude finishes its turn in a session and waits for you, the open APAD pages play a short fanfare (also on a phone), so you notice without watching the screen. Browsers allow sound only after you have tapped or typed on the page once. On by default; switch it off in APAD menu → Settings.
 - **Phone/touch**: a key bar (Esc, Tab, Shift+Tab, Ctrl, arrows, Enter, Paste) shows on narrow or touch screens; ⌨ toggles it.
 
 ## The APAD menu (in the rail)

@@ -30,6 +30,8 @@ export interface Config {
   updatePrereleases: boolean;
   /** D95-D97 (default on): Remote Control at session start, the name it shows, the git check, other sessions on the project */
   remoteControl: boolean; deviceName: string; gitCheck: boolean; parallelCheck: boolean;
+  /** D111 (default on): the open portal pages play a short sound when a session's Claude Code finishes its turn */
+  doneSound: boolean;
   playbookSyncMinHours: number;
 }
 
@@ -86,7 +88,7 @@ export interface Entry { v: string; line: number }
 /** Parse the markdown into { "section.key": [{v, line}...] } (lowercased names). */
 // Known keys per section (QC-11: anything else is reported, with the closest match).
 export const KNOWN: Record<string, string[]> = {
-  portal: ["bind", "port", "access_token", "scrollback_bytes", "update_prereleases", "device_name"], projects: ["root", "new_projects_root", "project_git_check", "parallel_check"],
+  portal: ["bind", "port", "access_token", "scrollback_bytes", "update_prereleases", "device_name", "done_sound"], projects: ["root", "new_projects_root", "project_git_check", "parallel_check"],
   claude: ["command", "api_key", "oauth_token", "config_dir", "remote_control"], github: ["user", "token"], playbook: ["playbook_sync", "playbook_sync_min_hours"],
 };
 const ALL_KEYS = Object.values(KNOWN).flat();
@@ -178,7 +180,7 @@ export function loadConfig(file?: string | null): Config {
   each("bind", "portal", (e) => (isIP(e.v) || e.v === "localhost" ? null : `bind "${e.v}" is not an IP address (use 127.0.0.1 for this computer only)`));
   each("scrollback_bytes", "portal", (e) => (/^\d+$/.test(e.v) && Number(e.v) >= 4096 && Number(e.v) <= 256 * 1024 * 1024 ? null : `scrollback_bytes "${e.v}" must be a number from 4096 to 268435456`));
   each("update_prereleases", "portal", (e) => (e.v === "yes" || e.v === "no" ? null : `update_prereleases "${e.v}" must be yes or no`));
-  for (const [k, sec] of [["remote_control", "claude"], ["project_git_check", "projects"], ["parallel_check", "projects"]]) each(k, sec, (e) => (e.v === "yes" || e.v === "no" ? null : `${k} "${e.v}" must be yes or no`));
+  for (const [k, sec] of [["remote_control", "claude"], ["project_git_check", "projects"], ["parallel_check", "projects"], ["done_sound", "portal"]]) each(k, sec, (e) => (e.v === "yes" || e.v === "no" ? null : `${k} "${e.v}" must be yes or no`));
   each("device_name", "portal", (e) => (e.v.length <= 40 && !/[\x00-\x1f\x7f]/.test(e.v) ? null : `device_name must be at most 40 characters, without control characters`));
   each("playbook_sync", "playbook", (e) => (e.v === "notify" || e.v === "auto" ? null : `playbook_sync "${e.v}" must be notify or auto`));
   each("playbook_sync_min_hours", "playbook", (e) => { const n = Number(e.v); return Number.isFinite(n) && n > 0 && n <= 24 * 365 ? null : `playbook_sync_min_hours "${e.v}" must be a positive number of hours`; });
@@ -259,6 +261,7 @@ export function loadConfig(file?: string | null): Config {
   if (ps && (ps.v === "notify" || ps.v === "auto")) playbookSync = ps.v;
   const updatePrereleases = one("update_prereleases", "portal")?.v === "yes";
   const remoteControl = one("remote_control", "claude")?.v !== "no", gitCheck = one("project_git_check", "projects")?.v !== "no", parallelCheck = one("parallel_check", "projects")?.v !== "no";
+  const doneSound = one("done_sound", "portal")?.v !== "no";
   const dn = one("device_name", "portal")?.v ?? "", deviceName = dn.length <= 40 && !/[\x00-\x1f\x7f]/.test(dn) ? dn : "";
   let playbookSyncMinHours = 12;
   const ph = one("playbook_sync_min_hours", "playbook");
@@ -272,13 +275,13 @@ export function loadConfig(file?: string | null): Config {
     apiKey: ak?.v ?? "",
     oauthToken: ot?.v ?? "",
     configDir: cd ? resolvePath(cd.v) : "",
-    scrollbackBytes, playbookSync, playbookSyncMinHours, updatePrereleases, remoteControl, deviceName, gitCheck, parallelCheck,
+    scrollbackBytes, playbookSync, playbookSyncMinHours, updatePrereleases, remoteControl, deviceName, gitCheck, parallelCheck, doneSound,
   };
 }
 
 /** Keys that only take effect after a restart (the listener and the token); the rest hot-reload. */
 export const RESTART_KEYS = ["bind", "port", "accessToken"] as const;
-export const HOT_KEYS = ["roots", "newProjectsRoots", "command", "apiKey", "oauthToken", "configDir", "scrollbackBytes", "playbookSync", "playbookSyncMinHours", "updatePrereleases", "remoteControl", "deviceName", "gitCheck", "parallelCheck"] as const;
+export const HOT_KEYS = ["roots", "newProjectsRoots", "command", "apiKey", "oauthToken", "configDir", "scrollbackBytes", "playbookSync", "playbookSyncMinHours", "updatePrereleases", "remoteControl", "deviceName", "gitCheck", "parallelCheck", "doneSound"] as const;
 
 // ---- writing single values in place (R10 secrets form, helper's `config set`) ----
 /** Secret keys: only the portal form writes them; values are never shown back (last 4 characters at most). */
@@ -286,7 +289,7 @@ export const SECRET_KEYS: Record<string, { section: string; key: string }> = {
   oauth_token: { section: "Claude", key: "oauth_token" }, api_key: { section: "Claude", key: "api_key" },
   github_token: { section: "GitHub", key: "token" }, access_token: { section: "Portal", key: "access_token" },
 };
-const SECTION_OF: Record<string, string> = { bind: "Portal", port: "Portal", access_token: "Portal", scrollback_bytes: "Portal", update_prereleases: "Portal", device_name: "Portal", root: "Projects", new_projects_root: "Projects", project_git_check: "Projects", parallel_check: "Projects", remote_control: "Claude",
+const SECTION_OF: Record<string, string> = { bind: "Portal", port: "Portal", access_token: "Portal", scrollback_bytes: "Portal", update_prereleases: "Portal", device_name: "Portal", done_sound: "Portal", root: "Projects", new_projects_root: "Projects", project_git_check: "Projects", parallel_check: "Projects", remote_control: "Claude",
   command: "Claude", api_key: "Claude", oauth_token: "Claude", config_dir: "Claude", user: "GitHub", token: "GitHub", playbook_sync: "Playbook", playbook_sync_min_hours: "Playbook" };
 
 /** Set `- key: value` lines of one key in place (several values = repeated lines, e.g. root); null = blank.

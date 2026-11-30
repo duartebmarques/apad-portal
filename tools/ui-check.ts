@@ -758,6 +758,29 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.ev(`(()=>{document.getElementById('set-remote_control').value=''; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-remote_control')).querySelector('button').click()})()`);
   const rcBack = await until(() => !/- remote_control: no/.test(readFileSync(cfg, "utf8")), 4000);
   check("Settings: Remote Control shows Yes by default with what it means; No is saved, and back to the default (D95)", rcRow?.v === "" && rcRow.shown === "Yes" && /other devices/.test(rcRow.label) && rcSaved && rcBack, JSON.stringify({ rcRow, rcSaved, rcBack }));
+  // D111 done sound: the row (Yes by default, No saved, back); the fanfare as specified; a session's finished turn (the
+  // mark its Stop hook writes) plays it once on the open page after a key press, and not while it is switched off
+  { const row = (k: string) => `[...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-${k}'))`;
+    const dsRow = await p1.ev(`(()=>{const i=document.getElementById('set-done_sound');return i?{v:i.value,shown:i.options[i.selectedIndex].textContent,label:i.closest('.set-row').querySelector('label').textContent}:null})()`) as any;
+    const ref: number[] = [];
+    for (const [f, d] of [[523.25, 0.13], [659.25, 0.13], [783.99, 0.13], [1046.5, 0.45]]) { const n = Math.floor(44100 * d); for (let i = 0; i < n; i++) { const t = i / 44100; let v = 0; for (let k = 1; k <= 3; k++) v += Math.sin(2 * Math.PI * f * k * t) / k; ref.push(Math.max(-1, Math.min(1, v * 0.28 * Math.min(1, i / 400) * Math.pow(1 - i / n, 0.6)))); } }
+    const got = JSON.parse(String(await p1.ev(`JSON.stringify((()=>{const a=window.apad.doneSound.samples();return {n:a.length,peak:Math.max(...a.map(Math.abs)),pick:[1000,6000,12000,20000,30000,37000].map(i=>a[i])}})())`))) as { n: number; peak: number; pick: number[] };
+    const same = got.n === ref.length && got.n === 37044 && got.peak <= 1 && got.pick.every((v, j) => Math.abs(v - ref[[1000, 6000, 12000, 20000, 30000, 37000][j]]) < 1e-9);
+    const live = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.find((x: any) => x.state === "live");
+    const mark = () => writeFileSync(join(state, "usage", `${live.id}.done`), String(Date.now()));
+    const played = async () => Number(await p1.ev(`window.apad.doneSound.played`));
+    await p1.ev(`document.activeElement && document.activeElement.blur(); 0`); await p1.key("Shift", { code: "ShiftLeft", vk: 16 }); // the user's gesture that lets the page play sound
+    const p0 = await played(); mark();
+    const playedOn = await p1.waitFor(`window.apad.doneSound.played === ${p0 + 1}`, 4000);
+    await p1.ev(`(()=>{document.getElementById('set-done_sound').value='no'; ${row("done_sound")}.querySelector('button').click()})()`);
+    const dsSaved = await until(() => /- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
+    await Bun.sleep(600); mark(); await Bun.sleep(2000); const pOff = await played();
+    await p1.ev(`(()=>{document.getElementById('set-done_sound').value=''; ${row("done_sound")}.querySelector('button').click()})()`);
+    const dsBack = await until(() => !/- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
+    check("Settings: done sound shows Yes by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
+      dsRow?.v === "" && dsRow.shown === "Yes" && /finishes/.test(dsRow.label) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,
+      JSON.stringify({ dsRow, same, got: { n: got.n, peak: got.peak }, live: !!live, p0, playedOn, dsSaved, pOff, dsBack, ctx: await p1.ev(`(()=>{try{return typeof AudioContext}catch(e){return String(e)}})()`) }));
+  }
   // D60: the menu says what a copy of the whole folder would carry (counts only, no value)
   const stmt = await p1.waitFor(`/copy this whole APAD folder yourself/.test(document.getElementById('personal-statement').textContent) && /use Claude as you/.test(document.getElementById('personal-statement').textContent)`, 5000);
   const stmtText = await p1.ev(`document.getElementById('personal-statement').textContent`);

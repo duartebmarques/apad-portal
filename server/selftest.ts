@@ -441,6 +441,10 @@ for await (const line of console) {
   if (line.startsWith("status ")) {
     const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", st.statusLine.command] : ["sh", "-c", st.statusLine.command], { stdin: new TextEncoder().encode(line.slice(7)), stdout: "pipe" });
     console.log("SL<" + r.stdout.toString() + ">PAD" + st.statusLine.padding);
+  } else if (line === "stop") { // D111: what Claude Code does when its turn ends: run the Stop hooks
+    const cmd = st.hooks.Stop[0].hooks[0].command;
+    const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd] : ["sh", "-c", cmd], { stdin: new TextEncoder().encode('{"hook_event_name":"Stop","stop_hook_active":false}'), stdout: "pipe" });
+    console.log("STOP" + r.exitCode + "<" + r.stdout.toString() + ">");
   } else if (line === "quit") process.exit(3);
 }`);
   const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
@@ -505,6 +509,19 @@ for await (const line of console) {
   const vb = term(b.s.id); await vb.ready(); await vb.wait("ARGV:");
   vb.send(`status {"session_id":"y"}\r`);
   check("statusline: project-level status line wins over user's", await vb.wait("SL<PROJ>"), vb.text.slice(-60));
+  // D111 done sound: the injected Stop hook → a "done" push on the events channel, only while done_sound is on (live)
+  const dones = () => ev.msgs.filter((m) => m.type === "done" && m.id === b.s.id).length, stops = () => vb.text.split("STOP0<>").length - 1;
+  const hookSet = JSON.parse(fullArgvOf(vb)[fullArgvOf(vb).indexOf("--settings") + 1] ?? "{}").hooks?.Stop?.[0]?.hooks?.[0];
+  vb.send("stop\r");
+  const d1 = await until(() => stops() === 1, 4000) && await until(() => dones() === 1, 3000);
+  const dOff = await req("/api/settings", "POST", { key: "done_sound", values: ["no"] });
+  vb.send("stop\r");
+  const d2 = await until(() => stops() === 2, 4000); await Bun.sleep(1500); const offCount = dones();
+  await req("/api/settings", "POST", { key: "done_sound", values: [] });
+  vb.send("stop\r");
+  const d3 = await until(() => stops() === 3, 4000) && await until(() => dones() === 2, 3000);
+  check("done sound: Claude Code's Stop hook (silent, exit 0) → \"done\" pushed to the open pages; switched off in Settings → nothing, at once, for a live session; back on → pushed again (D111)",
+    hookSet?.type === "command" && d1 && dOff.status === 200 && d2 && offCount === 1 && d3, JSON.stringify([hookSet, d1, dOff.status, d2, offCount, d3, vb.text.slice(-80)]));
 
   // modes
   // QB-02: never rewritten — conflicting flags / --settings / unterminated quotes refused, flag named
@@ -2881,6 +2898,8 @@ async function sessionStartPhase() {
     && rcName("Lap\u202etop\x07", { mode: "new", name: "p", path: "/a", label: "a\nb" }) === "Laptop · p · a b" && rcName("D".repeat(50), { mode: "new", name: "p".repeat(50), path: "/a", label: "" }).length === 80);
   const cfgBad = cfgOf("## Claude\n- remote_control: maybe\n## Portal\n- device_name: " + "x".repeat(41) + "\n## Projects\n- project_git_check: perhaps\n- parallel_check: 1\n");
   const cfgDef = cfgOf("");
+  check("config: done_sound is yes or no, absent = yes (D111)", cfgDef.doneSound === true && cfgOf("## Portal\n- done_sound: no\n").doneSound === false
+    && cfgOf("## Portal\n- done_sound: yes\n").doneSound === true && cfgOf("## Portal\n- done_sound: loud\n").errors.some((e: string) => /done_sound "loud" must be yes or no/.test(e)));
   check("config: remote_control, project_git_check, parallel_check are yes or no (absent = yes); device_name at most 40 characters (D95-D97)",
     cfgBad.errors.length === 4 && cfgDef.remoteControl === true && cfgDef.gitCheck === true && cfgDef.parallelCheck === true && cfgDef.deviceName === "" && cfgOf("## Claude\n- remote_control: no\n").remoteControl === false, JSON.stringify(cfgBad.errors));
   // connected or not: Claude Code's own list of running sessions (never its .key files)
