@@ -188,21 +188,19 @@ export class UsageStore {
 
   /** D111: the turn-end mark of a session (written by server/donehook.ts). */
   doneFile(id: string) { return join(this.dir, `${id}.done`); }
-  private doneSeen = new Map<string, { m: number; at: number }>();
+  private doneSeen = new Map<string, number>();
   private readonly started = Date.now();
-  /** The time of a turn end newer than the last one seen (and than this server's start), else null. A cheap stat
-   *  each time; the file (the hook's clock time, so a coarse file system's mtime does not matter) only on a change. */
+  /** The time of a turn end newer than the last one seen (and than this server's start), else null. Reads the few
+   *  bytes of the mark on every poll instead of gating on its mtime: on FAT/exFAT (2 s timestamps) two turn ends
+   *  within one tick keep the same mtime, and only the hook's own clock time tells them apart. */
   pollDone(id: string): number | null {
-    const f = this.doneFile(id), prev = this.doneSeen.get(id);
-    let m: number;
-    try { m = statSync(f).mtimeMs; } catch { return null; }
-    if (prev && prev.m === m) return null;
     let at: number;
-    try { at = Number(readFileSync(f, "utf8").trim()); } catch { return null; }
+    try { at = Number(readFileSync(this.doneFile(id), "utf8").trim()); } catch { return null; }
     if (!Number.isFinite(at)) return null; // partial file: next poll
-    const last = prev?.at ?? this.started;
-    this.doneSeen.set(id, { m, at: Math.max(at, last) });
-    return at > last ? at : null;
+    const last = this.doneSeen.get(id) ?? this.started;
+    if (at <= last) return null;
+    this.doneSeen.set(id, at);
+    return at;
   }
 
   snapshot() {
