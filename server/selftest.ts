@@ -860,6 +860,15 @@ async function m6() {
   const st = (n: string) => sp.find((p: any) => p.name === n)?.pointers.map((x: any) => `${x.file}:${x.state}`).sort().join(",");
   check("pointers: stale / ok / ok-via-symlink detected per file", st("pA") === "CLAUDE.md:stale,agent/README.md:ok" && st("pC") === "CLAUDE.md:stale,agent/README.md:ok-symlink" && st("pB") === "CLAUDE.md:stale",
     JSON.stringify([st("pA"), st("pB"), st("pC")]));
+  { // D112: an APAD program folder (its tests hold fake playbook paths) and a playbook repository are left alone
+    const pE = join(r6, "pE"), pF = join(r6, "pF");
+    w(join(pE, "server", "main.ts"), "\n"); w(join(pE, "PROGRAM.files"), "\n"); w(join(pE, "CLAUDE.md"), `Playbook: ${gone}\n`); w(join(pE, "tools", "x-test.ts"), `const p = "${gone}";\n`);
+    w(join(pF, "README.md"), `see ${gone}\n`); w(join(pF, "bin", "new-project"), `#!/bin/sh\n# ${gone}\n`);
+    const spE = await PB.scanPointers(cfg), dE = await PB.repoint(cfg, true);
+    check("pointers: an APAD program folder and a playbook repository are neither reported nor repointed (D112)", !spE.some((p: any) => p.name === "pE" || p.name === "pF") && !dE.files.some((f: any) => f.project === "pE" || f.project === "pF") && st("pA") === "CLAUDE.md:stale,agent/README.md:ok",
+      JSON.stringify(spE.map((p: any) => p.name)));
+    rmSync(pE, { recursive: true, force: true }); rmSync(pF, { recursive: true, force: true });
+  }
   const before = readFileSync(join(pA, "CLAUDE.md"), "utf8"), headA = g(pA, "rev-parse", "HEAD");
   const dry = await PB.repoint(cfg, true);
   check("repoint --dry-run: lists changes, touches nothing", dry.files.length === 3 && readFileSync(join(pA, "CLAUDE.md"), "utf8") === before && g(pA, "rev-parse", "HEAD") === headA
@@ -1542,7 +1551,7 @@ async function tok() {
   writeFileSync(lgCfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: nowhere-${T}-${shapedV}\n- oauth_token: ${T}\n## GitHub\n- token: ${ghV}\n`);
   mkdirSync(lgDir, { recursive: true });
   const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
-  const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", ...PB_ENV }, APAD_DIR);
+  const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NO_STATUS_WINDOW: "1", ...PB_ENV }, APAD_DIR);
   serverPids.push(lpid);
   await until(() => existsSync(join(lgDir, "url")), 10000);
   const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
@@ -2361,7 +2370,10 @@ console.log("stand-in installer: claude placed");`);
     const se2 = (await (await fetch(`${s2.base}/api/sessions`, { method: "POST", headers: H2, body: JSON.stringify({ path: proj, cols: 120, rows: 36 }) })).json() as any).session;
     spawnedPids.push(se2.pid);
     const v2 = new Viewer(`ws://${s2.host}/ws/${se2.id}?token=${encodeURIComponent(s2.token)}`); await v2.ready();
-    const onboard = await v2.wait(/text style|Choose|theme/i, 15000);
+    // Claude Code asks the terminal who it is (DA1, ESC[c) before its first-run screen and waits for the reply; xterm.js in
+    // the portal answers, this raw viewer answers each query the same way
+    let da = 0; const answer = setInterval(() => { const n = v2.text.split("\x1b[c").length - 1; while (da < n) { da++; v2.send("\x1b[?1;2c"); } }, 50);
+    const onboard = await v2.wait(/text style|Choose|theme/i, 15000); clearInterval(answer);
     await v2.close(); await stopServer(s2);
     check("real Claude Code, empty config dir: probe = installed, not signed in, first-run pending; an APAD session shows Claude's own onboarding (no input sent)", pf.state === "ok" && pf.signIn.state === "none" && pf.onboardingPending && !pf.usable && onboard,
       JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending }));

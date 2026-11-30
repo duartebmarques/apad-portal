@@ -108,10 +108,14 @@ async function candidateFiles(p: string): Promise<string[]> {
   return rel.filter((f) => CANDIDATE.test(f)).filter((f) => { try { const s = statSync(join(p, f)); return s.isFile() && s.size <= 256 * 1024; } catch { return false; } });
 }
 
+/** D112: an APAD program folder or a playbook carries pointer-like paths as its own test data and documentation;
+ *  its playbook is its own (a submodule), so it is neither reported nor rewritten. */
+const holdsOwnPointers = (p: string) => (existsSync(join(p, "server", "main.ts")) && existsSync(join(p, "PROGRAM.files"))) || isPlaybookAt(p);
 export interface ProjectPointers { name: string; path: string; pointers: Pointer[] }
 export async function scanPointers(cfg: Config, pb = playbookDir()): Promise<ProjectPointers[]> {
   const out: ProjectPointers[] = [];
   for (const pr of managedProjects(cfg)) {
+    if (holdsOwnPointers(pr.path)) continue; // D112
     const pointers: Pointer[] = [];
     for (const f of await candidateFiles(pr.path)) {
       let text: string;
