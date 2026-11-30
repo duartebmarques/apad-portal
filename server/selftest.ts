@@ -1377,6 +1377,12 @@ async function r10() {
   const fixOf = (n: string) => h.results?.find((x: any) => x.name === n)?.fix;
   check("health: doctor results as data, failing lines carry their fix (task / form)", fixOf("claude") === "task:install-claude" && h.results.find((x: any) => x.name === "git id")?.fix === "form:git-identity:playbook"
     && h.results.every((x: any) => !lint.flags(x.detail)), JSON.stringify(h.results?.map((x: any) => [x.name, x.ok, x.fix])).slice(0, 300));
+  { // D115: a health check past its time limit says so on every system (Windows reports a killed program as exit 1)
+    const sT = await startServer(cf, join(base, "srvstate-hl"), { APAD_TEST_HEALTH_LIMIT_MS: "1" });
+    const r = await fetch(`${sT.base}/api/health`, { headers: { authorization: `Bearer ${sT.token}` } }), j = await r.json() as any;
+    await stopServer(sT);
+    check("health past its time limit: 500 naming the limit, not \"could not run\" (D115)", r.status === 500 && /did not finish within 20 seconds/.test(j.error ?? ""), JSON.stringify([r.status, j]));
+  }
   const bad = await post("/api/git-identity", { scope: "playbook", name: "A", email: "nope" }), badScope = await post("/api/git-identity", { scope: "/etc", name: "A", email: "a@b.c" });
   const ok = await post("/api/git-identity", { scope: "playbook", name: "Ada Lovelace", email: "ada@example.invalid" });
   const protoScope = await post("/api/git-identity", { scope: "toString", name: "A", email: "a@b.c" }), dash = await post("/api/git-identity", { scope: "playbook", name: "--file=x", email: "a@b.c" }),

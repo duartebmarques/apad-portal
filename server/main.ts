@@ -14,7 +14,7 @@ import { UsageStore } from "./usage";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endProbes, probeClaude, type Probe } from "./claude";
-import { addUserBin, askWindow, dirKey, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
+import { addUserBin, askWindow, dirKey, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
 import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
@@ -756,10 +756,13 @@ async function openSync(cols?: unknown, rows?: unknown) {
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----
 async function runCapture(argv: string[], timeout = 30000) {
   const p = Bun.spawn(argv, { cwd: APAD_DIR, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: process.env, windowsHide: true } as any);
-  const t = setTimeout(() => p.kill("SIGKILL"), timeout);
+  // at the limit the whole tree ends (a child left holding the pipes would keep the reads open); timedOut says so on
+  // every system (Windows reports a killed program as exit 1, not as a signal)
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; try { killTree(p.pid, true); } catch { p.kill("SIGKILL"); } }, timeout);
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   clearTimeout(t);
-  return { code, out, err };
+  return { code, out, err, timedOut };
 }
 const IDENTITY_SCOPES: Record<string, () => string[]> = {
   playbook: () => ["-C", playbookDir()], apad: () => ["-C", APAD_DIR], global: () => ["--global"],
@@ -1048,8 +1051,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/health" && req.method === "GET") {
-    const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], 20000);
-    try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch { return json({ error: r.code === null || r.code === 137 || r.code === 143 ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500); }
+    const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || 20000);
+    try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch {
+      console.error(`health check: ${r.timedOut ? "ended after 20 s" : `exit ${r.code}`}; ${(r.err.trim() || r.out.trim()).split("\n").slice(-3).join(" | ").slice(0, 600) || "no output"}`);
+      return json({ error: r.timedOut ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500);
+    }
   }
   if (p === "/api/tasks" && req.method === "GET") return json({ tasks: taskList(cfg) });
   const tm = p.match(/^\/api\/tasks\/([a-z0-9-]+)$/);
