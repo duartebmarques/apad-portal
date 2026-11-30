@@ -271,6 +271,26 @@ try {
   // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
   check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", JSON.stringify(got));
   check("key bar: buttons never take focus (soft keyboard stays)", (await p1.ev(`document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')`)) === true);
+  // ---- D116: Ctrl+V pastes the browser's clipboard (not the ^V byte); no text and no image, or no paste event → ^V ----
+  // ---- D117: a pasted image is saved by the server and its path pasted, marked as a paste ----
+  if (process.platform !== "darwin") {
+    await p1.ev(`window.__kd = []; document.addEventListener('keydown', (e) => { if (e.code === 'KeyV') window.__kd.push(e.defaultPrevented); }); 0`);
+    const ta = `document.querySelector('.xterm-helper-textarea')`;
+    const pasteEv = (fill: string) => p1.ev(`(()=>{const d=new DataTransfer();${fill};${ta}.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));return 0})()`);
+    const after = async (act: () => Promise<unknown>, settle = 700) => { const m0 = recText().length; await act(); await until(() => recText().length > m0, 4000); await Bun.sleep(settle); return recText().slice(m0); };
+    const realKey = await after(() => p1.key("v", { code: "KeyV", vk: 86, mod: 2 })); // headless: a real paste event with an empty clipboard
+    const text = await after(() => pasteEv(`d.setData('text/plain','pasted words')`));
+    const noEvent = await after(() => p1.ev(`${ta}.dispatchEvent(new KeyboardEvent('keydown',{key:'v',code:'KeyV',keyCode:86,ctrlKey:true,bubbles:true,cancelable:true}))`));
+    const kd = await p1.ev(`JSON.stringify(window.__kd.slice(0,1))`);
+    check("Ctrl+V (D116): the browser's paste is not cancelled; its text arrives as typed text, not ^V; an empty paste or no paste event sends ^V once",
+      kd === "[false]" && realKey === "^V" && text === "pasted words" && noEvent === "^V", JSON.stringify({ kd, realKey, text, noEvent }));
+    const png = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
+    const img = await after(() => pasteEv(`d.items.add(new File([new Uint8Array(${JSON.stringify(png)})],'shot.png',{type:'image/png'}))`), 300);
+    const path = img.match(/^\^\[\[200~(.+)\^\[\[201~$/)?.[1] ?? "";
+    let saved = false; try { saved = Buffer.compare(readFileSync(path), Buffer.from(png)) === 0; } catch {}
+    check("image paste (D117): the image is saved outside the APAD folder and its path pasted with the paste marks", saved && !path.startsWith(APAD_DIR) && /paste-.*\.png$/.test(path), JSON.stringify({ img, saved }));
+    try { rmSync(path, { force: true }); } catch {}
+  }
   await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
   const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";
   await p1.click("#keys-toggle"); await Bun.sleep(300);

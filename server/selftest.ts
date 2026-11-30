@@ -605,6 +605,16 @@ for await (const line of console) {
   const st94 = await get(`/api/session-text?id=${a.s.id}`), miss94 = await fetch(`${s3.base}/api/session-text?id=nope`, { headers: H() });
   check("session text: a session's prompts, thinking, replies, tool commands and their output from its transcript, newest last; subagents and other lines skipped; an unknown session 404 (D94)",
     JSON.stringify(st94.texts) === JSON.stringify(["print the command", "Shown thinking, wrapped on screen.", "```bash\nls -la /tmp\n```", "echo hi", "Say hi", "hi"]) && miss94.status === 404, JSON.stringify(st94));
+  { // D117: a pasted image is kept (private temporary folder, outside APAD) for Claude Code to attach by its path
+    const up = (id: string, type: string, body: Uint8Array) => fetch(`${s3.base}/api/paste-image?id=${id}`, { method: "POST", headers: { ...H(), "content-type": type }, body });
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]);
+    const ok = await up(a.s.id, "image/png", png), okj = await ok.json() as any, path = String(okj.path ?? "");
+    let same = false; try { same = Buffer.compare(readFileSync(path), Buffer.from(png)) === 0; } catch {}
+    const statuses = [(await up(a.s.id, "text/html", png)).status, (await up(a.s.id, "image/png", new Uint8Array())).status, (await up("nope", "image/png", png)).status];
+    check("paste image: a PNG is saved outside the APAD folder and its path answered; another type 415, empty 400, an unknown session 404 (D117)",
+      ok.status === 200 && same && /paste-[^\\/]+\.png$/.test(path) && !path.startsWith(APAD_DIR) && JSON.stringify(statuses) === "[415,400,404]", JSON.stringify({ okj, statuses }));
+    try { rmSync(path, { force: true }); } catch {}
+  }
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 
   // stop -> live sessions marked interrupted, screens saved; restart -> restored

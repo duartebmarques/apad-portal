@@ -43,6 +43,7 @@ Each step re-checks itself when its task ends. An older Claude Code works too: A
 - **Usage strip** (bottom): plan limits (5-hour and weekly %, time to reset) and, for the open session, model, context % and cost. Cost is *API-equivalent, not billed* on a subscription login.
 - **Done sound**: when Claude finishes its turn in a session and waits for you, the open APAD pages play a short fanfare (also on a phone), so you notice without watching the screen. Browsers allow sound only after you have tapped or typed on the page once. On by default; switch it off in APAD menu → Settings.
 - **Phone/touch**: a key bar (Esc, Tab, Shift+Tab, Ctrl, arrows, Enter, Paste) shows on narrow or touch screens; ⌨ toggles it.
+- **Pasting**: Ctrl+V (Cmd+V on a Mac) or the browser's Paste puts the clipboard's text into the session. A pasted image (a screenshot, a phone keyboard's image) is attached to your message as [Image #1].
 
 ## The APAD menu (in the rail)
 One page per goal, listed on the left (on a phone: the list, then the page). Rare and developer things sit under each page's **Advanced**. Every confirmation is a small dialog of its own; a command line shows only under *Show details*.

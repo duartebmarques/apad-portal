@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import type { ServerWebSocket } from "bun";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isIP } from "node:net";
+import { tmpdir } from "node:os";
 import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
 import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
@@ -214,6 +215,20 @@ const SEC_HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
 };
+// D117: pasted images live in a folder of this user's temporary folder (never in the APAD folder: they are personal and
+// passing), readable by this user only; a file older than a day goes at the next paste.
+const PASTE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const PASTE_MAX = 20 * 1024 * 1024;
+function savePaste(bytes: Uint8Array, ext: string): string {
+  const dir = join(tmpdir(), `apad-paste-${WIN ? "" : process.getuid?.() ?? ""}`.replace(/-$/, ""));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!WIN) { const st = statSync(dir); if (st.uid !== process.getuid?.() || (st.mode & 0o077)) throw new Error("its folder belongs to someone else"); }
+  const now = Date.now();
+  for (const f of readdirSync(dir)) { try { if (now - statSync(join(dir, f)).mtimeMs > 86400e3) rmSync(join(dir, f), { force: true }); } catch {} }
+  const file = join(dir, `paste-${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${randomBytes(3).toString("hex")}.${ext}`);
+  writeFileSync(file, bytes, { mode: 0o600 });
+  return file;
+}
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...SEC_HEADERS } });
 
@@ -795,6 +810,16 @@ async function api(req: Request, url: URL): Promise<Response> {
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
     if (!s) return json({ error: "no such session" }, 404);
     return json({ texts: transcriptTexts(s.transcriptFile()) });
+  }
+  if (p === "/api/paste-image" && req.method === "POST") { // D117: an image pasted in the browser, for Claude Code to attach by its path
+    const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
+    if (!s || !s.running) return json({ error: "no such running session" }, 404);
+    const ext = PASTE_TYPES[(req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase()];
+    if (!ext) return json({ error: "only PNG, JPEG, GIF and WebP images can be pasted" }, 415);
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (!bytes.length) return json({ error: "the image is empty" }, 400);
+    if (bytes.length > PASTE_MAX) return json({ error: "the image is larger than 20 MB" }, 413);
+    try { return json({ path: savePaste(bytes, ext) }); } catch (e) { return json({ error: `the image could not be saved (${(e as Error).message})` }, 500); }
   }
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));

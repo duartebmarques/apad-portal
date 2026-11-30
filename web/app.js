@@ -106,13 +106,52 @@
   term.onResize(() => { sendSize(); sizeHint(); });
   // Shift+Enter: xterm.js sends plain CR; send ESC CR (what `claude /terminal-setup` configures) so
   // Claude Code inserts a newline as it does in a set-up host terminal. Everything else passes untouched.
+  // D116: Ctrl+V (Ctrl+Shift+V too) pastes like the browser's own Paste. xterm.js turns it into the ^V byte and
+  // cancels the browser's paste, so the program got ^V instead of the text (Claude Code then reads its own computer's
+  // clipboard: slowly on Windows, and a different clipboard from a phone or another computer). The key is left to the
+  // browser; its paste event goes through xterm.js's paste (bracketed when the program asked). A paste with no text
+  // (an image) still sends ^V, so Claude Code's own image paste works. On macOS Ctrl+V stays ^V (Cmd+V pastes).
+  const macKeys = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  let pasteKeyAt = -1e9;
   term.attachCustomKeyEventHandler((e) => {
     if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       if (e.type === "keydown") send(enc.encode("\x1b\r"));
       return false;
     }
+    if (!macKeys && e.ctrlKey && !e.altKey && !e.metaKey && (e.code === "KeyV" || e.key === "v" || e.key === "V")) {
+      if (e.type === "keydown") { const at = pasteKeyAt = performance.now(); setTimeout(() => { if (pasteKeyAt === at) { pasteKeyAt = -1e9; send(enc.encode("\x16")); } }, 400); } // no paste event came: ^V as before
+      return false; // not handled by xterm.js and not cancelled: the browser fires its paste event
+    }
     return true;
   });
+  $("term").addEventListener("paste", (e) => {
+    const cd = e.clipboardData, t = cd && cd.getData("text/plain"), byKey = performance.now() - pasteKeyAt < 1000;
+    pasteKeyAt = -1e9;
+    if (t) return; // text: xterm.js pastes it
+    const img = imageOf(cd);
+    if (img) { e.preventDefault(); e.stopPropagation(); pasteImage(img); return; }
+    if (!byKey) return;
+    e.preventDefault(); e.stopPropagation();
+    send(enc.encode("\x16"));
+  }, true);
+  // D117: an image pasted in the browser (a phone's keyboard, the browser's Paste, Ctrl+V) goes to the server, which
+  // keeps it in a private temporary folder; its path is pasted into the session, and Claude Code attaches a pasted
+  // image path as [Image #N]. Claude Code's own ^V reads only the clipboard of the computer that runs APAD.
+  function imageOf(cd) {
+    if (!cd) return null;
+    for (const f of cd.files || []) if (/^image\//.test(f.type)) return f;
+    for (const i of cd.items || []) if (i.kind === "file" && /^image\//.test(i.type)) { const f = i.getAsFile(); if (f) return f; }
+    return null;
+  }
+  async function pasteImage(blob) {
+    const sid = current && current.id; if (!sid) return;
+    try {
+      const r = await api("/api/paste-image?id=" + encodeURIComponent(sid), { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
+      if (!current || current.id !== sid) return;
+      send(enc.encode("\x1b[200~" + r.path + "\x1b[201~")); // always marked as a paste: Claude Code attaches only a pasted path
+      term.focus();
+    } catch (err) { if (err.message !== "unauthorized") topnote(esc("The image could not be pasted: " + err.message), [{ label: "OK", quiet: true, run: () => topnote("") }]); }
+  }
 
   // ---- touch scrolling (D89) ----
   // xterm.js 6.0 has no touch scrolling of its own (a finger drag over the terminal did nothing). A drag
@@ -366,8 +405,13 @@
     if (k === "paste") {
       setCtrl(false);
       const done = (t) => { if (t) term.paste(t); }; // bracketed paste exactly as a real paste
-      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, () => done(prompt("Paste text")));
-      else done(prompt("Paste text"));
+      const text = () => { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, () => done(prompt("Paste text"))); else done(prompt("Paste text")); };
+      // D117: an image on the clipboard is pasted as an image (its path), text as text
+      if (navigator.clipboard && navigator.clipboard.read) navigator.clipboard.read().then(async (items) => {
+        for (const it of items) { if (it.types.includes("text/plain")) break; const ty = it.types.find((x) => /^image\//.test(x)); if (ty) { pasteImage(await it.getType(ty)); return; } }
+        text();
+      }, text);
+      else text();
       return;
     }
     if (k === "hide") { setKeysPref(false); return; }
