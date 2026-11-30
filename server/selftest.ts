@@ -2374,9 +2374,10 @@ console.log("stand-in installer: claude placed");`);
     // the portal answers, this raw viewer answers each query the same way
     let da = 0; const answer = setInterval(() => { const n = v2.text.split("\x1b[c").length - 1; while (da < n) { da++; v2.send("\x1b[?1;2c"); } }, 50);
     const onboard = await v2.wait(/text style|Choose|theme/i, 15000); clearInterval(answer);
+    const seen = onboard ? "" : JSON.stringify(v2.text.slice(-600)); // what the screen held instead: the queries Claude Code sent and waits on
     await v2.close(); await stopServer(s2);
     check("real Claude Code, empty config dir: probe = installed, not signed in, first-run pending; an APAD session shows Claude's own onboarding (no input sent)", pf.state === "ok" && pf.signIn.state === "none" && pf.onboardingPending && !pf.usable && onboard,
-      JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending }));
+      JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending, seen }));
   }
 }
 
