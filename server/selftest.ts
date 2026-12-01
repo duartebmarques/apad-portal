@@ -2417,7 +2417,7 @@ console.log("stand-in installer: claude placed");`);
     // Claude Code asks the terminal who it is (DA1, ESC[c) before its first-run screen and waits for the reply; xterm.js in
     // the portal answers, this raw viewer answers each query the same way
     let da = 0; const answer = setInterval(() => { const n = v2.text.split("\x1b[c").length - 1; while (da < n) { da++; v2.send("\x1b[?1;2c"); } }, 50);
-    const onboard = await v2.wait(/text style|Choose|theme/i, 15000); clearInterval(answer);
+    const onboard = await v2.wait(/text style|Choose|theme/i, 30000); // Claude Code may wait on its own HTTPS requests first (KNOWN_ISSUES) clearInterval(answer);
     const seen = onboard ? "" : JSON.stringify(v2.text.slice(-600)); // what the screen held instead: the queries Claude Code sent and waits on
     const stuck = onboard ? "" : procSnap(se2.pid); // the intermittent stall (KNOWN_ISSUES): what Claude Code's processes wait on
     await v2.close(); await stopServer(s2);
