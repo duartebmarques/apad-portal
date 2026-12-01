@@ -9,6 +9,6 @@ Where to develop: a clone outside any installed copy; never read any `PERSONAL/`
 Machine changes (outside this folder, each with how to undo it): none.
 Pending restore: none.
 In flight (started, not finished; with its task file): none.
-Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere · backlog in `agent/tasks/` (each development computer checked for private-era leftovers and its git addresses)
-Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure; the phone moves to the published repositories with its own daily playbook clone (when the phone is next at hand).
+Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere
+Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
