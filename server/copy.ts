@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { APAD_DIR, CONFIG_NAME, MANIFEST_NAME, MARKER, PERSONAL_NAME, programFiles, programList, where } from "./layout";
 import { fsTypeOf, NO_PERMISSIONS_FS, syncedFolder, WIN } from "./os";
 import { inside, key, real } from "./paths";
+import { parseRepoLink } from "./integrate"; // a plain import: require() of it fails where the importing graph is async (Make a copy)
 
 export interface CopyOpts { bun?: boolean; playbook?: boolean }
 export interface CopyResult { ok: boolean; error?: string; warnings: string[]; files?: number; target?: string }
@@ -58,7 +59,7 @@ const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("
 export function repoOf(dir: string): string {
   if (!existsSync(join(dir, ".git")) || !Bun.which("git")) return "";
   const o = Bun.spawnSync(["git", "-C", dir, "remote", "get-url", "origin"], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any).stdout.toString().trim();
-  const l = o ? (require("./integrate") as typeof import("./integrate")).parseRepoLink(o) : null;
+  const l = o ? parseRepoLink(o) : null;
   return l && "owner" in l ? `${l.owner}/${l.repo}` : "";
 }
 export function manifest(dir: string, target: string, files: string[]) {
