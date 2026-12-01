@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { programFiles, programList } from "../server/layout";
 import { canary, compare, show, snapshot } from "./tree-check";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 
 const WIN = process.platform === "win32";

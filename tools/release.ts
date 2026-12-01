@@ -22,6 +22,8 @@ import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } fro
 import { parseRepoLink } from "../server/integrate";
 import { movedTo, pack, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
 import { zip } from "./zip";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
 const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");

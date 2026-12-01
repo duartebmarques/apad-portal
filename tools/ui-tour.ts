@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
 

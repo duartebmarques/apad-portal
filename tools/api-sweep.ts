@@ -6,6 +6,8 @@
 import { join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 const WIN = process.platform === "win32", verbose = process.argv.includes("-v");

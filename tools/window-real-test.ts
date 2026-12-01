@@ -10,6 +10,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 if (process.platform !== "linux") { console.log("apad window-real-test: Linux only (the Windows form is checked in a Windows desktop session)"); process.exit(0); }
 const APAD_DIR = resolve(import.meta.dir, "..");

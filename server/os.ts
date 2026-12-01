@@ -559,5 +559,15 @@ export function quietNetArgv(argv: string[], o: { internet?: boolean } = {}): st
   const q = quietWay();
   return q && (q.internet || !o.internet) ? q.wrap(argv) : argv;
 }
+/** A developer tool started directly (`bun tools/<x>.ts`) moves itself into the private test network where one is
+ *  needed: it runs again there and this process ends with its exit code. Already inside, or not needed: returns. */
+export async function quietNetSelf(o: { internet?: boolean } = {}): Promise<void> {
+  const argv = [process.execPath, ...process.argv.slice(1)];
+  const w = quietNetArgv(argv, o);
+  if (w === argv) return;
+  const p = Bun.spawn(w, { stdio: ["inherit", "inherit", "inherit"] });
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => p.kill(s));
+  process.exit(await p.exited);
+}
 /** Inside the private test network without the internet (APAD_QUIET_NET=offline). */
 export const quietOffline = () => process.env.APAD_QUIET_NET === "offline";

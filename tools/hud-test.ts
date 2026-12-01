@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { testPort } from "./test-port";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");

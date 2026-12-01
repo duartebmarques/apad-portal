@@ -4,6 +4,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXCLUDE_HEAD, markerHash, projectPlaybook, roles, stampWithAgents, syncProjects, TIER_MODEL, TOOLS, writeAgents, agentsAfterStamp } from "../server/agents";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 const WIN = process.platform === "win32";

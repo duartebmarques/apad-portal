@@ -10,6 +10,8 @@
 // scratch dir (a Flatpak gets --filesystem for it: its /tmp is private). Everything started here is killed on close().
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const which = (c: string) => Bun.which(c) ?? "";
 const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"];

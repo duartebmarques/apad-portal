@@ -293,7 +293,7 @@ export async function main(argv: string[]): Promise<number> {
     case "playbook": return sub("server/playbook-cli.ts", a);
     case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)
     case "agents": return sub("server/agents-cli.ts", a); // D104 the playbook's roles as agent types (developer command)
-    case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
+    case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(quietNetArgv(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a]), { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
     case "uicheck": return testSub("tools/ui-check.ts", a);
     case "ui-tour": return testSub("tools/ui-tour.ts", a);
     case "launchtest": return testSub("tools/launch-test.ts", a);

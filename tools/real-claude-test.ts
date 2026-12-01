@@ -5,6 +5,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 
 const WIN = process.platform === "win32";

@@ -7,6 +7,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
 const dir = resolve(process.argv[2] ?? join(import.meta.dir, ".."));

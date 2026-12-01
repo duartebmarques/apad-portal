@@ -4,6 +4,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { quietNetSelf } from "./os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself unless a check asks for it
@@ -2538,6 +2540,14 @@ async function personal() {
         const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }), p0 = l.port; l.stop(true); const pt = testPort();
         check("private test network (Android's Linux terminal): any free port and a test server's own port are below 1024, so the phone is not asked to forward them (D109)", p0 < 1024 && pt < 600, `${p0} ${pt}`);
       } else check("private test network: not needed here or already in it — a command runs as it is (D109)", JSON.stringify(O.quietNetArgv(["x", "y"])) === JSON.stringify(["x", "y"]));
+      // started directly (`bun tools/<x>.ts`), a tool that opens ports moves itself in: every test, check, ui, real and
+      // release tool calls quietNetSelf at its top (static: a new tool cannot forget it)
+      const fsx = require("node:fs"), quiet = (s: string) => /^await quietNetSelf\(/m.test(s);
+      const missing = (fsx.readdirSync(join(APAD_DIR, "tools")) as string[])
+        .filter((n) => /^(.*-test|real-.*|ui-(check|shot|tour)|ci-local|api-sweep|release)\.ts$/.test(n))
+        .filter((n) => !quiet(readFileSync(join(APAD_DIR, "tools", n), "utf8")));
+      if (!quiet(readFileSync(join(APAD_DIR, "server", "selftest.ts"), "utf8"))) missing.push("server/selftest.ts");
+      check("private test network: every port-opening developer tool moves itself in when started directly (D109)", missing.length === 0, missing.join(" "));
     }
     { const vbs = readFileSync(join(APAD_DIR, "Start APAD (Windows).vbs"), "utf8"); // the double-click says it before Bun loads anything
       check("Windows starter: a folder it cannot save in gets the same one plain text at once, before Bun loads APAD", !!L.CANNOT_SAVE && vbs.includes(`"${L.CANNOT_SAVE}"`) && vbs.indexOf("CanWrite()") < vbs.indexOf("bun = FindBun()"), "text or order differs"); }

@@ -16,6 +16,8 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -105,6 +107,7 @@ const sysPath = WIN ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")
 const keep = WIN ? ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "COMPUTERNAME", "USERNAME", "USERDOMAIN"] : ["LANG", "TERM", "USER", "LOGNAME", "TZ"];
 const env: Record<string, string> = {};
 for (const k of keep) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+if (process.env.APAD_QUIET_NET) env.APAD_QUIET_NET = process.env.APAD_QUIET_NET; // D109: the network this run is in, not a setting of this computer
 Object.assign(env, {
   HOME: home, CI: "true", GITHUB_ACTIONS: "true", GITHUB_SHA: sha, GITHUB_REF: `refs/heads/${branch}`, GITHUB_REF_NAME: branch, GITHUB_EVENT_NAME: "push",
   GITHUB_WORKSPACE: ws, GITHUB_PATH: ghPath, GITHUB_ENV: ghEnv, GITHUB_REPOSITORY: gh ? `${gh[1]}/${gh[2]}` : "", RUNNER_TEMP: runnerTemp, RUNNER_OS: WIN ? "Windows" : "Linux",

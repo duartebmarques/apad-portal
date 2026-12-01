@@ -3,6 +3,8 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: workflow-check honours the stand-in GitHub (server/testswitch.ts), also when this test is run by itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
