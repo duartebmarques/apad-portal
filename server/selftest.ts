@@ -2399,7 +2399,7 @@ console.log("stand-in installer: claude placed");`);
     const seen = onboard ? "" : JSON.stringify(v2.text.slice(-600)); // what the screen held instead: the queries Claude Code sent and waits on
     await v2.close(); await stopServer(s2);
     check("real Claude Code, empty config dir: probe = installed, not signed in, first-run pending; an APAD session shows Claude's own onboarding (no input sent)", pf.state === "ok" && pf.signIn.state === "none" && pf.onboardingPending && !pf.usable && onboard,
-      JSON.stringify({ st: pf.state, si: pf.signIn.state, ob: pf.onboardingPending, seen }));
+      JSON.stringify({ st: pf.state, si: pf.signIn.state, why: pf.signIn.note, ob: pf.onboardingPending, seen }));
   }
 }
 
