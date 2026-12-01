@@ -19,7 +19,8 @@
 // Public-grade rules (SPEC D101): P11 the private notes folder as a path; T1 a private term (notes terms.txt, the
 // playbook lint's format), T2 a line copied from the notes' log, rules, hand-offs, decisions or tools; G1 a session
 // link; G2 a session trailer (messages); G3 a person next to a date; H1 old history pushed to a remote that is not its
-// home (tools/old-history.txt); E1 a configured e-mail that is not a no-reply one (push; refused where a notes folder
+// home (tools/old-history.txt); E2 a pushed commit's author or committer e-mail that is not a no-reply one (push;
+// a no-reply author with another committer refused everywhere, otherwise as E1); E1 a configured e-mail that is not a no-reply one (push; refused where a notes folder
 // is found, a warning elsewhere); N1 working narrative (how, when and by whom something was found or proven: a review
 // round's label, a test machine, a bare month-day tag, an unpublished design document's section); T3 a commit hash of
 // the private history (only with a notes folder that holds old-hashes.txt, one abbreviated hash of 7 hex per line: any
@@ -364,7 +365,22 @@ if (import.meta.main) {
     if (!E1.test(e) && nd) pre.push({ where: "(git config user.email)", line: 0, rule: "E1", label: "not a no-reply address: it would be published with every commit" });
     else if (e && !E1.test(e)) console.log("leak-check: warning — your git author e-mail is not a noreply address; it is published with every commit you push");
     const spec = opt("--range") ?? "HEAD", tip = spec.includes("..") ? spec.split(/\.\.\.?/)[1] || "HEAD" : spec;
-    if (git(dir, ["rev-parse", "--verify", "--quiet", `${tip}^{commit}`]).ok) s.pushed(tip, opt("--remote-url"), s.lastRevs.length ? s.lastRevs : [tip]);
+    if (git(dir, ["rev-parse", "--verify", "--quiet", `${tip}^{commit}`]).ok) {
+      const revs = s.lastRevs.length ? s.lastRevs : [tip];
+      s.pushed(tip, opt("--remote-url"), revs);
+      // E2: the addresses stamped on the pushed commits themselves (made on any computer, by any tool), not only this
+      // clone's setting. A commit whose author is a no-reply address and whose committer is not is a slip: refused
+      // everywhere; any other address that is not a no-reply one is refused where E1 refuses and warned about elsewhere
+      const lg = git(dir, ["log", "--format=%H %ae %ce", ...revs, "--not", "--remotes"]); // already published: nothing to refuse any more
+      for (const l of lg.ok ? lg.out.split("\n").filter(Boolean) : []) {
+        const [h, ae, ce] = l.split(" ");
+        for (const [who, m] of [["author", ae], ["committer", ce]] as const) {
+          if (!m || E1.test(m)) continue;
+          if (nd || (who === "committer" && E1.test(ae ?? ""))) pre.push({ where: `${h.slice(0, 8)} (${who} e-mail)`, line: 0, rule: "E2", label: "not a no-reply address: it would be published with this commit (rewrite it before pushing)" });
+          else console.log(`leak-check: warning — commit ${h.slice(0, 8)} carries a ${who} e-mail that is not a noreply address; it is published with it`);
+        }
+      }
+    }
   }
   s.findings.unshift(...pre);
   if (verbose) for (const n of s.notes) console.log(`leak-check: ${n}`);

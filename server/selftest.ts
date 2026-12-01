@@ -1984,7 +1984,19 @@ async function publicGrade(lc: (a: string[], e?: Record<string, string>) => Prom
   want("E1", await e1("someone@example.com"), /^\(git config user\.email\) E1 /m);
   pass("E1 no-reply", await e1("1+someone@users.noreply.github.com")); pass("E1 @invalid", await e1("playbook@invalid"));
   { O("config", "user.email", "someone@example.com"); const w = await lc(["-C", other, "--push", "--remote-url", "https://github.com/test-owner/x.git", "--range", "HEAD"], env); if (w.code !== 0 || !/warning/.test(w.out)) good.push(`E1 without a notes folder is a warning: ${w.out.slice(0, 200)}`); }
-  check("public-grade rules (D101): P11, T1 (staged, re:, message, tree, author e-mail), T2, T3 (short and full hash), G1, G2 (message, range), G3, N1 (working narrative), H1, E1 each catch their bad sample, the value never printed", bad.length === 0, bad.join(" | "));
+  { // E2: the addresses stamped on the pushed commit itself, whatever this clone's setting says
+    O("config", "user.email", "t@example.invalid");
+    const commitAs = (an: string, cn: string) => { writeFileSync(join(other, "e2.md"), `${an} ${cn}\n`); O("add", "-A"); Bun.spawnSync(["git", "-C", other, "-c", "core.hooksPath=", "commit", "-q", "-m", "e2"], { stdout: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: an, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: cn } }); };
+    const e2 = (notes: boolean) => lc(["-C", other, "--push", "--remote-url", "https://github.com/test-owner/x.git", "--range", "HEAD~1..HEAD", ...(notes ? withN : [])], env);
+    commitAs("1+someone@users.noreply.github.com", "someone@example.com");
+    want("E2 a no-reply author with a personal committer, also without a notes folder", await e2(false), /\(committer e-mail\) E2 /m);
+    commitAs("someone@example.com", "someone@example.com");
+    want("E2 a personal author (notes folder)", await e2(true), /\(author e-mail\) E2 /m);
+    { const w = await e2(false); if (w.code !== 0 || !/warning — commit .* author e-mail/.test(w.out)) good.push(`E2 without a notes folder is a warning: ${w.out.slice(0, 200)}`); }
+    commitAs("1+someone@users.noreply.github.com", "1+someone@users.noreply.github.com");
+    pass("E2 no-reply author and committer", await e2(true));
+  }
+  check("public-grade rules (D101): P11, T1 (staged, re:, message, tree, author e-mail), T2, T3 (short and full hash), G1, G2 (message, range), G3, N1 (working narrative), H1, E1, E2 each catch their bad sample, the value never printed", bad.length === 0, bad.join(" | "));
   check("public-grade rules (D101): their good samples pass (look-alike paths, longer words, no notes folder, a 39-character or design-note line, a short session id, the trailer in a file, dates without a person, code and prose like the narrative, an allow-listed narrative line, another hash, tools/old-history.txt, the home remote, a clone without the root, no-reply and @invalid addresses); --require-terms fails without terms", good.length === 0, good.join(" | "));
 }
 
