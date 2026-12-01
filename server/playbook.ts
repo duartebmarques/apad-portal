@@ -27,6 +27,8 @@ async function sh(argv: string[], opts: { cwd?: string; timeout?: number; input?
 // R10-11: in a project folder, no program named by that folder's own git settings runs (the playbook's own
 // repository keeps its hooks: APAD's leak guard, D66)
 const guardFor = async (cwd: string) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd); };
+const FETCH_ENV = (): Record<string, string> => ({ GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
+  ...(process.env.GIT_SSH_COMMAND || process.env.GIT_SSH ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=5" }) });
 const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: 10000 });
 
 // ---------------- managed projects ----------------
@@ -269,7 +271,9 @@ export async function playbookState(fetch: boolean, pb = playbookDir()): Promise
   s.dirty = (await git(pb, "status", "--porcelain")).out.split("\n").filter(Boolean).length;
   if (fetch) {
     await followMove(pb); // D110: before the fetch, so a moved repository is asked at its new address
-    const f = await sh(["git", "-C", pb, "fetch", "--quiet"], { timeout: 6000 }); s.offline = f.code !== 0;
+    // D84: a background fetch never opens a window: no credential prompt (Git Credential Manager on Windows answers a
+    // private or missing repository with its sign-in window), no askpass program, ssh that never asks
+    const f = await sh(["git", "-c", "credential.interactive=never", "-c", "core.askPass=", "-C", pb, "fetch", "--quiet"], { timeout: 6000, env: FETCH_ENV() }); s.offline = f.code !== 0;
     if (!s.offline) { lastFetch = Date.now(); lastFetchError = null; } else lastFetchError = (f.err || f.out).trim().split("\n").find((l) => /\S/.test(l))?.slice(0, 200) ?? "git gave no reason";
   }
   s.fetchedAt = lastFetch; // ahead/behind are relative to the last successful fetch (QC-02: shown as "as of")

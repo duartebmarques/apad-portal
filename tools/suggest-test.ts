@@ -123,6 +123,24 @@ try {
   const pv5 = await SG.preview(pb, A, sstate);
   const a5 = await PB.autoUpdate(await state());
   check("after the suggestion is merged (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify(a5));
+
+  // 6. D84: the background fetch never opens a window, also when the repository asks for a sign-in: Git Credential
+  // Manager is told not to ask (GCM_INTERACTIVE, credential.interactive), no askpass program runs
+  { const auth = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("sign in", { status: 401, headers: { "www-authenticate": 'Basic realm="x"' } }) });
+    const rec = join(base, "cred.txt"), asked = join(base, "askpass.txt"), fwd = (p: string) => p.replace(/\\/g, "/");
+    const askpass = join(base, process.platform === "win32" ? "askpass.cmd" : "askpass.sh");
+    writeFileSync(askpass, process.platform === "win32" ? `@echo asked>>"${asked}"\r\n` : `#!/bin/sh\necho asked >> '${asked}'\n`, { mode: 0o755 });
+    const before = g(pb, "remote", "get-url", "origin").out;
+    g(pb, "remote", "set-url", "origin", `http://127.0.0.1:${auth.port}/apad-playbook.git`);
+    g(pb, "config", "credential.helper", `!f() { printf '%s|%s\\n' "$GCM_INTERACTIVE" "$GIT_CONFIG_PARAMETERS" >> '${fwd(rec)}'; }; f`);
+    const prev = process.env.GIT_ASKPASS; process.env.GIT_ASKPASS = askpass; // as a desktop might have set one
+    const s6 = await state();
+    if (prev === undefined) delete process.env.GIT_ASKPASS; else process.env.GIT_ASKPASS = prev;
+    g(pb, "config", "--unset", "credential.helper"); g(pb, "remote", "set-url", "origin", before); auth.stop(true);
+    const seen = read(rec);
+    check("a repository that asks for a sign-in: the fetch fails quietly; Git Credential Manager is told never to ask and no askpass program runs (D84)",
+      s6.offline === true && /^never\|.*credential\.interactive'?='?never/m.test(seen) && !existsSync(asked), JSON.stringify({ offline: s6.offline, seen, asked: read(asked) }));
+  }
 } catch (e) { check("the suggestion test ran", false, (e as Error).stack ?? String(e)); }
 finally { gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
 const failed = results.filter((x) => !x).length;

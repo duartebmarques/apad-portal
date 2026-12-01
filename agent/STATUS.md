@@ -9,6 +9,6 @@ Where to develop: a clone outside any installed copy; never read any `PERSONAL/`
 Machine changes (outside this folder, each with how to undo it): none.
 Pending restore: none.
 In flight (started, not finished; with its task file): none.
-Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere · backlog in `agent/tasks/` (Windows fetch sign-in window, installs on the earlier program repository)
+Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere · backlog in `agent/tasks/` (installs on the earlier program repository)
 Next: D118 is published as pre-release v2026.12.01-33d1a20 (an install offers it only with pre-releases switched on in Settings); its Windows run before the next regular release. Owner tries D116/D117 on Windows and the phone; D111 (done sound): no independent QA pass and not heard on a real screen yet. The intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
