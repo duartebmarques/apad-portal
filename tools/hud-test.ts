@@ -282,6 +282,9 @@ try {
   const srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", w11.conf, "--state", w11.state], { env: env11, stdout: Bun.file(join(base, "srv11.log")), stderr: Bun.file(join(base, "srv11.err")) });
   try {
     // 90 s per request is a hang guard only: the server bounds its slowest answer (Health) at 20 s itself, plus the start of the health check's own process
+    // D106c: a refused connection names this server's state (still running, or ended with its code and last error line)
+    const why = (e: unknown) => { const last = read(join(base, "srv11.err")).trim().split(/\r?\n/).pop() ?? ""; return new Error(`${(e as Error)?.message ?? e} — test server ${srv.exitCode === null ? "still running" : `ended with code ${srv.exitCode}`}, port ${port}${last ? `, its last error line: ${last.slice(0, 300)}` : ""}`); };
+    const fetch = (u: string, o?: RequestInit) => globalThis.fetch(u, o).catch((e) => { throw why(e); });
     const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(90000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
     const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 15000);
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
