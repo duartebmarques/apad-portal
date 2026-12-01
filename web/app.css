@@ -132,6 +132,7 @@ body { grid-template: var(--strip-h) 1fr auto auto / var(--rail-w) 1fr;
   grid-template-areas: "strip strip" "rail main" "keys keys" "usage usage"; }
 body.locked > *:not(#login) { visibility: hidden; } /* nothing of the app before login (QA-10) */
 #keys-toggle, #attach { color: var(--dim); font-size: 15px; padding: 2px 6px; }
+#attach svg { display: block; } /* drawn, not a font glyph: an emoji with a text-style marker shows as a box in some phone fonts */
 #keys-toggle[aria-pressed="true"] { color: var(--fg); }
 #keys { grid-area: keys; display: none; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--line); background: var(--panel);
   overflow-x: auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
