@@ -131,7 +131,7 @@ dialog#launch::backdrop { background: #0008; }
 body { grid-template: var(--strip-h) 1fr auto auto / var(--rail-w) 1fr;
   grid-template-areas: "strip strip" "rail main" "keys keys" "usage usage"; }
 body.locked > *:not(#login) { visibility: hidden; } /* nothing of the app before login (QA-10) */
-#keys-toggle { color: var(--dim); font-size: 15px; padding: 2px 6px; }
+#keys-toggle, #attach { color: var(--dim); font-size: 15px; padding: 2px 6px; }
 #keys-toggle[aria-pressed="true"] { color: var(--fg); }
 #keys { grid-area: keys; display: none; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--line); background: var(--panel);
   overflow-x: auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
@@ -353,7 +353,7 @@ li.sess .item small { white-space: normal; overflow-wrap: anywhere; }
 /* offline: old numbers never look current (the brand says "offline") */
 body.offline #u-account, body.offline #u-session { opacity: .45; }
 /* D73: keys only with a session, the notice dot */
-body:not(.has-session) #keys, body:not(.has-session) #keys-toggle { display: none !important; } /* keys only act on a session */
+body:not(.has-session) #keys, body:not(.has-session) #keys-toggle, body:not(.has-session) #attach { display: none !important; } /* keys only act on a session */
 body.has-notice #rail-toggle { position: relative; }
 body.has-notice #rail-toggle::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 #home-warn { display: none; margin-top: 12px; border-color: #d29922; color: var(--warn); }

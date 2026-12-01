@@ -215,17 +215,27 @@ const SEC_HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
 };
-// D117: pasted images live in a folder of this user's temporary folder (never in the APAD folder: they are personal and
-// passing), readable by this user only; a file older than a day goes at the next paste.
-const PASTE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
-const PASTE_MAX = 20 * 1024 * 1024;
-function savePaste(bytes: Uint8Array, ext: string): string {
-  const dir = join(tmpdir(), `apad-paste-${WIN ? "" : process.getuid?.() ?? ""}`.replace(/-$/, ""));
+// D117: files pasted, dropped or attached in the portal live in a folder of this user's temporary folder (never in the
+// APAD folder: they are personal and passing), readable by this user only, each in a folder of its own under its own
+// name; one older than a day goes at the next attach.
+const PASTE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const PASTE_MAX = 50 * 1024 * 1024;
+function pasteName(name: string, type: string): string {
+  let n = name.replace(/^.*[\\/]/, "").replace(/[^\w.\-]+/g, "_").replace(/^[._]+/, "").slice(-120);
+  if (!n || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = `pasted${n ? "_" + n : ""}`;
+  const ext = PASTE_EXT[type];
+  if (ext && !/\.\w{1,5}$/.test(n)) n += "." + ext;
+  return n;
+}
+function savePaste(bytes: Uint8Array, name: string): string {
+  const dir = join(tmpdir(), WIN ? "apad-paste" : `apad-paste-${process.getuid?.() ?? ""}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!WIN) { const st = statSync(dir); if (st.uid !== process.getuid?.() || (st.mode & 0o077)) throw new Error("its folder belongs to someone else"); }
   const now = Date.now();
-  for (const f of readdirSync(dir)) { try { if (now - statSync(join(dir, f)).mtimeMs > 86400e3) rmSync(join(dir, f), { force: true }); } catch {} }
-  const file = join(dir, `paste-${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${randomBytes(3).toString("hex")}.${ext}`);
+  for (const f of readdirSync(dir)) { try { if (now - statSync(join(dir, f)).mtimeMs > 86400e3) rmSync(join(dir, f), { recursive: true, force: true }); } catch {} }
+  const sub = join(dir, `${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${randomBytes(4).toString("hex")}`);
+  mkdirSync(sub, { mode: 0o700 });
+  const file = join(sub, name);
   writeFileSync(file, bytes, { mode: 0o600 });
   return file;
 }
@@ -811,15 +821,14 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!s) return json({ error: "no such session" }, 404);
     return json({ texts: transcriptTexts(s.transcriptFile()) });
   }
-  if (p === "/api/paste-image" && req.method === "POST") { // D117: an image pasted in the browser, for Claude Code to attach by its path
+  if (p === "/api/paste-file" && req.method === "POST") { // D117: a file pasted, dropped or attached in the portal; its path goes to the session
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
     if (!s || !s.running) return json({ error: "no such running session" }, 404);
-    const ext = PASTE_TYPES[(req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase()];
-    if (!ext) return json({ error: "only PNG, JPEG, GIF and WebP images can be pasted" }, 415);
     const bytes = new Uint8Array(await req.arrayBuffer());
-    if (!bytes.length) return json({ error: "the image is empty" }, 400);
-    if (bytes.length > PASTE_MAX) return json({ error: "the image is larger than 20 MB" }, 413);
-    try { return json({ path: savePaste(bytes, ext) }); } catch (e) { return json({ error: `the image could not be saved (${(e as Error).message})` }, 500); }
+    if (!bytes.length) return json({ error: "the file is empty" }, 400);
+    if (bytes.length > PASTE_MAX) return json({ error: "the file is larger than 50 MB" }, 413);
+    const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    try { return json({ path: savePaste(bytes, pasteName(url.searchParams.get("name") ?? "", type)) }); } catch (e) { return json({ error: `the file could not be saved (${(e as Error).message})` }, 500); }
   }
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));

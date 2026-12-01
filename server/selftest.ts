@@ -3,7 +3,7 @@
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself unless a check asks for it
@@ -605,15 +605,20 @@ for await (const line of console) {
   const st94 = await get(`/api/session-text?id=${a.s.id}`), miss94 = await fetch(`${s3.base}/api/session-text?id=nope`, { headers: H() });
   check("session text: a session's prompts, thinking, replies, tool commands and their output from its transcript, newest last; subagents and other lines skipped; an unknown session 404 (D94)",
     JSON.stringify(st94.texts) === JSON.stringify(["print the command", "Shown thinking, wrapped on screen.", "```bash\nls -la /tmp\n```", "echo hi", "Say hi", "hi"]) && miss94.status === 404, JSON.stringify(st94));
-  { // D117: a pasted image is kept (private temporary folder, outside APAD) for Claude Code to attach by its path
-    const up = (id: string, type: string, body: Uint8Array) => fetch(`${s3.base}/api/paste-image?id=${id}`, { method: "POST", headers: { ...H(), "content-type": type }, body });
-    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]);
-    const ok = await up(a.s.id, "image/png", png), okj = await ok.json() as any, path = String(okj.path ?? "");
-    let same = false; try { same = Buffer.compare(readFileSync(path), Buffer.from(png)) === 0; } catch {}
-    const statuses = [(await up(a.s.id, "text/html", png)).status, (await up(a.s.id, "image/png", new Uint8Array())).status, (await up("nope", "image/png", png)).status];
-    check("paste image: a PNG is saved outside the APAD folder and its path answered; another type 415, empty 400, an unknown session 404 (D117)",
-      ok.status === 200 && same && /paste-[^\\/]+\.png$/.test(path) && !path.startsWith(APAD_DIR) && JSON.stringify(statuses) === "[415,400,404]", JSON.stringify({ okj, statuses }));
-    try { rmSync(path, { force: true }); } catch {}
+  { // D117: a file pasted, dropped or attached is kept (private temporary folder, outside APAD, a folder each) for the session to use by its path
+    const up = (id: string, type: string, body: Uint8Array, name?: string) => fetch(`${s3.base}/api/paste-file?id=${id}${name === undefined ? "" : `&name=${encodeURIComponent(name)}`}`, { method: "POST", headers: { ...H(), "content-type": type }, body });
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]), pdf = new TextEncoder().encode("%PDF-1.4\n");
+    const got: string[] = []; let same = true;
+    for (const [type, body, name] of [["image/png", png, "my shot.png"], ["image/png", png, undefined], ["application/pdf", pdf, "../../up/report.pdf"], ["application/octet-stream", pdf, "nul"]] as const) {
+      const r = await up(a.s.id, type, body, name), j = await r.json() as any; got.push(r.status === 200 ? String(j.path) : `${r.status}`);
+      try { same &&= Buffer.compare(readFileSync(j.path), Buffer.from(body)) === 0; } catch { same = false; }
+    }
+    const names = got.map((g) => g.split(/[\\/]/).pop()), dirs = new Set(got.map((g) => dirname(g)));
+    const statuses = [(await up(a.s.id, "image/png", new Uint8Array())).status, (await up("nope", "image/png", png)).status];
+    check("paste file: kept under its own name made safe, each in a folder of its own outside the APAD folder; an image without a name gets one; empty 400, an unknown session 404 (D117)",
+      same && JSON.stringify(names) === JSON.stringify(["my_shot.png", "pasted.png", "report.pdf", "pasted_nul"]) && dirs.size === 4 && got.every((g) => !g.startsWith(APAD_DIR) && /apad-paste/.test(g))
+      && JSON.stringify(statuses) === "[400,404]", JSON.stringify({ got, statuses }));
+    for (const g of got) try { rmSync(dirname(g), { recursive: true, force: true }); } catch {}
   }
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 

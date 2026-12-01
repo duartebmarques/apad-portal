@@ -124,34 +124,51 @@
     }
     return true;
   });
+  // Windows' console layer drops the bracketed-paste marks before the program reads them, so a pasted line break there
+  // would be Enter (Claude Code sends the first line): the portal types text itself, line breaks as Claude Code's
+  // new-line key (ESC CR, as Shift+Enter). Elsewhere xterm.js pastes (marked when the program asked).
+  const winPaste = () => knownOs === "windows";
+  const pasteText = (t) => { if (!t) return; if (winPaste()) send(enc.encode(t.replace(/\r\n|\r|\n/g, "\x1b\r"))); else term.paste(t); };
   $("term").addEventListener("paste", (e) => {
     const cd = e.clipboardData, t = cd && cd.getData("text/plain"), byKey = performance.now() - pasteKeyAt < 1000;
     pasteKeyAt = -1e9;
-    if (t) return; // text: xterm.js pastes it
-    const img = imageOf(cd);
-    if (img) { e.preventDefault(); e.stopPropagation(); pasteImage(img); return; }
+    if (t) { if (winPaste()) { e.preventDefault(); e.stopPropagation(); pasteText(t); } return; } // else xterm.js pastes it
+    const files = filesOf(cd);
+    if (files.length) { e.preventDefault(); e.stopPropagation(); attachFiles(files); return; }
     if (!byKey) return;
     e.preventDefault(); e.stopPropagation();
     send(enc.encode("\x16"));
   }, true);
-  // D117: an image pasted in the browser (a phone's keyboard, the browser's Paste, Ctrl+V) goes to the server, which
-  // keeps it in a private temporary folder; its path is pasted into the session, and Claude Code attaches a pasted
-  // image path as [Image #N]. Claude Code's own ^V reads only the clipboard of the computer that runs APAD.
-  function imageOf(cd) {
-    if (!cd) return null;
-    for (const f of cd.files || []) if (/^image\//.test(f.type)) return f;
-    for (const i of cd.items || []) if (i.kind === "file" && /^image\//.test(i.type)) { const f = i.getAsFile(); if (f) return f; }
-    return null;
+  // D117: files pasted, dropped on the terminal or picked with Attach go to the server, which keeps them a day in a
+  // private temporary folder under their own names; their paths are pasted into the session as a terminal does for a
+  // dropped file. Claude Code attaches a pasted image path as [Image #N] and reads any other file when it needs it.
+  // (Claude Code's own ^V reads only the clipboard of the computer that runs APAD.)
+  function filesOf(dt) {
+    if (!dt) return [];
+    const out = [...(dt.files || [])];
+    if (!out.length) for (const i of dt.items || []) if (i.kind === "file") { const f = i.getAsFile(); if (f) out.push(f); }
+    return out;
   }
-  async function pasteImage(blob) {
-    const sid = current && current.id; if (!sid) return;
+  async function attachFiles(files) {
+    const sid = current && current.id; if (!sid || !files.length) return;
+    topnote(esc(files.length === 1 ? "Attaching the file…" : `Attaching ${files.length} files…`));
+    const paths = [];
     try {
-      const r = await api("/api/paste-image?id=" + encodeURIComponent(sid), { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
-      if (!current || current.id !== sid) return;
-      send(enc.encode("\x1b[200~" + r.path + "\x1b[201~")); // always marked as a paste: Claude Code attaches only a pasted path
-      term.focus();
-    } catch (err) { if (err.message !== "unauthorized") topnote(esc("The image could not be pasted: " + err.message), [{ label: "OK", quiet: true, run: () => topnote("") }]); }
+      for (const f of files) {
+        const r = await api(`/api/paste-file?id=${encodeURIComponent(sid)}&name=${encodeURIComponent(f.name || "")}`, { method: "POST", headers: { "content-type": f.type || "application/octet-stream" }, body: f });
+        paths.push(/\s/.test(r.path) ? `"${r.path}"` : r.path);
+      }
+      topnote("");
+    } catch (err) { if (err.message !== "unauthorized") topnote(esc("The file could not be attached: " + err.message), [{ label: "OK", quiet: true, run: () => topnote("") }]); }
+    if (!paths.length || !current || current.id !== sid) return;
+    const text = paths.join(" ") + " ";
+    send(enc.encode(winPaste() ? text : "\x1b[200~" + text + "\x1b[201~")); // marked: Claude Code attaches only a pasted image path
+    term.focus();
   }
+  $("term").addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  $("term").addEventListener("drop", (e) => { const f = filesOf(e.dataTransfer); if (f.length) { e.preventDefault(); attachFiles(f); } });
+  $("attach").onclick = () => $("attach-file").click();
+  $("attach-file").onchange = () => { const f = [...$("attach-file").files]; $("attach-file").value = ""; attachFiles(f); };
 
   // ---- touch scrolling (D89) ----
   // xterm.js 6.0 has no touch scrolling of its own (a finger drag over the terminal did nothing). A drag
@@ -404,11 +421,11 @@
     if (k === "ctrl") { setCtrl(!ctrlArmed); return; }
     if (k === "paste") {
       setCtrl(false);
-      const done = (t) => { if (t) term.paste(t); }; // bracketed paste exactly as a real paste
+      const done = (t) => pasteText(t); // as a real paste
       const text = () => { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, () => done(prompt("Paste text"))); else done(prompt("Paste text")); };
-      // D117: an image on the clipboard is pasted as an image (its path), text as text
+      // D117: an image on the clipboard is attached (its path), text pasted as text
       if (navigator.clipboard && navigator.clipboard.read) navigator.clipboard.read().then(async (items) => {
-        for (const it of items) { if (it.types.includes("text/plain")) break; const ty = it.types.find((x) => /^image\//.test(x)); if (ty) { pasteImage(await it.getType(ty)); return; } }
+        for (const it of items) { if (it.types.includes("text/plain")) break; const ty = it.types.find((x) => /^image\//.test(x)); if (ty) { const b = await it.getType(ty); attachFiles([new File([b], "pasted." + ty.split("/")[1], { type: ty })]); return; } }
         text();
       }, text);
       else text();

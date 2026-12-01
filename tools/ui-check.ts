@@ -6,7 +6,7 @@
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
 import { othersCanRead } from "../server/os";
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
@@ -293,14 +293,27 @@ try {
     const noEvent = await after(() => p1.ev(`${ta}.dispatchEvent(new KeyboardEvent('keydown',{key:'v',code:'KeyV',keyCode:86,ctrlKey:true,bubbles:true,cancelable:true}))`));
     const kd = await p1.ev(`JSON.stringify(window.__kd.slice(0,1))`);
     const B0 = "\\u001b[200~", B1 = "\\u001b[201~"; // as JSON text
-    check("Ctrl+V (D116): the browser's paste is not cancelled; its text reaches the program as one marked paste (its bracketed-paste mode reached the page), not ^V; an empty paste or no paste event sends ^V once",
-      moded && kd === "[false]" && realKey === "\\u0016" && text === `${B0}pasted\\rwords${B1}` && noEvent === "\\u0016", JSON.stringify({ moded, kd, realKey, text, noEvent, start: psr.status, err: psj.error }));
-    const png = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
-    const img = await after(() => pasteEv(`d.items.add(new File([new Uint8Array(${JSON.stringify(png)})],'shot.png',{type:'image/png'}))`), 300);
-    const path = img.startsWith(B0) && img.endsWith(B1) ? JSON.parse(`"${img.slice(B0.length, -B1.length)}"`) : "";
-    let saved = false; try { saved = Buffer.compare(readFileSync(path), Buffer.from(png)) === 0; } catch {}
-    check("image paste (D117): the image is saved outside the APAD folder and its path reaches the program as one marked paste", saved && !path.startsWith(APAD_DIR) && /paste-.*\.png$/.test(path), JSON.stringify({ img, saved }));
-    try { rmSync(path, { force: true }); } catch {}
+    // Windows' console layer drops the paste marks before the program reads: there the portal types the text itself,
+    // line breaks as Claude Code's new-line key (ESC CR), so a pasted line break never sends the message
+    const win = process.platform === "win32", marked = (x: string) => win ? x : `${B0}${x}${B1}`;
+    check("Ctrl+V (D116): the browser's paste is not cancelled; its text reaches the program as one paste (marked; on Windows line breaks as ESC CR), not ^V; an empty paste or no paste event sends ^V once",
+      moded && kd === "[false]" && realKey === "\\u0016" && text === (win ? "pasted\\u001b\\rwords" : marked("pasted\\rwords")) && noEvent === "\\u0016", JSON.stringify({ moded, kd, realKey, text, noEvent, start: psr.status, err: psj.error }));
+    const pathsOf = (got: string) => { const inner = win ? got : got.startsWith(B0) && got.endsWith(B1) ? got.slice(B0.length, -B1.length) : ""; return (JSON.parse(`"${inner}"`) as string).trim().split(" ").filter(Boolean).map((x) => x.replace(/^"|"$/g, "")); };
+    const holds = (path: string, bytes: number[]) => { try { return Buffer.compare(readFileSync(path), Buffer.from(bytes)) === 0 && !path.startsWith(APAD_DIR); } catch { return false; } };
+    const png = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4], pdf = [37, 80, 68, 70, 45, 49, 46, 52, 10];
+    const fileJs = (n: string, b: number[], t: string) => `new File([new Uint8Array(${JSON.stringify(b)})],${JSON.stringify(n)},{type:${JSON.stringify(t)}})`;
+    const img = await after(() => pasteEv(`d.items.add(${fileJs("shot.png", png, "image/png")})`), 900);
+    const pImg = pathsOf(img);
+    const drop = await after(() => p1.ev(`(()=>{const d=new DataTransfer();d.items.add(${fileJs("report.pdf", pdf, "application/pdf")});d.items.add(${fileJs("b.png", png, "image/png")});const t=document.querySelector('#term .xterm-screen');const o={dataTransfer:d,bubbles:true,cancelable:true};t.dispatchEvent(new DragEvent('dragover',o));t.dispatchEvent(new DragEvent('drop',o));return 0})()`), 1200);
+    const pDrop = pathsOf(drop);
+    const pick = join(tmp, "picked notes.txt"); writeFileSync(pick, "notes\n");
+    const attachShown = (await p1.ev(`getComputedStyle(document.getElementById('attach')).display !== 'none'`)) === true;
+    const att = await after(async () => { const d = await p1.send("DOM.getDocument", {}); const q = await p1.send("DOM.querySelector", { nodeId: d.result.root.nodeId, selector: "#attach-file" }); await p1.send("DOM.setFileInputFiles", { nodeId: q.result.nodeId, files: [pick] }); }, 900);
+    const pAtt = pathsOf(att);
+    check("files (D117): a pasted image, two dropped files and a file picked with Attach are each saved outside the APAD folder under their own names, and their paths reach the program as one paste (marked except on Windows)",
+      pImg.length === 1 && /shot\.png$/.test(pImg[0]) && holds(pImg[0], png) && pDrop.length === 2 && /report\.pdf$/.test(pDrop[0]) && holds(pDrop[0], pdf) && /b\.png$/.test(pDrop[1]) && holds(pDrop[1], png)
+      && attachShown && pAtt.length === 1 && /picked_notes\.txt$/.test(pAtt[0]) && holds(pAtt[0], [...Buffer.from("notes\n")]), JSON.stringify({ img, drop, att, attachShown }));
+    for (const x of [...pImg, ...pDrop, ...pAtt]) try { rmSync(dirname(x), { recursive: true, force: true }); } catch {}
     await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: H });
     await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('qa')).querySelector('.item').click(); 0`);
     await p1.waitFor(`![...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
