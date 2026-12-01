@@ -157,7 +157,10 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       if (cfg.apiKey) r.signIn = { state: "api_key", note: "an API key from APAD's settings (pay per token); whether it is accepted is only known after a first request" };
       else if (cfg.oauthToken) r.signIn = { state: "token", note: "a portable sign-in token from APAD's settings; whether it is still valid is only known after a first request" };
       else if (caps.authStatus) {
-        const a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env);
+        let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, T);
+        // a start of Claude Code now and then takes longer than the limit while the next one answers at once
+        // (KNOWN_ISSUES): one more try, with more time, before the sign-in is called unknown
+        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, Math.max(T, 6000) + 2000);
         let st: any = null; try { st = JSON.parse(a.out); } catch {}
         if (!st) r.signIn = { state: "unknown", note: a.hung ? "the sign-in check did not answer" : "the sign-in check gave no answer" };
         else if (st.loggedIn && st.loginExpiresAt && Date.parse(st.loginExpiresAt) < Date.now()) r.signIn = { state: "expired", method: st.authMethod, expiresAt: st.loginExpiresAt };
@@ -166,7 +169,8 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       } else r.signIn = { state: "unknown", note: "this Claude Code cannot report its sign-in without starting a session" };
       if (!cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
         const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env;
-        const a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
+        let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
+        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own, Math.max(T, 6000) + 2000);
         let st: any = null; try { st = JSON.parse(a.out); } catch {}
         r.machineSignIn = !st ? { state: "unknown" } : !st.loggedIn ? { state: "none" }
           : { state: st.loginExpiresAt && Date.parse(st.loginExpiresAt) < Date.now() ? "expired" : "machine", method: st.authMethod, expiresAt: st.loginExpiresAt ?? null };

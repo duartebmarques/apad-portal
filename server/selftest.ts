@@ -16,6 +16,23 @@ const WINS = process.platform === "win32"; // the one command line on both syste
 const PB_SRC = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
 const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK_DIR: PB_SRC };
 const verbose = process.argv.includes("-v");
+/** Linux: what a process and its children wait on (state, kernel wait channel, open sockets and files), for a check
+ *  that failed by stalling; "" elsewhere. Never reads the files themselves. */
+function procSnap(pid: number, depth = 0): string {
+  if (process.platform !== "linux" || !pid || depth > 3) return "";
+  const rd = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+  const { readdirSync, readlinkSync } = require("node:fs") as typeof import("node:fs");
+  const state = (rd(`/proc/${pid}/status`).match(/^State:\s*(.+)$/m) ?? [])[1] ?? "gone";
+  const threads = (() => { try { const w: Record<string, number> = {}; for (const t of readdirSync(`/proc/${pid}/task`)) { const c = rd(`/proc/${pid}/task/${t}/wchan`) || "?"; w[c] = (w[c] ?? 0) + 1; } return Object.entries(w).map(([c, n]) => `${c}×${n}`).join(","); } catch { return ""; } })();
+  const fds = (() => { try { return readdirSync(`/proc/${pid}/fd`).map((f) => { try { return readlinkSync(`/proc/${pid}/fd/${f}`); } catch { return ""; } }).filter((l) => /^(socket|pipe|anon_inode)|\.lock|lock$/.test(l) || l.startsWith("/tmp")).slice(0, 24).join(" "); } catch { return ""; } })();
+  // each socket's TCP peer and state, from the process's own network namespace (the private test network)
+  const tcp = new Map<string, string>(), ST: Record<string, string> = { "01": "ESTABLISHED", "02": "SYN_SENT", "06": "TIME_WAIT", "08": "CLOSE_WAIT", "0A": "LISTEN" };
+  const addr = (h: string) => { const [ip, port] = h.split(":"); const v4 = ip.length === 8 ? ip.match(/../g)!.reverse().map((x) => parseInt(x, 16)).join(".") : ip.length === 32 && ip.startsWith("0000000000000000FFFF0000") ? ip.slice(24).match(/../g)!.reverse().map((x) => parseInt(x, 16)).join(".") : `[v6 ${ip.slice(0, 8)}…]`; return `${v4}:${parseInt(port, 16)}`; };
+  for (const f of ["tcp", "tcp6", "udp", "udp6"]) for (const l of rd(`/proc/${pid}/net/${f}`).split("\n").slice(1)) { const c = l.trim().split(/\s+/); if (c.length > 9) tcp.set(c[9], `${f}→${addr(c[2])} ${ST[c[3]] ?? c[3]}`); }
+  const peers = fds.replace(/socket:\[(\d+)\]/g, (m, ino) => tcp.has(ino) ? `socket(${tcp.get(ino)})` : m);
+  const kids = readdirSync("/proc").filter((n) => /^\d+$/.test(n) && Number((rd(`/proc/${n}/stat`).split(") ")[1] ?? "").split(" ")[1]) === pid).map(Number); // no `children` file on every kernel
+  return `[${pid} ${(rd(`/proc/${pid}/comm`)).trim()} ${state} threads:${threads} fds:${peers}${kids.map((k) => " " + procSnap(k, depth + 1)).join("")}]`;
+}
 const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const spawnedPids: number[] = []; // every session pid we caused; all must be dead at the end
@@ -2138,7 +2155,8 @@ ${o.eatRc ? 'for a in "$@"; do [ "$a" = --remote-control ] && { echo "error: unk
 for a in "$@"; do [ "$a" = --version ] && { echo "${o.version ?? "2.1.325"} (Claude Code)"; exit 0; }; done
 case "$1" in
   --help) printf '${help}\\n'; exit 0;;
-  auth) echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
+  auth) ${(o as any).authHangOnce ? `[ -e '${join(base, name + ".once")}' ] || { touch '${join(base, name + ".once")}'; exec sleep 30; }` : ''}
+    echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
 esac
 ${o.exitAtOnce ? 'echo "Error: something is wrong with this Claude Code"; exit 1' : ''}
 echo "FAKEARGV:$*"; exec cat > /dev/null
@@ -2211,6 +2229,10 @@ console.log("stand-in installer: claude placed");`);
     const ranTask = JSON.stringify(tasks).includes("install-claude");
     await stopServer(sI);
     check("no Claude Code on this computer: APAD installs it by itself (installer task), finds it in the user's .local/bin and it is usable in the same run — no click (D63a)", okI && ranTask && existsSync(join(binI, exe)), JSON.stringify({ state: last?.state, usable: last?.usable, path: last?.path, ranTask }));
+  }
+  if (!WINS) { // a sign-in check that does not answer once (a slow start of Claude Code) is asked again before it counts as unknown
+    const t1 = performance.now(), once = await P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any))), ms1 = Math.round(performance.now() - t1);
+    check("probe: a sign-in check that does not answer in time is asked once more, so one slow start does not make the sign-in unknown", once.state === "ok" && once.signIn.state === "machine" && ms1 < 9000, JSON.stringify({ si: once.signIn, ms1 }));
   }
   check("probe: missing / not runnable / hangs / ok — plain details, no model request (R12)", missing.state === "missing" && /not installed/.test(missing.detail)
     && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /did not answer within/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
@@ -2397,9 +2419,18 @@ console.log("stand-in installer: claude placed");`);
     let da = 0; const answer = setInterval(() => { const n = v2.text.split("\x1b[c").length - 1; while (da < n) { da++; v2.send("\x1b[?1;2c"); } }, 50);
     const onboard = await v2.wait(/text style|Choose|theme/i, 15000); clearInterval(answer);
     const seen = onboard ? "" : JSON.stringify(v2.text.slice(-600)); // what the screen held instead: the queries Claude Code sent and waits on
+    const stuck = onboard ? "" : procSnap(se2.pid); // the intermittent stall (KNOWN_ISSUES): what Claude Code's processes wait on
     await v2.close(); await stopServer(s2);
+    // the probe's sign-in check did not answer within its 6 s: ask once more with time to spare, and say what it waited on
+    let late = "";
+    if (pf.signIn.state === "unknown" && /did not answer/.test(pf.signIn.note ?? "")) {
+      const t0 = Date.now(), lp = Bun.spawn([real, "auth", "status"], { env: { ...env, PATH: process.env.PATH! }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+      let at6 = ""; const snap = setTimeout(() => { at6 = procSnap(lp.pid); }, 6000), kill = setTimeout(() => lp.kill("SIGKILL"), 30000);
+      const lo = await new Response(lp.stdout).text(); await lp.exited; clearTimeout(snap); clearTimeout(kill);
+      late = JSON.stringify({ ms: Date.now() - t0, answered: /loggedIn/.test(lo), at6 });
+    }
     check("real Claude Code, empty config dir: probe = installed, not signed in, first-run pending; an APAD session shows Claude's own onboarding (no input sent)", pf.state === "ok" && pf.signIn.state === "none" && pf.onboardingPending && !pf.usable && onboard,
-      JSON.stringify({ st: pf.state, si: pf.signIn.state, why: pf.signIn.note, ob: pf.onboardingPending, seen }));
+      JSON.stringify({ st: pf.state, si: pf.signIn.state, why: pf.signIn.note, ob: pf.onboardingPending, seen, stuck, late }));
   }
 }
 
