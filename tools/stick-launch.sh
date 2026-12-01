@@ -42,7 +42,7 @@ waitfor 'grep -q "different one" "$REC"' && [ "$(grep -c '^xdg-open http://127.0
 
 # 4-7: a copy with NO Bun anywhere
 C3="$T/no bun copy/APAD"; mkdir -p "$(dirname "$C3")"; cp -a "$C" "$C3"; rm -rf "$C3/runtime" "$C3/PERSONAL/state" "$C3/PERSONAL/launch"
-asset=bun-linux-x64; grep -qw avx2 /proc/cpuinfo || asset=bun-linux-x64-baseline
+case "$(uname -m)" in aarch64|arm64) asset=bun-linux-aarch64 ;; *) asset=bun-linux-x64; grep -qw avx2 /proc/cpuinfo || asset=bun-linux-x64-baseline ;; esac # the name tools/open.sh asks for on this machine
 mkdir -p "$T/zipsrc/$asset"; cp "$C/runtime/bun" "$T/zipsrc/$asset/bun"
 (cd "$T/zipsrc" && python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_STORED); z.write(sys.argv[2]); z.close()' "$SRC/$asset.zip" "$asset/bun")
 echo "0000000000000000000000000000000000000000000000000000000000000000  $asset.zip" > "$SRC/SHASUMS256.txt"
