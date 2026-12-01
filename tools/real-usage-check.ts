@@ -45,4 +45,12 @@ mkdirSync(join(base, "projects"), { recursive: true });
 const own = await one("own sign-in", "");
 const token = await one("portable token", `## Claude\n- oauth_token: ${["sk", "ant", "oat01", "x".repeat(40)].join("-")}\n`); // a stand-in value (never a real token)
 try { rmSync(base, { recursive: true, force: true }); } catch {}
+// Claude Code keeps an entry per working folder in its own projects folder; the probe ran in this check's temp
+// folders, so their entries go too, when they hold nothing but empty folders (Claude Code's own naming: every
+// character other than a letter or digit becomes "-")
+{ const { existsSync, readdirSync, statSync } = await import("node:fs");
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+  const onlyEmptyDirs = (d: string): boolean => readdirSync(d).every((n) => { const q = join(d, n); return statSync(q).isDirectory() && onlyEmptyDirs(q); });
+  const mine = base.replace(/[^a-zA-Z0-9]/g, "-");
+  try { for (const n of readdirSync(projects)) { const d = join(projects, n); if (n.startsWith(mine) && existsSync(d) && onlyEmptyDirs(d)) rmSync(d, { recursive: true, force: true }); } } catch {} }
 process.exit(own && token ? 0 : 1);
