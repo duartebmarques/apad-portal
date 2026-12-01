@@ -121,8 +121,8 @@ try {
   up("rules.md", "- R1 one, theirs\n- R2 two, later\n- R3 three\n", "docs: a later change on top"); // GitHub moved on after the merge
   gh.pulls[0].state = "closed"; // merged
   const pv5 = await SG.preview(pb, A, sstate);
-  const a5 = await PB.autoUpdate(await state());
-  check("after the suggestion is merged (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify(a5));
+  const st5 = await state(), a5 = await PB.autoUpdate(st5); // the fetch result is named when the check fails (intermittent on Windows hosted runners)
+  check("after the suggestion is merged (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify({ a5, offline: st5.offline, fetchError: st5.fetchError, ahead: st5.ahead, behind: st5.behind, git: g(pb, "version").out }));
 
   // 6. D84: the background fetch never opens a window, also when the repository asks for a sign-in: Git Credential
   // Manager is told not to ask (GCM_INTERACTIVE, credential.interactive), no askpass program runs
