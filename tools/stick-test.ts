@@ -13,7 +13,7 @@ const T = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-stick-")));
 const C = join(T, "my stick ü", "APAD copy"), H = join(T, "other home");
 mkdirSync(join(H, "Projects", "demo"), { recursive: true });
 const bunName = WIN ? "bun.exe" : "bun";
-const env: Record<string, string> = { APAD_HUD_AUTO: "off", HOME: H, USERPROFILE: H, PATH: WIN ? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32;${process.env.SystemRoot ?? "C:\\Windows"}` : "/usr/bin:/bin", LANG: "C.UTF-8", APAD_NO_FETCH: "1",
+const env: Record<string, string> = { APAD_TEST: "1", APAD_HUD_AUTO: "off", HOME: H, USERPROFILE: H, PATH: WIN ? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32;${process.env.SystemRoot ?? "C:\\Windows"}` : "/usr/bin:/bin", LANG: "C.UTF-8", APAD_NO_FETCH: "1",
   ...(WIN ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", TEMP: process.env.TEMP ?? T, TMP: process.env.TMP ?? T, APPDATA: join(H, "AppData", "Roaming"), LOCALAPPDATA: join(H, "AppData", "Local") } : {}) };
 const cli = (...a: string[]) => { const r = Bun.spawnSync([join(C, "runtime", bunName), join(C, "server", "cli.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
 try {

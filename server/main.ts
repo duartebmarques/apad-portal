@@ -272,7 +272,7 @@ sessions.onChange = () => {
 setTimeout(() => void reprobe(), 50);
 projects.onChange = () => broadcast({ type: "projects" });
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
-if (process.env.APAD_TEST_RC === "on") sessions.rcKnown = true;
+if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
 sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) gitAfterStart(s.meta.path); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
@@ -480,7 +480,7 @@ function reprobe(): Promise<void> {
       // D95: Remote Control only when this Claude Code lists it and takes APAD's options; a new version tries again
       if (sessions.rcVersion !== claudeProbe.version) { sessions.rcRefused = false; sessions.rcVersion = claudeProbe.version; }
       sessions.rcKnown = claudeProbe.state === "ok" ? !!claudeProbe.caps.remoteControl : claudeProbe.state === "rejects-flags" ? false : null;
-      if (process.env.APAD_TEST_RC === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
+      if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });

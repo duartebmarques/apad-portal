@@ -19,6 +19,7 @@ import { childEnv } from "./sessions";
 import { samePath, WIN } from "./os";
 import { inside, real } from "./paths";
 import { setupProblem, launcherSource, findRuntimes, runtimesFor, nodeVersion, NODE_MIN, HUD_ID, HUD_MIN_CLAUDE, HUD_MKT, HUD_REPO, hudDir, installRecord, launcherPath, marketplaceState, noGitSource, optionFiles, probeHud, readChoice, readHudJournal, setupCommand, statusShell, type Choice } from "./hud";
+import { testSwitch } from "./testswitch";
 
 const say = (s: string) => console.log(s);
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -88,14 +89,14 @@ function moveDir(src: string, dst: string) {
 }
 async function online(): Promise<boolean> {
   if (process.env.APAD_HUD_OFFLINE) return false;
-  try { const r = await fetch(process.env.APAD_HUD_ONLINE_URL ?? "https://github.com", { method: "HEAD", signal: AbortSignal.timeout(10000) }); return r.status < 500; } catch { return false; }
+  try { const r = await fetch(testSwitch("APAD_HUD_ONLINE_URL") ?? "https://github.com", { method: "HEAD", signal: AbortSignal.timeout(10000) }); return r.status < 500; } catch { return false; }
 }
 const hasGit = () => !process.env.APAD_HUD_NO_GIT && !!Bun.which("git", { PATH: env.PATH ?? env.Path ?? "" });
 
 /** No git on this computer: the plugin's current source archive (HTTPS) unpacked into Claude Code's own plugins
  *  folder — never into the APAD folder — and added from there as a local marketplace. */
 async function noGitCopy(record = true): Promise<string> {
-  const dst = noGitSource(CFG), url = process.env.APAD_HUD_ARCHIVE_URL ?? `https://github.com/${HUD_REPO}/archive/HEAD.tar.gz`;
+  const dst = noGitSource(CFG), url = testSwitch("APAD_HUD_ARCHIVE_URL") ?? `https://github.com/${HUD_REPO}/archive/HEAD.tar.gz`;
   const tmp = join(tmpdir(), `apad-hud-${process.pid}`); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(120000) }); if (!r.ok) throw new Error(`download: HTTP ${r.status}`);
@@ -114,7 +115,7 @@ async function noGitCopy(record = true): Promise<string> {
 /** The current Node.js LTS from nodejs.org (APAD_HUD_NODE_DIST: tests), checksum verified, for this user only:
  *  Linux/macOS ~/.local/lib/apad-node/<build> + ~/.local/bin/node; Windows %LOCALAPPDATA%\Programs\nodejs. */
 async function ensureNode(): Promise<string> {
-  const dist = process.env.APAD_HUD_NODE_DIST ?? "https://nodejs.org/dist";
+  const dist = testSwitch("APAD_HUD_NODE_DIST") ?? "https://nodejs.org/dist";
   say("Claude HUD runs on Node.js 22.18 or newer, which this computer does not have. Installing the current Node.js LTS for your user (from nodejs.org, checksum verified)…");
   const tmp = join(tmpdir(), `apad-node-${process.pid}`); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
   try {

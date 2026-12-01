@@ -2513,6 +2513,13 @@ async function personal() {
         }
       }
       check("no console windows on Windows: every program the server's code starts is started hidden (windowsHide), in a terminal, or on the caller's own console (D84)", badSpawn.length === 0, badSpawn.join(" ")); }
+    { // a test switch that names an address (where APAD downloads from or asks) works only in a test run: read through testSwitch()
+      const fsx = require("node:fs"), direct: string[] = [];
+      for (const n of fsx.readdirSync(join(APAD_DIR, "server")) as string[]) if (n.endsWith(".ts") && n !== "selftest.ts" && n !== "testswitch.ts")
+        for (const m of readFileSync(join(APAD_DIR, "server", n), "utf8").matchAll(/env(?:\.|\[["'])(APAD_[A-Z0-9_]*(?:URL|DIST|BASE|API))\b/g)) direct.push(`server/${n}: ${m[1]}`);
+      const sh = readFileSync(join(APAD_DIR, "tools", "open.sh"), "utf8"), ps = readFileSync(join(APAD_DIR, "tools", "bootstrap-bun.ps1"), "utf8");
+      check("test switches that name an address are honoured only in a test run (testSwitch; the launchers check APAD_TEST=1 too)",
+        direct.length === 0 && /\[ "\$\{APAD_TEST:-\}" = 1 \] && \[ -n "\$\{APAD_BUN_BASE_URL/.test(sh) && /\$env:APAD_TEST -eq '1' -and \$env:APAD_BUN_BASE_URL/.test(ps), direct.join(" ")); }
     { // D109: test runs on Android's Linux terminal open their ports in a private network, below the forwarded range
       const O = await import("./os"), { testPort } = await import("../tools/test-port");
       if (O.ANDROID_VM && process.env.APAD_QUIET_NET) {

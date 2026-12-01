@@ -13,6 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { WIN } from "./os";
 import { inside, key, real } from "./paths";
+import { inTestRun } from "./testswitch";
 
 export const HUD_ID = "claude-hud@claude-hud", HUD_MKT = "claude-hud", HUD_REPO = "jarrodwatts/claude-hud";
 /** the plugin's own minimum Claude Code version (its README) */
@@ -49,7 +50,7 @@ export function findRuntimes(apadDir: string, env: Record<string, string | undef
   const path = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
   // the folders every user of the computer shares; APAD_TEST_SYSTEM_NODE_DIRS replaces them (tests: a computer whose own
   // Node.js must not count, empty = none)
-  const sys = env.APAD_TEST_SYSTEM_NODE_DIRS !== undefined ? env.APAD_TEST_SYSTEM_NODE_DIRS.split(delimiter).filter(Boolean)
+  const sys = inTestRun() && env.APAD_TEST_SYSTEM_NODE_DIRS !== undefined ? env.APAD_TEST_SYSTEM_NODE_DIRS.split(delimiter).filter(Boolean)
     : WIN ? [join(env.ProgramFiles ?? "C:\\Program Files", "nodejs")] : ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"];
   const known = WIN ? [...sys, join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Programs", "nodejs")]
     : [join(home, ".bun", "bin"), join(home, ".local", "bin"), ...sys, join(home, ".volta", "bin")];
@@ -78,12 +79,14 @@ export function statusShell(env: Record<string, string | undefined> = process.en
 export const NODE_MIN = [22, 18, 0];
 export const needsNode = (installPath: string) => existsSync(join(installPath, "hud.mjs"));
 const nodeCache = new Map<string, number[] | null>();
+/** the environment of the Node.js version probe: APAD_TEST_NODE_IS_BUN (Bun counts as Node.js) only in a test run */
+const nodeProbeEnv = (): Record<string, string> => { const e = { ...process.env } as Record<string, string>; if (!inTestRun()) delete e.APAD_TEST_NODE_IS_BUN; return e; };
 /** Node.js version of a program (null: not Node.js — Bun answering as Node does not count; tests: APAD_TEST_NODE_IS_BUN) */
 export function nodeVersion(p: string): number[] | null {
   if (nodeCache.has(p)) return nodeCache.get(p)!;
   let v: number[] | null = null;
   try {
-    const r = Bun.spawnSync([p, "-e", "process.stdout.write(process.versions.bun && !process.env.APAD_TEST_NODE_IS_BUN ? 'bun' : process.versions.node)"], { stdout: "pipe", stderr: "ignore", timeout: 10000, env: process.env as any, windowsHide: true } as any);
+    const r = Bun.spawnSync([p, "-e", "process.stdout.write(process.versions.bun && !process.env.APAD_TEST_NODE_IS_BUN ? 'bun' : process.versions.node)"], { stdout: "pipe", stderr: "ignore", timeout: 10000, env: nodeProbeEnv(), windowsHide: true } as any);
     const m = r.stdout.toString().match(/^(\d+)\.(\d+)\.(\d+)/); if (r.exitCode === 0 && m) v = m.slice(1, 4).map(Number);
   } catch {}
   nodeCache.set(p, v); return v;

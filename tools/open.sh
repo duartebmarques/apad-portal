@@ -59,7 +59,7 @@ fetch_bun() {
   # D79: the Bun version this APAD was tested with (server/bun.version); the latest only when that file is unreadable
   local pin; pin="$(tr -d ' \r\n' < "$APAD_DIR/server/bun.version" 2>/dev/null)"
   case "$pin" in [0-9]*.[0-9]*.[0-9]*) base="https://github.com/oven-sh/bun/releases/download/bun-v$pin";; *) base="https://github.com/oven-sh/bun/releases/latest/download";; esac
-  base="${APAD_BUN_BASE_URL:-$base}"
+  if [ "${APAD_TEST:-}" = 1 ] && [ -n "${APAD_BUN_BASE_URL:-}" ]; then base="$APAD_BUN_BASE_URL"; fi # a test run only (server/testswitch.ts)
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/apad-bun-XXXXXX")" || return 1
   if [ -n "${APAD_TEST_NO_OPEN:-}" ]; then echo "apad: APAD_TEST_NO_OPEN — would open a notification: Downloading Bun ($BUN_SIZE)…" >&2
   elif command -v notify-send >/dev/null 2>&1 && notify-send -a APAD "APAD" "Downloading Bun ($BUN_SIZE)…" 2>/dev/null; then :; elif ! can_ask; then gui info "APAD" "Downloading Bun ($BUN_SIZE)… APAD opens by itself when it is ready."; fi

@@ -52,7 +52,7 @@ try {
   # D79: the Bun version this APAD was tested with (server\bun.version); the latest only when that file is unreadable
   $pin = ''; try { $pin = ([System.IO.File]::ReadAllText((Join-Path $dir 'server\bun.version'))).Trim() } catch { }
   $base = if ($pin -match '^\d+\.\d+\.\d+$') { "https://github.com/oven-sh/bun/releases/download/bun-v$pin" } else { 'https://github.com/oven-sh/bun/releases/latest/download' }
-  if ($env:APAD_BUN_BASE_URL) { $base = $env:APAD_BUN_BASE_URL }
+  if ($env:APAD_TEST -eq '1' -and $env:APAD_BUN_BASE_URL) { $base = $env:APAD_BUN_BASE_URL } # a test run only (server/testswitch.ts)
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('apad-bun-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null

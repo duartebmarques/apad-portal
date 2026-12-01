@@ -89,7 +89,7 @@ const clearNext = (dir: string) => { try { rmSync(runtimeDir(dir, "next"), { rec
 export async function fetchBun(os: Sys, quiet = false, version: string | null = Bun.version, dir = APAD_DIR, part: Part = ""): Promise<string | null> {
   const asset = bunAsset(os); if (!asset) return "this computer is not supported by the automatic download";
   const tag = version && /^\d+\.\d+\.\d+$/.test(version) ? `bun-v${version}` : "";
-  const base = process.env.APAD_BUN_BASE_URL ?? (tag ? `https://github.com/oven-sh/bun/releases/download/${tag}` : "https://github.com/oven-sh/bun/releases/latest/download");
+  const base = testSwitch("APAD_BUN_BASE_URL") ?? (tag ? `https://github.com/oven-sh/bun/releases/download/${tag}` : "https://github.com/oven-sh/bun/releases/latest/download");
   const tmp = join(tmpdir(), `apad-bun-${process.pid}-${Date.now()}`); mkdirSync(tmp, { recursive: true });
   try {
     const get = async (n: string) => { const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(300000) }); if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
@@ -111,7 +111,7 @@ export async function fetchBun(os: Sys, quiet = false, version: string | null = 
     const name = fileOf(os), src = join(x, asset, name);
     if (!un.ok || !existsSync(src)) return "the download could not be unpacked";
     await place(dir, src, name, part);
-    record(dir, name, tag ? version! : (process.env.APAD_BUN_BASE_URL ? (version ?? "") : "latest"), part);
+    record(dir, name, tag ? version! : (testSwitch("APAD_BUN_BASE_URL") ? (version ?? "") : "latest"), part);
     if (!quiet) console.log(`apad: runtime/${name} = ${asset}${tag ? ` ${version}` : ""} (checksum verified)`);
     return null;
   } catch (e) { return `the download failed (${(e as Error).message}; no internet connection?)`; }
@@ -128,7 +128,7 @@ export async function vendorThis(dir = APAD_DIR): Promise<string | null> {
 }
 
 /** May the keeper download? Tests switch the network off (APAD_NO_FETCH) unless they bring a stand-in mirror. */
-const mayFetch = () => !process.env.APAD_NO_FETCH || !!process.env.APAD_BUN_BASE_URL;
+const mayFetch = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_BUN_BASE_URL");
 
 /** D79 self-check: does `bin` run THIS APAD? It is started on `bin` in a scratch folder — a terminal child, the server
  *  with its own settings and state, one answered request — and nothing of the user's is touched. null = yes. */

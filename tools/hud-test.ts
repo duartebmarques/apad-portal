@@ -17,7 +17,7 @@ const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { re
 const json = (f: string) => { try { return JSON.parse(read(f)); } catch { return undefined; } };
 const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-hud-")));
-process.env.APAD_HUD_MANAGED = ""; process.env.APAD_TEST_NODE_IS_BUN = "1"; process.env.APAD_TEST_SYSTEM_NODE_DIRS = ""; // the stand-in Node.js is Bun answering as Node // never the computer's own managed settings // nor its own Node.js
+process.env.APAD_TEST = "1"; process.env.APAD_HUD_MANAGED = ""; process.env.APAD_TEST_NODE_IS_BUN = "1"; process.env.APAD_TEST_SYSTEM_NODE_DIRS = ""; // the stand-in Node.js is Bun answering as Node // never the computer's own managed settings // nor its own Node.js
 const SECRET = `sk-ant-oat01-fake-${"x".repeat(40)}`;
 
 /** every file under a folder → sha256 (the read-only proof) */
