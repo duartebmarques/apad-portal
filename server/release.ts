@@ -259,11 +259,16 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
   return { state: c, text, version: r.version, notes: r.notes, tag: r.tag, pre: r.pre || undefined, release: r, auth: a };
 }
 
-/** Once a day at most (the portal opening): the last answer is kept in PERSONAL/update/release-check.json. */
-export async function checkDaily(dir = APAD_DIR, o: Opts = {}): Promise<Check & { cached?: boolean }> {
-  const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f);
-  if (last?.at && Date.now() - Date.parse(last.at) < 24 * 3600e3 && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
+/** The portal opening (D118): a kept answer is reused only when it was taken after this server started (`since`) and
+ *  is less than KEEP_MS old, so each start of APAD asks GitHub afresh and a release published since is offered on the
+ *  page at once, not only on the Update page; a failed check is not kept. The last answer is kept in
+ *  PERSONAL/update/release-check.json. */
+export const KEEP_MS = 3600e3;
+export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
+  const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
+  if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
   const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre };
+  if (c.state === "error") { rmSync(f, { force: true }); return result; }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;
 }

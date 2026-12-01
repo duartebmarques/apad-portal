@@ -165,12 +165,16 @@ try {
     const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: "2099-01-01 abcdef1", commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
     gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
     const said: unknown[] = [];
+    const a1 = await api("/api/update?auto=1"); said.push(a1.j);
+    check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === "2099-01-01 abcdef1", JSON.stringify(a1.j));
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 2099-01-01 abcdef1 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
     check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 2099-01-01 abcdef1 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, JSON.stringify(d1.j));
     const okG = await restartVia("/api/update/apply", "done");
     check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "2099-01-01 abcdef1" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
+    const a2 = await api("/api/update?auto=1"); said.push(a2.j);
+    check("github: after the restart the page opening asks afresh: up to date, nothing offered (D118)", a2.j.release?.state === "current", JSON.stringify(a2.j));
     const c2 = await api("/api/update"); said.push(c2.j);
     check("github: afterwards the same release is up to date, nothing offered", c2.j.release?.state === "current" && /up to date/.test(c2.j.text), JSON.stringify(c2.j));
     await api("/api/update/seen", "POST");

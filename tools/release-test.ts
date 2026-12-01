@@ -104,7 +104,7 @@ try {
     const only = keep(await R.check(A, o)), onlyOn = keep(await R.check(A, po));
     check("pre-release: when it is the only release, an install without the setting is told there is none; with it, offered", only.state === "error" && /no release/.test(only.text) && onlyOn.state === "available" && onlyOn.pre === true, JSON.stringify([only, onlyOn]));
     const fd = join(A, "PERSONAL", "update", "release-check.json"); rmSync(fd, { force: true });
-    const d1 = await R.checkDaily(A, po), d2 = await R.checkDaily(A, po), d3 = await R.checkDaily(A, o); rmSync(fd, { force: true });
+    const d1 = await R.checkKept(A, po), d2 = await R.checkKept(A, po), d3 = await R.checkKept(A, o); rmSync(fd, { force: true });
     check("pre-release: the once-a-day answer is not reused after the setting changed", d1.state === "available" && d2.cached === true && !d3.cached && d3.state === "error", JSON.stringify([d1, d2, d3]));
   }
   gh.publish("v2025.12.01-3333333", "", []);
@@ -192,8 +192,14 @@ try {
   check("token: only in the Authorization header, and only to the API (the storage host behind the redirect gets none)", apiReq.length >= 3 && apiReq.every((s) => s.auth === `Bearer ${TOKEN}`) && objReq.length === 2 && objReq.every((s) => s.auth === null), JSON.stringify(gh.seen));
   const inFiles: string[] = []; const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(TOKEN)) inFiles.push(p); } }; walk(base);
   check("token: in no answer and no file", !JSON.stringify(answers).includes(TOKEN) && inFiles.length === 0, inFiles.join(", "));
-  const ck = keep(await R.checkDaily(A, o)), n0 = gh.seen.length, ck2 = await R.checkDaily(A, o);
-  check("the portal opening asks at most once a day (the second answer is the kept one, GitHub is not asked)", ck.state === "available" && (ck2 as any).cached === true && gh.seen.length === n0 && !read(join(UPD, "release-check.json")).includes(TOKEN));
+  const ck = keep(await R.checkKept(A, o)), n0 = gh.seen.length, ck2 = await R.checkKept(A, o);
+  check("the portal opening reuses an answer of this run for an hour (the second answer is the kept one, GitHub is not asked)", ck.state === "available" && (ck2 as any).cached === true && gh.seen.length === n0 && !read(join(UPD, "release-check.json")).includes(TOKEN));
+  { // D118: a new release is offered on the next start, not the next day
+    const kf = join(UPD, "release-check.json"), ck3 = await R.checkKept(A, o, Date.now() + 1000), n1 = gh.seen.length;
+    const k = JSON.parse(read(kf)); k.at = new Date(Date.now() - R.KEEP_MS - 1000).toISOString(); writeFileSync(kf, JSON.stringify(k));
+    const ck4 = await R.checkKept(A, o);
+    check("the portal opening asks afresh after APAD started again, and once the kept answer is an hour old (D118)", !(ck3 as any).cached && n1 > n0 && !(ck4 as any).cached && gh.seen.length > n1, JSON.stringify([ck3, ck4]));
+  }
 
   { // D102: a repository that moved (server/moved.json of the install's own program): asked at the new place
     const mv = (name: string, map: unknown, repo = "test-owner/apad-old") => { const d = join(base, name); mkdirSync(join(d, "server"), { recursive: true }); writeFileSync(join(d, "program-manifest.json"), JSON.stringify({ version: "x", commit: "1", repo, files: {} })); if (map !== undefined) writeFileSync(join(d, "server", "moved.json"), typeof map === "string" ? map : JSON.stringify(map)); return d; };

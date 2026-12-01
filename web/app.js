@@ -1874,15 +1874,22 @@
   }
   $("upd-release").onclick = releaseGo;
   $("upd-apply").onclick = () => updateCoreGo("apply");
-  // the portal opening: at most once a day (the server keeps the last answer), only when a release is newer
+  // D118: the portal opening asks (the server asks GitHub afresh after each start, then keeps the answer an hour) and the
+  // page asks again every hour while open; a newer release is offered on the page, each version once per page
+  let releaseOffered = "";
   async function releaseAuto() {
     try {
-      const r = await api("/api/update?auto=1");
-      if (r.release && r.release.state === "available") actionTopnote(`Version ${esc(r.release.version)} of APAD is available.`, [{ label: "Download and check", run: async () => {
+      const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : "";
+      if (!v || v === releaseOffered) return;
+      releaseOffered = v;
+      $("nav-update").textContent = `version ${v} is available`;
+      const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
+      if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
+      actionTopnote(`Version ${esc(v)} of APAD is available.`, [{ label: "Download and check", run: async () => {
         topnote("Downloading and checking the new version…");
-        try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); }
+        try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), restart); }
         catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); }
-      } }]);
+      } }, { label: "What is new", quiet: true, run: () => { setInfo(info); openMenu("update").then(() => $("upd-check").click()); } }]);
     } catch {}
   }
 
@@ -1898,7 +1905,7 @@
       setUsage(us);
       setSessions(se.sessions);
       if (!events) openEvents();
-      if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); } // D68: once per page; the server answers at most once a day
+      if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); setInterval(releaseAuto, 3600e3); } // D68, D118
     } catch (e) {
       // server down (e.g. restarting): keep trying so the events channel comes back (QA-02); 401 shows login
       if (e.message !== "unauthorized" && !events) { clearTimeout(eventsRetry); eventsRetry = setTimeout(refresh, 2500); }

@@ -1129,12 +1129,12 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/update" && req.method === "GET") {
     if (url.searchParams.get("auto") === "1" && existsSync(join(APAD_DIR, ".git"))) return json({ checkout: true, skipped: true }); // a checkout is checked on demand only
-    if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: once a day, never in tests)
+    if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
       const R = await import("./release");
-      // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click (only a stand-in set by APAD_TEST_GITHUB_API)
-      if (process.env.APAD_NO_FETCH && (url.searchParams.get("auto") === "1" || !testSwitch("APAD_TEST_GITHUB_API"))) return json({ checkout: false, skipped: true, core: updateCore.status(), text: "Checking for updates is switched off (test run)." });
+      // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
+      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, core: updateCore.status(), text: "Checking for updates is switched off (test run)." });
       if (!R.installed().repo) return json({ checkout: false, core: updateCore.status(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
-      const c = url.searchParams.get("auto") === "1" ? await R.checkDaily(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
       return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre }, text: c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], 30000);
