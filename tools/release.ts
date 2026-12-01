@@ -9,7 +9,8 @@
 // the same record "Create my daily APAD" requires). Builds the package from HEAD's tracked files (git objects, never
 // the working folder): exactly the install set (PROGRAM.files program entries; a link refuses the release), the
 // manifest with every sha256, `repo` from origin. The package is unpacked again into the scratch folder and that
-// content passes the leak check, then `apad-<tag>.apadpkg` + `SHA256SUMS` are written. --dry-run stops there and
+// content passes the leak check, then `apad-<tag>.apadpkg`, `APAD-<tag>.zip` (D119: that same checked folder with its
+// manifest, under one folder `APAD`, for people to download and unpack by hand) + `SHA256SUMS` (one line each) are written. --dry-run stops there and
 // prints what it would publish; otherwise `gh release create <tag> <files> --repo <owner/name> --target <sha> …`.
 // Before publishing: tools/workflow-check.ts --release (D103: HEAD's hosted runs green and warning-free, actions current).
 // Tag: v<commit date YYYY.MM.DD>-<short sha> (the manifest's version "YYYY-MM-DD <short sha>"). One JSON line last.
@@ -17,13 +18,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APAD_DIR, covered, kind, programFiles, programList } from "../server/layout";
+import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
 import { parseRepoLink } from "../server/integrate";
 import { movedTo, pack, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
+import { zip } from "./zip";
 
 const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
 const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");
 const die = (msg: string): never => { console.error(`release: ${msg}`); console.log(JSON.stringify({ ok: false, error: msg })); process.exit(1); };
+{ // an argument it does not know (a typo, --help) refuses before anything runs: it never publishes by surprise
+  const flags = ["--dry-run", "--prerelease", "--bridge"], valued = ["--notes", "--out"];
+  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--bridge] [--notes FILE] [--out DIR]`); }
+}
 const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout }; };
 
 if (kind(APAD_DIR) !== "dev") die("only a development checkout makes a release");
@@ -82,12 +88,17 @@ if (process.env.APAD_RELEASE_USAGE_CHECK !== "off") {
 }
 const pkgName = `apad-${tag}${PKG_EXT}`, pkgPath = join(out, pkgName), sumsPath = join(out, SUMS);
 const hash = createHash("sha256").update(pkg).digest("hex");
-writeFileSync(pkgPath, pkg); writeFileSync(sumsPath, `${hash}  ${pkgName}\n`);
+// D119 the zip holds the checked folder's bytes: every listed file (its exec bit from the list) and the manifest
+const zipName = `APAD-${tag}.zip`, zipPath = join(out, zipName);
+const zipped = zip([...Object.entries(u.manifest.files).map(([path, f]) => ({ path, data: readFileSync(join(chk, ...path.split("/"))), exec: f.exec === true })),
+  { path: MANIFEST_NAME, data: readFileSync(join(chk, MANIFEST_NAME)), exec: false }], "APAD", new Date(committed));
+const zipHash = createHash("sha256").update(zipped).digest("hex");
+writeFileSync(pkgPath, pkg); writeFileSync(zipPath, zipped); writeFileSync(sumsPath, `${hash}  ${pkgName}\n${zipHash}  ${zipName}\n`);
 rmSync(chk, { recursive: true, force: true });
 
 const notes = notesFile ? ["--notes-file", resolve(notesFile)] : ["--notes", `APAD ${version}${pre ? " — pre-release: checked on Linux only, not yet on Windows" : ""}`];
-const argv = ["release", "create", tag, pkgPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, ...(pre ? ["--prerelease"] : [])];
-const summary = { ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, sums: sumsPath, gh: argv };
+const argv = ["release", "create", tag, pkgPath, zipPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, ...(pre ? ["--prerelease"] : [])];
+const summary = { ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, zip: zipPath, zipSha256: zipHash, sums: sumsPath, gh: argv };
 if (dry) {
   console.error(`release (dry run): would publish ${tag}${pre ? " as a pre-release" : ""} of ${repo} at ${commit.slice(0, 7)} — ${summary.files} files, ${(pkg.length / 1024).toFixed(0)} KB, sha256 ${hash}`);
   console.error(`release (dry run): would run: gh ${argv.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}`);

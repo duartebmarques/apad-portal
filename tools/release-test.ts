@@ -11,9 +11,9 @@
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gzipSync, inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -24,6 +24,21 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} release: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+/** D119 test-side zip reader (independent of tools/zip.ts): the central directory's entries, inflated. */
+function unzipEntries(z: Uint8Array): { name: string; data: Uint8Array; unix: boolean; exec: boolean }[] {
+  const b = Buffer.from(z); let e = b.length - 22; while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) return [];
+  const n = b.readUInt16LE(e + 10); let at = b.readUInt32LE(e + 16); const out = [];
+  for (let k = 0; k < n; k++) {
+    if (b.readUInt32LE(at) !== 0x02014b50) return [];
+    const made = b.readUInt16LE(at + 4) >> 8, method = b.readUInt16LE(at + 10), csize = b.readUInt32LE(at + 20), nl = b.readUInt16LE(at + 28), xl = b.readUInt16LE(at + 30), cl = b.readUInt16LE(at + 32);
+    const attr = b.readUInt32LE(at + 38) >>> 16, lo = b.readUInt32LE(at + 42), name = b.subarray(at + 46, at + 46 + nl).toString("utf8");
+    const ds = lo + 30 + b.readUInt16LE(lo + 26) + b.readUInt16LE(lo + 28), raw = b.subarray(ds, ds + csize);
+    out.push({ name, data: new Uint8Array(method === 8 ? inflateRawSync(raw) : raw), unix: made === 3, exec: (attr & 0o111) !== 0 });
+    at += 46 + nl + xl + cl;
+  }
+  return out;
+}
 
 const gh = githubStandIn();
 process.env.APAD_TEST_GITHUB_API = gh.url;
@@ -256,10 +271,29 @@ try {
   const u2 = dr.code === 0 ? R.unpack(new Uint8Array(readFileSync(dr.j.package)), join(base, "dry-unpacked")) : { ok: false, error: dr.err };
   const set = u2.ok ? Object.keys(u2.manifest.files).sort() : [], want = programFiles(T, "install");
   const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", join(base, "dry-unpacked")], { stdout: "pipe", stderr: "pipe" });
-  const sumLine = read(join(out, "SHA256SUMS")).trim();
+  const sumLine = read(join(out, "SHA256SUMS")).trim().split("\n")[0];
   check("release tool --dry-run: a package of exactly the install set (no agent/, PERSONAL/, runtime/, playbook), leak check clean, its SHA256SUMS line, nothing published",
     dr.code === 0 && dr.j.dryRun === true && JSON.stringify(set) === JSON.stringify(want) && !set.some((f) => /^(agent|PERSONAL|runtime|agentic-pipeline-playbook|\.git)(\/|$)|^CLAUDE\.md$/.test(f)) && lc.exitCode === 0
       && u2.ok && u2.manifest.repo === "test-owner/APAD" && u2.manifest.commit === head && sumLine === `${dr.j.sha256}  apad-${dr.j.tag}.apadpkg` && !existsSync(ghArgv), JSON.stringify({ dr: dr.j, err: dr.err.slice(-300), extra: set.filter((f) => !want.includes(f)), missing: want.filter((f) => !set.includes(f)) }));
+  { // an unknown argument (--help, a typo) refuses before anything runs, nothing published or written
+    const hOut = join(base, "release-out-help"), h1 = rel("--help", "--out", hOut), h2 = rel("--dry-run", "--notes");
+    check("release tool: an unknown argument (--help) or an option without its value is refused before anything runs; nothing published or written", h1.code === 1 && /unknown argument "--help"/.test(h1.j.error ?? "") && h2.code === 1 && /--notes needs a value/.test(h2.j.error ?? "") && !existsSync(hOut) && !existsSync(ghArgv), JSON.stringify([h1.j, h2.j]));
+  }
+  { // D119: the zip for people = the checked folder with its manifest under APAD/, read back by a reader of its own
+    const zr = dr.code === 0 ? unzipEntries(new Uint8Array(readFileSync(dr.j.zip))) : [];
+    const dir = join(base, "dry-unpacked"), names = zr.map((e) => e.name).sort();
+    const wantNames = [...set, "program-manifest.json"].map((f) => `APAD/${f}`).sort();
+    const same = zr.every((e) => { const f = e.name.slice(5); try { return Buffer.from(readFileSync(join(dir, ...f.split("/")))).equals(Buffer.from(e.data)); } catch { return false; } });
+    const modes = zr.every((e) => { const f = e.name.slice(5); const want = f === "program-manifest.json" ? false : u2.ok && u2.manifest.files[f]?.exec === true; return e.unix && e.exec === want; });
+    const lines = read(join(out, "SHA256SUMS")).trim().split("\n"), zh = dr.code === 0 ? createHash("sha256").update(readFileSync(dr.j.zip)).digest("hex") : "";
+    const top = join(base, "zip-unpacked"); for (const e of zr) { const p = join(top, ...e.name.split("/")); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, e.data); }
+    const inst = zr.length ? R.installed(join(top, "APAD")) : null;
+    const again = rel("--dry-run", "--out", join(base, "release-out-zip2"));
+    check("release tool (D119): APAD-<tag>.zip holds the package's files and its manifest under APAD/ (same bytes, exec bits for Linux), its own SHA256SUMS line; a folder unpacked from it names the release repository and version; the same commit gives the same zip",
+      dr.code === 0 && dr.j.zip.endsWith(`APAD-${dr.j.tag}.zip`) && JSON.stringify(names) === JSON.stringify(wantNames) && same && modes && lines.length === 2 && lines[1] === `${zh}  APAD-${dr.j.tag}.zip` && dr.j.zipSha256 === zh
+        && inst?.repo === "test-owner/APAD" && inst?.commit === head && inst?.version === dr.j.version && again.code === 0 && again.j.zipSha256 === zh,
+      JSON.stringify({ zip: dr.j?.zip, n: names.length, want: wantNames.length, same, modes, lines, inst, again: again.j?.zipSha256 }).slice(0, 600));
+  }
   { // D103: the hosted checks are asked before publishing; an answer that is not a green HEAD refuses the release
     const prev = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // nothing listens: GitHub cannot be asked
     const wr = rel("--out", join(base, "release-out-wf")); if (prev === undefined) delete env.APAD_TEST_GITHUB_API; else env.APAD_TEST_GITHUB_API = prev;
@@ -272,8 +306,8 @@ try {
     const pd = rel("--dry-run", "--prerelease", "--out", join(base, "release-out-3"));
     check("release tool --prerelease: gh gets --prerelease and a title that says so; without the option neither", pd.code === 0 && pd.j.prerelease === true && pd.j.gh.includes("--prerelease") && pd.j.gh[pd.j.gh.indexOf("--title") + 1] === `APAD ${pd.j.version} (pre-release)` && pr.j.prerelease === false && !pr.j.gh.includes("--prerelease"), JSON.stringify([pd.j, pd.err.slice(-200)]));
   }
-  check("release tool: the stand-in gh gets `release create <tag> <package> SHA256SUMS --repo <origin> --target <HEAD> --title … --notes-file …`",
-    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", resolve(notes)]) && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
+  check("release tool: the stand-in gh gets `release create <tag> <package> <zip> SHA256SUMS --repo <origin> --target <HEAD> --title … --notes-file …`",
+    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.zip, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", resolve(notes)]) && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
   { // D102: a release from a repository that moved is refused without --bridge
     const key = Object.keys(JSON.parse(read(join(T, "server", "moved.json")) || "{}"))[0];
     if (key) {
