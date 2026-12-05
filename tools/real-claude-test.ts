@@ -2,6 +2,13 @@
 // runs on Linux too). Fresh login folder (never signed in, no model request, no tokens): launch → first-run TUI,
 // resize, input, stop → saved screen, restart → interrupted + replayed, resume launches, kill = whole tree, exit
 // reason. Screens and logs go to --out (CI uploads them).
+// --artifact-shapes: a SIGNED-IN run (this computer's own Claude login; it publishes on the owner's claude.ai account,
+// so only on the owner's word, never in CI): a session started as APAD starts it, with a recording PostToolUse hook on
+// mcp__.*, publishes two private test artifacts (create, republish, edit, files with an image) and one Claude Doc
+// (create + export); one hook answer carries additionalContext with a marker word that must come back in Claude's
+// reply. The recorded hook inputs, scrubbed (made-up ids, links and paths), go to server/fixtures/artifact-hook/.
+// A delete asks the owner to confirm, which a headless session cannot: the run prints what it published, and the
+// person running it deletes those items (claude.ai, or a session's delete_artifact / Docs delete).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,8 +33,8 @@ writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claud
 const strip = (t: string) => t.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78DEHM]/g, "").replace(/\r/g, "");
 const procs = () => { if (!WIN) return Bun.spawnSync(["pgrep", "-c", "-f", claude]).stdout.toString().trim(); const r = Bun.spawnSync(["tasklist", "/FI", "IMAGENAME eq claude.exe", "/FO", "CSV", "/NH"], { stdout: "pipe" }).stdout.toString(); return String(r.split("\n").filter((l) => l.includes("claude.exe")).length); };
 
-async function server() {
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1" } });
+async function server(cf = cfg) {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cf, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1" } });
   const rd = p.stdout.getReader(); let out = "";
   while (!/open (http:\/\/\S+)/.test(out)) { const { value, done } = await rd.read(); if (done) throw new Error("server did not start: " + out + await new Response(p.stderr).text()); out += new TextDecoder().decode(value); }
   const url = readFileSync(join(state, "url"), "utf8").trim(), base = url.replace(/\/\?.*$/, ""), token = decodeURIComponent(url.split("token=")[1]);
@@ -42,6 +49,7 @@ function viewer(base: string, token: string, id: string) {
 }
 const save = (n: string, t: string) => { if (OUT) writeFileSync(join(OUT, n), t); };
 
+if (process.argv.includes("--artifact-shapes")) process.exit(await (await import("./artifact-shapes")).run({ tmp, root, claude, server, viewer, save, check, results, T0 }));
 let s = await server();
 try {
   const cs = await s.get("/api/claude?fresh=1");

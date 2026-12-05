@@ -51,7 +51,7 @@ export function wrapperCommand(usageFile: string, origCmd: string): string | nul
 }
 /** `<bun> '<script>' <args>` read the same way by sh, Git Bash and PowerShell (see wrapperCommand); args are
  *  [A-Za-z0-9_-] only. null = the script's path cannot be written that way on Windows. */
-function bunCommand(file: string, args: string[]): string | null {
+export function bunCommand(file: string, args: string[]): string | null {
   if (!WIN) return [shq(process.execPath), shq(file), ...args].join(" ");
   const script = file.replace(/\\/g, "/");
   if (script.includes("'")) return null; // a ' in the folder path: neither shell's quoting covers both

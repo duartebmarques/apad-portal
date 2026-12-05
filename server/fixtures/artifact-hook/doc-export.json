@@ -1,0 +1,33 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/claude-login/transcripts/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/tmp/apad-real-x/projects/shapes",
+  "scratchpad_dir": "/tmp/claude-x/s/0/scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "dontAsk",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__claude_ai_Claude_Docs__export",
+  "tool_input": {
+    "container": {
+      "kind": "project",
+      "id": "00000000-0000-4000-8000-000000000005"
+    },
+    "file": "00000000-0001",
+    "format": "markdown"
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"verdict\":\"allow\",\"rev\":1,\"data\":{\"name\":\"APAD shape test C.md\",\"mime\":\"text/markdown\",\"format\":\"markdown\",\"renderer\":\"md-v1\",\"bytes\":6,\"notes\":[],\"ms\":37,\"delivery\":\"This file has reached only the caller of this tool, inside this result: the user has not received a file. A caller with file tools of its own can write the decoded bytes to a file of the name above, though base64 retyped by hand can come out a character off and break a docx or pdf. A chat with none cannot pass this file on: base64 in a reply is not a file, and no download link exists. The decoded text of markdown, text, html or notion can be shown in a reply as text. The doc's own Export menu (under the doc's name; elsewhere in the phone apps) saves the open tab, or all tabs where offered, as Word, PDF, Markdown, HTML or text; view-only and invited people may not have it.\",\"bytes_b64\":\"VGVzdC4K\"},\"frame\":{\"slug\":\"00000000-0000-4000-8000-000000000005\",\"url\":\"https://claude.ai/artifact/Link0003xxxxxxxxxxxxxx\",\"artifactUrl\":\"https://claude.ai/artifact/Link0003xxxxxxxxxxxxxx\"}}"
+    }
+  ],
+  "tool_use_id": "toolu_xxxxxxxxxxxxxxxxxxxx6",
+  "duration_ms": 401,
+  "mcp_server": {
+    "name": "claude.ai Claude Docs",
+    "source": "claudeai"
+  }
+}

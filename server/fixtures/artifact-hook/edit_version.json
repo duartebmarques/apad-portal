@@ -1,0 +1,35 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/claude-login/transcripts/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/tmp/apad-real-x/projects/shapes",
+  "scratchpad_dir": "/tmp/claude-x/s/0/scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "dontAsk",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__claude-artifacts__edit_version",
+  "tool_input": {
+    "slug": "00000000-0000-4000-8000-000000000003",
+    "base_version": "1796509352-1ff8",
+    "edits": [
+      {
+        "old_text": "<p>two</p>",
+        "new_text": "<p>three</p>"
+      }
+    ]
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"appliedOver\":\"1796509352-1ff8\",\"contract\":\"0.0.0\",\"favicon\":\"\",\"folder_audience\":\"owner\",\"history\":[\"1796509355-b3cc\",\"1796509352-1ff8\",\"1796509349-c757\"],\"icon\":\"Beaker\",\"local_copy\":\"Any copy of this file in your working folder is now out of date: update it before you publish it, or you will undo this edit.\",\"minContract\":\"0.0.0\",\"preferredContract\":\"0.2.103\",\"read\":\"owner\",\"seq\":3,\"slug\":\"00000000-0000-4000-8000-000000000003\",\"title\":\"APAD shape test A\",\"updated_at\":\"2026-12-05T22:22:35Z\",\"url\":\"https://claude.ai/artifact/Link0001xxxxxxxxxxxxxx\",\"version\":\"1796509355-b3cc\",\"wake\":{\"reason\":\"no_address\",\"state\":\"not_armed\"}}"
+    }
+  ],
+  "tool_use_id": "toolu_xxxxxxxxxxxxxxxxxxxx3",
+  "duration_ms": 693,
+  "mcp_server": {
+    "name": "claude-artifacts",
+    "source": "dynamic"
+  }
+}

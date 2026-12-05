@@ -1,0 +1,37 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/claude-login/transcripts/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/tmp/apad-real-x/projects/shapes",
+  "scratchpad_dir": "/tmp/claude-x/s/0/scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "dontAsk",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__claude_ai_Claude_Docs__batch",
+  "tool_input": {
+    "container": {
+      "kind": "project",
+      "create": {
+        "name": "APAD shape test C",
+        "doc": {
+          "markdown": "Test."
+        }
+      }
+    },
+    "batch": []
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"verdict\":\"allow\",\"acks\":[{\"verdict\":\"allow\",\"minted\":\"00000000-0001\"},{\"verdict\":\"allow\",\"id\":\"00000000-0002\",\"rev\":1,\"session\":\"mhsfn4d2zhq\",\"xml\":\"<doc><paragraph id='mhsfn4d2zhq.0' h='314ad142'>Test.</paragraph></doc>\"},{\"verdict\":\"allow\"},{\"verdict\":\"allow\"}],\"lids\":{\"f\":\"00000000-0001\",\"n\":\"00000000-0002\"},\"created\":{\"verdict\":\"allow\",\"minted\":\"00000000-0000-4000-8000-000000000005\",\"bound\":true},\"frame\":{\"slug\":\"00000000-0000-4000-8000-000000000005\",\"url\":\"https://claude.ai/artifact/Link0003xxxxxxxxxxxxxx\",\"artifactUrl\":\"https://claude.ai/artifact/Link0003xxxxxxxxxxxxxx\"}}\n\nThe doc's viewer is at https://claude.ai/artifact/Link0003xxxxxxxxxxxxxx — NOT open for the user yet. Open it NOW, before you fill any section: your very next message says one short chat line — outline up; now <topic> — and, in that same message, calls your Artifact tool's `open` action with this URL (no `open` action or no such tool: the line gives the user the doc's title as a link to it, once). In that same message also call `guide( items = [\"topic.index\"] )` (skip a topic read this session) and, each as its own call (some clients cut a long result), `[\"topic.diagram\"]` when a planted section holds a flow, an architecture, a hierarchy, a timeline of milestones, items on two axes or a funnel, `[\"topic.charts\"]` when one holds five or more values of one measure over time or across items: those sections are drawn, not set as rows, even if the intent you just planted named a table — a shape set as rows makes the reader rebuild it in their head, and those topics teach the drawing. Then fill it ONE section per call while they watch — a call shows nothing until it completes, so the whole doc in one call is a long blank page, then a wall. Rule: first section's write right after the open, then one call per section as each is ready; never draft the whole doc before the first write. When the doc is ready, hand off with one short line (~12 words) in your own words and nothing else — no summary of the doc: what they can do now (edit inline, comment, share), e.g. `<Title> is ready — read it over, edit inline, or comment.` or `Drafted <Title>; tweak it or comment and I'll revise.`"
+    }
+  ],
+  "tool_use_id": "toolu_xxxxxxxxxxxxxxxxxxxx5",
+  "duration_ms": 724,
+  "mcp_server": {
+    "name": "claude.ai Claude Docs",
+    "source": "claudeai"
+  }
+}

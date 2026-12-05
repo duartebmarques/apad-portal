@@ -1,0 +1,30 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/claude-login/transcripts/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/tmp/apad-real-x/projects/shapes",
+  "scratchpad_dir": "/tmp/claude-x/s/0/scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "dontAsk",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__claude-artifacts__publish_version",
+  "tool_input": {
+    "title": "APAD shape test A",
+    "icon": "test",
+    "content": "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>APAD shape test A</title></head><body><p>one</p></body></html>"
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"contract\":\"0.0.0\",\"favicon\":\"\",\"folder_audience\":\"owner\",\"history\":[\"1796509349-c757\"],\"icon\":\"Beaker\",\"minContract\":\"0.0.0\",\"preferredContract\":\"0.2.103\",\"read\":\"owner\",\"seq\":1,\"slug\":\"00000000-0000-4000-8000-000000000003\",\"title\":\"APAD shape test A\",\"updated_at\":\"2026-12-05T22:22:29Z\",\"url\":\"https://claude.ai/artifact/Link0001xxxxxxxxxxxxxx\",\"version\":\"1796509349-c757\",\"wake\":{\"reason\":\"no_address\",\"state\":\"not_armed\"}}"
+    }
+  ],
+  "tool_use_id": "toolu_xxxxxxxxxxxxxxxxxxxx1",
+  "duration_ms": 630,
+  "mcp_server": {
+    "name": "claude-artifacts",
+    "source": "dynamic"
+  }
+}
