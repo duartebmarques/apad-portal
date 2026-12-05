@@ -7,9 +7,9 @@ D109 completed (port-opening tools started directly move into the private test n
 Verify: `./apad selftest`, `./apad uicheck`, `./apad sticktest`, `./apad launchtest`; on Windows the same with `apad.cmd` (`agent/TOOLS.md`).
 Checks on GitHub: each pull request and each push to `main` runs the leak guard and the selftest on Linux and Windows (`pr.yml`); the full `ci.yml` is started by hand.
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
-Machine changes (outside this folder, each with how to undo it): none.
+Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
 In flight (started, not finished; with its task file): none.
-Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD · the playbook's opt-in routing hook is switched on nowhere
+Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
 Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).

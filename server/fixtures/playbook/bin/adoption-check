@@ -163,6 +163,19 @@ class Project:
                 raise Fail("the `Playbook ` lines differ from the current template: " + ADOPT, "CLAUDE.md:%d" % at)
         return "the playbook block in CLAUDE.md is current"
 
+    def a12(self):
+        lines = self.need("CLAUDE.md")
+        tpl = next((l for l in self.block if l.startswith("Playbook (defaults): ")), "")
+        want = tpl.split(" — ", 1)[1].split(";")[0].strip() if " — " in tpl else ""
+        if not want:
+            raise Setup("the template's `Playbook (defaults):` line has no session-start instruction")
+        bare = lambda t: squash(re.sub(r"[`*_]", "", t))
+        if any(bare(want) in bare(l) for l in lines):
+            return "CLAUDE.md says to read the playbook README at session start"
+        at = next((i + 1 for i, l in enumerate(lines) if l.startswith("Playbook (defaults): ")), 1)
+        raise Fail("add the template's instruction to the `Playbook (defaults):` line: `%s` (a session that "
+                   "never opens the README misses the core rules)" % want, "CLAUDE.md:%d" % at)
+
     def a5(self):
         for rel in STATE:
             if self.lines(rel) is None:
@@ -280,7 +293,7 @@ def squash(s):
     return re.sub(r"\s+", "", s).lower()
 
 
-CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11"]
+CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12"]
 TEMPLATE_CHECKS = ["a3", "a4", "a5"]  # what bin/new-project --adopt repairs; --templates runs only these
 
 
