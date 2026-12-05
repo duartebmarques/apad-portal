@@ -75,7 +75,7 @@ const writeIfMissing = (f: string, text: string, made: string[], name: string) =
 // ---------------- the repository ----------------
 export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null }
   | { ok: false; kind: "clone"; why: string; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string }
-  | { ok: false; kind: "none" | "local" | "refused"; why: string };
+  | { ok: false; kind: "none" | "local" | "refused"; why: string; status?: number };
 /** The private repository (D101): signed in with the settings' GitHub token, else the GitHub CLI's (github.signIn);
  *  found by name and marker or created private (github.findOrCreate); its `main` cloned into the personal folder's
  *  `notes/main/` and the marker kept there. `register` adds files to the same commit on `main` (notes: a project's
@@ -85,9 +85,9 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   const a = signIn(o.token ?? "", c.gh);
   if (!a) return { ok: false, kind: "none", why: "no GitHub sign-in on this computer" };
   const me = await whoami(a);
-  if (!me.ok) return { ok: false, kind: "local", why: me.why };
+  if (!me.ok) return { ok: false, kind: "local", why: me.why, status: me.status };
   const f: Found = await findOrCreate(a, me.login);
-  if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why };
+  if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
   const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
   if (!existsSync(join(reg, ".git"))) {

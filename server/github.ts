@@ -36,18 +36,20 @@ export function reason(r: Answer, what: string): string {
   if (r.status === 403) return `GitHub refused ${what} with the GitHub sign-in found on this computer.`;
   return `GitHub answered ${what} with an error (HTTP ${r.status}).`;
 }
+/** The HTTP status of an answer that is not what was asked for (undefined = no answer at all). */
+const statusOf = (r: Answer) => (r.ok ? r.status : undefined);
 const repoOf = (j: any): Repo => ({ owner: String(j?.owner?.login ?? ""), name: String(j?.name ?? ""), id: Number(j?.id) || 0, private: j?.private === true, description: String(j?.description ?? "") });
 
-export async function whoami(a: Auth): Promise<{ ok: true; login: string } | { ok: false; why: string }> {
+export async function whoami(a: Auth): Promise<{ ok: true; login: string } | { ok: false; why: string; status?: number }> {
   const r = await api("GET", "/user", a);
   if (r.ok && r.status === 200 && typeof r.json?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(r.json.login)) return { ok: true, login: r.json.login };
-  return { ok: false, why: reason(r, "the question who is signed in") };
+  return { ok: false, why: reason(r, "the question who is signed in"), status: statusOf(r) };
 }
-export async function getRepo(a: Auth, owner: string, name: string): Promise<{ ok: true; repo: Repo | null } | { ok: false; why: string }> {
+export async function getRepo(a: Auth, owner: string, name: string): Promise<{ ok: true; repo: Repo | null } | { ok: false; why: string; status?: number }> {
   const r = await api("GET", `/repos/${owner}/${name}`, a);
   if (r.ok && r.status === 200) return { ok: true, repo: repoOf(r.json) };
   if (r.ok && r.status === 404) return { ok: true, repo: null };
-  return { ok: false, why: reason(r, `access to ${owner}/${name}`) };
+  return { ok: false, why: reason(r, `access to ${owner}/${name}`), status: statusOf(r) };
 }
 /** The marker file on the default branch: `{"apad_private_notes":1,"repo_id":N}` → its repo_id; "none" when absent, "empty" when the repository has no commit. */
 async function marker(a: Auth, r: Repo): Promise<number | "none" | "empty" | "content" | { why: string }> {
@@ -59,7 +61,7 @@ async function marker(a: Auth, r: Repo): Promise<number | "none" | "empty" | "co
   if (root.ok && root.status === 200) return Array.isArray(root.json) && root.json.length === 0 ? "empty" : "none";
   return { why: reason(root, `reading ${r.owner}/${r.name}`) };
 }
-export type Found = { state: "ours" | "created" | "adopted"; repo: Repo } | { state: "refused" | "local"; why: string };
+export type Found = { state: "ours" | "created" | "adopted"; repo: Repo } | { state: "refused" | "local"; why: string; status?: number };
 /** Judge a repository of the notes' name: ours (its marker names it), adoptable (private and empty, or carrying our
  *  description and no other content yet), else refused and left untouched. */
 async function judge(a: Auth, r: Repo): Promise<Found> {
@@ -74,12 +76,12 @@ async function judge(a: Auth, r: Repo): Promise<Found> {
 /** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again. */
 export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO): Promise<Found> {
   const g = await getRepo(a, owner, name);
-  if (!g.ok) return { state: "local", why: g.why };
+  if (!g.ok) return { state: "local", why: g.why, status: g.status };
   if (g.repo) return judge(a, g.repo);
   const c = await api("POST", "/user/repos", a, { name, description: NOTES_DESC, private: true, auto_init: true, has_issues: false, has_wiki: false, has_projects: false });
   if (c.ok && c.status === 201) return { state: "created", repo: repoOf(c.json) };
   if (c.ok && c.status === 422) { const again = await getRepo(a, owner, name); if (again.ok && again.repo) return judge(a, again.repo); }
-  return { state: "local", why: reason(c, `creating ${owner}/${name}`) };
+  return { state: "local", why: reason(c, `creating ${owner}/${name}`), status: statusOf(c) };
 }
 /** Is the repository still private? (sync asks before it sends anything) */
 export async function stillPrivate(a: Auth, owner: string, name: string): Promise<{ ok: true; private: boolean } | { ok: false; why: string }> {

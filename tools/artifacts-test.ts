@@ -1,0 +1,182 @@
+// bun tools/artifacts-test.ts [-v] — artifact copies (server/artifacts.ts), both systems, headless, no network:
+// GitHub's API is the local stand-in (tools/github-standin.ts via APAD_TEST_GITHUB_API), its git side local bare
+// repositories (APAD_TEST_GITHUB_BASE); the hook inputs are the recorded shapes in server/fixtures/artifact-hook/.
+// Two "devices" = two personal folders on this computer. Cases: the repository created / found / another one with
+// content refused; each tool kind to its path; edit_version applied and a missing old text refused; public → nothing
+// sent; 401/403 → the portal place, no command; no sign-in → recorded here; APAD_NO_FETCH → the branch link; two
+// devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
+// Authorization header and git's environment. One line per check.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { githubStandIn } from "./github-standin";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
+process.env.APAD_TEST = "1";
+
+const verbose = process.argv.includes("-v");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} artifacts: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const FIX = join(import.meta.dir, "..", "server", "fixtures", "artifact-hook");
+const fixture = (n: string) => JSON.parse(readFileSync(join(FIX, `${n}.json`), "utf8"));
+
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-artifacts-test-")));
+const gh = githubStandIn(), GB = join(base, "github");
+process.env.APAD_TEST_GITHUB_API = gh.url; process.env.APAD_TEST_GITHUB_BASE = GB;
+delete process.env.APAD_NO_FETCH;
+const TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
+const REC = join(base, "git-argv.jsonl");
+writeFileSync(join(base, "git-rec.ts"), `require("node:fs").appendFileSync(${JSON.stringify(REC)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+const r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
+process.exit(r.exitCode ?? 1);`);
+const GITREC = [process.execPath, join(base, "git-rec.ts")];
+process.env.APAD_TEST_LEAK_LOCAL = "1";
+const A = await import("../server/artifacts");
+
+const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), raw: r.stdout as Uint8Array }; };
+function bare(owner: string, name: string, readme: boolean) {
+  const d = join(GB, owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
+  if (readme) {
+    const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
+    const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();
+    const c = Bun.spawnSync(["git", "-C", d, "commit-tree", tree, "-m", "Initial commit"], { stdout: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "g@example.invalid", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "g@example.invalid" } }).stdout.toString().trim();
+    G(d, "update-ref", "refs/heads/main", c);
+  }
+  return d;
+}
+gh.onCreate((r) => bare(r.owner.login, r.name, true));
+gh.contents((o, n, p) => {
+  const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null;
+  if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
+  const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
+});
+
+const APAD = join(base, "apad"), LOGIN = join(base, "claude-login"), WORK = join(base, "work");
+for (const d of [join(APAD, "PERSONAL"), LOGIN, WORK]) mkdirSync(d, { recursive: true });
+const ORIGIN = "http://127.0.0.1:7777";
+let tokenNow = TOKEN;
+const device = (name: string, rec = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: rec ? GITREC : undefined,
+  deny: () => [APAD, LOGIN], origin: () => ORIGIN });
+const RB = (owner = "test-owner") => join(GB, owner, "apad-private-notes.git");
+const remote = (owner = "test-owner") => G(RB(owner), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out;
+const show = (path: string, owner = "test-owner") => G(RB(owner), "show", `artifacts:${path}`).out;
+const FORBIDDEN = /`|\bgh |\.\/apad|\bgit /;
+const answers: string[] = [];
+const run = async (d: InstanceType<typeof A.Artifacts>, h: any) => { const p = A.readHook(h); if (!p) return { ok: false, text: "(not read)" } as any; const r = await d.copy(p); answers.push(r.text); return r; };
+const tips: string[] = []; const keepTip = () => { const t = remote(); if (t && tips[tips.length - 1] !== t) tips.push(t); };
+const FA = "artifacts/apad-shape-test-a--00000000", FB = "artifacts/apad-shape-test-b--00000000", FC = "docs/apad-shape-test-c--00000000";
+
+try {
+  // ---- reading the hook ----
+  const err = { ...fixture("publish_version-create"), tool_response: [{ type: "text", text: "Error: the artifact could not be published" }] };
+  const other = { ...fixture("publish_version-create"), tool_name: "mcp__other__list_files" };
+  const pdf = fixture("doc-export"); { const t = JSON.parse(pdf.tool_response[0].text); t.data.format = "pdf"; pdf.tool_response[0].text = JSON.stringify(t); }
+  check("hook input: the five recorded shapes are read (id, claude.ai link, versions); an error answer, another tool, a non-Markdown export → nothing to copy",
+    ["publish_version-create", "publish_version-republish", "edit_version", "publish_files", "doc-export"].every((n) => { const p = A.readHook(fixture(n)); return !!p && /^https:\/\/claude\.ai\/artifact\//.test(p.url ?? "") && p.id.startsWith("00000000-"); })
+      && A.readHook(fixture("doc-create")) === null && A.readHook(err) === null && A.readHook(other) === null && A.readHook(pdf) === null && A.readHook(null) === null,
+    JSON.stringify(["publish_version-create", "doc-create"].map((n) => A.readHook(fixture(n))?.kind ?? null)));
+
+  // ---- create: none → created private; each kind to its path ----
+  const D1 = device("dev1", true);
+  const r1 = await run(D1, fixture("publish_version-create")); keepTip();
+  const made = gh.repos.get("test-owner/apad-private-notes"), c1 = remote();
+  check("create: no repository yet → apad-private-notes created private; publish_version → artifacts/<title>--<id8>/index.html on branch artifacts; the answer pins that commit and gives the portal link",
+    r1.ok && r1.sent && made?.private === true && show(`${FA}/index.html`).includes("<p>one</p>") && r1.text.includes(`https://github.com/test-owner/apad-private-notes/blob/${c1}/${FA}/index.html`)
+      && r1.text.includes(`${ORIGIN}/#artifact=${c1}:${FA}`) && /only you and the people you add/.test(r1.text), r1.text);
+  const idx = JSON.parse(show("index.json") || "{}").artifacts?.["00000000-0000-4000-8000-000000000003"];
+  const msg = G(RB(), "log", "-1", "--format=%an <%ae>|%s", "artifacts").out;
+  check("index.json names the copy (folder, title, claude.ai link, versions); the commit is APAD's, its message names only the title", idx?.folder === FA && idx.title === "APAD shape test A" && idx.url === "https://claude.ai/artifact/Link0001xxxxxxxxxxxxxx" && idx.versions === 1 && msg === "APAD <apad-artifacts@invalid>|artifact: apad-shape-test-a v1", `${JSON.stringify(idx)} ${msg}`);
+  const r2 = await run(D1, fixture("publish_version-republish")); keepTip();
+  const r3 = await run(D1, fixture("edit_version")); keepTip();
+  check("republish → the same folder, the new page; edit_version → its edits applied to the copy (old text found once)", r2.sent && r3.sent && show(`${FA}/index.html`).includes("<p>three</p>") && !show(`${FA}/index.html`).includes("<p>two</p>") && G(RB(), "ls-tree", "--name-only", "artifacts", "artifacts/").out.split("\n").length === 1, `${r2.text} | ${r3.text} | ${show(`${FA}/index.html`)}`);
+  const before = remote(), bad = fixture("edit_version"); bad.tool_input.edits = [{ old_text: "<p>not there</p>", new_text: "x" }];
+  const r4 = await run(D1, bad);
+  check("edit_version whose old text is not in the copy → no copy, said; nothing committed or sent", !r4.ok && /APAD made no copy of this artifact: the old text of edit 1 is not in APAD's copy/.test(r4.text) && remote() === before && D1.tip() === before, r4.text);
+  const page = join(WORK, "index.html"), dot = join(WORK, "dot.png");
+  writeFileSync(page, "<!DOCTYPE html><img src=dot.png>"); writeFileSync(dot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2]));
+  const files = fixture("publish_files"); files.tool_input.files = [{ as: "index.html", path: page }, { as: "dot.png", path: dot }];
+  const r5 = await run(D1, files); keepTip();
+  const pngBack = G(RB(), "show", `artifacts:${FB}/dot.png`).raw;
+  check("publish_files → each file under its served name, bytes unchanged", r5.sent && show(`${FB}/index.html`) === "<!DOCTYPE html><img src=dot.png>" && Buffer.from(pngBack).equals(readFileSync(dot)), r5.text);
+  const r6 = await run(D1, fixture("doc-export")); keepTip();
+  check("a Claude Doc's Markdown export → docs/<title>--<id8>/doc.md", r6.sent && show(`${FC}/doc.md`) === "Test." && r6.text.includes(`/${FC}/doc.md`), r6.text);
+  const list = D1.list();
+  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list).slice(0, 600));
+  check("read: a copy's file by its folder and name; `..`, absolute or backslash names → nothing", Buffer.from(D1.read(remote(), FB, "dot.png") ?? []).equals(readFileSync(dot)) && ["../index.json", "/etc/passwd", "a\\b", "", "x/../../index.json"].every((p) => D1.read(remote(), FB, p) === null), "");
+
+  // ---- the publish_files checks ----
+  const refused: string[] = [];
+  const tryFiles = async (label: string, list: { as: string; path: string }[], re: RegExp) => {
+    const f = fixture("publish_files"); f.tool_input.files = list; const t0 = D1.tip(), r = await run(D1, f);
+    if (r.ok || !re.test(r.text) || D1.tip() !== t0) refused.push(`${label}: ${r.text}`);
+  };
+  writeFileSync(join(APAD, "PERSONAL", "x.html"), "personal\n"); writeFileSync(join(LOGIN, "c.json"), "{}\n");
+  await tryFiles("APAD folder", [{ as: "index.html", path: join(APAD, "PERSONAL", "x.html") }], /lies in an APAD folder or the Claude login folder/);
+  await tryFiles("login folder", [{ as: "index.html", path: join(LOGIN, "c.json") }], /lies in an APAD folder or the Claude login folder/);
+  let linked = false; try { symlinkSync(join(APAD, "PERSONAL", "x.html"), join(WORK, "link.html")); linked = true; } catch {}
+  if (linked) await tryFiles("link", [{ as: "index.html", path: join(WORK, "link.html") }], /is a link/);
+  await tryFiles("folder", [{ as: "index.html", path: WORK }], /not a regular file/);
+  await tryFiles("relative path", [{ as: "index.html", path: "index.html" }], /not given by a full path/);
+  const secret = ["sk", "ant", "oat01", "Q7".repeat(24)].join("-"); writeFileSync(join(WORK, "s.html"), `<p>${secret}</p>\n`);
+  await tryFiles("secret", [{ as: "index.html", path: join(WORK, "s.html") }], /index\.html looks like it holds a secret \(line 1, rule R\d\)/);
+  writeFileSync(join(WORK, "big.bin"), Buffer.alloc(A.MAX_FILE + 1));
+  await tryFiles("oversize", [{ as: "big.bin", path: join(WORK, "big.bin") }], /big\.bin is over 32 MB/);
+  for (const [as, re] of [["../x.html", /\. or \.\. part/], ["/x.html", /absolute name/], ["a\\b.html", /backslash/], ["ab:c.html", /Windows cannot hold/], ["c:x.html", /absolute name/], ["CON.html", /Windows cannot hold/], ["x./y.html", /Windows cannot hold/]] as const)
+    await tryFiles(`name ${as}`, [{ as, path: page }], re);
+  await tryFiles("case twins", [{ as: "a.html", path: page }, { as: "A.html", path: page }], /differ only by case/);
+  const sp = fixture("publish_version-create"); sp.tool_input.content = `<p>${secret}</p>`; { const t0 = D1.tip(), r = await run(D1, sp); if (r.ok || !/looks like it holds a secret/.test(r.text) || D1.tip() !== t0) refused.push(`page secret: ${r.text}`); }
+  check(`checks: a file in an APAD folder or the Claude login folder${linked ? ", a link" : ""}, a folder, a relative path, a secret (file and page), over 32 MB, .., absolute, backslash, Windows-unsafe names, case twins → each refused with its reason, nothing recorded`, refused.length === 0, refused.join(" || "));
+  rmSync(join(WORK, "big.bin"));
+
+  // ---- a second device: found by its marker; unsent commits replayed, pushed commits never rewritten ----
+  const D2 = device("dev2");
+  const p2 = fixture("publish_version-create"); { const t = JSON.parse(p2.tool_response[0].text); t.slug = "11111111-0000-4000-8000-000000000009"; t.title = "Second device"; p2.tool_response[0].text = JSON.stringify(t); }
+  const s0 = gh.bodies.length, r7 = await run(D2, p2); keepTip();
+  check("find: a second device finds the same repository by its marker (nothing created) and adds its copy beside the first device's", r7.sent && gh.bodies.length === s0 && show("artifacts/second-device--11111111/index.html").includes("<p>one</p>") && show(`${FB}/dot.png`) !== "", r7.text);
+  process.env.APAD_NO_FETCH = "1"; const keepApi = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API;
+  const p3 = fixture("publish_version-republish"); p3.tool_input.content = "<p>offline edit</p>";
+  const r8 = await run(D1, p3);
+  process.env.APAD_TEST_GITHUB_API = keepApi; delete process.env.APAD_NO_FETCH;
+  check("APAD_NO_FETCH → recorded here, nothing sent; the answer gives the branch link and the portal link", r8.ok && r8.sent === false && r8.text.includes(`https://github.com/test-owner/apad-private-notes/tree/artifacts/${FA}`) && r8.text.includes(`${ORIGIN}/#artifact=`) && D1.unsent() && remote() !== D1.tip(), r8.text);
+  const p4 = fixture("publish_version-create"); { const t = JSON.parse(p4.tool_response[0].text); t.slug = "22222222-0000-4000-8000-000000000010"; t.title = "Meanwhile"; p4.tool_response[0].text = JSON.stringify(t); }
+  const r9 = await run(D2, p4); keepTip();
+  const pushedBefore = remote(), mine = D1.tip();
+  await D1.retry(); keepTip();
+  const ix2 = JSON.parse(show("index.json") || "{}").artifacts ?? {};
+  check("two devices: the first device's unsent copy is replayed on the other's newer tip (no merge, no force), its page wins, both index entries kept; every pushed tip descends from the one before",
+    r9.sent && !D1.unsent() && G(RB(), "merge-base", "--is-ancestor", pushedBefore, remote()).code === 0 && remote() !== mine && show(`${FA}/index.html`) === "<p>offline edit</p>"
+      && ["22222222-0000-4000-8000-000000000010", "11111111-0000-4000-8000-000000000009", "00000000-0000-4000-8000-000000000003"].every((k) => k in ix2)
+      && tips.every((t, i) => i === 0 || G(RB(), "merge-base", "--is-ancestor", tips[i - 1], t).code === 0) && G(RB(), "rev-list", "--merges", "artifacts").out === "", JSON.stringify(tips));
+
+  // ---- not sent: public, 401, 403, no sign-in ----
+  made!.private = false; const t1 = remote(), r10 = await run(D1, p3); made!.private = true;
+  check("public → nothing sent, the sentence", r10.ok && !r10.sent && r10.text.startsWith("Your apad-private-notes repository on GitHub is public, so APAD sent nothing. Make it private again on GitHub (the repository's Settings page).") && remote() === t1, r10.text);
+  const says: Record<string, string> = {};
+  for (const m of ["401", "403"] as const) { gh.setMode(m); says[m] = (await run(D1, p3)).text; gh.setMode("ok"); }
+  check("401 / 403 → the APAD portal place (APAD menu → Sign-in & secrets) and what the token needs", /did not accept APAD's GitHub sign-in\. Check the GitHub token in the APAD portal \(APAD menu → Sign-in & secrets\)/.test(says["401"])
+    && /APAD menu → Sign-in & secrets\) needs "Administration: write" once to create the private repository, and "Contents: write" on it/.test(says["403"]), JSON.stringify(says));
+  tokenNow = ""; const D3 = device("dev3"), r11 = await run(D3, fixture("publish_version-create")); tokenNow = TOKEN;
+  check("no sign-in → recorded on this computer only; the answer names APAD menu → Sign-in & secrets", r11.ok && !r11.sent && !!D3.tip() && r11.text.startsWith("No copy was sent to GitHub: APAD has no GitHub sign-in. Add a GitHub token in the APAD portal (APAD menu → Sign-in & secrets)"), r11.text);
+  await D1.retry(); // what 401/403 left unsent goes now
+
+  // ---- another repository of that name ----
+  gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);
+  const hc = G(RB("o-content"), "rev-parse", "main").out, r12 = await run(device("dev4"), fixture("publish_version-create"));
+  gh.setLogin("test-owner");
+  check("a repository of that name with other content → refused, untouched, nothing sent", !r12.sent && /already exists on your GitHub account and holds other content/.test(r12.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12.text);
+
+  // ---- the token; the words ----
+  const argvs = readFileSync(REC, "utf8"), cfgs = ["dev1", "dev2"].flatMap((d) => [join(base, d, "notes", "artifacts", "config"), join(base, d, "notes", "main", ".git", "config")]).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");
+  const apiAuth = gh.seen.filter((s) => s.host === "api" && s.auth);
+  check("token: in no git argv, no repository config, no answer; the API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !cfgs.includes(TOKEN) && cfgs.includes("apad-private-notes") && !answers.join("\n").includes(TOKEN) && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.length} ${apiAuth.length}`);
+  const loud = answers.filter((t) => FORBIDDEN.test(t));
+  check("no answer holds a command (no backtick, gh, ./apad or git followed by a space)", answers.length > 20 && loud.length === 0, loud.join(" || "));
+} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+finally {
+  gh.stop();
+  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
+}
+const badN = results.filter((x) => !x).length;
+console.log(`artifacts: ${results.length - badN}/${results.length}`);
+process.exit(badN ? 1 : 0);

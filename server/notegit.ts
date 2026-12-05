@@ -7,7 +7,7 @@ import { testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
 export interface GitCtx { git?: string[] }
-export interface G { code: number; out: string; err: string; why: string }
+export interface G { code: number; out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
 /** Every git call has an end. Local calls: LOCAL_MAX_MS. Network calls (ls-remote, fetch, push, clone; any transport,
  *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
  *  none for the stall limit (NET_STALL_S, the test switch APAD_TEST_NOTES_STALL_S), and at NET_MAX_MS in any case; http and
@@ -30,7 +30,7 @@ export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: stri
     const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: LOCAL_MAX_MS, windowsHide: true } as any) as any;
     const code = r.exitCode ?? 1, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
     const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= LOCAL_MAX_MS) ? `git ${args[0]} did not finish within ${LOCAL_MAX_MS / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
-    return { code, out: r.stdout.toString(), err, why };
+    return { code, out: r.stdout.toString(), err, why, raw: r.stdout };
   } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
 }
 /** A network call: `-q` becomes `--progress` (fetch, push, clone) so a working transfer is seen working. */
