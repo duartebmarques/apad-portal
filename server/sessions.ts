@@ -55,6 +55,20 @@ export function personalDeny(dirs: string[]): string[] {
 }
 /** The one text when the guard cannot be passed to Claude Code. */
 export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Health shows what to do.";
+/** The owner's own `--append-system-prompt[-file] <value>` (or `=value`) options in the extra options, taken out to be
+ *  merged with APAD's into one (Claude Code's Remote Control refuses two append options); `args` = as given. */
+export interface OwnAppend { kind: "text" | "file"; value: string; args: string[] }
+export function takeAppend(extra: string[]): { rest: string[]; own: OwnAppend[] } {
+  const rest: string[] = [], own: OwnAppend[] = [];
+  for (let i = 0; i < extra.length; i++) {
+    const m = extra[i].match(/^--append-system-prompt(-file)?(?:=([\s\S]*))?$/);
+    if (!m || (m[2] === undefined && i + 1 >= extra.length)) { rest.push(extra[i]); continue; } // no value: as given (Claude Code says why)
+    const kind = m[1] ? "file" : "text";
+    if (m[2] !== undefined) own.push({ kind, value: m[2], args: [extra[i]] });
+    else { own.push({ kind, value: extra[i + 1], args: [extra[i], extra[i + 1]] }); i++; }
+  }
+  return { rest, own };
+}
 /** The owner's own `--disallowedTools` / `--disallowed-tools` values in the extra options, taken out to be merged into APAD's list. */
 function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   const rest: string[] = [], own: string[] = [];
@@ -543,11 +557,6 @@ export class SessionManager {
       if (a === "--settings" && no("settings")) { i++; dropped.add("usage capture"); continue; }
       if (a === "--remote-control" && no("remoteControl")) { i++; if (meta.rc) meta.rc = { on: false, why: "it was left out to start Claude Code without APAD's extras" }; continue; }
       if (a === "--session-id" && no("sessionId")) { i++; meta.claudeSessionId = null; dropped.add("chosen conversation id"); continue; }
-      if (a === "--append-system-prompt-file" && (meta.reduced || this.caps.appendSystemPromptFile === false)) {
-        const f = argv[++i];
-        if (!meta.reduced && this.caps.appendSystemPrompt !== false) { try { out.push("--append-system-prompt", readFileSync(f, "utf8")); continue; } catch {} }
-        dropped.add("helper instructions"); continue;
-      }
       if (a === "--disallowedTools" && no("disallowedTools") && this.guarded(meta)) throw Object.assign(new Error(DENY_REFUSED), { status: 409 }); // non-droppable
       if ((a === "--allowedTools" && no("allowedTools")) || (a === "--disallowedTools" && no("disallowedTools"))) {
         while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) i++;
@@ -555,7 +564,7 @@ export class SessionManager {
       }
       out.push(a);
     }
-    meta.dropped = [...dropped];
+    meta.dropped = [...(this.appendDrops.get(meta) ?? []), ...dropped];
     return out;
   }
 
@@ -575,6 +584,41 @@ export class SessionManager {
     return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
   }
   private deny(meta: Meta): string[] { return personalDeny(this.denyDirs(meta.path)); }
+  private appendDrops = new WeakMap<Meta, string[]>();
+  /** APAD's own instructions for every session (used when the file is there; tests point it elsewhere). */
+  apadPrompt = join(APAD_DIR, "prompts", "artifact-copy.md");
+  /** The merged instructions of each session (`<state>/prompts/<id>.md`), removed when the session is dismissed. */
+  promptFile(id: string) { return join(this.state, "prompts", `${id}.md`); }
+  /** Q4: exactly one append option per session, whatever adds instructions — in order the helper's own file (setup,
+   *  integration, playbook sync), the user's own `--append-system-prompt[-file]` options, APAD's prompts/artifact-copy.md.
+   *  One source → that option (`--append-system-prompt-file <file>`; the user's own option as given); several → their
+   *  texts joined by a blank line into the state folder's prompts/<session id>.md (0600), passed as one file option
+   *  (never argv text: a .cmd wrapper on Windows mangles new lines and quotes). A user's file that cannot be read →
+   *  their options as given, the rest left out (named in `dropped`). Without the file option → the text option; reduced
+   *  mode → only the user's own. `write` false (the launch preview) names the file without writing it. */
+  private appendArg(meta: Meta, helper: string | null, own: OwnAppend[], write = true): string[] {
+    const apad = existsSync(this.apadPrompt) ? this.apadPrompt : null, asGiven = own.flatMap((o) => o.args);
+    const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...(apad ? ["artifact copy instructions"] : [])]); return asGiven; };
+    this.appendDrops.delete(meta);
+    if (meta.reduced) return lost();
+    const src: { file?: string; text?: string; own?: boolean; label?: string }[] = [...(helper ? [{ file: helper, label: "helper instructions" }] : []),
+      ...own.map((o) => (o.kind === "file" ? { file: o.value, own: true } : { text: o.value, own: true })), ...(apad ? [{ file: apad, label: "artifact copy instructions" }] : [])];
+    if (!src.length) return [];
+    const noFile = this.caps.appendSystemPromptFile === false;
+    if (src.length === 1 && !noFile) return src[0].own ? asGiven : ["--append-system-prompt-file", src[0].file!];
+    const texts: string[] = [], drops: string[] = [];
+    for (const x of src) {
+      if (x.text !== undefined) { texts.push(x.text); continue; }
+      try { texts.push(readFileSync(x.file!, "utf8")); } catch { if (x.own) return lost(); drops.push(x.label!); }
+    }
+    if (drops.length) this.appendDrops.set(meta, drops);
+    if (!texts.length) return [];
+    const text = texts.join("\n\n");
+    if (noFile) return this.caps.appendSystemPrompt !== false ? ["--append-system-prompt", text] : lost();
+    const f = this.promptFile(meta.id);
+    if (write) { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, text, { mode: 0o600 }); }
+    return ["--append-system-prompt-file", f];
+  }
   /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. */
   private settingsArg(meta: Meta, deny: string[]): string {
     let j: Record<string, unknown> = {}; try { j = JSON.parse(statusLineSettings(this.cfg, meta.path, this.usage.file(meta.id), !meta.integrate?.untrusted)); } catch {}
@@ -638,24 +682,31 @@ export class SessionManager {
     return changed;
   }
 
-  buildArgv(meta: Meta): string[] {
+  buildArgv(meta: Meta, write = true): string[] {
     if (meta.rawArgv) return meta.rawArgv; // portal task: a fixed command, not claude
-    return this.adapt(this.fullArgv(meta), meta);
+    return this.adapt(this.fullArgv(meta, write), meta);
   }
   /** argv = command + injected settings + the user's extra arguments + mode flags + the PERSONAL guard (last:
    *  `--disallowedTools` takes every value up to the next option). Never passes through a shell. */
-  private fullArgv(meta: Meta): string[] {
+  private fullArgv(meta: Meta, write = true): string[] {
     const deny = this.deny(meta);
-    if (meta.mode === "helper") return this.helperArgv(meta, deny);
-    if (meta.integrate) return this.integrateArgv(meta, deny);
+    if (meta.mode === "helper") return this.helperArgv(meta, deny, write);
+    if (meta.integrate) return this.integrateArgv(meta, deny, write);
     // the guard goes last: --disallowedTools takes every value up to the next option, so nothing may follow it
-    if (meta.argvOverride) return [...this.cfg.command, ...meta.argvOverride.flatMap((a) => (a === "@SETTINGS" ? ["--settings", this.settingsArg(meta, deny), ...this.rcArg(meta)] : [a])), "--disallowedTools", ...deny];
+    if (meta.argvOverride) { // a helper's own instructions file in the override (playbook sync) joins the one append option
+      const ov = [...meta.argvOverride], at = ov.indexOf("--append-system-prompt-file"), helper = at >= 0 ? ov.splice(at, 2)[1] ?? null : null;
+      const app = this.appendArg(meta, helper, [], write);
+      const body = ov.flatMap((a) => (a === "@SETTINGS" ? ["--settings", this.settingsArg(meta, deny), ...this.rcArg(meta), ...app] : [a]));
+      return [...this.cfg.command, ...(ov.includes("@SETTINGS") ? [] : app), ...body, "--disallowedTools", ...deny];
+    }
     const mode: string[] = meta.mode === "continue" ? ["--continue"]
       : meta.mode === "resume" ? ["--resume", meta.resumeId!]
       : meta.mode === "pick" ? ["--resume"]
       : meta.claudeSessionId ? ["--session-id", meta.claudeSessionId] : [];
-    const { rest, own } = takeDisallowed(meta.extra); // the owner's own list is merged into the guard's
-    return [...this.cfg.command, "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
+    const { rest: r0, own } = takeDisallowed(meta.extra); // the owner's own list is merged into the guard's
+    const { rest, own: ownApp } = takeAppend(r0); // the owner's own instructions are merged into the one append option
+    // the append option before the user's own options (a variadic one of theirs would take it as a value)
+    return [...this.cfg.command, "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta), ...this.appendArg(meta, null, ownApp, write),
       ...rest, ...mode, "--disallowedTools", ...own, ...deny];
   }
 
@@ -663,22 +714,22 @@ export class SessionManager {
    *  prompt; pre-allowed are only APAD's own `config example/show/set`, `check-config` and `doctor`; the settings
    *  file itself is denied.
    *  The opening message goes first: --allowedTools is variadic and would swallow a trailing prompt. */
-  helperArgv(meta: Meta, deny = this.deny(meta)): string[] {
+  helperArgv(meta: Meta, deny = this.deny(meta), write = true): string[] {
     return [...this.cfg.command, HELPER_OPENING,
       "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
       "--session-id", meta.claudeSessionId!,
-      "--append-system-prompt-file", join(APAD_DIR, "prompts", "setup.md"),
+      ...this.appendArg(meta, join(APAD_DIR, "prompts", "setup.md"), [], write),
       "--allowedTools", ...HELPER_TOOLS, "--disallowedTools", ...HELPER_DENY, ...deny];
   }
 
   /** R15 integration helper: the opening message first (a new conversation only), prompts/integrate.md, the allowed and
    *  denied lists, the PERSONAL guard last; an untrusted project's own settings (hooks, permissions) and MCP servers off. */
-  integrateArgv(meta: Meta, deny = this.deny(meta)): string[] {
+  integrateArgv(meta: Meta, deny = this.deny(meta), write = true): string[] {
     const i = meta.integrate!;
     return [...this.cfg.command, ...(meta.resumeId ? [] : [i.opening]),
       "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta),
       ...(meta.resumeId ? ["--resume", meta.resumeId] : ["--session-id", meta.claudeSessionId!]),
-      "--append-system-prompt-file", join(APAD_DIR, "prompts", "integrate.md"),
+      ...this.appendArg(meta, join(APAD_DIR, "prompts", "integrate.md"), [], write),
       ...(i.untrusted ? ["--setting-sources", "user", "--strict-mcp-config"] : []),
       "--allowedTools", ...integrateTools(i.pb, meta.path), "--disallowedTools", ...INTEGRATE_DENY, ...deny];
   }
@@ -776,7 +827,7 @@ export class SessionManager {
   }
 
   /** The exact argv a launch would run (QB-02: shown in the launch dialog before anything runs). */
-  preview(o: LaunchOpts): string[] { return this.buildArgv(this.makeMeta(o)); }
+  preview(o: LaunchOpts): string[] { return this.buildArgv(this.makeMeta(o), false); }
 
   create(o: LaunchOpts): Session {
     // QG-02/QG-11: a launch mode or option this Claude Code (or wrapper) cannot take gets its own plain reason, before launch
@@ -881,6 +932,7 @@ export class SessionManager {
     this.sessions.delete(id);
     for (const v of s.viewers) v.close(1000, "session removed");
     rmSync(join(this.screens, `${id}.bin`), { force: true });
+    rmSync(this.promptFile(id), { force: true });
     this.usage.forget(id);
     this.changed();
     return true;

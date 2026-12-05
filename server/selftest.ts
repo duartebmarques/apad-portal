@@ -3015,6 +3015,46 @@ async function sessionStartPhase() {
   check("remote control name: helpers by their job, control and direction characters removed, at most 80 characters (D95)",
     rcName("Laptop", { mode: "helper", name: "x", path: "/a", label: "" }) === "Laptop · APAD settings helper" && rcName("Laptop", { mode: "sync", path: "/a", label: "" }) === "Laptop · playbook sync"
     && rcName("Lap\u202etop\x07", { mode: "new", name: "p", path: "/a", label: "a\nb" }) === "Laptop · p · a b" && rcName("D".repeat(50), { mode: "new", name: "p".repeat(50), path: "/a", label: "" }).length === 80);
+  { // Q4: one append option in every argv APAD builds (Remote Control refuses two), however many sources add instructions
+    const { UsageStore } = await import("./usage");
+    const aBase = join(tmp, "append"), aProj = join(aBase, "proj"), aPb = join(aBase, "pb"); mkdirSync(aProj, { recursive: true }); mkdirSync(aPb, { recursive: true });
+    const apadP = join(aBase, "apad-prompt.md"); writeFileSync(apadP, "APAD-TEXT");
+    const mgrOf = (rcOn: boolean) => {
+      const st = join(aBase, `st-${rcOn}`); mkdirSync(st, { recursive: true });
+      const m = new SessionManager(cfgOf(`## Projects\n- root: ${aBase}\n## Claude\n- command: claude\n- remote_control: ${rcOn ? "yes" : "no"}\n`), st, new UsageStore(st, () => "subscription"), join(aBase, "work"));
+      Object.assign(m, { rcKnown: true, signIn: { state: "machine", method: "claude.ai" }, apadPrompt: apadP }); return m;
+    };
+    const metaA = (o: any) => meta({ id: crypto.randomUUID(), path: aProj, claudeSessionId: crypto.randomUUID(), ...o });
+    const kinds: [string, any][] = [["new", {}], ["continue", { mode: "continue" }], ["resume", { mode: "resume", resumeId: crypto.randomUUID() }], ["pick", { mode: "pick" }],
+      ["helper", { mode: "helper", path: join(aBase, "work") }], ["integrate", { mode: "integrate", integrate: { pb: aPb, untrusted: false, opening: "x" } }],
+      ["sync", { mode: "sync", path: aPb, argvOverride: ["go", "@SETTINGS", "--session-id", "sid", "--append-system-prompt-file", join(APAD_DIR, "prompts", "playbook-sync.md"), "--allowedTools", "Read"] }]];
+    const count = (a: string[]) => a.filter((x) => /^--append-system-prompt(-file)?(=|$)/.test(x)).length;
+    const fileOf = (a: string[]) => { const i = a.indexOf("--append-system-prompt-file"); try { return readFileSync(a[i + 1], "utf8"); } catch { return null; } };
+    const bad: string[] = [];
+    for (const rcOn of [true, false]) {
+      const mg = mgrOf(rcOn);
+      for (const [k, o] of kinds) {
+        const m = metaA(o), a = mg.buildArgv(m), txt = fileOf(a);
+        const helperFile = k === "helper" ? "setup.md" : k === "integrate" ? "integrate.md" : k === "sync" ? "playbook-sync.md" : null;
+        const want = helperFile ? readFileSync(join(APAD_DIR, "prompts", helperFile), "utf8") + "\n\nAPAD-TEXT" : null;
+        const ok = count(a) === 1 && a.includes("--remote-control") === rcOn && (want ? txt === want : a[a.indexOf("--append-system-prompt-file") + 1] === apadP);
+        if (!ok) bad.push(`${k} rc=${rcOn}: ${count(a)} ${JSON.stringify(a.filter((x) => !x.startsWith("{"))).slice(0, 300)} ${JSON.stringify(txt)?.slice(0, 80)}`);
+      }
+    }
+    const mg = mgrOf(true);
+    const mText = metaA({ extra: ["--append-system-prompt", "MINE", "-x"] }), aText = mg.buildArgv(mText), tText = fileOf(aText);
+    const ownF = join(aBase, "own.md"); writeFileSync(ownF, "OWN-FILE");
+    const mBoth = metaA({ extra: ["--append-system-prompt-file=" + ownF, "--append-system-prompt", "MINE"] }), aBoth = mg.buildArgv(mBoth);
+    const mGone = metaA({ extra: ["--append-system-prompt-file", join(aBase, "missing.md")] }), aGone = mg.buildArgv(mGone);
+    const pv = mg.buildArgv(metaA({ extra: ["--append-system-prompt", "MINE"] }), false), pvFile = pv[pv.indexOf("--append-system-prompt-file") + 1];
+    const removed = await (async () => { const s: any = { meta: mText, kill: async () => {}, viewers: new Set(), running: false }; (mg as any).sessions.set(mText.id, s); const f = mg.promptFile(mText.id), had = existsSync(f); await mg.remove(mText.id); return had && !existsSync(f); })();
+    const mRed = metaA({ reduced: true, extra: ["--append-system-prompt", "MINE"] }), red = mg.buildArgv(mRed);
+    check("append: one option in new/continue/resume/pick/helper/integrate/sync, Remote Control on and off; the user's own text merged; an unreadable user file → theirs kept, APAD's dropped",
+      !bad.length && count(aText) === 1 && tText === "MINE\n\nAPAD-TEXT" && aText.includes("-x") && count(aBoth) === 1 && fileOf(aBoth) === "OWN-FILE\n\nMINE\n\nAPAD-TEXT"
+        && JSON.stringify(aGone.filter((x) => /^--append/.test(x) || x.endsWith("missing.md"))) === JSON.stringify(["--append-system-prompt-file", join(aBase, "missing.md")]) && (mGone.dropped ?? []).includes("artifact copy instructions")
+        && count(pv) === 1 && !existsSync(pvFile) && removed && JSON.stringify(red.filter((x) => /^--append|^MINE$/.test(x))) === '["--append-system-prompt","MINE"]' && (mRed.dropped ?? []).includes("artifact copy instructions"),
+      `${bad.join(" | ")} text=${JSON.stringify(tText)} both=${JSON.stringify(fileOf(aBoth))} gone=${JSON.stringify(aGone.filter((x) => /^--append|missing/.test(x)))} ${JSON.stringify(mGone.dropped)} pv=${count(pv)} ${existsSync(pvFile)} removed=${removed} red=${count(red)} ${JSON.stringify(mRed.dropped)}`);
+  }
   const cfgBad = cfgOf("## Claude\n- remote_control: maybe\n## Portal\n- device_name: " + "x".repeat(41) + "\n## Projects\n- project_git_check: perhaps\n- parallel_check: 1\n");
   const cfgDef = cfgOf("");
   check("config: done_sound is yes or no, absent = yes (D111)", cfgDef.doneSound === true && cfgOf("## Portal\n- done_sound: no\n").doneSound === false
