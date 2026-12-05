@@ -87,7 +87,7 @@ async function onlinePart() {
   if (process.env.APAD_NO_FETCH && !process.env.APAD_TEST_GITHUB_API) { console.log("workflow-check: online part skipped (APAD_NO_FETCH: a test run)"); return; }
   const { api, signIn } = await import("../server/github");
   const { parseRepoLink } = await import("../server/integrate");
-  const au = signIn(process.env.APAD_TEST_GITHUB_API ? null : undefined); // a stand-in never gets the real sign-in
+  const au = signIn("", process.env.APAD_TEST_GITHUB_API ? null : undefined); // a stand-in never gets the real sign-in
   const get = async (path: string) => { const r = await api("GET", path, au); return r.ok && r.status === 200 ? r.json : { __error: r.ok ? `HTTP ${r.status}` : r.why }; };
   for (const [action, pin] of pins) {
     const j = await get(`/repos/${action}/releases/latest`);

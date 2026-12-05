@@ -1,5 +1,6 @@
 // D101 GitHub for the private notes: who am I, find or create the notes repository, is it (still) private.
-// Sign-in: the GitHub CLI's own login (`gh auth token`, the lookup of release.ts with no settings token); the token
+// Sign-in: the settings' GitHub token (APAD menu → Sign-in & secrets), else the GitHub CLI's own login (`gh auth token`),
+// the lookup of release.ts; the notes commands pass no settings token (the GitHub CLI only). The token
 // goes only into the Authorization header to the API origin — never into argv, a log, an answer or a session.
 // Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
 import { testSwitch } from "./testswitch";
@@ -13,8 +14,9 @@ export type Answer = { ok: true; status: number; json: any } | { ok: false; why:
 
 const OFF = "Talking to GitHub is switched off (test run).";
 const NO_ANSWER = "GitHub could not be reached (no internet connection?).";
-/** The GitHub CLI's sign-in on this computer, or null (`gh` argv replaceable for tests). */
-export function signIn(gh?: string[] | null): Auth | null { return gh === undefined ? auth("") : auth("", gh); }
+/** The settings' GitHub token, else the GitHub CLI's sign-in on this computer, or null (`gh` argv replaceable for
+ *  tests; null = no GitHub CLI). */
+export function signIn(settingsToken = "", gh?: string[] | null): Auth | null { return gh === undefined ? auth(settingsToken) : auth(settingsToken, gh); }
 
 export async function api(method: string, path: string, a: Auth | null, body?: unknown): Promise<Answer> {
   if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, why: OFF };

@@ -9,17 +9,17 @@
 //        commit as this device → fetch → merge (union for log files) → push. A merge conflict stops the sync: nothing
 //        is changed here and nothing is sent (phase 1; keeping both versions is phase 2). A file changed by another
 //        program while the sync runs is never overwritten: the sync stops instead.
-// git runs with gitEnv(token) (the token only as a github.com header in this one process's environment, never in argv
-// or a repository's config), no prompts, no hooks, windowsHide. Same code on Linux and Windows.
+// git runs through server/notegit.ts (the token only as a github.com header in this one process's environment, never
+// in argv or a repository's config; no prompts, no hooks, windowsHide). Same code on Linux and Windows.
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
-import { gitEnv, SAFE_GIT } from "./integrate";
-import { killTree } from "./os";
+import { dirname, join } from "node:path";
+import { runGit, runGitNet } from "./notegit";
 import { nameProblem } from "./paths";
 import { testSwitch } from "./testswitch";
-import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami } from "./github";
+import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
 import type { Auth } from "./release";
+export { LOCAL_MAX_MS, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
 
 export const MAX_NOTE = 1024 * 1024;
@@ -55,56 +55,6 @@ const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { re
 /** The address git uses: GitHub's plain https address (no token in it); tests: a folder of bare repositories. */
 export const remoteUrl = (owner: string, name: string) => testSwitch("APAD_TEST_GITHUB_BASE") ? join(testSwitch("APAD_TEST_GITHUB_BASE")!, owner, `${name}.git`) : `https://github.com/${owner}/${name}.git`;
 
-interface G { code: number; out: string; err: string; why: string }
-/** Every git call has an end. Local calls: LOCAL_MAX_MS. Network calls (ls-remote, fetch, push, clone; any transport,
- *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
- *  none for the stall limit (NET_STALL_S, the test switch APAD_TEST_NOTES_STALL_S), and at NET_MAX_MS in any case; http and
- *  ssh also end a dead connection themselves after that long (http.lowSpeedTime, ssh keep-alive), in their own words. */
-export const NET_STALL_S = 60, NET_MAX_MS = 30 * 60_000, LOCAL_MAX_MS = 120_000;
-const stallS = () => Number(testSwitch("APAD_TEST_NOTES_STALL_S")) || NET_STALL_S;
-function gitArgv(c: Ctx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string> }, net: boolean) {
-  const env = gitEnv(o.token);
-  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=${Math.ceil(NET_STALL_S / 15)}`;
-  Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...(o.env ?? {}) });
-  const argv = [...(c.git ?? ["git"]), "-C", cwd, ...SAFE_GIT, "-c", "credential.interactive=never", "-c", "core.askPass=", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
-    ...(net ? ["-c", "http.lowSpeedLimit=1", "-c", `http.lowSpeedTime=${NET_STALL_S}`, "-c", "maintenance.auto=false"] : []), ...args];
-  return { argv, env };
-}
-const silentWhy = (cmd: string, code: number, s: number, signal?: string | null) => signal ? `git ${cmd} was ended by ${signal} after ${s} s`
-  : `git ${cmd} ended with code ${code}${code > 255 || code < 0 ? ` (0x${(code >>> 0).toString(16)})` : ""} after ${s} s without saying why`;
-function runGit(c: Ctx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string> } = {}): G {
-  const { argv, env } = gitArgv(c, cwd, args, o, false), t0 = Date.now();
-  try {
-    const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: LOCAL_MAX_MS, windowsHide: true } as any) as any;
-    const code = r.exitCode ?? 1, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
-    const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= LOCAL_MAX_MS) ? `git ${args[0]} did not finish within ${LOCAL_MAX_MS / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
-    return { code, out: r.stdout.toString(), err, why };
-  } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
-}
-/** A network call: `-q` becomes `--progress` (fetch, push, clone) so a working transfer is seen working. */
-async function runGitNet(c: Ctx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string> } = {}): Promise<G> {
-  const a = args[0] === "ls-remote" ? args : [args[0], "--progress", ...args.slice(1).filter((x) => x !== "-q")];
-  const { argv, env } = gitArgv(c, cwd, a, o, true), t0 = Date.now(), stall = stallS() * 1000;
-  let p: ReturnType<typeof Bun.spawn>;
-  try { p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
-  let last = Date.now(), ended = "";
-  const dec = new TextDecoder(), buf = { out: "", err: "" };
-  const pump = async (s: any, k: "out" | "err") => { try { for await (const ch of s) { last = Date.now(); buf[k] += dec.decode(ch, { stream: true }); } } catch {} };
-  const pipes = Promise.all([pump(p.stdout, "out"), pump(p.stderr, "err")]);
-  const tick = setInterval(() => {
-    const now = Date.now();
-    if (now - last >= stall) ended = `git ${args[0]} showed no progress for ${Math.round(stall / 1000)} s and was ended`;
-    else if (now - t0 >= NET_MAX_MS) ended = `git ${args[0]} did not finish within ${NET_MAX_MS / 60000} minutes and was ended`;
-    if (ended) { clearInterval(tick); try { killTree(p.pid, true); } catch {} }
-  }, Math.min(1000, stall / 4));
-  await p.exited; clearInterval(tick);
-  await Promise.race([pipes, Bun.sleep(2000)]); // a helper left holding the pipes never keeps the sync waiting
-  const code = p.exitCode ?? 1, s = Math.round((Date.now() - t0) / 1000);
-  const err = buf.err.split(/\r?\n|\r/).filter((l) => !/^(remote: )?(Counting|Compressing|Receiving|Resolving|Writing|Enumerating|Total|Unpacking|Delta compression)\b/.test(l.trim())).join("\n");
-  return { code: ended ? 1 : code, out: buf.out, err, why: ended || lastLine(err) || silentWhy(args[0], code, s, p.signalCode) };
-}
-const lastLine = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 200) ?? "";
-
 /** This device's name: the mount's `.here` (never synced), else the computer's name. */
 export function deviceName(mount: string): string {
   const h = read(join(mount, ".here")).trim();
@@ -121,6 +71,48 @@ export function projectOf(apad: string, c: Ctx): { id: string; address: string }
 }
 
 const writeIfMissing = (f: string, text: string, made: string[], name: string) => { if (!existsSync(f)) { writeFileSync(f, text); made.push(name); } };
+
+// ---------------- the repository ----------------
+export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null }
+  | { ok: false; kind: "clone"; why: string; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string }
+  | { ok: false; kind: "none" | "local" | "refused"; why: string };
+/** The private repository (D101): signed in with the settings' GitHub token, else the GitHub CLI's (github.signIn);
+ *  found by name and marker or created private (github.findOrCreate); its `main` cloned into the personal folder's
+ *  `notes/main/` and the marker kept there. `register` adds files to the same commit on `main` (notes: a project's
+ *  entry). kind none = no sign-in, local = GitHub not reached or refused the sign-in, refused = a repository of that
+ *  name that is public or not ours (left untouched), clone = found but not downloaded. */
+export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; register?: (reg: string) => { files: Record<string, string>; message: string } } = {}): Promise<Ensured> {
+  const a = signIn(o.token ?? "", c.gh);
+  if (!a) return { ok: false, kind: "none", why: "no GitHub sign-in on this computer" };
+  const me = await whoami(a);
+  if (!me.ok) return { ok: false, kind: "local", why: me.why };
+  const f: Found = await findOrCreate(a, me.login);
+  if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why };
+  const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
+  const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
+  if (!existsSync(join(reg, ".git"))) {
+    const cl = await runGitNet(c, storeOf(c), ["clone", "-q", "--no-checkout", url, "main"], { token: a.token });
+    if (cl.code !== 0) return { ok: false, kind: "clone", why: cl.why, found, a, repo, full, url };
+    for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"]]) runGit(c, reg, ["config", k, v]);
+    const has = runGit(c, reg, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code === 0;
+    if (has) runGit(c, reg, ["checkout", "-q", "-B", "main", "origin/main"]); else runGit(c, reg, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+  } else {
+    await runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token });
+    if (runGit(c, reg, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code === 0) runGit(c, reg, ["merge", "-q", "--ff-only", "origin/main"]);
+  }
+  const files: Record<string, string> = { [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n" };
+  const r = o.register?.(reg);
+  Object.assign(files, r?.files ?? {});
+  for (const [rel, text] of Object.entries(files)) { const p = join(reg, ...rel.split("/")); mkdirSync(dirname(p), { recursive: true }); if (read(p) !== text) writeFileSync(p, text); }
+  runGit(c, reg, ["add", "--", ...Object.keys(files)]);
+  let sent: { ok: boolean; why: string } | null = null;
+  if (runGit(c, reg, ["diff", "--cached", "--quiet"]).code !== 0) {
+    runGit(c, reg, ["commit", "-q", "-m", r?.message ?? "notes: marker"], { env: author(o.device ?? deviceName(mountOf(c))) });
+    const pu = await runGitNet(c, reg, ["push", "-q", "origin", "main"], { token: a.token });
+    sent = { ok: pu.code === 0, why: pu.why };
+  }
+  return { ok: true, found, a, repo, full, url, reg, sent };
+}
 
 // ---------------- init ----------------
 export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}): Promise<Result> {
@@ -154,41 +146,19 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
   // the ignore file first: nothing it leaves out may be looked at by a later step
   if (!existsSync(join(M, ".gitignore"))) { writeFileSync(join(M, ".gitignore"), IGNORE); say("notes: written (it was missing): .gitignore"); }
   // GitHub
-  const a = signIn(c.gh);
-  if (!a) { say("notes: no GitHub sign-in on this computer (GitHub CLI) — the notes stay on this computer only for now"); return defaults(); }
-  const me = await whoami(a);
-  if (!me.ok) { say(`notes: ${me.why} The notes stay on this computer only for now.`); return defaults(); }
-  const f = await findOrCreate(a, me.login);
-  if (f.state === "local") { say(`notes: ${f.why} The notes stay on this computer only for now.`); return defaults(); }
-  if (f.state === "refused") { say(`notes: ${f.why}`); return { ok: false, lines }; }
-  const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name);
-  say(`notes: ${f.state === "created" ? "created the private repository" : f.state === "adopted" ? "using the empty private repository" : "found the notes repository"} ${full}`);
+  const e = await ensureRepo(c, { register: (reg) => {
+    let prev: any = {}; try { prev = JSON.parse(read(join(reg, "projects", `${id}.json`))); } catch {}
+    return { files: { [`projects/${id}.json`]: JSON.stringify({ addresses: [...new Set([...(Array.isArray(prev.addresses) ? prev.addresses : []), ...addresses])].sort() }, null, 1) + "\n" }, message: `notes: register ${id}` };
+  } });
+  if (!e.ok && e.kind === "none") { say("notes: no GitHub sign-in on this computer (GitHub CLI) — the notes stay on this computer only for now"); return defaults(); }
+  if (!e.ok && e.kind === "local") { say(`notes: ${e.why} The notes stay on this computer only for now.`); return defaults(); }
+  if (!e.ok && e.kind === "refused") { say(`notes: ${e.why}`); return { ok: false, lines }; }
+  const { a, full, url } = e as Exclude<Ensured, { kind: "none" | "local" | "refused" }>;
+  say(`notes: ${e.found === "created" ? "created the private repository" : e.found === "adopted" ? "using the empty private repository" : "found the notes repository"} ${full}`);
   runGit(c, M, ["config", "apad.notes-repo", full]);
   if (runGit(c, M, ["remote", "get-url", "origin"]).code === 0) runGit(c, M, ["remote", "set-url", "origin", url]); else runGit(c, M, ["remote", "add", "origin", url]);
-  // the registry: main, cloned into the personal folder
-  const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
-  if (!existsSync(join(reg, ".git"))) {
-    const cl = await runGitNet(c, storeOf(c), ["clone", "-q", "--no-checkout", url, "main"], { token: a.token });
-    if (cl.code !== 0) { say(`notes: the repository could not be downloaded (${cl.why}); the notes stay on this computer only for now`); return defaults(); }
-    for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"]]) runGit(c, reg, ["config", k, v]);
-    const has = runGit(c, reg, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code === 0;
-    if (has) runGit(c, reg, ["checkout", "-q", "-B", "main", "origin/main"]); else runGit(c, reg, ["symbolic-ref", "HEAD", "refs/heads/main"]);
-  } else {
-    await runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token });
-    if (runGit(c, reg, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code === 0) runGit(c, reg, ["merge", "-q", "--ff-only", "origin/main"]);
-  }
-  const markerText = JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n";
-  let prev: any = {}; try { prev = JSON.parse(read(join(reg, "projects", `${id}.json`))); } catch {}
-  const projText = JSON.stringify({ addresses: [...new Set([...(Array.isArray(prev.addresses) ? prev.addresses : []), ...addresses])].sort() }, null, 1) + "\n";
-  mkdirSync(join(reg, "projects"), { recursive: true });
-  if (read(join(reg, MARKER)) !== markerText) writeFileSync(join(reg, MARKER), markerText);
-  if (read(join(reg, "projects", `${id}.json`)) !== projText) writeFileSync(join(reg, "projects", `${id}.json`), projText);
-  runGit(c, reg, ["add", "--", MARKER, `projects/${id}.json`]);
-  if (runGit(c, reg, ["diff", "--cached", "--quiet"]).code !== 0) {
-    runGit(c, reg, ["commit", "-q", "-m", `notes: register ${id}`], { env: author(deviceName(M)) });
-    const pu = await runGitNet(c, reg, ["push", "-q", "origin", "main"], { token: a.token });
-    say(pu.code === 0 ? `notes: registered ${id} (${addresses.join(", ")}) in ${full}` : `notes: the registration could not be sent (${pu.why}); run init again later`);
-  }
+  if (!e.ok) { say(`notes: the repository could not be downloaded (${e.why}); the notes stay on this computer only for now`); return defaults(); }
+  if (e.sent) say(e.sent.ok ? `notes: registered ${id} (${addresses.join(", ")}) in ${full}` : `notes: the registration could not be sent (${e.sent.why}); run init again later`);
   // this project's branch already on GitHub (another device): take its history; local files stay as they are, files
   // only there are added; a file that differs is kept as it is here (the next sync sends it)
   const ls = await runGitNet(c, M, ["ls-remote", "--heads", "origin", branch], { token: a.token });
@@ -267,7 +237,7 @@ export async function sync(c: Ctx, o: { local?: boolean } = {}): Promise<Result>
   if (o.local) why = "--local";
   else if (!REPO_RE.test(full)) why = "no notes repository is attached (`./apad notes init`)";
   else {
-    a = signIn(c.gh);
+    a = signIn("", c.gh);
     if (!a) why = "no GitHub sign-in on this computer";
     else {
       const [ow, nm] = full.split("/"), pv = await stillPrivate(a, ow, nm);

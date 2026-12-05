@@ -190,6 +190,17 @@ try {
   const apiAuth = gh.seen.filter((s) => s.host === "api" && s.auth);
   check("token: in no git argv, no repository config, no output; GitHub's API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !configs.includes(TOKEN) && configs.includes("apad-private-notes") && !outputs.join("\n").includes(TOKEN)
     && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.length} ${apiAuth.length}`);
+  // ---- the shared repository layer: the settings' token is the sign-in when given (no GitHub CLI needed) ----
+  {
+    gh.setLogin("test-owner");
+    const STOKEN = `${"gh" + "p_"}settings${randomBytes(12).toString("hex")}`, n0 = gh.seen.length;
+    const S = { apad: join(base, "S1"), gh: null };
+    const none = await N.ensureRepo(S), e = await N.ensureRepo(S, { token: STOKEN });
+    const used = gh.seen.slice(n0).filter((s) => s.host === "api");
+    check("ensureRepo: no settings token and no GitHub CLI → none; the settings' token alone → the same repository found (ours), marker already there (nothing sent), the token used as the API's Authorization",
+      !none.ok && none.kind === "none" && e.ok && e.found === "ours" && e.full === "test-owner/apad-private-notes" && e.sent === null && used.length > 0 && used.every((s) => s.auth === `Bearer ${STOKEN}`),
+      `${JSON.stringify(none)} ${e.ok} ${(e as any).found} ${(e as any).full} ${JSON.stringify((e as any).sent)} ${used.length}`);
+  }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   gh.stop();
