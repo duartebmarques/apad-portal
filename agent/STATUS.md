@@ -10,7 +10,7 @@ Checks on GitHub: each pull request and each push to `main` runs the leak guard 
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
-In flight (started, not finished; with its task file): none.
+In flight (started, not finished; with its task file): the Windows hook fix (hooks and status line start `bun.exe`: Git Bash took Linux's `runtime/bun` in a folder used on both systems) and Bring up to date taking along in-step submodules (D96): Linux selftest 623/623; the full Windows VM run (`vm-suites`) is next, then push and `vm-suites --end`.
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
 Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
