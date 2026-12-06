@@ -1,7 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { quietNetSelf } from "./os";
@@ -450,6 +450,7 @@ async function m2m3() {
   writeFileSync(join(ccfg, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "tr a-z A-Z", padding: 1 } }));
   writeFileSync(join(proj2, ".claude", "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "cat >/dev/null; printf PROJ" } }));
   const fake = join(tmp, "fake-claude.ts");
+  const postDir = join(tmp, "fake-posts"); mkdirSync(postDir, { recursive: true });
   writeFileSync(fake, `
 const argv = process.argv.slice(2);
 console.log("FAKE READY");
@@ -466,8 +467,11 @@ for await (const line of console) {
     console.log("STOP" + r.exitCode + "<" + r.stdout.toString() + ">");
   } else if (line.startsWith("post ")) { // artifact copies: what Claude Code does after an artifact publish: run the PostToolUse hook
     const cmd = st.hooks.PostToolUse[0].hooks[0].command;
-    const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd] : ["sh", "-c", cmd], { stdin: require("node:fs").readFileSync(line.slice(5)), stdout: "pipe" });
-    console.log("POST" + r.exitCode + "<" + Buffer.from(r.stdout.toString()).toString("base64") + ">");
+    const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd] : ["sh", "-c", cmd], { stdin: require("node:fs").readFileSync(line.slice(5)), stdout: "pipe", stderr: "pipe" });
+    // the result goes to a file, not the screen: Windows' console re-renders and wraps a long line, which splits it
+    const fs = require("node:fs"), pd = ${JSON.stringify(postDir)}, n = fs.readdirSync(pd).length, f = require("node:path").join(pd, String(n).padStart(3, "0"));
+    fs.writeFileSync(f + ".tmp", JSON.stringify({ code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() })); fs.renameSync(f + ".tmp", f + ".json");
+    console.log("POSTED" + n);
   } else if (line === "quit") process.exit(3);
 }`);
   const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
@@ -548,7 +552,7 @@ for await (const line of console) {
     hookSet?.type === "command" && d1 && dOff.status === 200 && d2 && offCount === 1 && d3, JSON.stringify([hookSet, d1, dOff.status, d2, offCount, d3, vb.text.slice(-80)]));
   { // artifact copies: the injected PostToolUse hook hands the publish to the server and gives its answer to Claude
     const FX = join(APAD_DIR, "server", "fixtures", "artifact-hook"), hookAt = JSON.parse(fullArgvOf(vb)[fullArgvOf(vb).indexOf("--settings") + 1] ?? "{}").hooks?.PostToolUse?.[0];
-    const posts = () => [...vb.text.matchAll(/POST(\d+)<([A-Za-z0-9+/=]*)>/g)].map((m) => ({ code: Number(m[1]), out: Buffer.from(m[2], "base64").toString("utf8") }));
+    const posts = () => readdirSync(postDir).filter((f) => f.endsWith(".json")).sort().map((f) => { try { return JSON.parse(readFileSync(join(postDir, f), "utf8")) as { code: number; out: string; err: string }; } catch { return { code: -1, out: "", err: "unreadable" }; } });
     vb.send(`post ${join(FX, "publish_version-create.json")}\r`);
     await until(() => posts().length >= 1, 25000);
     const p1 = posts()[0], ctx = (() => { try { return JSON.parse(p1.out).hookSpecificOutput; } catch { return null; } })();
@@ -565,7 +569,7 @@ for await (const line of console) {
       hookAt?.matcher === "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$" && hookAt.hooks?.[0]?.timeout === 30 && p1?.code === 0 && ctx?.hookEventName === "PostToolUse" && !!sha && /Talking to GitHub is switched off/.test(ctx.additionalContext)
         && Bun.spawnSync(["git", "-C", join(dirname(state3), "notes", "artifacts"), "cat-file", "-e", `${sha}:artifacts/apad-shape-test-a--00000000/index.html`]).exitCode === 0
         && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Artifacts/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
-      JSON.stringify({ hookAt, p1, slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }).slice(0, 900));
+      JSON.stringify({ hookAt, p1, screen: p1 ? undefined : vb.text.slice(-300), slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }).slice(0, 1400));
     rmSync(lone, { recursive: true, force: true });
     // the rendered view: a key for one folder of one commit, served with the sandbox headers only
     const FA = "artifacts/apad-shape-test-a--00000000", vres: Response[] = [];
