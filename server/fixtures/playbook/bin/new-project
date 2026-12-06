@@ -95,6 +95,9 @@ while IFS= read -r -d '' f; do
 done < <(find "$tpl" -type f -print0 | sort -z)
 if ((git)) && [[ ! -d $d/.git ]]; then git -C "$d" init -q && echo "git init ($name)"; fi
 # Contract step 11: switch the routing hook on (git-ignored settings), keeping settings already there.
-py=python3; "$py" -c "" >/dev/null 2>&1 || py=python  # a python3 that cannot run (a store stub): use python
+# $PYTHON first (a caller's own Python, not on PATH), then python3, then python (a python3 store stub cannot run)
+pyenv=${PYTHON:-}; [[ -n $pyenv ]] && command -v cygpath >/dev/null 2>&1 && pyenv=$(cygpath -u "$pyenv")
+py=""; for c in "$pyenv" python3 python; do [[ -n $c ]] && "$c" -c "" >/dev/null 2>&1 && { py=$c; break; }; done
 dw=$d; command -v cygpath >/dev/null 2>&1 && dw=$(cygpath -m "$d")
-"$py" "$pb/bin/route-gate" --install "$dw"
+if [[ -n $py ]]; then "$py" "$pb/bin/route-gate" --install "$dw"
+else echo "skip routing hook: no working Python (set PYTHON, or put python3 on PATH; then run bin/route-gate --install)"; fi

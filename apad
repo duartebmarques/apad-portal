@@ -14,8 +14,11 @@ find_bun() {
   local f; for f in runtime/bun apad "Start APAD" APAD.desktop; do
     if [ -f "$APAD_DIR/$f" ] && [ ! -x "$APAD_DIR/$f" ]; then chmod +x "$APAD_DIR/$f" 2>/dev/null; fi
   done
-  if [ -x "$APAD_DIR/runtime/bun" ] && [ ! -d "$APAD_DIR/runtime/bun" ]; then echo "$APAD_DIR/runtime/bun"
-  elif [ -f "$APAD_DIR/runtime/bun.exe" ] && [ -n "${WINDIR:-}" ]; then echo "$APAD_DIR/runtime/bun.exe" # Git Bash on Windows
+  # Git Bash on Windows: bun.exe first, and Linux's runtime/bun never — a folder used on both systems holds both, and a
+  # mount that keeps Windows permissions (acl) shows that Linux file as runnable ("cannot execute binary file")
+  local win=""; [ -n "${WINDIR:-}" ] || [ "${OS:-}" = Windows_NT ] && win=1
+  if [ -n "$win" ] && [ -f "$APAD_DIR/runtime/bun.exe" ]; then echo "$APAD_DIR/runtime/bun.exe"
+  elif [ -z "$win" ] && [ -x "$APAD_DIR/runtime/bun" ] && [ ! -d "$APAD_DIR/runtime/bun" ]; then echo "$APAD_DIR/runtime/bun"
   elif command -v bun >/dev/null 2>&1; then command -v bun
   elif [ -x "$HOME/.bun/bin/bun" ]; then echo "$HOME/.bun/bin/bun"
   else return 1; fi

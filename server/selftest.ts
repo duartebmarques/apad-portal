@@ -2990,7 +2990,19 @@ console.log(JSON.stringify(r));`;
     const passed = ["./apad selftest", "git status", "grep -rn statefile server/", "cat server/state.ts", "ls tools/", "cat APAD.config.example.md"].map((c) => [c, g(c)] as const);
     let hook = ""; try { hook = JSON.parse(readFileSync(join(APAD_DIR, ".claude", "settings.json"), "utf8")).hooks.PreToolUse.find((h: any) => h.matcher === "Bash").hooks[0].command; } catch {}
     check("__guard: the development folder's Bash hook blocks a command naming PERSONAL/, state/ or APAD.config.md (exit 2, reason given) and passes the rest; .claude/settings.json runs it",
-      blocked.every(([, r]) => r.code === 2 && /Blocked/.test(r.err)) && passed.every(([, r]) => r.code === 0) && /apad" __guard$/.test(hook), JSON.stringify([...blocked, ...passed].filter(([, r], i) => (i < blocked.length) !== (r.code === 2)).map(([c, r]) => [c, r.code]).concat([[hook, 0] as any])));
+      blocked.every(([, r]) => r.code === 2 && /Blocked/.test(r.err)) && passed.every(([, r]) => r.code === 0) && /apad" __guard$/.test(hook), JSON.stringify([...blocked, ...passed].filter(([, r], i)=> (i < blocked.length) !== (r.code === 2)).map(([c, r]) => [c, r.code]).concat([[hook, 0] as any])));
+  });
+  // the Linux launcher under Git Bash (it runs the development folder's Bash hook there): a folder used on both systems
+  // holds Linux's runtime/bun beside runtime/bun.exe, and a mount keeping Windows permissions shows the Linux one as
+  // runnable ("cannot execute binary file") — on Windows the launcher takes bun.exe, elsewhere runtime/bun
+  if (process.platform !== "win32") await guard("launcher picks this system's Bun", async () => {
+    const L = join(tmp, "launcher both"), rt = join(L, "runtime"); mkdirSync(rt, { recursive: true });
+    writeFileSync(join(L, "apad"), readFileSync(join(APAD_DIR, "apad")));
+    for (const [f, said] of [["bun", "LINUX"], ["bun.exe", "WINDOWS"]]) { writeFileSync(join(rt, f), `#!/bin/sh\necho ${said}\n`); require("node:fs").chmodSync(join(rt, f), 0o755); }
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "WINDIR" && k !== "OS")) as Record<string, string>;
+    const say = (e: Record<string, string>) => Bun.spawnSync(["bash", join(L, "apad"), "status"], { env: { ...env, ...e }, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+    const lin = say({}), win = say({ OS: "Windows_NT" }), win2 = say({ WINDIR: "C:\\Windows" });
+    check("launcher: on Windows (Git Bash) ./apad starts runtime/bun.exe even when Linux's runtime/bun beside it looks runnable; elsewhere runtime/bun", lin === "LINUX" && win === "WINDOWS" && win2 === "WINDOWS", JSON.stringify([lin, win, win2]));
   });
   // text lint: user text never names the old places of personal files
   await guard("personal block 7", async () => {
@@ -3307,14 +3319,14 @@ async function gitCheckPhase() {
   G(d, "init", "-q", "--bare", subUp); G(d, "init", "-q", "--bare", supUp); G(d, "clone", "-q", subUp, seed);
   writeFileSync(join(seed, "s"), "1\n"); G(seed, "add", "-A"); G(seed, "commit", "-qm", "s1"); G(seed, "push", "-q", "origin", "HEAD:main");
   G(d, "clone", "-q", supUp, there); G(there, "checkout", "-q", "-b", "main"); G(there, "submodule", "add", "-q", subUp, "pb"); G(there, "commit", "-qm", "with pb"); G(there, "push", "-q", "-u", "origin", "main");
-  G(d, "clone", "-q", "--recurse-submodules", supUp, here); G(join(here, "pb"), "checkout", "-q", "main");
+  G(d, "clone", "-q", "--recurse-submodules", supUp, here); G(join(here, "pb"), "checkout", "-q", "main"); G(join(here, "pb"), "config", "core.autocrlf", "false"); // Git for Windows' system default would write "\r\n" on checkout
   const pbThere = join(there, "pb"); G(pbThere, "checkout", "-q", "main"); writeFileSync(join(pbThere, "s"), "2\n"); G(pbThere, "commit", "-qam", "s2"); G(pbThere, "push", "-q", "origin", "main");
   G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s2"); G(there, "push", "-q");
   await gc.check(here, { fetch: true });
   const subFf = await gc.fastForward(here), sAfter = gc.get(here)!, pbHere = join(here, "pb");
   check("git check: Bring up to date takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
     subFf === null && sAfter.state === "up-to-date" && sAfter.submodules.length === 0 && readFileSync(join(pbHere, "s"), "utf8") === "2\n" && G(pbHere, "symbolic-ref", "--short", "HEAD") === "main",
-    JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1")]));
+    JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1"), readFileSync(join(pbHere, "s"), "utf8"), G(pbHere, "symbolic-ref", "--short", "HEAD")]));
   // a submodule with changes of its own is left as it is, and said
   writeFileSync(join(pbThere, "s"), "3\n"); G(pbThere, "commit", "-qam", "s3"); G(pbThere, "push", "-q", "origin", "main"); G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s3"); G(there, "push", "-q");
   writeFileSync(join(pbHere, "s"), "mine\n");
