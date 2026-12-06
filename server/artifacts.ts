@@ -470,12 +470,15 @@ export class Artifacts {
     if (offline()) return Promise.resolve();
     return this.serial(async () => {
       const a = signIn(this.c.token(), this.c.gh); if (!a) return;
-      const me = this.repo && this.repo.token === a.token ? this.repo : await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
+      const known = !!this.repo && this.repo.token === a.token;
+      const me = known ? this.repo! : await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
       if (!me) return;
       const pv = await stillPrivate(a, me.owner, me.name);
       if (!pv.ok || !pv.private) return; // public or unknown: nothing is read from it
       this.setOrigin(remoteUrl(me.owner, me.name)); // the remote branch and the repository it came from stay one pair (list() reads both)
-      this.repo = { owner: me.owner, name: me.name, token: a.token }; // and the repository this server knows is that one
+      // a repository found only by name for a view is not judged (ensureRepo refuses one with other content): forgotten, so
+      // the next send judges it again; list() then reads the repository from `origin`, the one the branch came from
+      if (!known) this.repo = null;
       await runGitNet(this.c, this.dir, ["fetch", "-q", "origin", `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
     }).catch(() => {});
   }

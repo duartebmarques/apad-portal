@@ -267,7 +267,11 @@ try {
   // ---- another repository of that name ----
   gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);
   const hc = G(RB("o-content"), "rev-parse", "main").out, r12 = await run(device("dev4"), fixture("publish_version-create"));
+  // a view's fetch first (it reads that repository, judges nothing), then a publish in the same server lifetime: still refused
+  const DV = device("dev4v"); await DV.latest("artifacts/no-such--12345678"); const r12v = await run(DV, fixture("publish_version-create"));
   gh.setLogin("test-owner");
+  check("a repository of that name with other content, fetched for a view first → the next publish is still refused, the repository untouched",
+    !r12v.sent && /already exists on your GitHub account and holds other content/.test(r12v.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12v.text);
   check("a repository of that name with other content → refused, untouched, nothing sent", !r12.sent && /already exists on your GitHub account and holds other content/.test(r12.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12.text);
 
   // ---- the token; the words ----
