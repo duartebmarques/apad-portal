@@ -13,12 +13,14 @@
 //            repository is checked to be private before every push.
 //  view      `/v/<key>/<path>` in the portal (server/main.ts): a key (HMAC under a secret made at each start) names one
 //            folder of one commit for one hour; served read-only with a CSP sandbox (opaque origin, no portal access).
-//  checks    publish_files paths: regular files outside every APAD folder and the Claude login folder; served names
-//            without `..`, absolute parts, backslashes, names Windows cannot hold or case-only twins; the guard's
-//            secret rules on text; 32 MiB a file, 64 MiB a publish.
+//  checks    publish_files paths: full local paths (no UNC), regular files with one name (no link, no hard link), outside
+//            every APAD folder and the Claude login folder, opened once and judged by that descriptor; served names
+//            without `..`, absolute parts, backslashes, git's own names (.git…, GIT~1), names Windows cannot hold,
+//            case-only twins or a file and a folder of one name; the guard's secret rules on text; 32 MiB a file, 64 MiB
+//            a publish. Every git step's exit code is checked: a failed one means no copy, said.
 // Same code on Linux and Windows (git with core.autocrlf=false and core.longpaths=true; names split on `/` only).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
 import { ensureRepo, remoteUrl } from "./notes";
@@ -31,6 +33,10 @@ import type { Auth } from "./release";
 
 export const BRANCH = "artifacts";
 export const MAX_FILE = 32 * 1024 * 1024, MAX_PUBLISH = 64 * 1024 * 1024;
+/** A hand-off request older than this is dropped uncopied (a server that was down that long; the files may have changed). */
+export const REQ_MAX_MS = 15 * 60_000;
+/** The commit word of a portal link that means the copy's newest version (a link that survives the send's replay). */
+export const LATEST = "latest";
 const PLACE = "APAD menu → Sign-in & secrets";
 const ID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
 export const FOLDER_RE = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
@@ -90,9 +96,51 @@ export function servedNameProblem(as: unknown): string | null {
   for (const part of as.split("/")) {
     if (part === "" || part === "." || part === "..") return "an empty, . or .. part in the name";
     const p = nameProblem(part); if (p) return `a name Windows cannot hold (${p})`;
+    // git's own names, also as Windows (8.3 short name) and macOS (ignored characters) spell them
+    const bare = part.replace(/[\u200b-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "").toLowerCase();
+    if (bare.startsWith(".git") || /^git~\d+$/.test(bare)) return "a name kept for git's own use (.git…)";
   }
   return null;
 }
+/** A file and a folder of one name among the files of a copy (`a` and `a/b`). null = fine. */
+export function fileFolderClash(names: Iterable<string>): string | null {
+  const all = new Set(names);
+  for (const n of all) { const parts = n.split("/"); for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join("/"); if (all.has(d)) return `${d} is both a file and the folder of ${n}`; } }
+  return null;
+}
+
+/** One publish_files file, read through one descriptor: the path must name a regular file with a single name (no link,
+ *  no hard link) outside the denied folders; what is judged (type, size, link count, identity) is the open file itself,
+ *  so a swap between the checks and the read is seen. Same steps on Linux and Windows (O_NOFOLLOW where it exists). */
+export function readOne(path: string, deny: string[]): { bytes: Buffer } | { why: string } {
+  let ls; try { ls = lstatSync(path); } catch { return { why: "could not be read" }; }
+  if (ls.isSymbolicLink()) return { why: "is a link" };
+  if (!ls.isFile()) return { why: "is not a regular file" };
+  const r = real(path);
+  if (!r) return { why: "could not be read" };
+  if (deny.some((d) => key(r) === key(d) || inside(r, d))) return { why: "lies in an APAD folder or the Claude login folder" };
+  let fd = -1;
+  try {
+    try { fd = openSync(r, FS.O_RDONLY | (FS.O_NOFOLLOW ?? 0)); } catch { return { why: "could not be read" }; }
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { why: "is not a regular file" };
+    if (st.nlink > 1) return { why: "has more than one name (a hard link), so APAD cannot tell which folder it belongs to" };
+    if (st.ino && ls.ino && (st.ino !== ls.ino || st.dev !== ls.dev)) return { why: "changed while APAD was reading it" };
+    if (st.size > MAX_FILE) return { why: `is over 32 MB (${(st.size / 1048576).toFixed(1)} MB)` };
+    const chunks: Buffer[] = []; let total = 0;
+    for (;;) {
+      const b = Buffer.alloc(Math.min(1 << 20, MAX_FILE + 1 - total) || 1), n = readSync(fd, b, 0, b.length, null);
+      if (n <= 0) break;
+      chunks.push(b.subarray(0, n)); total += n;
+      if (total > MAX_FILE) return { why: `is over 32 MB` };
+    }
+    const again = real(path);
+    if (!again || key(again) !== key(r)) return { why: "changed while APAD was reading it" };
+    return { bytes: Buffer.concat(chunks) };
+  } catch { return { why: "could not be read" }; }
+  finally { if (fd >= 0) try { closeSync(fd); } catch {} }
+}
+class GitFailed extends Error {}
 
 // ---------------- the repository ----------------
 export interface Ctx extends GitCtx {
@@ -144,18 +192,25 @@ export class Artifacts {
     if (!commit) return [];
     return this.g(["ls-tree", "-r", "-z", "--name-only", commit, "--", `${folder}/`]).out.split("\0").filter(Boolean).map((p) => p.slice(folder.length + 1));
   }
-  private hashBlob(b: Buffer | Uint8Array): string { return this.g(["hash-object", "-w", "--stdin"], { input: Buffer.from(b) }).out.trim(); }
+  /** A blob written here; a failed git step throws GitFailed (the caller refuses the copy). */
+  private hashBlob(b: Buffer | Uint8Array): string {
+    const r = this.g(["hash-object", "-w", "--stdin"], { input: Buffer.from(b) }), sha = r.out.trim();
+    if (r.code !== 0 || !COMMIT_RE.test(sha)) throw new GitFailed("hash-object");
+    return sha;
+  }
   /** A commit on `parent` with `put` (path → blob id) and `drop` applied (a private index file, no working tree). */
   private commit(parent: string, put: Record<string, string>, drop: string[], message: string): string {
     const idx = join(this.dir, `apad-index-${process.pid}-${randomBytes(4).toString("hex")}`), env = { GIT_INDEX_FILE: idx };
+    const ok = (r: { code: number }) => r.code === 0;
     try {
-      this.g(parent ? ["read-tree", parent] : ["read-tree", "--empty"], { env });
-      if (drop.length) this.g(["update-index", "--force-remove", "-z", "--stdin"], { input: drop.join("\0") + "\0", env });
+      if (!ok(this.g(parent ? ["read-tree", parent] : ["read-tree", "--empty"], { env }))) return "";
+      if (drop.length && !ok(this.g(["update-index", "--force-remove", "-z", "--stdin"], { input: drop.join("\0") + "\0", env }))) return "";
       const lines = Object.entries(put).map(([p, sha]) => `100644 ${sha}\t${p}`);
-      if (lines.length) this.g(["update-index", "--add", "-z", "--index-info"], { input: lines.join("\0") + "\0", env });
-      const tree = this.g(["write-tree"], { env }).out.trim();
-      if (!tree) return "";
-      return this.g(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { env: { ...ENV } }).out.trim();
+      if (lines.length && !ok(this.g(["update-index", "--add", "-z", "--index-info"], { input: lines.join("\0") + "\0", env }))) return "";
+      const w = this.g(["write-tree"], { env }), tree = w.out.trim();
+      if (!ok(w) || !COMMIT_RE.test(tree)) return "";
+      const c = this.g(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { env: { ...ENV } }), C = c.out.trim();
+      return ok(c) && COMMIT_RE.test(C) ? C : "";
     } finally { rmSync(idx, { force: true }); }
   }
   private indexBlob(ix: Index): string { return this.hashBlob(Buffer.from(JSON.stringify({ apad_artifacts: 1, artifacts: ix }, null, 1) + "\n")); }
@@ -186,17 +241,16 @@ export class Artifacts {
         seen.set(low, as);
         const twin = have.find((x) => x !== as && x.toLowerCase() === low);
         if (twin && !p.replace) return { why: `${as} differs from the copy's ${twin} only by case (Windows keeps one of them)` };
+        if (typeof path === "string" && /^[\\/]{2}/.test(path)) return { why: `the file for ${as} is on a network share (a path starting with two slashes), not on this computer` };
         if (typeof path !== "string" || !isAbsolute(path)) return { why: `the file for ${as} is not given by a full path` };
-        let st; try { st = lstatSync(path); } catch { return { why: `the file for ${as} could not be read` }; }
-        if (st.isSymbolicLink()) return { why: `the file for ${as} is a link` };
-        if (!st.isFile()) return { why: `the file for ${as} is not a regular file` };
-        const r = real(path) ?? path;
-        if (deny.some((d) => key(r) === key(d) || inside(r, d))) return { why: `the file for ${as} lies in an APAD folder or the Claude login folder` };
-        if (st.size > MAX_FILE) return { why: `${as} is over 32 MB (${(st.size / 1048576).toFixed(1)} MB)` };
-        try { put.set(as, readFileSync(path)); } catch { return { why: `the file for ${as} could not be read` }; }
+        const got = readOne(path, deny);
+        if ("why" in got) return { why: `the file for ${as} ${got.why}` };
+        put.set(as, got.bytes);
       }
       for (const r of p.remove ?? []) { const bad = servedNameProblem(r); if (bad) return { why: `a name to remove has ${bad}` }; if (!put.has(r)) drop.push(r); }
       if (p.replace) for (const x of have) if (!put.has(x)) drop.push(x);
+      const clash = fileFolderClash([...have.filter((x) => !drop.includes(x)), ...put.keys()]);
+      if (clash) return { why: clash };
     }
     let total = 0;
     for (const [n, b] of put) { if (b.length > MAX_FILE) return { why: `${n} is over 32 MB (${(b.length / 1048576).toFixed(1)} MB)` }; total += b.length; }
@@ -225,13 +279,16 @@ export class Artifacts {
     if (!FOLDER_RE.test(folder) || ix[p.id] && (ix[p.id].kind === "doc") !== (p.kind === "doc")) return { ok: false, text: `APAD made no copy of this ${w}: the earlier copy of this id is not one APAD can add to.` };
     const g = this.gather(p, tip, folder);
     if ("why" in g) return { ok: false, text: `APAD made no copy of this ${w}: ${g.why}.` };
+    const failed = { ok: false, text: `APAD made no copy of this ${w}: its copy could not be recorded on this computer (the local repository refused it).` };
     const put: Record<string, string> = {};
-    for (const [n, b] of g.put) put[`${folder}/${n}`] = this.hashBlob(b);
     ix[p.id] = { folder, title: p.title.slice(0, 200), kind: w, url: p.url ?? ix[p.id]?.url ?? null, versions: p.versions ?? ix[p.id]?.versions ?? null, updated: new Date().toISOString() };
-    put["index.json"] = this.indexBlob(ix);
+    try {
+      for (const [n, b] of g.put) put[`${folder}/${n}`] = this.hashBlob(b);
+      put["index.json"] = this.indexBlob(ix);
+    } catch (e) { if (e instanceof GitFailed) return failed; throw e; }
     const v = ix[p.id].versions, msg = `${w}: ${folder.replace(/^.*\/|--[0-9a-f]+$/g, "")}${v ? ` v${v}` : ""}`;
     const C = this.commit(tip, put, g.drop.map((d) => `${folder}/${d}`), msg);
-    if (!C || this.g(["update-ref", `refs/heads/${BRANCH}`, C, ...(tip ? [tip] : [])]).code !== 0) return { ok: false, text: `APAD made no copy of this ${w}: git could not record it on this computer.` };
+    if (!C || this.g(["update-ref", `refs/heads/${BRANCH}`, C, ...(tip ? [tip] : [])]).code !== 0) return failed;
     return { ok: true, text: "", commit: C, folder };
   }
 
@@ -247,7 +304,7 @@ export class Artifacts {
     }
     const mine = this.index(c), was = parent ? this.index(parent) : {}, ix = this.index(onto);
     for (const [id, e] of Object.entries(mine)) if (JSON.stringify(was[id]) !== JSON.stringify(e)) ix[id] = e;
-    put["index.json"] = this.indexBlob(ix);
+    try { put["index.json"] = this.indexBlob(ix); } catch (e) { if (e instanceof GitFailed) return ""; throw e; }
     return this.commit(onto, put, drop, this.g(["log", "-1", "--format=%B", c]).out.trim());
   }
 
@@ -312,7 +369,8 @@ export class Artifacts {
       if (!r.ok && p.kind === "edit" && !offline()) { await this.send(); r = this.record(p); } // the version edited may have come from another computer
       if (!r.ok) return r;
       const folder = r.folder!, entry = this.entry(r.commit!, folder);
-      ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(r.commit!, folder)}`);
+      // the interim link names the copy's newest version, not this commit: sending may replay it as another commit
+      ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)}`);
       const s = await this.send();
       const commit = this.tip(), portal = this.portalLink(commit, folder);
       if (s.sent) return { ok: true, sent: true, commit, folder, text:
@@ -329,16 +387,19 @@ export class Artifacts {
     const fs = this.files(commit, folder);
     return fs.includes("index.html") ? "index.html" : fs.includes("doc.md") ? "doc.md" : fs.sort()[0] ?? "index.html";
   }
+  /** `<origin>/#artifact=<commit>:<folder>`; the commit `latest` = the copy's newest version (resolved by latest()). */
   portalLink(commit: string, folder: string) { return `${this.c.origin()}/#artifact=${commit}:${folder}`; }
 
   /** The list for the portal, newest first (the copies on this computer). */
   list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null }[] {
     const tip = this.tip(); if (!tip) return [];
     const sent = tip === this.remoteTip(), repo = this.repo;
-    return Object.entries(this.index(tip)).filter(([, e]) => e && FOLDER_RE.test(String(e.folder))).map(([id, e]) => {
+    // index.json may come from another computer: each field is checked again (a bad one is left out, never trusted)
+    return Object.entries(this.index(tip)).filter(([id, e]) => ID_RE.test(id) && e && typeof e === "object" && typeof e.folder === "string" && FOLDER_RE.test(e.folder)).map(([id, e]) => {
       const entry = this.entry(tip, e.folder);
-      return { id, title: String(e.title), kind: e.kind, folder: e.folder, versions: e.versions ?? null, updated: String(e.updated), url: e.url ?? null, commit: tip, entry,
-        github: repo ? (sent ? blobLink(repo, tip, e.folder, entry) : treeLink(repo, e.folder)) : null };
+      return { id, title: typeof e.title === "string" ? e.title.slice(0, 200) : "", kind: e.kind === "doc" ? "doc" : "artifact", folder: e.folder,
+        versions: Number.isInteger(e.versions) && (e.versions as number) >= 0 ? e.versions : null, updated: typeof e.updated === "string" && !isNaN(Date.parse(e.updated)) ? e.updated : "",
+        url: claudeUrl(e.url), commit: tip, entry, github: repo ? (sent ? blobLink(repo, tip, e.folder, entry) : treeLink(repo, e.folder)) : null };
     }).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
   }
   /** Is this folder of this commit here? A commit this computer lacks (another computer's copy): one fetch of the
@@ -347,12 +408,28 @@ export class Artifacts {
     if (!COMMIT_RE.test(commit) || !FOLDER_RE.test(folder)) return false;
     this.local();
     if (this.has(commit, folder)) return true;
-    if (offline()) return false;
-    const a = signIn(this.c.token(), this.c.gh); if (!a) return false;
-    const me = this.repo ?? await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
-    if (!me) return false;
-    await runGitNet(this.c, this.dir, ["fetch", "-q", remoteUrl(me.owner, me.name), `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
+    await this.fetchOnce();
     return this.has(commit, folder);
+  }
+  /** The commit that holds a folder's newest version: this computer's tip, else (one fetch) GitHub's. "" = none. */
+  async latest(folder: string): Promise<string> {
+    if (!FOLDER_RE.test(folder)) return "";
+    this.local();
+    const here = this.tip(); if (here && this.has(here, folder)) return here;
+    await this.fetchOnce();
+    const there = this.remoteTip(); return there && this.has(there, folder) ? there : "";
+  }
+  /** One fetch of the branch with the sign-in, in the queue, only from a repository that is still private (as send()). */
+  private fetchOnce(): Promise<unknown> {
+    if (offline()) return Promise.resolve();
+    return this.serial(async () => {
+      const a = signIn(this.c.token(), this.c.gh); if (!a) return;
+      const me = this.repo ?? await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
+      if (!me) return;
+      const pv = await stillPrivate(a, me.owner, me.name);
+      if (!pv.ok || !pv.private) return; // public or unknown: nothing is read from it
+      await runGitNet(this.c, this.dir, ["fetch", "-q", remoteUrl(me.owner, me.name), `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
+    }).catch(() => {});
   }
   /** A file of a copy (path relative to its folder, `/` only), or null. */
   read(commit: string, folder: string, path: string): Uint8Array | null {
@@ -362,20 +439,28 @@ export class Artifacts {
 
   // ---------------- the hand-off folders ----------------
   private busy = new Set<string>();
-  /** One look at `<usage dir>/*.artifacts/`: new requests start (one queue), answers nobody took go after 2 minutes. */
-  poll(usageDir: string) {
+  /** One look at `<usage dir>/*.artifacts/`: new requests start in the order they were made (their names begin with the
+   *  hook's time; one queue across sessions); a request older than REQ_MAX_MS is dropped uncopied (the files it names may
+   *  have changed since); answers nobody took and half-written `.tmp` files of a killed hook or server go after 2 minutes. */
+  poll(usageDir: string, now = Date.now()) {
     let dirs: string[] = []; try { dirs = readdirSync(usageDir).filter((n) => n.endsWith(".artifacts")); } catch { return; }
-    const now = Date.now();
+    const reqs: { f: string; at: number }[] = [];
+    const age = (f: string) => { try { return now - statSync(f).mtimeMs; } catch { return -1; } };
     for (const d of dirs) {
       const dir = join(usageDir, d);
       let names: string[] = []; try { names = readdirSync(dir); } catch { continue; }
       for (const n of names) {
         const f = join(dir, n);
-        if (/\.(ans|ack)\.json$/.test(n)) { try { if (now - statSync(f).mtimeMs > 120_000) rmSync(f, { force: true }); } catch {} continue; }
+        if (/\.(ans|ack)\.json$|\.tmp$/.test(n)) { if (age(f) > 120_000) rmSync(f, { force: true }); continue; }
         if (!n.endsWith(".req.json") || this.busy.has(f)) continue;
-        this.busy.add(f);
-        void this.answer(f).finally(() => this.busy.delete(f));
+        const t = /^(\d{12,16})-/.exec(n), at = t ? Number(t[1]) : now - age(f);
+        if (now - at > REQ_MAX_MS || age(f) > REQ_MAX_MS) { rmSync(f, { force: true }); continue; }
+        reqs.push({ f, at });
       }
+    }
+    for (const { f } of reqs.sort((a, b) => a.at - b.at || (a.f < b.f ? -1 : 1))) {
+      this.busy.add(f);
+      void this.answer(f).finally(() => this.busy.delete(f));
     }
   }
   private async answer(req: string) {

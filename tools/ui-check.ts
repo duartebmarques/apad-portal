@@ -877,6 +877,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const { Artifacts } = await import("../server/artifacts");
     const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
     const pd = join(tmp, "probe"); mkdirSync(pd, { recursive: true });
+    // a plain-http service on this computer (another port, open to every origin): the copy's CSP must keep the page from reaching it
+    let trapHits = 0; const trap = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { trapHits++; return new Response("x", { headers: { "access-control-allow-origin": "*" } }); } });
     const probeFiles: Record<string, string | Buffer> = {
       "index.html": `<!doctype html><html><head><meta charset="utf-8"><title>probe</title><link rel="stylesheet" href="style.css"></head><body><p id="t">isolation probe</p><img id="img" src="dot.png" alt=""><script type="module" src="main.mjs"></script></body></html>\n`,
       "style.css": "#t { color: rgb(1, 2, 3); }\n",
@@ -894,6 +896,8 @@ await t("POST /api", async () => (await fetch("/api/sessions", { method: "POST",
 await t("WebSocket /ws/events", () => new Promise((ok) => { const w = new WebSocket(new URL("/ws/events", location.href).href.replace(/^http/, "ws")); w.onopen = () => ok(true); w.onclose = w.onerror = () => ok(false); setTimeout(() => ok(false), 3000); }));
 await t("top.location", () => { if (top === window) return "n/a"; top.location = "/?navigated-by-artifact"; return true; });
 await t("serviceWorker", async () => { if (!navigator.serviceWorker) return false; await navigator.serviceWorker.register("sw.js"); return true; });
+await t("fetch http on this computer", async () => (await fetch("http://127.0.0.1:${trap.port}/fetch")).ok);
+await t("image http on this computer", () => new Promise((ok) => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = "http://127.0.0.1:${trap.port}/img.png"; setTimeout(() => ok(false), 3000); }));
 r.css = getComputedStyle(document.getElementById("t")).color === "rgb(1, 2, 3)" ? "loaded" : "missing";
 const img = document.getElementById("img"); if (!img.complete) await new Promise((ok) => { img.onload = img.onerror = ok; });
 r.image = img.naturalWidth > 0 ? "loaded" : "missing";
@@ -918,10 +922,10 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     await Bun.sleep(500);
     const sessAfter = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.length;
     const where = String(await p1.ev(`location.search`));
-    const doors = ["localStorage", "cookie", "parent.document", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "top.location", "serviceWorker"];
+    const doors = ["localStorage", "cookie", "parent.document", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "top.location", "serviceWorker", "fetch http on this computer", "image http on this computer"];
     const refused = doors.filter((d) => r[d] === "refused").length;
-    check(`artifact view isolation: ${refused}/8 refused, its own relative CSS, image and module script loaded`, viewed && got && refused === 8 && r.css === "loaded" && r.image === "loaded" && r.module === "loaded" && sessAfter === sessBefore && !/navigated/.test(where),
-      JSON.stringify({ viewed, got, r, sessBefore, sessAfter, where }));
+    check(`artifact view isolation: ${refused}/${doors.length} refused (plain http to this computer never sent: ${trapHits} requests), its own relative CSS, image and module script loaded`, viewed && got && refused === doors.length && trapHits === 0 && r.css === "loaded" && r.image === "loaded" && r.module === "loaded" && sessAfter === sessBefore && !/navigated/.test(where),
+      JSON.stringify({ viewed, got, r, trapHits, sessBefore, sessAfter, where }));
     await shot(p1, "artifact-view");
     // its own tab: the same sandbox (the header, not only the frame)
     const tabHref = String(await p1.ev(`document.getElementById('artview-tab').getAttribute('href')`));
@@ -930,7 +934,8 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     const rt = JSON.parse(String(await pT.ev(`document.title`)).replace(/^probe:/, "") || "{}");
     await pT.close();
     check("artifact view in its own tab: the same doors refused (localStorage, cookie, /api, POST, WebSocket, service worker), its files loaded",
-      ["localStorage", "cookie", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "serviceWorker"].every((d) => rt[d] === "refused") && rt.css === "loaded" && rt.module === "loaded", JSON.stringify(rt));
+      ["localStorage", "cookie", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "serviceWorker", "fetch http on this computer", "image http on this computer"].every((d) => rt[d] === "refused") && trapHits === 0 && rt.css === "loaded" && rt.module === "loaded", JSON.stringify({ rt, trapHits }));
+    trap.stop(true);
     await p1.click("#artview-back");
     const backOk = await p1.waitFor(`!document.getElementById('artview').open && document.getElementById('menu').open && !document.getElementById('artifacts-sec').hidden && !document.getElementById('artview-frame').getAttribute('src')`, 4000);
     // the link Claude gives: opens the view after the usual login (no token in the link)

@@ -1629,7 +1629,8 @@
   }
   // ---- Artifacts: the copies of what Claude published (kept in the private repository) — the list in the APAD menu and
   // the rendered view. The page runs in a sandboxed frame from /v/<key>/ (an opaque origin: no portal storage, no token,
-  // its calls to the portal refused); a link `#artifact=<commit>:<folder>` opens it after the usual login ----
+  // its calls to the portal refused); a link `#artifact=<commit>:<folder>` opens it after the usual login (the commit
+  // `latest`: the copy's newest version, the link given while the copy was still being sent) ----
   const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
   const artWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? "date unknown" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
   const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
@@ -1661,7 +1662,7 @@
     m.className = "av-msg"; m.textContent = "Opening the copy…"; m.hidden = false;
     if (!d.open) d.showModal();
     $("artview-back").focus();
-    if (!ART_COMMIT.test(a.commit || "") || !ART_FOLDER.test(a.folder || "")) { m.className = "av-msg err"; m.textContent = "This link to an artifact copy is not complete. Open the copy from APAD menu → Artifacts."; return; }
+    if (!(ART_COMMIT.test(a.commit || "") || a.commit === "latest") || !ART_FOLDER.test(a.folder || "")) { m.className = "av-msg err"; m.textContent = "This link to an artifact copy is not complete. Open the copy from APAD menu → Artifacts."; return; }
     try {
       const r = await api("/api/artifacts/view", { method: "POST", body: JSON.stringify({ commit: a.commit, folder: a.folder }) });
       if (gen !== artGen || !d.open) return;

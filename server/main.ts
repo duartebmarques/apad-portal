@@ -12,7 +12,7 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
-import { Artifacts, COMMIT_RE, FOLDER_RE, ViewKeys } from "./artifacts";
+import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endProbes, probeClaude, type Probe } from "./claude";
@@ -334,10 +334,20 @@ const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per se
 // it cannot read the portal's storage (the token), its calls to /api and /ws carry no token and a non-GET sends
 // Origin: null; framed only by the portal; the key never leaves in a Referer
 const VIEW_TYPES: Record<string, string> = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8",
-  json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", woff2: "font/woff2", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8" };
-const VIEW_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
-  "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "cache-control": "no-store", "cross-origin-opener-policy": "same-origin", "access-control-allow-origin": "*" };
+  json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", ico: "image/x-icon",
+  woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", mp4: "video/mp4", webm: "video/webm", wasm: "application/wasm",
+  txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8" };
+// The page may load libraries, styles, pictures and fonts over https (a CDN) and its own files; it may not reach this
+// computer or the LAN over plain http, nor send fetch/XHR/form data anywhere but its own files (D120 g). `self` is
+// spelled out as well: a sandboxed page's origin is opaque, and a browser may then match 'self' to nothing.
+const VIEW_SELF = (url: URL) => (/^https?:\/\/[A-Za-z0-9.\-\[\]:]+$/.test(url.origin) ? ` ${url.origin}` : "");
+const viewCsp = (self: string) => "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'; default-src 'none'; " +
+  `script-src 'self'${self} 'unsafe-inline' 'unsafe-eval' https:; style-src 'self'${self} 'unsafe-inline' https:; img-src 'self'${self} data: blob: https:; font-src 'self'${self} data: https:; ` +
+  `media-src 'self'${self} data: blob: https:; connect-src 'self'${self}; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+const viewHeaders = (url: URL) => ({ "content-security-policy": viewCsp(VIEW_SELF(url)),
+  "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "cache-control": "no-store", "cross-origin-opener-policy": "same-origin", "access-control-allow-origin": "*" });
 function serveView(req: Request, url: URL): Response {
+  const VIEW_HEADERS = viewHeaders(url);
   const none = () => new Response("not found", { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/plain; charset=utf-8" } });
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405, headers: VIEW_HEADERS });
   const m = /^\/v\/([^/]+)\/(.*)$/.exec(url.pathname); if (!m) return none();
@@ -866,11 +876,13 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list() }); // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
-    const b = await body(req), commit = b?.commit, folder = b?.folder;
-    if (typeof commit !== "string" || !COMMIT_RE.test(commit)) return json({ error: "commit must be a full commit id (40 or 64 hexadecimal characters)" }, 400);
+    const b = await body(req), folder = b?.folder;
+    let commit = b?.commit;
+    if (typeof commit !== "string" || !(COMMIT_RE.test(commit) || commit === LATEST)) return json({ error: `commit must be a full commit id (40 or 64 hexadecimal characters) or "${LATEST}"` }, 400);
     if (typeof folder !== "string" || !FOLDER_RE.test(folder)) return json({ error: "folder must be artifacts/<name>--<id> or docs/<name>--<id>" }, 400);
-    if (!(await artifacts.ensure(commit, folder))) return json({ error: "This copy is not on this computer, and APAD could not get it from your private GitHub repository (APAD menu → Sign-in & secrets holds the GitHub token)." }, 404);
-    return json({ path: `/v/${viewKeys.make(commit, folder)}/`, entry: artifacts.entry(commit, folder) });
+    if (commit === LATEST) commit = await artifacts.latest(folder); // the copy's newest version (a link given before it was sent)
+    if (!commit || !(await artifacts.ensure(commit, folder))) return json({ error: "This copy is not on this computer, and APAD could not get it from your private GitHub repository (APAD menu → Sign-in & secrets holds the GitHub token)." }, 404);
+    return json({ path: `/v/${viewKeys.make(commit, folder)}/`, entry: artifacts.entry(commit, folder), commit });
   }
   if (p === "/api/usage" && req.method === "GET") return json(usage.snapshot());
   if (p === "/api/usage/refresh" && req.method === "POST") { if (!NATIVE_OFF) void native.refresh(true); return json(usage.snapshot()); }

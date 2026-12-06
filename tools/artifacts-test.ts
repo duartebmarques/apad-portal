@@ -6,7 +6,7 @@
 // sent; 401/403 → the portal place, no command; no sign-in → recorded here; APAD_NO_FETCH → the branch link; two
 // devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
 // Authorization header and git's environment. One line per check.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +56,14 @@ const APAD = join(base, "apad"), LOGIN = join(base, "claude-login"), WORK = join
 for (const d of [join(APAD, "PERSONAL"), LOGIN, WORK]) mkdirSync(d, { recursive: true });
 const ORIGIN = "http://127.0.0.1:7777";
 let tokenNow = TOKEN;
-const device = (name: string, rec = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: rec ? GITREC : undefined,
+// git that fails one subcommand (exit 1, nothing written): every step's exit code must be read
+writeFileSync(join(base, "git-fail.ts"), `const a = process.argv.slice(2), fail = (process.env.APAD_TEST_GIT_FAIL || "").split(",");
+let i = 0; while (i < a.length && a[i].startsWith("-")) i += a[i] === "-C" || a[i] === "-c" ? 2 : 1;
+if (fail.includes(a[i] ?? "")) process.exit(1);
+const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
+process.exit(r.exitCode ?? 1);`);
+const GITFAIL = [process.execPath, join(base, "git-fail.ts")];
+const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
   deny: () => [APAD, LOGIN], origin: () => ORIGIN });
 const RB = (owner = "test-owner") => join(GB, owner, "apad-private-notes.git");
 const remote = (owner = "test-owner") => G(RB(owner), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out;
@@ -125,8 +132,16 @@ try {
   for (const [as, re] of [["../x.html", /\. or \.\. part/], ["/x.html", /absolute name/], ["a\\b.html", /backslash/], ["ab:c.html", /Windows cannot hold/], ["c:x.html", /absolute name/], ["CON.html", /Windows cannot hold/], ["x./y.html", /Windows cannot hold/]] as const)
     await tryFiles(`name ${as}`, [{ as, path: page }], re);
   await tryFiles("case twins", [{ as: "a.html", path: page }, { as: "A.html", path: page }], /differ only by case/);
+  for (const as of [".git/config", ".GIT/hooks/x", "sub/.git/HEAD", ".gitmodules", ".gitattributes", "GIT~1/config", ".g\u200cit/config"])
+    await tryFiles(`git name ${JSON.stringify(as)}`, [{ as, path: page }], /a name kept for git's own use/);
+  await tryFiles("file and folder of one name", [{ as: "a", path: page }, { as: "a/b.html", path: page }], /a is both a file and the folder of a\/b\.html/);
+  await tryFiles("file over an existing copy's folder", [{ as: "index.html/x.html", path: page }], /index\.html is both a file and the folder of index\.html\/x\.html/);
+  for (const unc of ["\\\\server\\share\\x.html", "//server/share/x.html", "\\\\?\\C:\\x.html"]) await tryFiles(`network path ${unc}`, [{ as: "index.html", path: unc }], /on a network share/);
+  const hard = join(WORK, "hard.html"); let hardOk = false; try { linkSync(join(APAD, "PERSONAL", "x.html"), hard); hardOk = true; } catch {}
+  if (hardOk) await tryFiles("hard link to a file in an APAD folder", [{ as: "index.html", path: hard }], /has more than one name \(a hard link\)/);
   const sp = fixture("publish_version-create"); sp.tool_input.content = `<p>${secret}</p>`; { const t0 = D1.tip(), r = await run(D1, sp); if (r.ok || !/looks like it holds a secret/.test(r.text) || D1.tip() !== t0) refused.push(`page secret: ${r.text}`); }
-  check(`checks: a file in an APAD folder or the Claude login folder${linked ? ", a link" : ""}, a folder, a relative path, a secret (file and page), over 32 MB, .., absolute, backslash, Windows-unsafe names, case twins → each refused with its reason, nothing recorded`, refused.length === 0, refused.join(" || "));
+  check(`checks: a file in an APAD folder or the Claude login folder${linked ? ", a link" : ""}${hardOk ? ", a hard link" : ""}, a folder, a relative path, a network path, a secret (file and page), over 32 MB, .., absolute, backslash, Windows-unsafe names, git's own names (.git, .gitmodules, GIT~1, hidden characters), case twins, a file and a folder of one name → each refused with its reason, nothing recorded`, refused.length === 0, refused.join(" || "));
+  rmSync(hard, { force: true });
   rmSync(join(WORK, "big.bin"));
 
   // ---- a second device: found by its marker; unsent commits replayed, pushed commits never rewritten ----
@@ -159,6 +174,58 @@ try {
   tokenNow = ""; const D3 = device("dev3"), r11 = await run(D3, fixture("publish_version-create")); tokenNow = TOKEN;
   check("no sign-in → recorded on this computer only; the answer names APAD menu → Sign-in & secrets", r11.ok && !r11.sent && !!D3.tip() && r11.text.startsWith("No copy was sent to GitHub: APAD has no GitHub sign-in. Add a GitHub token in the APAD portal (APAD menu → Sign-in & secrets)"), r11.text);
   await D1.retry(); // what 401/403 left unsent goes now
+
+  // ---- git steps that fail: no copy, and the answer never says one was made ----
+  const gitFails: string[] = [];
+  for (const step of ["hash-object", "update-index", "write-tree", "read-tree"]) {
+    process.env.APAD_TEST_GIT_FAIL = step;
+    const DF = device(`gitfail-${step}`, GITFAIL), r = await run(DF, fixture("publish_version-create"));
+    if (r.ok || !/^APAD made no copy of this artifact: its copy could not be recorded on this computer \(the local repository refused it\)\.$/.test(r.text) || DF.tip() !== "") gitFails.push(`${step}: ${r.text} tip=${DF.tip()}`);
+  }
+  delete process.env.APAD_TEST_GIT_FAIL;
+  check("a failing git step (hash-object, read-tree, update-index, write-tree) → no copy, the answer says so, nothing recorded", gitFails.length === 0, gitFails.join(" || "));
+
+  // ---- the interim answer's link survives the send's replay: it names the copy's newest version ----
+  const acks: string[] = [], pA = A.readHook(fixture("publish_version-republish"))!; pA.content = "<p>ack link</p>";
+  const rA = await D1.copy(pA, (t) => acks.push(t)); keepTip();
+  const latestNow = await D1.latest(FA), viaLatest = Buffer.from(D1.read(latestNow, FA, "index.html") ?? []).toString();
+  check("the interim answer links the portal view by `latest` (no commit that a replay could replace); latest → the commit holding the newest page; the final answer pins the sent commit",
+    rA.sent === true && acks.length === 1 && acks[0].includes(`${ORIGIN}/#artifact=latest:${FA}`) && !/#artifact=[0-9a-f]{40}/.test(acks[0]) && latestNow === remote() && viaLatest === "<p>ack link</p>"
+      && rA.text.includes(`#artifact=${remote()}:${FA}`) && (await D1.latest("artifacts/no-such--12345678")) === "", JSON.stringify({ acks, latestNow, rA: rA.text.slice(0, 300) }));
+
+  // ---- a copy fetched for the view only from a repository that is still private ----
+  const D5 = device("dev5"), want = remote();
+  made!.private = false; const pubSeen = await D5.ensure(want, FA); made!.private = true;
+  const fetchedWhilePublic = G(join(base, "dev5", "notes", "artifacts"), "cat-file", "-e", `${want}^{commit}`).code === 0;
+  const privSeen = await D5.ensure(want, FA);
+  check("view of a copy this computer lacks: a public repository → nothing fetched, not shown; private → fetched once and shown", !pubSeen && !fetchedWhilePublic && privSeen, JSON.stringify({ pubSeen, fetchedWhilePublic, privSeen }));
+
+  // ---- the hand-off folder: oldest request first, too old dropped, half-written files of a killed hook swept ----
+  const U = join(base, "usage"), SA = join(U, "b-sess.artifacts"), SB = join(U, "a-sess.artifacts"); mkdirSync(SA, { recursive: true }); mkdirSync(SB, { recursive: true });
+  const now = Date.now(), order: string[] = [];
+  const named = (title: string) => { const f = fixture("publish_version-create"); const t = JSON.parse(f.tool_response[0].text); t.title = title; f.tool_response[0].text = JSON.stringify(t); return JSON.stringify(f); };
+  writeFileSync(join(SA, `${now - 3000}-1.req.json`), named("first")); writeFileSync(join(SB, `${now - 1000}-2.req.json`), named("second")); writeFileSync(join(SA, `${now - 2000}-3.req.json`), named("between"));
+  writeFileSync(join(SB, `${now - A.REQ_MAX_MS - 60_000}-4.req.json`), named("too old"));
+  const oldTmp = join(SA, `${now - 600_000}-5.tmp`), newTmp = join(SB, `${now}-6.tmp`), oldAnsTmp = join(SA, `${now - 600_000}-1.ans.json.tmp`);
+  for (const f of [oldTmp, newTmp, oldAnsTmp]) writeFileSync(f, "{");
+  for (const f of [oldTmp, oldAnsTmp]) utimesSync(f, (now - 600_000) / 1000, (now - 600_000) / 1000);
+  const DP = device("dev-poll"); (DP as any).copy = (p: any) => { order.push(p.title); return Promise.resolve({ ok: true, text: "" }); };
+  DP.poll(U, now); await Bun.sleep(300);
+  const left = [...readdirSync(SA), ...readdirSync(SB)].sort();
+  check(`hand-off: requests answered oldest first across sessions; one older than ${A.REQ_MAX_MS / 60_000} minutes dropped uncopied; a .tmp left by a killed hook swept after 2 minutes, a fresh one kept`,
+    JSON.stringify(order) === '["first","between","second"]' && !left.some((n) => n.startsWith(`${now - A.REQ_MAX_MS - 60_000}-4`)) && !left.includes(`${now - 600_000}-5.tmp`) && !left.includes(`${now - 600_000}-1.ans.json.tmp`) && left.includes(`${now}-6.tmp`),
+    JSON.stringify({ order, left }));
+
+  // ---- the list reads index.json as untrusted (it may come from another computer) ----
+  { const D6 = device("dev6"); await run(D6, fixture("publish_version-create"));
+    const t6 = D6.tip(), raw = JSON.parse(Buffer.from((D6 as any).blob(t6, "index.json")).toString()), e6 = raw.artifacts["00000000-0000-4000-8000-000000000003"];
+    raw.artifacts["00000000-0000-4000-8000-000000000003"] = { ...e6, url: "javascript:alert(1)", title: { x: 1 }, updated: 5, versions: "9", kind: "<b>" };
+    raw.artifacts["not an id"] = { ...e6 };
+    const ib = Bun.spawnSync(["git", "-C", join(base, "dev6", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { stdin: Buffer.from(JSON.stringify(raw)), stdout: "pipe" }).stdout.toString().trim();
+    const c6 = (D6 as any).commit(t6, { "index.json": ib }, [], "tampered"); G(join(base, "dev6", "notes", "artifacts"), "update-ref", "refs/heads/artifacts", c6);
+    const l6 = D6.list(), t = l6.find((x) => x.id === "00000000-0000-4000-8000-000000000003");
+    check("list: index.json fields re-checked (a non-claude.ai link, a title, date, version count or kind of the wrong type → left out or plain; an entry with a bad id → dropped)",
+      !!t && t.url === null && t.title === "" && t.updated === "" && t.versions === null && t.kind === "artifact" && !l6.some((x) => x.id === "not an id"), JSON.stringify(t ?? l6)); }
 
   // ---- another repository of that name ----
   gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);

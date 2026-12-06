@@ -596,7 +596,9 @@ for await (const line of console) {
     // a publish with a file of an unknown type
     const pf = JSON.parse(readFileSync(join(FX, "publish_files.json"), "utf8")), pd = mkdtempSync(join(tmpdir(), "apad-artpub-"));
     writeFileSync(join(pd, "index.html"), "<p>files</p>"); writeFileSync(join(pd, "data.bin"), "raw"); writeFileSync(join(pd, "style.css"), "p{}");
-    pf.tool_input.files = [{ as: "index.html", path: join(pd, "index.html") }, { as: "data.bin", path: join(pd, "data.bin") }, { as: "style.css", path: join(pd, "style.css") }];
+    const media: Record<string, string> = { "a.ico": "image/x-icon", "a.avif": "image/avif", "a.webp": "image/webp", "a.mp3": "audio/mpeg", "a.mp4": "video/mp4", "a.webm": "video/webm", "a.ogg": "audio/ogg", "a.wav": "audio/wav", "a.wasm": "application/wasm", "a.ttf": "font/ttf", "a.otf": "font/otf", "a.woff": "font/woff", "a.woff2": "font/woff2" };
+    for (const n of Object.keys(media)) writeFileSync(join(pd, n), Buffer.from([0, 1, 2, 3]));
+    pf.tool_input.files = [{ as: "index.html", path: join(pd, "index.html") }, { as: "data.bin", path: join(pd, "data.bin") }, { as: "style.css", path: join(pd, "style.css") }, ...Object.keys(media).map((n) => ({ as: n, path: join(pd, n) }))];
     writeFileSync(join(pd, "hook.json"), JSON.stringify(pf));
     // the portal link carries the address the user reached the portal at (the last request with a valid token)
     await fetch(`${s3.base}/api/info`, { headers: { ...H(), host: `localhost:${s3.base.split(":").pop()}` } });
@@ -606,20 +608,28 @@ for await (const line of console) {
     const FB = "artifacts/apad-shape-test-b--00000000", sha2 = /#artifact=([0-9a-f]{40}):/.exec(ctx2)?.[1] ?? "";
     const vb2 = await (await req("/api/artifacts/view", "POST", { commit: sha2, folder: FB })).json() as any;
     const bin = await vget(`${vb2.path}data.bin`), css = await vget(`${vb2.path}style.css`);
+    const mediaGot = await Promise.all(Object.keys(media).map(async (n) => [n, (await vget(`${vb2.path}${n}`)).h.get("content-type")] as const));
+    const mediaBad = mediaGot.filter(([n, t]) => t !== media[n]);
+    // what a copy may reach: its own files (the portal's address spelled out: a sandboxed page's 'self' may match nothing) and https; no plain http elsewhere, no fetch/XHR/form data out
+    const wantCsp = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'; default-src 'none'; " +
+      `script-src 'self' ${s3.base} 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' ${s3.base} 'unsafe-inline' https:; img-src 'self' ${s3.base} data: blob: https:; font-src 'self' ${s3.base} data: https:; ` +
+      `media-src 'self' ${s3.base} data: blob: https:; connect-src 'self' ${s3.base}; frame-src 'none'; form-action 'none'; base-uri 'none'`;
     const listed = (await get("/api/artifacts")).artifacts as any[];
+    const lat = await req("/api/artifacts/view", "POST", { commit: "latest", folder: FA }), latJ = await lat.json() as any, latPage = lat.status === 200 ? await vget(latJ.path) : null;
+    const latMissing = (await req("/api/artifacts/view", "POST", { commit: "latest", folder: "artifacts/none--12345678" })).status;
     const apiBad = await Promise.all([{ commit: "abc", folder: FA }, { commit: sha, folder: "../x" }, { commit: "f".repeat(40), folder: FA }].map(async (b) => (await req("/api/artifacts/view", "POST", b)).status));
     const { ViewKeys } = await import("./artifacts.ts"), vk = new ViewKeys(), t0 = Date.now(), k0 = vk.make(sha!, FA, t0 - 3600_000 - 1);
     const portalRes = await Promise.all(["/", "/index.html", "/nope", "/api/artifacts"].map((x) => fetch(`${s3.base}${x}`, { headers: H() })));
-    check("artifact view: valid key → file with sandbox CSP and no allow-same-origin; wrong, expired or other-folder key → 404; `..`, absolute, NUL, backslash → 404; unknown type → attachment; every `/v/` answer has Referrer-Policy no-referrer; every non-`/v/` answer keeps frame-ancestors 'none'",
+    check("artifact view: `latest` → the copy's newest commit (404 for a folder no copy has); valid key → file with sandbox CSP (own files and https only: connect, form and frame closed) and no allow-same-origin; pictures, sound, video, fonts and wasm with their types; wrong, expired or other-folder key → 404; `..`, absolute, NUL, backslash → 404; unknown type → attachment; every `/v/` answer has Referrer-Policy no-referrer; every non-`/v/` answer keeps frame-ancestors 'none'",
       vw.status === 200 && /^\/v\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\/$/.test(artPath) && vj.entry === "index.html" && good.status === 200 && good.text.includes("<p>one</p>") && good2.text === good.text && /text\/html/.test(good.h.get("content-type") ?? "")
-        && csp === "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'" && !/allow-same-origin|allow-top-navigation|allow-downloads/.test(csp)
+        && csp === wantCsp && !/allow-same-origin|allow-top-navigation|allow-downloads/.test(csp) && mediaBad.length === 0
         && good.h.get("x-frame-options") === null && good.h.get("cache-control") === "no-store" && good.h.get("x-content-type-options") === "nosniff" && good.h.get("cross-origin-opener-policy") === "same-origin"
         && bad.every((r) => r.status === 404) && bin.status === 200 && bin.h.get("content-type") === "application/octet-stream" && bin.h.get("content-disposition") === "attachment" && /text\/css/.test(css.h.get("content-type") ?? "")
         && vres.every((r) => r.headers.get("referrer-policy") === "no-referrer" && /^sandbox /.test(r.headers.get("content-security-policy") ?? ""))
         && portalRes.every((r) => /frame-ancestors 'none'/.test(r.headers.get("content-security-policy") ?? "") && r.headers.get("x-frame-options") === "DENY") && /frame-src 'self'/.test(portalRes[0].headers.get("content-security-policy") ?? "")
         && vk.check(k0, t0) === null && !!vk.check(vk.make(sha!, FA, t0), t0) && new ViewKeys().check(vk.make(sha!, FA, t0), t0) === null
-        && JSON.stringify(apiBad) === "[400,400,404]" && listed.some((x) => x.folder === FA) && listed.some((x) => x.folder === FB) && ctx2.includes(`http://localhost:${s3.base.split(":").pop()}/#artifact=`),
-      JSON.stringify({ vw: vw.status, artPath, good: [good.status, csp, good.h.get("content-type")], bad: bad.map((b) => b.status), bin: [bin.status, bin.h.get("content-type"), bin.h.get("content-disposition")], apiBad, ctx2: ctx2.slice(0, 200), listed: listed.length }).slice(0, 1200));
+        && JSON.stringify(apiBad) === "[400,400,404]" && lat.status === 200 && /^[0-9a-f]{40}$/.test(latJ.commit ?? "") && !!latPage?.text.includes("<p>one</p>") && latMissing === 404 && listed.some((x) => x.folder === FA) && listed.some((x) => x.folder === FB) && ctx2.includes(`http://localhost:${s3.base.split(":").pop()}/#artifact=`),
+      JSON.stringify({ vw: vw.status, artPath, good: [good.status, csp, good.h.get("content-type")], mediaBad, bad: bad.map((b) => b.status), bin: [bin.status, bin.h.get("content-type"), bin.h.get("content-disposition")], apiBad, lat: [lat.status, latJ.commit, latMissing], ctx2: ctx2.slice(0, 200), listed: listed.length }).slice(0, 1200));
     await fetch(`${s3.base}/api/info`, { headers: H() }); // the portal's address back to the usual one
     rmSync(pd, { recursive: true, force: true });
   }
