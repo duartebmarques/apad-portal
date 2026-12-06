@@ -196,9 +196,37 @@ export class GitChecker {
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
     if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. Commit them (or ask Claude to), then try again.`;
     const env = checkEnv(); // a fast-forward is local: no token
-    const m = await run([this.git, ...(await repoGuard(path, env, this.git)), "-C", path, "merge", "--ff-only", "--quiet", "@{u}"], path, env, 60_000);
+    const guard = await repoGuard(path, env, this.git), inSync = await this.subs(path, env, guard, " ");
+    const m = await run([this.git, ...guard, "-C", path, "merge", "--ff-only", "--quiet", "@{u}"], path, env, 60_000);
+    if (m.code === 0) for (const sub of await this.subs(path, env, guard, "+")) if (inSync.includes(sub)) await this.followSub(path, sub, guard);
     await this.check(path);
     return m.code === 0 ? null : `git did not bring it up to date: ${maskUrls(redact((m.err || m.out).trim().split("\n")[0].slice(0, 200))) || "no reason given"}`;
+  }
+
+  /** The submodules whose `git submodule status` line starts with `mark` (" " at the recorded version, "+" elsewhere). */
+  private async subs(path: string, env: Record<string, string>, guard: string[], mark: " " | "+"): Promise<string[]> {
+    if (!existsSync(join(path, ".gitmodules"))) return [];
+    const r = await run([this.git, ...guard, "-C", path, "submodule", "status"], path, env);
+    return r.code !== 0 ? [] : r.out.split("\n").filter((l) => l.startsWith(mark)).map((l) => l.slice(1).trim().split(/\s+/)[1]).filter(Boolean);
+  }
+
+  /** Bring up to date moves a submodule that was at the recorded version to the newly recorded one, as `git submodule
+   *  update` would, but keeps its branch: a fast-forward of a clean sub-folder (fetched first when the commit is not
+   *  there yet), else nothing. Whatever is left is said by the check ("not at the version this project records"). */
+  private async followSub(path: string, sub: string, guard: string[]): Promise<void> {
+    const want = (await run([this.git, ...guard, "-C", path, "rev-parse", `HEAD:${sub}`], path, checkEnv())).out.trim();
+    const dir = join(path, sub);
+    if (!/^[0-9a-f]{40,64}$/.test(want) || !existsSync(dir)) return;
+    const risk = await netRisk(dir, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined);
+    const sg = await repoGuard(dir, env, this.git), g = (...a: string[]) => run([this.git, ...sg, "-C", dir, ...a], dir, env, 60_000);
+    if ((await g("status", "--porcelain", "--untracked-files=no")).out.trim()) return; // changes there: never risked
+    if ((await g("cat-file", "-e", `${want}^{commit}`)).code !== 0) {
+      if (risk) return;
+      await g("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin");
+      if ((await g("cat-file", "-e", `${want}^{commit}`)).code !== 0) return;
+    }
+    if ((await g("symbolic-ref", "-q", "HEAD")).code === 0) await g("merge", "--ff-only", "--quiet", want);
+    else await g("checkout", "--quiet", "--detach", want);
   }
 }
 

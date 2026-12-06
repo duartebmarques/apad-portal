@@ -3302,6 +3302,26 @@ async function gitCheckPhase() {
   const subGit = join(sup, "sub"); writeFileSync(join(subGit, "z"), "1"); G(subGit, "add", "-A"); G(subGit, "commit", "-qm", "moved on");
   const ss = await gc.check(sup);
   check("git check: a submodule not at the version the project records is named, and left as it is (D96)", ss.submodules.join() === "sub" && /sub \(a submodule\) is not at the version/.test(ss.text), JSON.stringify([ss.submodules, ss.text]));
+  // Bring up to date takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
+  const subUp = join(d, "subup.git"), supUp = join(d, "supup.git"), seed = join(d, "seed"), here = join(d, "here"), there = join(d, "there");
+  G(d, "init", "-q", "--bare", subUp); G(d, "init", "-q", "--bare", supUp); G(d, "clone", "-q", subUp, seed);
+  writeFileSync(join(seed, "s"), "1\n"); G(seed, "add", "-A"); G(seed, "commit", "-qm", "s1"); G(seed, "push", "-q", "origin", "HEAD:main");
+  G(d, "clone", "-q", supUp, there); G(there, "checkout", "-q", "-b", "main"); G(there, "submodule", "add", "-q", subUp, "pb"); G(there, "commit", "-qm", "with pb"); G(there, "push", "-q", "-u", "origin", "main");
+  G(d, "clone", "-q", "--recurse-submodules", supUp, here); G(join(here, "pb"), "checkout", "-q", "main");
+  const pbThere = join(there, "pb"); G(pbThere, "checkout", "-q", "main"); writeFileSync(join(pbThere, "s"), "2\n"); G(pbThere, "commit", "-qam", "s2"); G(pbThere, "push", "-q", "origin", "main");
+  G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s2"); G(there, "push", "-q");
+  await gc.check(here, { fetch: true });
+  const subFf = await gc.fastForward(here), sAfter = gc.get(here)!, pbHere = join(here, "pb");
+  check("git check: Bring up to date takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
+    subFf === null && sAfter.state === "up-to-date" && sAfter.submodules.length === 0 && readFileSync(join(pbHere, "s"), "utf8") === "2\n" && G(pbHere, "symbolic-ref", "--short", "HEAD") === "main",
+    JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1")]));
+  // a submodule with changes of its own is left as it is, and said
+  writeFileSync(join(pbThere, "s"), "3\n"); G(pbThere, "commit", "-qam", "s3"); G(pbThere, "push", "-q", "origin", "main"); G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s3"); G(there, "push", "-q");
+  writeFileSync(join(pbHere, "s"), "mine\n");
+  await gc.check(here, { fetch: true });
+  const subKeep = await gc.fastForward(here), sKept = gc.get(here)!;
+  check("git check: Bring up to date leaves a submodule with changes of its own as it is, and names it",
+    subKeep === null && sKept.state === "up-to-date" && sKept.submodules.join() === "pb" && readFileSync(join(pbHere, "s"), "utf8") === "mine\n", JSON.stringify([subKeep, sKept.state, sKept.submodules]));
 }
 
 // D97/D98: other sessions on the same project — this computer (Claude Code's own list), other devices (the git server)
