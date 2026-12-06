@@ -163,8 +163,9 @@ export interface Ctx extends GitCtx {
 }
 interface Entry { folder: string; title: string; kind: "artifact" | "doc"; url: string | null; versions: number | null; updated: string }
 type Index = Record<string, Entry>;
-export interface Result { ok: boolean; text: string; commit?: string; folder?: string; sent?: boolean }
-type Sent = { sent: true; full: string; owner: string; name: string } | { sent: false; why: string; owner?: string; name?: string };
+/** `detail`: git's own reason when a send failed (for the server log and the tests; never in the session's text). */
+export interface Result { ok: boolean; text: string; commit?: string; folder?: string; sent?: boolean; detail?: string }
+type Sent = { sent: true; full: string; owner: string; name: string } | { sent: false; why: string; owner?: string; name?: string; detail?: string };
 
 const ENV = { GIT_AUTHOR_NAME: "APAD", GIT_AUTHOR_EMAIL: "apad-artifacts@invalid", GIT_COMMITTER_NAME: "APAD", GIT_COMMITTER_EMAIL: "apad-artifacts@invalid" };
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
@@ -342,10 +343,10 @@ export class Artifacts {
     this.setOrigin(url);
     for (let round = 0; round < 2; round++) {
       const ls = await runGitNet(this.c, this.dir, ["ls-remote", "--heads", "origin", BRANCH], { token: a.token });
-      if (ls.code !== 0) return { sent: false, why: netText(ls.err + ls.why), ...at };
+      if (ls.code !== 0) return { sent: false, why: netText(ls.err + ls.why), detail: `git ls-remote: ${ls.why}`, ...at };
       if (ls.out.trim()) {
         const fe = await runGitNet(this.c, this.dir, ["fetch", "-q", "origin", `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
-        if (fe.code !== 0) return { sent: false, why: netText(fe.err + fe.why), ...at };
+        if (fe.code !== 0) return { sent: false, why: netText(fe.err + fe.why), detail: `git fetch: ${fe.why}`, ...at };
       }
       const R = ls.out.trim() ? this.remoteTip() : "", L = this.tip();
       const anc = (x: string, y: string) => this.g(["merge-base", "--is-ancestor", x, y]).code === 0;
@@ -364,7 +365,7 @@ export class Artifacts {
       if (!N || N === R) return { sent: true, full, ...at };
       const pu = await runGitNet(this.c, this.dir, ["push", "-q", "origin", `${N}:refs/heads/${BRANCH}`], { token: a.token });
       if (pu.code === 0) { this.g(["update-ref", `refs/remotes/origin/${BRANCH}`, N]); return { sent: true, full, ...at }; }
-      if (!/rejected|non-fast-forward|fetch first/i.test(pu.err + pu.why)) return { sent: false, why: netText(pu.err + pu.why), ...at };
+      if (!/rejected|non-fast-forward|fetch first/i.test(pu.err + pu.why)) return { sent: false, why: netText(pu.err + pu.why), detail: `git push: ${pu.why}`, ...at };
     }
     return { sent: false, why: "No copy was sent to GitHub yet: another computer was sending at the same time. The copy is kept on this computer and sent with the next one.", ...at };
   }
@@ -386,7 +387,7 @@ export class Artifacts {
       if (s.sent) return { ok: true, sent: true, commit, folder, text:
         `APAD kept a copy of this ${what(p)} in your private GitHub repository ${s.full}: ${blobLink(s, commit, folder, entry)} (shows as code; only you and the people you add to the repository can open it). ` +
         `Rendered copy in the APAD portal: ${portal} (opens in APAD on this computer, and in any APAD signed in to the same GitHub account).` };
-      return { ok: true, sent: false, commit, folder, text: `${s.why}${s.owner && s.name ? ` Once sent it is at ${treeLink({ owner: s.owner, name: s.name }, folder)}.` : ""} Rendered copy in the APAD portal: ${portal} (opens in APAD on this computer).` };
+      return { ok: true, sent: false, commit, folder, detail: s.detail, text: `${s.why}${s.owner && s.name ? ` Once sent it is at ${treeLink({ owner: s.owner, name: s.name }, folder)}.` : ""} Rendered copy in the APAD portal: ${portal} (opens in APAD on this computer).` };
     }).catch((e) => ({ ok: false, text: `APAD made no copy of this ${what(p)}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}.` }));
   }
   /** Send what an earlier run recorded and could not send (server start). */
@@ -520,6 +521,7 @@ export class Artifacts {
     let h: any = null; try { h = JSON.parse(readFileSync(req, "utf8")); } catch {}
     const p = readHook(h);
     const r: Result = p ? await this.copy(p, (t) => put("ack", t)) : { ok: false, text: "" };
+    if (r.detail) console.error(`artifacts: a copy was not sent to GitHub (${r.detail})`); // git's words: the log only, never the session
     put("ans", r.text);
     rmSync(req, { force: true });
   }

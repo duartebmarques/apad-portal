@@ -149,7 +149,7 @@ try {
   const D2 = device("dev2");
   const p2 = fixture("publish_version-create"); { const t = JSON.parse(p2.tool_response[0].text); t.slug = "11111111-0000-4000-8000-000000000009"; t.title = "Second device"; p2.tool_response[0].text = JSON.stringify(t); }
   const s0 = gh.bodies.length, r7 = await run(D2, p2); keepTip();
-  check("find: a second device finds the same repository by its marker (nothing created) and adds its copy beside the first device's", r7.sent && gh.bodies.length === s0 && show("artifacts/second-device--11111111/index.html").includes("<p>one</p>") && show(`${FB}/dot.png`) !== "", r7.text);
+  check("find: a second device finds the same repository by its marker (nothing created) and adds its copy beside the first device's", r7.sent && gh.bodies.length === s0 && show("artifacts/second-device--11111111/index.html").includes("<p>one</p>") && show(`${FB}/dot.png`) !== "", `${r7.text}${r7.detail ? ` [${r7.detail}]` : ""}`);
   process.env.APAD_NO_FETCH = "1"; const keepApi = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API;
   const p3 = fixture("publish_version-republish"); p3.tool_input.content = "<p>offline edit</p>";
   const r8 = await run(D1, p3);
@@ -187,7 +187,12 @@ try {
     const DF = device(`gitfail-${step}`, GITFAIL), r = await run(DF, fixture("publish_version-create"));
     if (r.ok || !/^APAD made no copy of this artifact: its copy could not be recorded on this computer \(the local repository refused it\)\.$/.test(r.text) || DF.tip() !== "") gitFails.push(`${step}: ${r.text} tip=${DF.tip()}`);
   }
+  // a push git refuses without a word: the session gets the plain sentence; git's reason (step, code, time) is kept for the log
+  process.env.APAD_TEST_GIT_FAIL = "push";
+  const rP = await run(device("gitfail-push", GITFAIL), fixture("publish_version-create"));
   delete process.env.APAD_TEST_GIT_FAIL;
+  check("a send that fails in git: the answer says GitHub could not be reached (no git words); the result keeps git's reason for the log (git push ended with code 1)",
+    rP.ok && rP.sent === false && /^No copy was sent to GitHub yet: GitHub could not be reached\./.test(rP.text) && !/git push|code 1/.test(rP.text) && /^git push: git push ended with code 1 after \d+ s without saying why$/.test(rP.detail ?? ""), `${rP.text} [${rP.detail}]`);
   check("a failing git step (hash-object, read-tree, update-index, write-tree) → no copy, the answer says so, nothing recorded", gitFails.length === 0, gitFails.join(" || "));
 
   // ---- the interim answer's link survives the send's replay: it names the copy's newest version ----
