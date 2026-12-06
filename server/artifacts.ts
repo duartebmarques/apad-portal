@@ -435,18 +435,36 @@ export class Artifacts {
     }
     return m;
   }
+  /** Each copy's folder → the newest commit in `commit`'s history that changed it (one git call, whatever the number
+   *  of copies). The folder part of a path is plain ASCII (titleSlug), so a quoted path still yields its folder. */
+  private lastChanged(commit: string): Map<string, string> {
+    const m = new Map<string, string>(); if (!commit) return m;
+    const r = this.g(["-c", "core.quotePath=false", "log", "--format=@%H", "--name-only", "--no-renames", commit, "--", "artifacts", "docs"]);
+    if (r.code !== 0) return m;
+    let at = "";
+    for (const l of r.out.split("\n")) {
+      if (l.startsWith("@")) { at = l.slice(1); continue; }
+      const f = /^"?((?:artifacts|docs)\/[^/"\\]+)\//.exec(l)?.[1];
+      if (f && at && !m.has(f)) m.set(f, at);
+    }
+    return m;
+  }
   /** The list for the portal, newest first (the copies on this computer). Per copy: `sent` = its newest version is on
-   *  GitHub (the folder is the same in GitHub's tip as here); `github` = its file in GitHub's tip, null when GitHub has
-   *  no version of it (kept on this computer only). */
+   *  GitHub (the folder is the same in GitHub's tip as here); `github` = its file in GitHub's version, pinned to the
+   *  newest commit of GitHub's branch that changed its folder (checked: that commit's tree holds the folder as GitHub's
+   *  tip does, else GitHub's tip), null when GitHub has no version of it (kept on this computer only). */
   list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null; sent: boolean }[] {
     const tip = this.tip(); if (!tip) return [];
     const there = this.remoteTip(), repo = there ? this.knownRepo() : null, here = this.folderTrees(tip), up = there === tip ? here : this.folderTrees(there);
+    const changed = repo ? this.lastChanged(there) : new Map<string, string>();
+    // the commit a GitHub link names: the one that last changed the folder, when its tree holds GitHub's version of it
+    const pin = (folder: string) => { const c = changed.get(folder); return c && this.g(["rev-parse", "--verify", "--quiet", `${c}:${folder}`]).out.trim() === up.get(folder) ? c : there; };
     // index.json may come from another computer: each field is checked again (a bad one is left out, never trusted)
     return Object.entries(this.index(tip)).filter(([id, e]) => ID_RE.test(id) && e && typeof e === "object" && typeof e.folder === "string" && FOLDER_RE.test(e.folder)).map(([id, e]) => {
       const entry = this.entry(tip, e.folder), onGh = !!repo && up.has(e.folder);
       return { id, title: cleanTitle(e.title), kind: e.kind === "doc" ? "doc" : "artifact", folder: e.folder,
         versions: Number.isInteger(e.versions) && (e.versions as number) >= 0 ? e.versions : null, updated: typeof e.updated === "string" && !isNaN(Date.parse(e.updated)) ? e.updated : "",
-        url: claudeUrl(e.url), commit: tip, entry, github: onGh ? blobLink(repo!, there, e.folder, this.entry(there, e.folder)) : null, sent: onGh && up.get(e.folder) === here.get(e.folder) };
+        url: claudeUrl(e.url), commit: tip, entry, github: onGh ? blobLink(repo!, pin(e.folder), e.folder, this.entry(there, e.folder)) : null, sent: onGh && up.get(e.folder) === here.get(e.folder) };
     }).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
   }
   /** Is this folder of this commit here? A commit this computer lacks (another computer's copy): one fetch of the

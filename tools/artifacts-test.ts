@@ -111,6 +111,18 @@ try {
   check("a Claude Doc's Markdown export → docs/<title>--<id8>/doc.md", r6.sent && show(`${FC}/doc.md`) === "Test." && r6.text.includes(`/${FC}/doc.md`), r6.text);
   const list = D1.list();
   check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list).slice(0, 600));
+  { // two copies, each sent: each GitHub link pins a commit whose tree holds that copy's folder at its newest version,
+    // the commit that last changed the folder (the first copy's link does not move to the second copy's commit)
+    gh.setLogin("o3-owner"); const D11 = device("dev11"), pB = fixture("publish_version-create");
+    { const t = JSON.parse(pB.tool_response[0].text); t.slug = "33333333-0000-4000-8000-000000000011"; t.title = "Later copy"; pB.tool_response[0].text = JSON.stringify(t); }
+    const rX = await run(D11, fixture("publish_version-create")), rY = await run(D11, pB), l11 = D11.list();
+    gh.setLogin("test-owner");
+    const R3 = RB("o3-owner"), bad11 = l11.filter((x) => {
+      const c = /\/blob\/([0-9a-f]{40})\//.exec(x.github ?? "")?.[1] ?? "";
+      return !x.sent || !c || G(R3, "ls-tree", "-d", "--name-only", c, "--", x.folder).out !== x.folder
+        || G(R3, "rev-parse", `${c}:${x.folder}`).out !== G(R3, "rev-parse", `artifacts:${x.folder}`).out || c !== G(R3, "rev-list", "-1", "artifacts", "--", x.folder).out; });
+    check("the list after two copies, each sent: every copy's GitHub link pins the commit that last changed its folder, and that commit's tree holds the folder at its newest version (git ls-tree on the repository)",
+      rX.sent === true && rY.sent === true && l11.length === 2 && bad11.length === 0, JSON.stringify(l11.map((x) => [x.folder, x.sent, x.github]))); }
   check("read: a copy's file by its folder and name; `..`, absolute or backslash names → nothing", Buffer.from(D1.read(remote(), FB, "dot.png") ?? []).equals(readFileSync(dot)) && ["../index.json", "/etc/passwd", "a\\b", "", "x/../../index.json"].every((p) => D1.read(remote(), FB, p) === null), "");
 
   // ---- the publish_files checks ----
