@@ -148,8 +148,8 @@ def install(folder):
     if not os.path.isdir(folder):
         print(f"route-gate: no folder {folder}", file=sys.stderr)
         return 2
-    rel = os.path.join(".claude", "settings.local.json")
-    path = os.path.join(folder, rel)
+    rel = ".claude/settings.local.json"  # printed and given to git with forward slashes on every system
+    path = os.path.join(folder, ".claude", "settings.local.json")
     cfg = {}
     if os.path.exists(path):
         try:
