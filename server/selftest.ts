@@ -74,6 +74,16 @@ const ART_PROMPT = join(APAD_DIR, "prompts", "artifact-copy.md");
 const appendCount = (argv: string[]) => argv.filter((x) => /^--append-system-prompt(-file)?(=|$)/.test(x)).length;
 const appendText = (argv: string[]) => { const i = argv.indexOf("--append-system-prompt-file"); try { return i < 0 ? null : readFileSync(argv[i + 1], "utf8"); } catch { return null; } };
 const wantAppend = (own: string | null) => [own ? readFileSync(own, "utf8") : null, existsSync(ART_PROMPT) ? readFileSync(ART_PROMPT, "utf8") : null].filter((t) => t !== null).join("\n\n") || null;
+/** D121: the injected settings carry the cutoff hook for both events, for this session's id, after the artifact hook
+ *  (PostToolUse: its own group for every tool); "" = all there, else what is missing. */
+function cutoffHooksMissing(settings: any, id: string): string {
+  const post = settings?.hooks?.PostToolUse ?? [], prompt = settings?.hooks?.UserPromptSubmit ?? [];
+  const cmd = (g: any) => String(g?.hooks?.[0]?.command ?? ""), ours = (c: string, ev: string) => /cutoffhook\.ts'? /.test(c) && c.endsWith(` ${id} ${ev}`);
+  const p = post.find((g: any) => ours(cmd(g), "PostToolUse")), u = prompt.find((g: any) => ours(cmd(g), "UserPromptSubmit"));
+  return [!p ? "PostToolUse hook" : p.matcher !== "*" ? "PostToolUse matcher *" : "", !u ? "UserPromptSubmit hook" : "",
+    post[0]?.matcher === TOOL_MATCHER_WANT ? "" : "the artifact hook first"].filter(Boolean).join(", ");
+}
+const TOOL_MATCHER_WANT = "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$";
 const permOf = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
 function check(name: string, ok: boolean, detail = "") {
   results.push({ name, ok, detail });
@@ -392,7 +402,7 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -459,6 +469,7 @@ async function m2m3() {
   writeFileSync(join(proj2, ".claude", "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "cat >/dev/null; printf PROJ" } }));
   const fake = join(tmp, "fake-claude.ts");
   const postDir = join(tmp, "fake-posts"); mkdirSync(postDir, { recursive: true });
+  const hookDir = join(tmp, "fake-hooks"); mkdirSync(hookDir, { recursive: true });
   writeFileSync(fake, `
 const argv = process.argv.slice(2);
 console.log("FAKE READY");
@@ -480,6 +491,18 @@ for await (const line of console) {
     const fs = require("node:fs"), pd = ${JSON.stringify(postDir)}, n = fs.readdirSync(pd).length, f = require("node:path").join(pd, String(n).padStart(3, "0"));
     fs.writeFileSync(f + ".tmp", JSON.stringify({ code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() })); fs.renameSync(f + ".tmp", f + ".json");
     console.log("POSTED" + n);
+  } else if (line.startsWith("hook ")) { // D121: what Claude Code does on an event: run every hook whose matcher matches the tool
+    const [, ev, tool = "-"] = line.split(" "), fs = require("node:fs"), res = [];
+    for (const g of (st.hooks && st.hooks[ev]) || []) {
+      if (tool !== "-" && g.matcher && g.matcher !== "*" && !new RegExp(g.matcher).test(tool)) continue;
+      for (const hk of g.hooks) {
+        const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", hk.command] : ["sh", "-c", hk.command], { stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: ev, ...(tool !== "-" ? { tool_name: tool } : { prompt: "go on" }) })), stdout: "pipe", stderr: "pipe" });
+        res.push({ code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() });
+      }
+    }
+    const hd = ${JSON.stringify(hookDir)}, n = fs.readdirSync(hd).filter((f) => f.endsWith(".json")).length, f = require("node:path").join(hd, String(n).padStart(3, "0"));
+    fs.writeFileSync(f + ".tmp", JSON.stringify(res)); fs.renameSync(f + ".tmp", f + ".json");
+    console.log("HOOKED" + n);
   } else if (line === "quit") process.exit(3);
 }`);
   const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
@@ -632,6 +655,30 @@ for await (const line of console) {
       JSON.stringify({ vw: vw.status, artPath, good: [good.status, csp, good.h.get("content-type")], mediaBad, bad: bad.map((b) => b.status), bin: [bin.status, bin.h.get("content-type"), bin.h.get("content-disposition")], apiBad, lat: [lat.status, latJ.commit, latMissing], ctx2: ctx2.slice(0, 200), listed: listed.length }).slice(0, 1200));
     await fetch(`${s3.base}/api/info`, { headers: H() }); // the portal's address back to the usual one
     rmSync(pd, { recursive: true, force: true });
+  }
+  { // D121 usage cutoff notes: the account's 5-hour window staged through the session's own status line; the injected
+    // hooks run as Claude Code runs them (each matching group, its stdin) — a note at 86 %, once; none at 80 %
+    const settings = JSON.parse(fullArgvOf(vb)[fullArgvOf(vb).indexOf("--settings") + 1] ?? "{}"), missing = cutoffHooksMissing(settings, b.s.id);
+    const hooked = () => readdirSync(hookDir).filter((f) => f.endsWith(".json")).sort().map((f) => { try { return JSON.parse(readFileSync(join(hookDir, f), "utf8")) as { code: number; out: string; err: string }[]; } catch { return [{ code: -1, out: "", err: "unreadable" }]; } });
+    const r5 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    const stage = async (pct: number) => {
+      vb.send(`status ${JSON.stringify({ session_id: "y", rate_limits: { five_hour: { used_percentage: pct, resets_at: r5 }, seven_day: { used_percentage: 3, resets_at: r5 + 3 * 86400 } } })}\r`);
+      return until2(async () => { const a = (await get("/api/usage")).account; return a?.fiveHour?.pct === pct && a?.sevenDay?.pct === 3; }, 5000);
+    };
+    const fire = async (ev: string, tool = "-") => { const n = hooked().length; vb.send(`hook ${ev} ${tool}\r`); await until(() => hooked().length > n, 15000); return hooked()[n] ?? null; };
+    const notes = (r: { out: string }[] | null) => (r ?? []).map((x) => { try { return JSON.parse(x.out).hookSpecificOutput; } catch { return null; } }).filter(Boolean);
+    const quiet = (r: { code: number; out: string }[] | null) => !!r && r.length === 1 && r[0].code === 0 && r[0].out === "";
+    const s80 = await stage(80), off = [await fire("UserPromptSubmit"), await fire("PostToolUse", "Bash")];
+    const s86 = await stage(86), first = await fire("UserPromptSubmit"), again = [await fire("PostToolUse", "Bash"), await fire("UserPromptSubmit")];
+    const n1 = notes(first);
+    check("cutoff notes: --settings carries the hook for PostToolUse (every tool, beside the artifact hook) and UserPromptSubmit; staged 80 % → nothing; 86 % → one note in the session (window, percentage, reset time, resume point), not repeated on the next tool call or prompt (D121)",
+      missing === "" && s80 && off.every(quiet) && s86 && first?.length === 1 && first[0].code === 0 && n1.length === 1 && n1[0].hookEventName === "UserPromptSubmit"
+        && /5-hour usage window is at 86 % \(resets ([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} )?\d\d:\d\d local time\)/.test(n1[0].additionalContext) && /resume point now/.test(n1[0].additionalContext) && again.every(quiet),
+      JSON.stringify({ missing, s80, off, s86, first, again }).slice(0, 1400));
+    // the account's numbers back to the machine heartbeat's (made newest again), as the restart checks below expect
+    const hb = join(ccfg, "plugins", "claude-hud", "heartbeat.json"), tNow = new Date();
+    require("node:fs").utimesSync(hb, tNow, tNow);
+    await until2(async () => (await get("/api/usage")).account?.from === "machine", 5000);
   }
   {
     // two turn ends within one timestamp tick (FAT/exFAT keep 2 s mtimes): the second is still seen
@@ -887,6 +934,8 @@ async function m4m5() {
   const hs = (() => { try { return JSON.parse(ha[ha.indexOf("--settings") + 1]); } catch { return {}; } })();
   check("session-deny-personal: the helper carries the PERSONAL guard (--disallowedTools and permissions.deny in its settings)", guardOf(ha).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && guardOf(ha).includes(`Read(${permOf(APAD_DIR)}/APAD.config.md*)`)
     && (hs.permissions?.deny ?? []).includes(`Read(${permOf(APAD_DIR)}/PERSONAL/**)`) && ha.includes("Bash(./apad config * --config*)"), JSON.stringify([guardOf(ha).slice(0, 3), hs.permissions]));
+  const hcut = cutoffHooksMissing(hs, h1.j.session?.id ?? "");
+  check("cutoff notes: a helper's --settings carries the cutoff hook for PostToolUse and UserPromptSubmit too (D121)", hcut === "", `${hcut} ${JSON.stringify(hs.hooks).slice(0, 600)}`);
   const h2 = await post("/api/helper");
   check("helper: single instance (second call focuses the live one)", h2.status === 200 && h2.j.session.id === h1.j.session.id && h2.j.created === false);
   check("helper: not a normal launch mode, APAD folder not launchable unless listed", (await post("/api/sessions", { path: proj, mode: "helper" })).status === 400
@@ -1810,6 +1859,15 @@ async function artifactsPhase() {
   const lines = out.split("\n").filter((l) => /^(ok  |FAIL) artifacts: /.test(l));
   for (const l of lines) { const m = l.match(/^(ok  |FAIL) (artifacts: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
   if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("artifacts: the artifacts test ran", false, (out + err).slice(-600));
+}
+
+// ================= D121 usage cutoff notes: tools/cutoff-test.ts (the decision and the hook program), its checks as ours =================
+async function cutoffPhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "cutoff-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) cutoff: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (cutoff: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("cutoff: the cutoff test ran", false, (out + err).slice(-600));
 }
 
 // ================= D108 the playbook's own local changes: tools/suggest-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================

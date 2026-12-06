@@ -81,7 +81,7 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { transcriptPath } from "./projects";
-import { artifactHookCommand, claudeDir, doneHookCommand, statusLineSettings, TOOL_MATCHER, type UsageStore } from "./usage";
+import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, type UsageStore } from "./usage";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -632,8 +632,15 @@ export class SessionManager {
     // Artifact copies: after an artifact publish a PostToolUse hook hands the call to the server (server/artifacts.ts),
     // which commits it to the user's private repository; its answer reaches Claude as additionalContext
     const art = artifactHookCommand(this.usage.file(meta.id));
-    const hooks = done || art ? { hooks: { ...(done ? { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } : {}),
-      ...(art ? { PostToolUse: [{ matcher: TOOL_MATCHER, hooks: [{ type: "command", command: art, timeout: 30 }] }] } : {}) } } : {};
+    // D121: on every tool call and prompt a hook reads the account usage; near a limit Claude is told, once per threshold
+    // per window, to record its resume point (its own matcher group: the artifact hook's stays as it is, and Claude Code
+    // gives Claude the additionalContext of each hook that ran)
+    const cutPost = cutoffHookCommand(this.usage.file(meta.id), "PostToolUse"), cutPrompt = cutoffHookCommand(this.usage.file(meta.id), "UserPromptSubmit");
+    const post = [...(art ? [{ matcher: TOOL_MATCHER, hooks: [{ type: "command", command: art, timeout: 30 }] }] : []),
+      ...(cutPost ? [{ matcher: "*", hooks: [{ type: "command", command: cutPost, timeout: 10 }] }] : [])];
+    const h: Record<string, unknown> = { ...(done ? { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } : {}),
+      ...(post.length ? { PostToolUse: post } : {}), ...(cutPrompt ? { UserPromptSubmit: [{ hooks: [{ type: "command", command: cutPrompt, timeout: 10 }] }] } : {}) };
+    const hooks = Object.keys(h).length ? { hooks: h } : {};
     return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { deny } });
   }
 

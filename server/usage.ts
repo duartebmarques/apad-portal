@@ -73,6 +73,12 @@ export const ARTIFACT_HOOK = join(APAD_DIR, "server", "artifacthook.ts");
 export function artifactHookCommand(usageFile: string): string | null {
   return bunCommand(ARTIFACT_HOOK, [basename(usageFile).replace(/\.json$/, "")]);
 }
+/** D121 Usage cutoff notes: the PostToolUse (every tool) and UserPromptSubmit hook → server/cutoffhook.ts reads the
+ *  account usage and, once per threshold per window, tells Claude to record its resume point before the cutoff. */
+export const CUTOFF_HOOK = join(APAD_DIR, "server", "cutoffhook.ts");
+export function cutoffHookCommand(usageFile: string, event: "PostToolUse" | "UserPromptSubmit"): string | null {
+  return bunCommand(CUTOFF_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
+}
 
 /** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
 export function statusLineSettings(cfg: Config, projectDir: string, usageFile: string, projectSettings = true): string {
@@ -194,6 +200,7 @@ export class UsageStore {
     this.sessions.delete(id); this.mtimes.delete(id); this.doneSeen.delete(id);
     rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true });
     rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
+    rmSync(join(this.dir, `${id}.cutoff`), { recursive: true, force: true }); // D121: the cutoff notes given
   }
 
   /** D111: the turn-end mark of a session (written by server/donehook.ts). */
