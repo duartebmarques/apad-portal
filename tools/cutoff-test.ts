@@ -70,11 +70,24 @@ try {
       .map((a) => { try { return cutoffNote(a, d, "s-1", NOW); } catch (e) { return `THREW ${e}`; } });
     check("an account record of any other shape → silent, never throws", r.every((x) => x === ""), JSON.stringify(r));
   }
-  { // two hooks at the same moment (parallel tool calls), on a fresh and on a re-armed window: one note in all
-    const d = fresh(), a = acct(90, 0);
-    const procs = Array.from({ length: 6 }, () => Bun.spawn([process.execPath, "-e", `const { cutoffNote } = await import(${JSON.stringify(join(import.meta.dir, "..", "server", "cutoff.ts"))}); process.stdout.write(cutoffNote(${JSON.stringify(a)}, ${JSON.stringify(d)}, "s-1", ${NOW}) ? "1" : "0");`], { stdout: "pipe" }));
+  { // hooks at the same moment (parallel tool calls), on a fresh and on a re-armed window: one note per round. A race
+    // shows only now and then, so many rounds: six processes, each round started by all of them at the same clock time
+    const ROUNDS = 40, GAP = 40, later = NOW + 3 * H, rounds: { d: string; a: unknown; now: number }[] = [];
+    for (let k = 0; k < ROUNDS; k++) {
+      const d = fresh();
+      if (k % 2) { cutoffNote(acct(90, 0), d, "s-1", NOW); rounds.push({ d, a: acct(90, 0, { at: later, fr: later + 4 * H }), now: later }); } // re-arm: the first window's note given
+      else rounds.push({ d, a: acct(90, 0), now: NOW });
+    }
+    const worker = join(base, "race-worker.ts");
+    writeFileSync(worker, `const { cutoffNote } = await import(${JSON.stringify(join(import.meta.dir, "..", "server", "cutoff.ts"))});
+const [rounds, t0, gap] = JSON.parse(process.argv[2]); let out = "";
+for (let k = 0; k < rounds.length; k++) { const at = t0 + k * gap; while (Date.now() < at) {} out += cutoffNote(rounds[k].a, rounds[k].d, "s-1", rounds[k].now) ? "1" : "0"; }
+process.stdout.write(out);`);
+    const t0 = Date.now() + 1500; // every process loaded before the first round
+    const procs = Array.from({ length: 6 }, () => Bun.spawn([process.execPath, worker, JSON.stringify([rounds, t0, GAP])], { stdout: "pipe" }));
     const outs = await Promise.all(procs.map((p) => new Response(p.stdout).text()));
-    check("six hooks at once → exactly one note", outs.filter((o) => o === "1").length === 1 && outs.every((o) => o === "0" || o === "1"), JSON.stringify(outs));
+    const per = rounds.map((_, k) => outs.filter((o) => o[k] === "1").length), bad = per.map((c, k) => (c === 1 ? "" : `${k % 2 ? "re-armed" : "fresh"} round ${k}: ${c} notes`)).filter(Boolean);
+    check(`six hooks at once, ${ROUNDS} rounds (fresh and re-armed window alternating) → exactly one note in each round`, outs.every((o) => o.length === ROUNDS) && bad.length === 0, `${bad.join("; ")} ${JSON.stringify(outs)}`);
   }
   { // the hook program: what Claude Code runs (its stdin, argv and APAD_USAGE_DIR), exit 0 and valid hook JSON
     const state = join(base, "hookstate"), usage = join(state, "usage"); mkdirSync(usage, { recursive: true });

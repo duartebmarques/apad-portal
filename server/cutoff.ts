@@ -1,10 +1,11 @@
 // D121 Usage cutoff notes: the decision behind server/cutoffhook.ts, kept free of APAD's other modules (the hook runs
 // on every tool call and every prompt, so it loads nothing it does not need). Input: the account usage APAD keeps
 // (<state>/usage-account.json, server/usage.ts AccountUsage); output: the note Claude gets as additionalContext, or "".
-// Once per threshold per window per session: a marker file `<usage dir>/<id>.cutoff/<window>-<threshold>` holds the
-// reset time of the window it was given in. It is made with an exclusive create, and a marker of a window that has
-// reset is first renamed away (only one process wins a rename), so two hooks running at once never both give the note.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+// Once per threshold per window per session: a marker file `<usage dir>/<id>.cutoff/<window>-<threshold>.<generation>`
+// holds the reset time of the window it was given in. The note of a new window (the newest marker's reset time has
+// passed, or there is none) is decided only by the exclusive create of the next generation's marker, so of hooks
+// running at once exactly one gives it, on a first window and on a re-armed one alike.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const THRESHOLDS = [85, 95] as const;
@@ -31,16 +32,18 @@ export function localTime(at: number, now: number): string {
 
 /** Claims the marker of one threshold in the current window; true = this call is the first in this window. */
 function claim(dir: string, name: string, until: number, now: number): boolean {
-  const f = join(dir, name), stamp = String(until);
-  try { writeFileSync(f, stamp, { flag: "wx", mode: 0o600 }); return true; } catch {}
-  let old: number;
-  try { old = Number(readFileSync(f, "utf8").trim()); } catch { return false; }
-  // the marked window has not reset yet (a marker that cannot be read counts as given): the note was given in this window
-  if (!Number.isFinite(old) || now < old) return false;
-  const gone = `${f}.${process.pid}.${now}.old`;
-  try { renameSync(f, gone); } catch { return false; } // another hook re-armed it at the same moment
-  rmSync(gone, { force: true });
-  try { writeFileSync(f, stamp, { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+  let gen = -1; // the newest window's marker: <name>.<gen>
+  try { for (const n of readdirSync(dir)) { const m = /^(.+)\.(\d+)$/.exec(n); if (m && m[1] === name) gen = Math.max(gen, Number(m[2])); } } catch { return false; }
+  if (gen >= 0) {
+    let t: string;
+    try { t = readFileSync(join(dir, `${name}.${gen}`), "utf8"); } catch { return false; } // gone: a newer one was just made
+    // the marked window has not reset yet, or its marker is still being written (empty): the note was given in this window
+    if (!/^\d+$/.test(t) || now < Number(t)) return false;
+  }
+  // the one decision: the exclusive create of the next generation's marker; every other hook trying the same one fails
+  try { writeFileSync(join(dir, `${name}.${gen + 1}`), String(Math.round(until)), { flag: "wx", mode: 0o600 }); } catch { return false; }
+  for (let g = 0; g <= gen; g++) rmSync(join(dir, `${name}.${g}`), { force: true }); // the older windows' markers
+  return true;
 }
 
 /** The note for this session now, or "" (silent). `account` is the parsed usage-account.json, any shape. */
