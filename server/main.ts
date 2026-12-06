@@ -346,14 +346,20 @@ const viewCsp = (self: string) => "sandbox allow-scripts allow-forms allow-modal
   `media-src 'self'${self} data: blob: https:; connect-src 'self'${self}; frame-src 'none'; form-action 'none'; base-uri 'none'`;
 const viewHeaders = (url: URL) => ({ "content-security-policy": viewCsp(VIEW_SELF(url)),
   "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "cache-control": "no-store", "cross-origin-opener-policy": "same-origin", "access-control-allow-origin": "*" });
+// a wrong or expired key: a page in the portal's colours that says so and links the portal (its root asks for the login
+// as usual; this page itself has an opaque origin and holds nothing)
+const VIEW_EXPIRED = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This view has expired · APAD</title>
+<style>html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d1117;color:#d6dde6;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:30em;margin:24px;padding:24px 28px;background:#10151c;border:1px solid #222a35;border-radius:8px}h1{margin:0 0 8px;font-size:18px}p{margin:8px 0;color:#7d8794}
+a{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 18px;border-radius:6px;background:#d97757;color:#0d1117;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #d6dde6;outline-offset:2px}</style></head>
+<body><main><h1>This view has expired</h1><p>A view of an artifact copy works for one hour, and ends when APAD restarts.</p><p>Open APAD, then the copy again from APAD menu → Artifacts.</p><a href="/">Open APAD</a></main></body></html>\n`;
 function serveView(req: Request, url: URL): Response {
   const VIEW_HEADERS = viewHeaders(url);
   const none = () => new Response("not found", { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/plain; charset=utf-8" } });
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405, headers: VIEW_HEADERS });
   const m = /^\/v\/([^/]+)\/(.*)$/.exec(url.pathname); if (!m) return none();
   const k = viewKeys.check(m[1]);
-  if (!k) return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This view has expired</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:2em auto;padding:0 1em"><p>This view of an artifact copy has expired: a view lasts one hour and ends when APAD restarts.</p><p>Open the copy again in the APAD portal: APAD menu → Artifacts.</p></body></html>\n`,
-    { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/html; charset=utf-8" } });
+  if (!k) return new Response(VIEW_EXPIRED, { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/html; charset=utf-8" } });
   let rel: string; try { rel = decodeURIComponent(m[2]); } catch { return none(); }
   if (rel.includes("\0")) return none();
   if (!rel) rel = artifacts.entry(k.commit, k.folder);
@@ -876,15 +882,16 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
     return json({ conversations: projects.conversations(proj.path) });
   }
-  if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list() }); // the copies on this computer, newest first
+  if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;
     let commit = b?.commit;
     if (typeof commit !== "string" || !(COMMIT_RE.test(commit) || commit === LATEST)) return json({ error: `commit must be a full commit id (40 or 64 hexadecimal characters) or "${LATEST}"` }, 400);
     if (typeof folder !== "string" || !FOLDER_RE.test(folder)) return json({ error: "folder must be artifacts/<name>--<id> or docs/<name>--<id>" }, 400);
     if (commit === LATEST) commit = await artifacts.latest(folder); // the copy's newest version (a link given before it was sent)
-    if (!commit || !(await artifacts.ensure(commit, folder))) return json({ error: "This copy is not on this computer, and APAD could not get it from your private GitHub repository (APAD menu → Sign-in & secrets holds the GitHub token)." }, 404);
-    return json({ path: `/v/${viewKeys.make(commit, folder)}/`, entry: artifacts.entry(commit, folder), commit });
+    if (!commit || !(await artifacts.ensure(commit, folder))) return json({ error: "This copy is not on this computer, and APAD could not get it from your private GitHub repository (APAD menu → Sign-in & secrets holds the GitHub token).", github: artifacts.canSend() }, 404);
+    const entry = artifacts.entry(commit, folder);
+    return json({ path: `/v/${viewKeys.make(commit, folder)}/`, entry, commit, size: artifacts.read(commit, folder, entry)?.length ?? null });
   }
   if (p === "/api/usage" && req.method === "GET") return json(usage.snapshot());
   if (p === "/api/usage/refresh" && req.method === "POST") { if (!NATIVE_OFF) void native.refresh(true); return json(usage.snapshot()); }

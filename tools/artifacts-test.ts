@@ -245,6 +245,22 @@ try {
       clean(stored) && stored.startsWith("AB[31mevil C") && stored.endsWith("…") && clean(listed) && listed.startsWith("Z y \u{1F600}") && listed.endsWith("…") && !listed.includes("�"),
       JSON.stringify({ stored: stored.slice(0, 40), sl: [...stored].length, listed: listed.slice(0, 20), ll: [...listed].length })); }
 
+  // ---- GitHub's tip and the repository it came from stay one pair (list() reads both) ----
+  { // a computer that never sent: a view fetches GitHub's branch; its copies GitHub has get their link
+    process.env.APAD_NO_FETCH = "1"; const keep = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API;
+    const D9 = device("dev9"); await run(D9, fixture("publish_version-create"));
+    process.env.APAD_TEST_GITHUB_API = keep; delete process.env.APAD_NO_FETCH;
+    await D9.latest("artifacts/no-such--12345678");
+    const a9 = D9.list().find((x) => x.folder === FA);
+    // another account: a fetch for a view (after a restart) moves `origin` with the branch it fetched
+    gh.setLogin("o2-owner"); const D10 = device("dev10"); const r10b = await run(D10, fixture("publish_version-create"));
+    const D1b = device("dev1"); await D1b.latest("artifacts/no-such--12345678");
+    const a1 = D1b.list().find((x) => x.folder === FA);
+    gh.setLogin("test-owner");
+    check("the list after a fetch for a view: a computer that never sent links the copies GitHub has; after a change of GitHub account the links name the account the branch was fetched from",
+      !!a9?.github && a9.github.includes("/test-owner/apad-private-notes/blob/") && r10b.sent === true && !!a1?.github && a1.github.includes("/o2-owner/apad-private-notes/blob/"),
+      JSON.stringify({ a9: a9?.github, s9: a9?.sent, a1: a1?.github, r10: r10b.sent })); }
+
   // ---- another repository of that name ----
   gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);
   const hc = G(RB("o-content"), "rev-parse", "main").out, r12 = await run(device("dev4"), fixture("publish_version-create"));

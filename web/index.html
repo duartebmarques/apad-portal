@@ -251,8 +251,12 @@
     </details>
   </section>
   <section class="m-page" data-page="artifacts" id="artifacts-sec" hidden><h3>Artifacts</h3>
-    <p class="m-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository. Open one to see it here.</p>
+    <p class="m-lead" id="art-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy. Open one to see it here.</p>
+    <p class="art-note" id="art-offline">APAD is not reachable right now, so this list may be out of date.</p>
+    <div class="art-note" id="art-nosend" hidden><p>No GitHub token is saved, so copies stay on this computer. Add one in APAD menu → Sign-in &amp; secrets; APAD then sends the copies to your private GitHub repository.</p><div class="row"><button type="button" id="art-signin">Open Sign-in &amp; secrets</button></div></div>
+    <p class="art-note" id="art-unsent" hidden>Copies marked <b>Not on GitHub yet</b> are sent to your private GitHub repository with the next copy and each time APAD starts.</p>
     <ul id="art-list"></ul>
+    <div id="art-err" class="art-note art-bad" hidden><p id="art-err-text"></p><div class="row"><button type="button" id="art-retry">Try again</button></div></div>
     <p id="art-msg" class="dim" role="status"></p>
   </section>
   <section class="m-page" data-page="settings" id="settings-sec" hidden><h3>Settings</h3>
@@ -281,7 +285,8 @@
 <dialog id="artview" aria-labelledby="artview-title">
   <div class="av-top"><button type="button" id="artview-back" class="av-back" aria-label="Back to the artifacts">&#8249; Back</button><h2 id="artview-title"></h2>
     <span class="av-links"><a id="artview-gh" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open on GitHub</a> <a id="artview-tab" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open in its own tab</a></span></div>
-  <p id="artview-msg" role="status" hidden></p>
+  <p id="artview-note" class="av-note" hidden></p>
+  <div id="artview-msg" role="status" hidden><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button></div></div>
   <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
 </dialog>
 <dialog id="task-confirm" aria-labelledby="task-title"><h2 id="task-title"></h2><p id="task-desc"></p><p class="dim">Its progress shows in APAD as a session; you do not need to type anything.</p>

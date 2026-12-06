@@ -168,7 +168,7 @@ async function artifactTour(p: Page) {
     await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/artifacts/view')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);setTimeout(()=>{window.fetch=f},800);location.hash='#artifact=${first.commit}:${first.folder}';return 1})()`); await Bun.sleep(400); });
   await p.ev(closeAll); await Bun.sleep(6000);
   await shoot(p, "artifact-view-error", "a link to a copy this computer does not have and cannot get (offline): the view says why", async (pg) => { await pg.ev(closeAll);
-    await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`/not on this computer/.test(document.getElementById('artview-msg').textContent)`, 20000); });
+    await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`/could not find this copy/.test(document.getElementById('artview-msg').textContent)`, 20000); });
   await shoot(p, "artifact-view-bad-link", "a link to a copy that was cut short (an incomplete commit id)", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=abc:artifacts/weekly-status--deadbeef';return 1})()`); await Bun.sleep(800); });
   await p.ev(closeAll);

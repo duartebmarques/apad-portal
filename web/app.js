@@ -1632,50 +1632,76 @@
   // its calls to the portal refused); a link `#artifact=<commit>:<folder>` opens it after the usual login (the commit
   // `latest`: the copy's newest version, the link given while the copy was still being sent) ----
   const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
-  const artWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? "date unknown" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+  // today: the time; this year: day and time; else the day with its year
+  const artWhen = (iso) => { const d = new Date(iso); if (isNaN(d)) return "date unknown"; const n = new Date();
+    if (d.toDateString() === n.toDateString()) return `today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+    return d.getFullYear() === n.getFullYear() ? d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { dateStyle: "medium" }); };
   const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
   // from the list: the server's link (the version GitHub has); from a link that names a commit (sent when the link was
   // given): the GitHub file of that very commit
   const artGithub = (a, fromMenu) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return !fromMenu && m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
+  // a failed call in plain words: no answer at all (APAD stopped, the network dropped) or the server's own sentence
+  const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD may have stopped, or the connection to it dropped." : e.message);
   let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
     const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
-    msg.textContent = ""; msg.className = "dim"; wait.textContent = "loading…"; ul.replaceChildren(wait);
-    let list;
-    try { list = (await api("/api/artifacts")).artifacts; } catch (e) { if (gen !== artListGen) return; ul.replaceChildren(); if (e.message !== "unauthorized") { msg.className = "err"; msg.textContent = `The list could not be loaded: ${e.message}`; } return; }
+    msg.textContent = ""; msg.className = "dim"; wait.textContent = "loading…"; ul.replaceChildren(wait); $("art-err").hidden = true;
+    let r;
+    try { r = await api("/api/artifacts"); } catch (e) {
+      if (gen !== artListGen) return; ul.replaceChildren();
+      if (e.message !== "unauthorized") { $("art-err-text").textContent = `The list could not be loaded. ${artWhy(e)}`; $("art-err").hidden = false; }
+      return;
+    }
     if (gen !== artListGen) return;
+    const list = r.artifacts, send = r.github !== false;
+    $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
+      : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
+    $("art-nosend").hidden = send;
+    $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
     ul.replaceChildren();
     if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
     for (const a of list) {
       const l = li("art"), b = document.createElement("button"); b.type = "button"; b.className = "art-row";
       const v = a.versions == null ? "versions unknown" : `${a.versions} ${a.versions === 1 ? "version" : "versions"}`;
-      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Claude Doc, shown as text" : "Page"} · ${v} · ${esc(artWhen(a.updated))}${a.sent ? "" : a.github ? " · newest version not on GitHub yet" : " · on this computer only, not on GitHub yet"}</small>`;
-      b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}`);
+      // a copy GitHub lacks gets a badge (with a sign-in: sent later; without: kept here, said once above the list)
+      const badge = a.sent ? "" : !send ? `<span class="art-badge local">On this computer only</span>` : a.github ? `<span class="art-badge">Newest version not on GitHub yet</span>` : `<span class="art-badge">Not on GitHub yet</span>`;
+      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Doc" : "Page"} · ${v} · ${esc(artWhen(a.updated))}</small>${badge}`;
+      b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}${a.sent ? "" : !send ? " (on this computer only)" : " (not on GitHub yet)"}`);
       b.onclick = () => openArtifact(a, true);
       l.append(b); ul.append(l);
     }
   }
+  $("art-retry").onclick = () => loadArtifacts();
+  $("art-signin").onclick = () => menuGo("signin");
+  // the view's message area: one sentence, optionally the Sign-in & secrets button
+  const artSay = (text, err = false, signin = false) => { const m = $("artview-msg"); m.className = err ? "av-msg err" : "av-msg"; $("artview-msg-text").textContent = text; $("artview-msg-act").hidden = !signin; m.hidden = !text; };
   async function openArtifact(a, fromMenu) {
-    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), m = $("artview-msg"), gh = artGithub(a, fromMenu);
+    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), gh = artGithub(a, fromMenu);
     artFromMenu = fromMenu;
     $("artview-title").textContent = a.title || artName(a.folder);
-    f.hidden = true; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href");
+    f.hidden = true; f.onload = null; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href"); $("artview-note").hidden = true;
     $("artview-gh").hidden = !gh; if (gh) $("artview-gh").href = gh;
-    m.className = "av-msg"; m.textContent = "Opening the copy…"; m.hidden = false;
+    artSay("Loading…");
     if (!d.open) d.showModal();
     $("artview-back").focus();
-    if (!(ART_COMMIT.test(a.commit || "") || a.commit === "latest") || !ART_FOLDER.test(a.folder || "")) { m.className = "av-msg err"; m.textContent = "This link to an artifact copy is not complete. Open the copy from APAD menu → Artifacts."; return; }
+    if (!(ART_COMMIT.test(a.commit || "") || a.commit === "latest") || !ART_FOLDER.test(a.folder || "")) { $("artview-title").textContent = "Link not complete"; artSay("This link to a copy is cut short. Open the copy from APAD menu → Artifacts.", true); return; }
     try {
       const r = await api("/api/artifacts/view", { method: "POST", body: JSON.stringify({ commit: a.commit, folder: a.folder }) });
       if (gen !== artGen || !d.open) return;
-      f.src = r.path; f.hidden = false; m.hidden = true;
       $("artview-tab").href = r.path; $("artview-tab").hidden = false;
+      $("artview-note").textContent = `${gh ? "Open on GitHub: your private repository, only you and the people you add can open it. " : ""}Open in its own tab: the link works for one hour.`; $("artview-note").hidden = false;
+      if (r.size === 0) { artSay("This copy is empty: what Claude published had no content.", true); return; }
+      // the frame is shown once its page has loaded (until then: Loading…); the page's own content is out of the portal's reach
+      f.onload = () => { if (gen !== artGen || !f.getAttribute("src")) return; f.hidden = false; artSay(""); };
+      f.src = r.path;
     } catch (e) {
       if (gen !== artGen) return;
       if (e.message === "unauthorized") { artPending = a; d.close(); return; } // the login comes first; the copy opens after it
-      m.className = "av-msg err"; m.textContent = e.message;
+      if (e.status === 404) { $("artview-title").textContent = "Not found"; artSay(`APAD could not find this copy, on this computer or in your private GitHub repository.${e.body && e.body.github === false ? " No GitHub token is saved, so APAD could not look there." : ""}`, true, !!e.body && e.body.github === false); return; }
+      artSay(`The copy could not be opened. ${artWhy(e)}`, true);
     }
   }
+  $("artview-signin").onclick = () => { $("artview").close(); openMenu("signin"); };
   // closing stops the page (its scripts end with the frame's document)
   $("artview").addEventListener("close", () => { artGen++; const f = $("artview-frame"); f.removeAttribute("src"); f.hidden = true; });
   $("artview-back").onclick = () => { const back = !artFromMenu; $("artview").close(); if (back) openMenu("artifacts"); };

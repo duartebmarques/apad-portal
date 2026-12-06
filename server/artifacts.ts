@@ -339,7 +339,7 @@ export class Artifacts {
     if (!pv.ok) { this.repo = null; return { sent: false, why: signInText(pv.why, pv.status), ...at }; }
     if (!pv.private) return { sent: false, why: publicText(), ...at };
     const url = remoteUrl(owner, name);
-    if (this.g(["remote", "get-url", "origin"]).code === 0) this.g(["remote", "set-url", "origin", url]); else this.g(["remote", "add", "origin", url]);
+    this.setOrigin(url);
     for (let round = 0; round < 2; round++) {
       const ls = await runGitNet(this.c, this.dir, ["ls-remote", "--heads", "origin", BRANCH], { token: a.token });
       if (ls.code !== 0) return { sent: false, why: netText(ls.err + ls.why), ...at };
@@ -400,6 +400,22 @@ export class Artifacts {
   /** `<origin>/#artifact=<commit>:<folder>`; the commit `latest` = the copy's newest version (resolved by latest()). */
   portalLink(commit: string, folder: string) { return `${this.c.origin()}/#artifact=${commit}:${folder}`; }
 
+  /** `origin` names the repository whose branch refs/remotes/origin/artifacts holds: on a change of repository (another
+   *  account) the old repository's tip is dropped with it, so a tip is never paired with the wrong repository. */
+  private setOrigin(url: string) {
+    const u = this.g(["remote", "get-url", "origin"]);
+    if (u.code === 0 && u.out.trim() === url) return;
+    this.g(u.code === 0 ? ["remote", "set-url", "origin", url] : ["remote", "add", "origin", url]);
+    this.g(["update-ref", "-d", `refs/remotes/origin/${BRANCH}`]);
+  }
+  private sendable: { token: string; at: number; ok: boolean } | null = null;
+  /** Can copies be sent (a GitHub sign-in: the settings' token, else the GitHub CLI's)? Asked at most once a minute. */
+  canSend(): boolean {
+    if (offline()) return false;
+    const t = this.c.token();
+    if (!this.sendable || this.sendable.token !== t || Date.now() - this.sendable.at > 60_000) this.sendable = { token: t, at: Date.now(), ok: !!signIn(t, this.c.gh) };
+    return this.sendable.ok;
+  }
   /** The repository the copies go to: the one of this server's last send, else the one this clone last sent to (its
    *  `origin`, kept across restarts), else null (never sent from this computer). */
   private knownRepo(): { owner: string; name: string } | null {
@@ -454,11 +470,12 @@ export class Artifacts {
     if (offline()) return Promise.resolve();
     return this.serial(async () => {
       const a = signIn(this.c.token(), this.c.gh); if (!a) return;
-      const me = this.repo ?? await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
+      const me = this.repo && this.repo.token === a.token ? this.repo : await whoami(a).then((w) => (w.ok ? { owner: w.login, name: NOTES_REPO } : null));
       if (!me) return;
       const pv = await stillPrivate(a, me.owner, me.name);
       if (!pv.ok || !pv.private) return; // public or unknown: nothing is read from it
-      await runGitNet(this.c, this.dir, ["fetch", "-q", remoteUrl(me.owner, me.name), `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
+      this.setOrigin(remoteUrl(me.owner, me.name)); // the remote branch and the repository it came from stay one pair (list() reads both)
+      await runGitNet(this.c, this.dir, ["fetch", "-q", "origin", `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
     }).catch(() => {});
   }
   /** A file of a copy (path relative to its folder, `/` only), or null. */
