@@ -14,6 +14,11 @@ process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
+/** Q4: a session's instructions, one append option: its own prompt file, then APAD's prompts/artifact-copy.md when
+ *  that file is there (the server here uses the real APAD folder's), joined by a blank line into one file. */
+const ART_PROMPT = join(APAD_DIR, "prompts", "artifact-copy.md");
+const appendText = (argv: string[]) => { const i = argv.indexOf("--append-system-prompt-file"); try { return i < 0 ? null : readFileSync(argv[i + 1], "utf8"); } catch { return null; } };
+const wantAppend = (own: string) => [readFileSync(own, "utf8"), ...(existsSync(ART_PROMPT) ? [readFileSync(ART_PROMPT, "utf8")] : [])].join("\n\n");
 // the playbook is a submodule: a checkout without it uses the tracked stand-in (its stamp sources and adoption check)
 const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
 const PB = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
@@ -282,7 +287,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
     const run1 = runs().at(-1), av: string[] = run1?.argv ?? [];
     const dIdx = av.indexOf("--disallowedTools"), denied = av.slice(dIdx + 1), allowed = av.slice(av.indexOf("--allowedTools") + 1, dIdx);
     check("helper: a visible session in the project — opening message first, prompts/integrate.md, allowed + denied lists, the PERSONAL guard last; an untrusted project's own settings and MCP off",
-      h1.status === 201 && h1.j.session?.mode === "integrate" && run1?.cwd === realpathSync.native(cl) && /^Please apply the playbook at /.test(av[0]) && av[av.indexOf("--append-system-prompt-file") + 1] === join(APAD_DIR, "prompts", "integrate.md")
+      h1.status === 201 && h1.j.session?.mode === "integrate" && run1?.cwd === realpathSync.native(cl) && /^Please apply the playbook at /.test(av[0]) && av.filter((x) => /^--append-system-prompt(-file)?(=|$)/.test(x)).length === 1 && appendText(av) === wantAppend(join(APAD_DIR, "prompts", "integrate.md"))
       && av[av.indexOf("--setting-sources") + 1] === "user" && av.includes("--strict-mcp-config") && allowed.some((t) => t.includes("adoption-check")) && !allowed.some((t) => /push|Edit|Write/.test(t))
       && ["Bash(git push *)", "Bash(git remote *)", "WebFetch"].every((t) => denied.includes(t)) && denied.some((t) => t.includes("/PERSONAL/**")) && av.indexOf("--settings") < dIdx, JSON.stringify(av));
     const b64 = Buffer.from("echo status-line-of-the-repo").toString("base64url"), sArg = av[av.indexOf("--settings") + 1] ?? "";

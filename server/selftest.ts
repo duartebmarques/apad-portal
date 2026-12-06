@@ -66,6 +66,14 @@ const GUARD_RULE = /^(Read|Edit|Write)\(\/\/.*\/(PERSONAL\/\*\*|state\/\*\*|APAD
 function guardAt(argv: string[]): number { const i = argv.lastIndexOf("--disallowedTools"); return i >= 0 && argv.slice(i + 1).some((a) => GUARD_RULE.test(a)) ? i : -1; }
 const guardOf = (argv: string[]) => { const i = guardAt(argv); return i < 0 ? [] : argv.slice(i + 1).filter((a) => GUARD_RULE.test(a)); };
 const userArgv = (argv: string[]) => { const i = guardAt(argv); return i < 0 ? argv : argv.slice(0, i); };
+/** Q4: APAD's own instructions (prompts/artifact-copy.md) go into every session when the file is there; the servers
+ *  this run starts use the real APAD folder's, so a session's argv holds one append option whether or not it exists.
+ *  `appendCount` counts those options, `appendText` reads the file one names, `wantAppend` is the text a session
+ *  whose own instructions are `own` (a helper's prompt file) must get: its own, then APAD's, joined by a blank line. */
+const ART_PROMPT = join(APAD_DIR, "prompts", "artifact-copy.md");
+const appendCount = (argv: string[]) => argv.filter((x) => /^--append-system-prompt(-file)?(=|$)/.test(x)).length;
+const appendText = (argv: string[]) => { const i = argv.indexOf("--append-system-prompt-file"); try { return i < 0 ? null : readFileSync(argv[i + 1], "utf8"); } catch { return null; } };
+const wantAppend = (own: string | null) => [own ? readFileSync(own, "utf8") : null, existsSync(ART_PROMPT) ? readFileSync(ART_PROMPT, "utf8") : null].filter((t) => t !== null).join("\n\n") || null;
 const permOf = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
 function check(name: string, ok: boolean, detail = "") {
   results.push({ name, ok, detail });
@@ -510,10 +518,13 @@ for await (const line of console) {
   const a = await launch({ path: proj, cols: 100, rows: 30, args: evil, label: "first\x07 \u202elabel" });
   const va = term(a.s.id); await va.ready(); await va.wait("ARGV:");
   const av = argvOf(va);
-  const si = av.indexOf("--session-id");
+  const si = av.indexOf("--session-id"), ri = av.indexOf("--remote-control"), mi = av.indexOf("--model");
   check("argv: settings injected, Remote Control named ‹device› · ‹project› · ‹label› (D95), extra args literal, session id preset",
-    av[0] === "--settings" && av[2] === "--remote-control" && av[3] === `${hostname()} · proj1 · first label` && av.slice(4, 9).join("|") === "--model|haiku|; touch PWNED|$(touch PWNED2)|`id`"
-    && si === 9 && av[10] === a.s.claudeSessionId && !existsSync(join(proj, "PWNED")) && !existsSync(join(proj, "PWNED2")), JSON.stringify(av.slice(2)));
+    av[0] === "--settings" && ri > 0 && av[ri + 1] === `${hostname()} · proj1 · first label` && mi > 0 && av.slice(mi, mi + 5).join("|") === "--model|haiku|; touch PWNED|$(touch PWNED2)|`id`"
+    && si > mi && av[si + 1] === a.s.claudeSessionId && !existsSync(join(proj, "PWNED")) && !existsSync(join(proj, "PWNED2")), JSON.stringify(av.slice(2)));
+  const fa = fullArgvOf(va), fai = fa.indexOf("--append-system-prompt-file");
+  check("argv: APAD's own instructions (prompts/artifact-copy.md) appended as one option when the file is there, none when it is not (Q4)",
+    existsSync(ART_PROMPT) ? appendCount(fa) === 1 && fa[fai + 1] === ART_PROMPT : appendCount(fa) === 0, JSON.stringify(fa.filter((x) => /^--append/.test(x) || x.endsWith(".md"))));
   check("label: control + bidi chars stripped on create", a.s.label === "first label", JSON.stringify(a.s.label));
   const transcript = join(tmp, "t.jsonl"); writeFileSync(transcript, "{}\n");
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
@@ -852,7 +863,7 @@ async function m4m5() {
   const ha = argvFromText(hv.text);
   const ai = ha.indexOf("--allowedTools"), pi = ha.indexOf("--append-system-prompt-file");
   check("helper: opening message first, setup prompt appended, exactly the config file + checks pre-allowed",
-    h1.status === 201 && /set up APAD/.test(ha[0]) && ha[pi + 1] === join(APAD_DIR, "prompts", "setup.md") && existsSync(ha[pi + 1])
+    h1.status === 201 && /set up APAD/.test(ha[0]) && pi > 0 && appendCount(ha) === 1 && appendText(ha) === wantAppend(join(APAD_DIR, "prompts", "setup.md"))
     && JSON.stringify(ha.slice(ai + 1, ha.indexOf("--disallowedTools"))) === JSON.stringify(["Bash(./apad config example)", "Bash(./apad config show)", "Bash(./apad config set *)", "Bash(./apad check-config)", "Bash(./apad doctor)"])
     && ha.slice(ha.indexOf("--disallowedTools") + 1).includes("Read(./APAD.config.md)") && ha.slice(ha.indexOf("--disallowedTools") + 1).includes("Edit(./APAD.config.md)")
     && ha.includes("--settings") && ha.includes("--session-id"), JSON.stringify(ha.slice(0, 1).concat(ha.slice(pi))));
@@ -1106,7 +1117,7 @@ async function m6() {
   const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push|rebase @\{u\}|rebase --continue|rebase --abort|stash push \*|stash pop|checkout -- \*|restore \*)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
     && tools.includes(`Read(${RP(r6)}/**)`) && tools.includes(`Edit(${RP(pb)}/**)`) && tools.includes("Bash(python3 bin/playbook-lint *)") && !tools.some((t) => /Bash\(git \*\)|Edit\(\/\/\*\*\)|Bash\(\*\)/.test(t));
   check("sync session: opening with digest + mark command, prompt appended, only narrow tools, cwd = playbook", sy.status === 201 && existsSync(digest) && readFileSync(digest, "utf8").includes(join(pA, "agent", "LEARNINGS.md"))
-    && sa.argv.includes(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.cwd === pb, JSON.stringify(tools));
+    && appendCount(sa.argv) === 1 && appendText(sa.argv) === wantAppend(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.cwd === pb, JSON.stringify(tools));
   // D60: the digest and the done file are in the run's own private folder in the OS temp folder — never in the
   // state folder, which the session's PERSONAL guard keeps out of reach; that guard is on the sync session too
   const runDir = require("node:path").dirname(digest), tmpReal = require("node:fs").realpathSync.native(require("node:os").tmpdir());
