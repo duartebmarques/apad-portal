@@ -4,7 +4,7 @@
 usage: python3 adoption-check <project folder> [--new] [--templates] [--list] [--help]
 --new   the project was created by bin/new-project: no adoption plan is required (A2 is skipped).
 --templates  only the checks a newer playbook can make fail in a project that passed before: the playbook
-        block in CLAUDE.md and the stamped state files (A3 A4 A5). A tool that keeps projects current runs this.
+        block in CLAUDE.md, the stamped state files, the CORE.md import and the routing hook (A3 A4 A5 A12 A13). A tool that keeps projects current runs this.
 --list  first print one line per check: PASS|FAIL|BLOCKED|SKIP <id> <text>.
 Last line, always exactly one:
   adoption-check: OK — <p>/<n> checks[, <b> blocked]                        exit 0: adoption is done
@@ -144,9 +144,9 @@ class Project:
         i, l = hits[0]
         path = l[len("Playbook (defaults): "):].split(" — ")[0].strip().strip("`").strip()
         full = os.path.join(self.root, os.path.expanduser(path))
-        if not path or not (os.path.isfile(os.path.join(full, "README.md"))
+        if not path or not (os.path.isfile(os.path.join(full, "CORE.md"))
                             and os.path.isdir(os.path.join(full, "patterns"))):
-            raise Fail("correct the path on the `Playbook (defaults):` line: no playbook (README.md and "
+            raise Fail("correct the path on the `Playbook (defaults):` line: no playbook (CORE.md and "
                        "patterns/) at %s" % (path or "<empty>"), "CLAUDE.md:%d" % (i + 1))
         return "CLAUDE.md names an existing playbook folder"
 
@@ -165,16 +165,24 @@ class Project:
 
     def a12(self):
         lines = self.need("CLAUDE.md")
-        tpl = next((l for l in self.block if l.startswith("Playbook (defaults): ")), "")
-        want = tpl.split(" — ", 1)[1].split(";")[0].strip() if " — " in tpl else ""
-        if not want:
-            raise Setup("the template's `Playbook (defaults):` line has no session-start instruction")
-        bare = lambda t: squash(re.sub(r"[`*_]", "", t))
-        if any(bare(want) in bare(l) for l in lines):
-            return "CLAUDE.md says to read the playbook README at session start"
+        for i, l in enumerate(lines):
+            for m in re.finditer(r"(?<![\w`])@(\S+?/CORE\.md)(?![\w.])", l):
+                target = os.path.join(self.root, os.path.expanduser(m.group(1)))
+                if os.path.isfile(target):
+                    return "CLAUDE.md loads the playbook's CORE.md (@-import)"
+                raise Fail("the @-import names no file: correct it to `@<playbook>/CORE.md` (no spaces in the path)",
+                           "CLAUDE.md:%d" % (i + 1))
         at = next((i + 1 for i, l in enumerate(lines) if l.startswith("Playbook (defaults): ")), 1)
-        raise Fail("add the template's instruction to the `Playbook (defaults):` line: `%s` (a session that "
-                   "never opens the README misses the core rules)" % want, "CLAUDE.md:%d" % at)
+        raise Fail("load the core rules into every session: put `@<playbook>/CORE.md` on the `Playbook (defaults):` "
+                   "line (%s)" % ADOPT, "CLAUDE.md:%d" % at)
+
+    def a13(self):
+        rel = os.path.join(".claude", "settings.local.json")
+        text = "\n".join(self.lines(rel) or [])
+        if "route-gate" in text:
+            return "route-gate is the pre-tool hook (.claude/settings.local.json)"
+        raise Fail("switch the routing hook on: run `python3 <playbook>/bin/route-gate --install <folder>`",
+                   rel.replace(os.sep, "/") + ":1")
 
     def a5(self):
         for rel in STATE:
@@ -245,7 +253,7 @@ class Project:
 
     def a10(self):
         rules, pat = [], os.path.join(PB, "patterns")
-        sources = ["README.md"] + sorted("patterns/" + f for f in listdir(pat) if f.endswith(".md"))
+        sources = ["CORE.md"] + sorted("patterns/" + f for f in listdir(pat) if f.endswith(".md"))
         for f in sources:
             for l in read_lines(os.path.join(PB, f)) or []:
                 m = RULE.match(l)
@@ -293,8 +301,8 @@ def squash(s):
     return re.sub(r"\s+", "", s).lower()
 
 
-CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12"]
-TEMPLATE_CHECKS = ["a3", "a4", "a5"]  # what bin/new-project --adopt repairs; --templates runs only these
+CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13"]
+TEMPLATE_CHECKS = ["a3", "a4", "a5", "a12", "a13"]  # what bin/new-project --adopt repairs; --templates runs only these
 
 
 def main(argv):

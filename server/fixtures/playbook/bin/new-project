@@ -94,3 +94,6 @@ while IFS= read -r -d '' f; do
   printf '%s' "$c" >"$d/$rel"; echo "new  $rel"
 done < <(find "$tpl" -type f -print0 | sort -z)
 if ((git)) && [[ ! -d $d/.git ]]; then git -C "$d" init -q && echo "git init ($name)"; fi
+# Contract step 11: switch the routing hook on (git-ignored settings), keeping settings already there.
+py=python3; command -v python3 >/dev/null 2>&1 || py=python
+"$py" "$pb/bin/route-gate" --install "$d"

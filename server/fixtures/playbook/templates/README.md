@@ -5,11 +5,12 @@ Contract for every stamper. Change the stamp by editing project/, never the stam
 3. Placeholders (no others exist): {{PLAYBOOK}} = absolute path of this playbook folder; {{TODAY}} = local date, YYYY-MM-DD.
 4. Run `git init` unless `--no-git` or `--adopt` was given or <target>/.git exists.
 5. Print a line per file, `new  <path>` or `skip <path>`, then `git init (<folder name>)` if step 4 ran. Exit 0; 2 = bad arguments; 3 = no project/.
-6. A second run prints only `skip` lines, changes nothing.
+6. A second run changes nothing (only `skip`, `already on` lines).
 Adopt mode (`--adopt`, existing project), only if CLAUDE.md existed before:
 7. The playbook block is every line of project/CLAUDE.md after its title, placeholders filled; each block line starts with `Playbook `.
 8. There remove each line starting with `Playbook (defaults):`, `Playbook state:` or `Playbook missing:` and each retired stamp line; write the block where the first removed line stood, or after the last line if none was. Change no other line.
 9. Print `merge CLAUDE.md` if the file changed, else `skip CLAUDE.md`.
 10. Before writing, refuse (exit 4) a path of steps 1-2 that a link takes outside the target or nowhere. CLAUDE.md linked to a file inside: step 8 edits that file.
 Retired stamp lines: the line "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`." and any line starting with "Reusable lessons (rules, workflows, tools another project could use)".
+11. Last, both modes: run `<playbook>/bin/route-gate --install <target>`.
 Stamped files hold fill-in lines (`<…>`); setup is done when `python3 bin/adoption-check <target> --new` prints OK.

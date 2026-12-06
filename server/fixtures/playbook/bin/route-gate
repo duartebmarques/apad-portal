@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""route-gate — a pre-tool hook that names the route file a step belongs to.
+
+usage: python3 route-gate          (the pending tool call as JSON on standard input)
+       python3 route-gate --list   (print the table: route file, what triggers it)
+       python3 route-gate --install <project folder>   (switch the hook on there; prints one line)
+
+An agent that has the core rules (CORE.md) often acts from the core rules alone and never opens the file its next step routes to.
+This hook is keyed on the step itself (the tool call), not on how the task was worded: the first time a session is
+about to do a routed kind of step without having opened that route file, the step is held back ONCE with one line
+naming the file; the repeat goes through. A route file counts as opened when a tool call names it (read, cat, grep).
+Each helper (its `agent_id`) counts as a session of its own: a route told to or opened by one helper is not counted
+for the coordinator or for another helper, and the other way round.
+The session the user talks to is the coordinator (CORE.md CO20): its first edit of a code file (not a state file, task
+file, doc or this playbook's own text) is held back once per session with one line naming the coordinator profile and
+DL1; the repeat goes through. A helper (a call carrying `agent_id`, or an `agent_type` other than coordinator) is
+never held for that.
+
+Input (the harness's hook protocol): `tool_name`, `tool_input` (`command` for a shell call, `file_path` for an
+edit, `notebook_path` for a notebook edit), `session_id`, `cwd` (the project folder), and `agent_id` / `agent_type` when the call comes from a helper or a session started as a role. Exit 0 = go on; exit 2 = held back, the reason on standard error. A failure of the hook
+itself allows the call. State: one small file per session and per helper in it (session.agent.json) in a folder of this user only: route-gate in the folder
+agentic-pipeline-playbook of the user's local data folder (%LOCALAPPDATA% on Windows, else $XDG_STATE_HOME, else
+.local/state in the home folder); files older than 14 days are removed.
+Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
+.claude/settings.local.json (keeping what is there; nothing when a route-gate hook is already set) and lists that
+file in the repository's info/exclude unless git already ignores it. Exit 0 installed or already there; 2 = bad
+folder or unreadable settings (nothing written).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+PLAYBOOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# (route file stem, what triggers it, pattern on a shell command)
+SHELL = [
+    ("testing-and-evidence", "running tests",
+     r"\b(pytest|unittest|(npm|bun|cargo|go|make)\s+(run\s+)?(test|check)\b|self-?test\S*|run-?tests?\S*)"),
+    ("code-review", "merging, tagging, picking commits",
+     r"\bgit\s+(merge|tag|cherry-pick)\b"),
+    ("autonomy-and-approval", "rewriting published history",
+     r"\bgit\s+push\b.*(--force\S*|\s-f\b)"),
+    ("deploy-pipeline", "building a release, packaging, installing",
+     r"\b(make\s+(all|install|release|dist)|\./(build|rebuild|deploy|install)\S*|docker\s+build)\b"),
+    ("concurrency-and-safety-guards", "starting or stopping a process",
+     r"\b(kill|pkill|killall|nohup)\b|&\s*$"),
+    ("benchmarks", "measuring speed",
+     r"\b(hyperfine|perf\s+stat)\b|^\s*time\s+\S"),
+    ("adopting-a-project", "bringing a project under the playbook",
+     r"\b(adoption-check|new-project\b.*--adopt)\b"),
+]
+# (route file stem, what triggers it, pattern on the path of a file about to be written)
+CODE = r"\.(ipynb|py|js|mjs|cjs|ts|tsx|jsx|c|h|cc|cpp|cs|rs|go|sh|ps1|rb|java|kt|swift|php|lua|vue|svelte|html|css)$"
+NOT_CODE = r"^(agent|docs)/"  # state files, task files and docs, relative to the project folder
+FILES = [
+    ("state-files", "recording a task, lesson, idea or defect",
+     r"/agent/(tasks/|LEARNINGS|IDEAS|EXPERIMENTS|KNOWN_ISSUES)"),
+    ("code-quality-and-change-hygiene", "changing code", CODE),
+]
+HELPERS = ("delegation-and-advisers", "starting a helper")
+OWN = ("CONTRIBUTING", "changing the playbook")
+COORD = "coordinator"  # pseudo route: the first code edit of the session the user talks to
+COORD_LINE = ("This session is the coordinator (CORE.md CO20): settle the design and hand the building to a role "
+              "agent; see {profile} and DL1 in {dl}. Edit code yourself only for a change of one file and a few "
+              "lines; then repeat the step.")
+
+
+def path_of(stem):
+    return os.path.join(PLAYBOOK, "CONTRIBUTING.md" if stem == "CONTRIBUTING" else os.path.join("patterns", stem + ".md"))
+
+
+def writes_file(tool, inp):
+    """The path a writing tool is about to change, '' for a shell call or a reading tool."""
+    path = next((inp[k] for k in ("file_path", "notebook_path") if isinstance(inp.get(k), str) and inp[k]), "")
+    if not path or isinstance(inp.get("command"), str) and inp.get("command"):
+        return ""
+    if re.match(r"(?i)(read|view|open|grep|glob|search|list|ls)", tool):
+        return ""
+    return path.replace("\\", "/")
+
+
+def in_playbook(rel):
+    return rel.startswith(PLAYBOOK.replace("\\", "/") + "/")
+
+
+def is_helper(call):
+    """A helper started for one job, or a session started as a role other than the coordinator."""
+    agent_type = str(call.get("agent_type") or "").strip().lower()
+    return bool(call.get("agent_id")) or bool(agent_type and agent_type != COORD)
+
+
+def coordinator_due(call, tool, inp):
+    rel = writes_file(tool, inp)
+    if not rel or not re.search(CODE, rel, re.I) or in_playbook(rel) or is_helper(call):
+        return False
+    cwd = str(call.get("cwd") or "").replace("\\", "/").rstrip("/")
+    if cwd and rel.startswith(cwd + "/"):
+        rel = rel[len(cwd) + 1:]
+    elif os.path.isabs(rel) or re.match(r"[A-Za-z]:/", rel):
+        rel = re.sub(r"^.*?/(?=(agent|docs)/)", "", rel)  # project folder unknown: any agent/ or docs/ counts
+    return not re.search(NOT_CODE, rel)
+
+
+def routes_for(tool, inp):
+    want = []
+    cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
+    if cmd:
+        want += [stem for stem, _, rx in SHELL if re.search(rx, cmd)]
+    rel = writes_file(tool, inp)
+    if rel:
+        if in_playbook(rel):
+            want.append(OWN[0])
+        else:
+            for stem, _, rx in FILES:
+                if re.search(rx, rel):
+                    want.append(stem)
+                    break
+    if tool in ("Agent", "Task"):
+        want.append(HELPERS[0])
+    return want
+
+
+def state_dir():
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    else:
+        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    d = os.path.join(base, "agentic-pipeline-playbook", "route-gate")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def prune(d, keep_s=14 * 86400):
+    now = time.time()
+    for n in os.listdir(d):
+        f = os.path.join(d, n)
+        try:
+            if n.endswith(".json") and now - os.lstat(f).st_mtime > keep_s:
+                os.remove(f)
+        except OSError:
+            pass
+
+
+def install(folder):
+    if not os.path.isdir(folder):
+        print(f"route-gate: no folder {folder}", file=sys.stderr)
+        return 2
+    rel = os.path.join(".claude", "settings.local.json")
+    path = os.path.join(folder, rel)
+    cfg = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            assert isinstance(cfg, dict)
+        except Exception:
+            print(f"route-gate: {path} is not a JSON object: fix it first; nothing written", file=sys.stderr)
+            return 2
+    pre = cfg.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    if any("route-gate" in str(h.get("command", "")) for e in pre if isinstance(e, dict)
+           for h in e.get("hooks") or [] if isinstance(h, dict)):
+        print(f"route-gate: already on in {rel}")
+    else:
+        script = os.path.abspath(__file__).replace("\\", "/")
+        pre.append({"matcher": "*", "hooks": [{"type": "command",
+                                                "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}]})
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+        print(f"route-gate: switched on in {rel}")
+    git = lambda *a: subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True)
+    try:
+        top = git("rev-parse", "--show-toplevel").stdout.strip()
+        own = top and os.path.realpath(top) == os.path.realpath(folder)  # never a parent repository's exclude
+        if own and git("check-ignore", "-q", rel).returncode != 0:
+            ex = git("rev-parse", "--git-path", "info/exclude").stdout.strip()
+            ex = ex if os.path.isabs(ex) else os.path.join(folder, ex)
+            os.makedirs(os.path.dirname(ex), exist_ok=True)
+            with open(ex, "a", encoding="utf-8") as f:
+                f.write("\n.claude/settings.local.json\n")
+    except OSError:
+        pass  # no git: nothing to ignore
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["--install"]:
+        if len(sys.argv) != 3:
+            print("usage: route-gate --install <project folder>", file=sys.stderr)
+            return 2
+        try:
+            return install(sys.argv[2])
+        except Exception as e:
+            print(f"route-gate: install failed ({type(e).__name__}: {e}); see the file above", file=sys.stderr)
+            return 2
+    if "--list" in sys.argv[1:]:
+        for stem, what, _ in SHELL + FILES + [HELPERS + ("",), OWN + ("",)]:
+            print(f"{stem}: {what}")
+        return 0
+    call = json.load(sys.stdin)
+    tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("session_id", "session")))[:60] or "session"
+    aid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("agent_id") or ""))[:60]
+    d = state_dir()
+    state_file = os.path.join(d, f"{sid}.{aid}.json" if aid else f"{sid}.json")  # a helper keeps its own state
+    new = not os.path.exists(state_file)
+    try:
+        with open(state_file) as f:
+            st = json.load(f)
+    except Exception:
+        st = {"read": [], "told": []}
+    blob = json.dumps(inp).replace("\\\\", "/")  # a path with backslashes counts like one with slashes
+    for m in re.finditer(r"patterns/([a-z-]+)\.md|(CONTRIBUTING)\.md", blob):
+        stem = m.group(1) or m.group(2)
+        if stem not in st["read"]:
+            st["read"].append(stem)
+    todo = [s for s in routes_for(tool, inp) if s not in st["read"] and s not in st["told"] and os.path.exists(path_of(s))]
+    coord = coordinator_due(call, tool, inp) and COORD not in st["told"]
+    st["told"] += todo + ([COORD] if coord else [])
+    tmp = f"{state_file}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, state_file)
+    if new:
+        prune(d)  # a new session: drop the state of sessions long gone
+    if not todo and not coord:
+        return 0
+    if coord:
+        print(COORD_LINE.format(profile=os.path.join(PLAYBOOK, "agents", "coordinator", "PROFILE.md"),
+                                dl=path_of(HELPERS[0])), file=sys.stderr)
+    if todo:
+        print(f"Playbook route for this step: read {', '.join(path_of(s) for s in todo)} first (once per session), "
+              "then repeat the step.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # a broken hook must not stop all work
+        print(f"route-gate: could not decide ({type(e).__name__}); allowed", file=sys.stderr)
+        sys.exit(0)

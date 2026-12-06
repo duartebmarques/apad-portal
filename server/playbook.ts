@@ -8,7 +8,7 @@ import { APAD_DIR, type Config } from "./config";
 import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
-import { replaceFile } from "./os";
+import { pythonArgv, replaceFile } from "./os";
 import { repoGuard } from "./gitsafe";
 import { movedTo } from "./release";
 
@@ -508,6 +508,17 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false):
   if (withGit && !existsSync(join(dir, ".git"))) {
     if (!Bun.which("git")) { gitMissing = true; out.push("git is not installed: a plain folder (no version history) — APAD menu → Health shows how to add Git"); }
     else if (Bun.spawnSync(["git", "-C", dir, "init", "-q"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0) out.push(`git init (${basename(resolve(dir))})`);
+  }
+  // contract step 11, both modes: the playbook's own route-gate switches the routing hook on (git-ignored settings)
+  const gate = join(pb, "bin", "route-gate");
+  if (existsSync(gate)) {
+    const py = pythonArgv();
+    if (!py) out.push("route-gate: not switched on: it needs Python 3, which is not installed on this computer");
+    else {
+      const r = Bun.spawnSync([...py, gate, "--install", dir], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+      const said = (r.stdout.toString() + r.stderr.toString()).trim();
+      if (said) out.push(said);
+    }
   }
   return { ok: true, out: out.join("\n"), gitMissing };
 }
