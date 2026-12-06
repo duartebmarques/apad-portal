@@ -590,3 +590,32 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--accent); }
 /* while the page cannot reach APAD the chips are not current, and at phone width they push the bar wider than the screen */
 #strip.offline #chips { display: none; }
 #integ [hidden], #suggest [hidden] { display: none !important; }
+/* ---- Artifacts: the list in the APAD menu and the rendered view (the page fills the screen under the portal's bar) ---- */
+#art-list li.art { padding: 0; }
+#art-list .art-row { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 9px 4px; color: var(--fg); background: none; min-width: 0; }
+#art-list .art-row:hover { background: var(--hover); }
+#art-list .art-t { display: block; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+#art-list .art-row small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+#art-list li.empty { color: var(--dim); font-style: italic; padding: 8px 0; font-size: 13px; border: 0; }
+#art-msg.err { color: var(--bad); }
+dialog#artview { background: var(--panel); color: var(--fg); border: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; overflow: hidden; }
+dialog#artview[open] { display: flex; flex-direction: column; }
+dialog#artview::backdrop { background: #000c; }
+dialog#artview [hidden] { display: none !important; }
+.av-top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+.av-top h2 { margin: 0; font-size: 15px; color: var(--fg); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-back { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; font-size: 13px; flex: none; }
+.av-back:hover { background: var(--hover); }
+.av-links { display: flex; gap: 8px; flex: none; }
+.av-links a { color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.av-links a:hover { background: var(--hover); }
+.av-msg { margin: 24px auto; padding: 0 16px; max-width: 40em; font-size: 14px; color: var(--dim); }
+.av-msg.err { color: var(--bad); }
+#artview-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+@media (max-width: 720px) {
+  .av-top { flex-wrap: wrap; row-gap: 6px; padding: 6px 8px; }
+  .av-top h2 { flex-basis: calc(100% - 100px); }
+  .av-links { flex-basis: 100%; }
+  .av-links a { flex: 1; text-align: center; }
+}
+@media (max-width: 720px), (pointer: coarse) { .av-back, .av-links a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; } #art-list .art-row { min-height: 44px; } }

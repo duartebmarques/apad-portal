@@ -181,6 +181,7 @@
     <button type="button" class="m-go" data-page="computer"><span class="m-n">This computer</span><small>start with it, menu and desktop</small></button>
     <button type="button" class="m-go" data-page="copy"><span class="m-n">Share APAD</span><small>a clean copy, without your data</small></button>
     <button type="button" class="m-go" data-page="playbook"><span class="m-n">Playbook</span><small id="nav-playbook">…</small></button>
+    <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Artifacts</span><small>copies of the pages Claude published</small></button>
     <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small>project folders and more</small></button>
     <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">tokens for Claude and GitHub</small></button>
     <div class="m-power"><button type="button" id="menu-restart">Restart APAD</button><button type="button" id="menu-stop">Stop APAD</button></div>
@@ -249,6 +250,11 @@
       <div class="row"><button type="button" data-task="playbook-status">Show the full playbook report</button> <button type="button" id="pbm-repoint">Find project files that point to an old playbook…</button> <button type="button" data-task="playbook-bump" id="pbm-bump">Save its version in APAD (developers)</button></div>
     </details>
   </section>
+  <section class="m-page" data-page="artifacts" id="artifacts-sec" hidden><h3>Artifacts</h3>
+    <p class="m-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository. Open one to see it here.</p>
+    <ul id="art-list"></ul>
+    <p id="art-msg" class="dim" role="status"></p>
+  </section>
   <section class="m-page" data-page="settings" id="settings-sec" hidden><h3>Settings</h3>
     <p class="m-lead">Changes apply within a few seconds; a few need a restart (APAD says so).</p>
     <div class="row"><button type="button" id="settings-ai">Let the Settings helper do it…</button> <small class="dim">a Claude Code session that asks you a few questions</small></div>
@@ -271,6 +277,12 @@
   </section>
   </div>
   </div>
+</dialog>
+<dialog id="artview" aria-labelledby="artview-title">
+  <div class="av-top"><button type="button" id="artview-back" class="av-back" aria-label="Back to the artifacts">&#8249; Back</button><h2 id="artview-title"></h2>
+    <span class="av-links"><a id="artview-gh" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open on GitHub</a> <a id="artview-tab" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open in its own tab</a></span></div>
+  <p id="artview-msg" role="status" hidden></p>
+  <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
 </dialog>
 <dialog id="task-confirm" aria-labelledby="task-title"><h2 id="task-title"></h2><p id="task-desc"></p><p class="dim">Its progress shows in APAD as a session; you do not need to type anything.</p>
   <details><summary>Show details</summary><p class="dim cmd-label">The exact command APAD runs, for someone helping you:</p><pre id="task-line"></pre></details>

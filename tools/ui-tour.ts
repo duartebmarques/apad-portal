@@ -145,15 +145,44 @@ const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
 const PAGES = "#menu .m-pages";
 const COPY_RESET = `(()=>{document.getElementById('copy-target').value='';const m=document.getElementById('copy-msg');m.textContent='';m.className='dim';document.getElementById('copy-go').textContent='Make the copy';document.getElementById('copy-go').className='primary';document.getElementById('token-explain').hidden=true;return 1})()`;
 const confirmOf = (page: string, click: string, adv = false) => async (pg: Page) => { await menuAt(page, adv)(pg); await pg.ev(`(()=>{const b=document.querySelector(${J(click)});if(b)b.click();return !!b})()`); await Bun.sleep(700); };
+// Artifacts: the list with copies (many, long titles), the rendered view (from the list and from a link), opening, an
+// error. The copies are recorded as the server records a publish (this computer only); a sent copy's GitHub link is
+// staged in the list's answer (a test run never reaches GitHub)
+async function artifactTour(p: Page) {
+  const { Artifacts } = await import("../server/artifacts");
+  const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
+  const page = (h: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h}</title><style>body{font:16px system-ui,sans-serif;margin:0;color:#1d2430;background:#f6f4ef}header{background:#1d2430;color:#fff;padding:22px 24px}h1{margin:0;font-size:24px}main{padding:16px 24px;max-width:46em}li{margin:6px 0}</style></head><body><header><h1>${h}</h1></header><main>${body}</main></body></html>\n`;
+  const titles = ["Release notes for the team", "Quarterly usage dashboard", "Onboarding checklist for new contributors to the data-tools project and its documentation site", "Sign-up form prototype", "Decision record: storage format", "Weekly status", "Bug triage board", "Design review notes"];
+  let first: any = null;
+  titles.forEach((t, i) => { const r = store.record({ kind: "version", id: `${(0xa1b2c3d0 + i).toString(16)}-0000-4000-8000-00000000000${i}`, title: t, url: null, versions: (i * 3) % 7 + 1,
+    content: page(t, `<p>What changed this week, in short.</p><ul><li>The usage meters show the reset time.</li><li>The sidebar header fits on one line.</li><li>Release notes are written for each version.</li></ul>`) }); if (i === 0) first = r; });
+  const gh = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/artifacts')return r;const j=await r.clone().json();for(const a of j.artifacts||[])a.github='https://github.com/sample-user/apad-private-notes/blob/'+a.commit+'/'+a.folder+'/'+a.entry;return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+  const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
+  await p.ev(gh);
+  await shoot(p, "menu-artifacts-list", "APAD menu → Artifacts with 8 copies (one long title), newest first", menuAt("artifacts"), PAGES);
+  const openRow = (title: string) => async (pg: Page) => { await menuAt("artifacts")(pg); await pg.waitFor(`document.querySelectorAll('#art-list .art-row').length > 0`, 5000); await pg.ev(`[...document.querySelectorAll('#art-list .art-row')].find((b)=>b.textContent.startsWith(${J(title)})).click(); 1`); await pg.waitFor(`!document.getElementById('artview-frame').hidden`, 8000); await Bun.sleep(600); };
+  await shoot(p, "artifact-view", "APAD menu → Artifacts → a copy: the rendered page under the portal's bar (Back, title, Open on GitHub, Open in its own tab)", openRow(titles[0]));
+  await shoot(p, "artifact-view-long", "the view of a copy with a long title", openRow(titles[2]));
+  await p.ev(closeAll); await p.ev(unfake);
+  await shoot(p, "artifact-view-loading", "the view while the copy is being opened (the server's answer held 6 s)", async (pg) => { await pg.ev(closeAll);
+    await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/artifacts/view')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);setTimeout(()=>{window.fetch=f},800);location.hash='#artifact=${first.commit}:${first.folder}';return 1})()`); await Bun.sleep(400); });
+  await p.ev(closeAll); await Bun.sleep(6000);
+  await shoot(p, "artifact-view-error", "a link to a copy this computer does not have and cannot get (offline): the view says why", async (pg) => { await pg.ev(closeAll);
+    await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`/not on this computer/.test(document.getElementById('artview-msg').textContent)`, 20000); });
+  await shoot(p, "artifact-view-bad-link", "a link to a copy that was cut short (an incomplete commit id)", async (pg) => { await pg.ev(closeAll);
+    await pg.ev(`(()=>{location.hash='#artifact=abc:artifacts/weekly-status--deadbeef';return 1})()`); await Bun.sleep(800); });
+  await p.ev(closeAll);
+}
 async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) }); // a saved key, for its Remove confirmation
   await shoot(p, "menu-checking", "APAD menu in the first seconds after opening: the health check is still running", async (pg) => { await pg.ev(closeAll); await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);document.getElementById('health-recheck').click();document.getElementById('apad-menu').click();setTimeout(()=>{window.fetch=f},500);return 1})()`); await Bun.sleep(300); }); // the check held for 6 s, so its running state is what the shot shows
   await shoot(p, "menu-open", "APAD menu opened from the sidebar, the health check done (a phone shows the list of sections first)", async (pg) => { await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, (z) => (z === "phone" ? "#menu .m-nav" : PAGES));
-  const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
+  const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["artifacts", "Artifacts (no copies yet)"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
   for (const [pg, what] of pages) {
     await shoot(p, `menu-${pg}`, `APAD menu → ${what}`, menuAt(pg), PAGES);
     if (await p.ev(`!!document.querySelector('#menu .m-page[data-page=${J(pg)}] details')`)) await shoot(p, `menu-${pg}-advanced`, `APAD menu → ${what}, with "Advanced" and every "Show …" part opened`, menuAt(pg, true), PAGES);
   }
+  await artifactTour(p);
   await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;

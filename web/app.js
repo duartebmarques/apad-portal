@@ -1483,6 +1483,7 @@
     const pg = document.querySelector(`#menu .m-page[data-page="${menuPage}"]`); if (pg) pg.scrollTop = 0;
     const pages = document.querySelector("#menu .m-pages"); if (pages) pages.scrollTop = 0;
     if (menuPage === "playbook") renderPbPage();
+    if (menuPage === "artifacts") loadArtifacts();
   }
   for (const b of document.querySelectorAll("#menu .m-go")) b.onclick = () => menuGo(b.dataset.page);
   $("menu-back").onclick = () => { $("menu").classList.remove("m-paged"); $("menu-where").textContent = ""; const b = document.querySelector(`#menu .m-go[data-page="${menuPage}"]`); if (b) b.focus(); };
@@ -1626,6 +1627,70 @@
       loadSecrets(); loadHealth();
     } catch (e) { if (e.message !== "unauthorized") { $("secrets-msg").textContent = e.message; if (info.devFolder) { $("daily-box").hidden = false; menuGo("computer"); $("daily-box").scrollIntoView({ block: "nearest" }); } } }
   }
+  // ---- Artifacts: the copies of what Claude published (kept in the private repository) — the list in the APAD menu and
+  // the rendered view. The page runs in a sandboxed frame from /v/<key>/ (an opaque origin: no portal storage, no token,
+  // its calls to the portal refused); a link `#artifact=<commit>:<folder>` opens it after the usual login ----
+  const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
+  const artWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? "date unknown" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+  const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
+  // the GitHub file of this very commit (a sent copy), else the server's link (the branch: works once sent)
+  const artGithub = (a) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
+  let artFromMenu = false, artGen = 0, artPending = null;
+  async function loadArtifacts() {
+    const ul = $("art-list"), msg = $("art-msg"), wait = li("empty");
+    msg.textContent = ""; msg.className = "dim"; wait.textContent = "loading…"; ul.replaceChildren(wait);
+    let list;
+    try { list = (await api("/api/artifacts")).artifacts; } catch (e) { ul.replaceChildren(); if (e.message !== "unauthorized") { msg.className = "err"; msg.textContent = `The list could not be loaded: ${e.message}`; } return; }
+    ul.replaceChildren();
+    if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
+    for (const a of list) {
+      const l = li("art"), b = document.createElement("button"); b.type = "button"; b.className = "art-row";
+      const v = a.versions == null ? "versions unknown" : `${a.versions} ${a.versions === 1 ? "version" : "versions"}`;
+      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Claude Doc, shown as text" : "Page"} · ${v} · ${esc(artWhen(a.updated))}${a.github ? "" : " · not on GitHub yet"}</small>`;
+      b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}`);
+      b.onclick = () => openArtifact(a, true);
+      l.append(b); ul.append(l);
+    }
+  }
+  async function openArtifact(a, fromMenu) {
+    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), m = $("artview-msg"), gh = artGithub(a);
+    artFromMenu = fromMenu;
+    $("artview-title").textContent = a.title || artName(a.folder);
+    f.hidden = true; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href");
+    $("artview-gh").hidden = !gh; if (gh) $("artview-gh").href = gh;
+    m.className = "av-msg"; m.textContent = "Opening the copy…"; m.hidden = false;
+    if (!d.open) d.showModal();
+    $("artview-back").focus();
+    if (!ART_COMMIT.test(a.commit || "") || !ART_FOLDER.test(a.folder || "")) { m.className = "av-msg err"; m.textContent = "This link to an artifact copy is not complete. Open the copy from APAD menu → Artifacts."; return; }
+    try {
+      const r = await api("/api/artifacts/view", { method: "POST", body: JSON.stringify({ commit: a.commit, folder: a.folder }) });
+      if (gen !== artGen || !d.open) return;
+      f.src = r.path; f.hidden = false; m.hidden = true;
+      $("artview-tab").href = r.path; $("artview-tab").hidden = false;
+    } catch (e) {
+      if (gen !== artGen) return;
+      if (e.message === "unauthorized") { artPending = a; d.close(); return; } // the login comes first; the copy opens after it
+      m.className = "av-msg err"; m.textContent = e.message;
+    }
+  }
+  // closing stops the page (its scripts end with the frame's document)
+  $("artview").addEventListener("close", () => { artGen++; const f = $("artview-frame"); f.removeAttribute("src"); f.hidden = true; });
+  $("artview-back").onclick = () => { const back = !artFromMenu; $("artview").close(); if (back) openMenu("artifacts"); };
+  function artFromHash() {
+    const m = /^#artifact=([^:]*):(.*)$/.exec(location.hash); if (!m) return false;
+    history.replaceState(null, "", location.pathname + location.search); // the link is used once; a reload does not reopen it
+    let folder = m[2]; try { folder = decodeURIComponent(folder); } catch {}
+    artPending = { commit: m[1].toLowerCase(), folder };
+    return true;
+  }
+  async function openPending() {
+    const a = artPending; if (!a) return; artPending = null;
+    let known = null;
+    try { known = (await api("/api/artifacts")).artifacts.find((x) => x.folder === a.folder) || null; } catch (e) { if (e.message === "unauthorized") { artPending = a; return; } }
+    openArtifact({ ...a, title: known ? known.title : "", github: known ? known.github : null }, false);
+  }
+  artFromHash();
+  addEventListener("hashchange", () => { if (artFromHash() && token) openPending(); });
   // D60: Create my daily APAD (development folder only)
   $("daily-tests").onclick = async () => { // E2E-02: the tests as a visible task, never a command for the user
     try { fit.fit(); const r = await api("/api/tasks/selftest", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("menu").close(); attach(r.session);
@@ -1904,6 +1969,7 @@
       lastProjects = pr;
       setUsage(us);
       setSessions(se.sessions);
+      openPending(); // an artifact link this page was opened with
       if (!events) openEvents();
       if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); setInterval(releaseAuto, 3600e3); } // D68, D118
     } catch (e) {

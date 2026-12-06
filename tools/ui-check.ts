@@ -866,6 +866,91 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const linkShown = await p1.waitFor(`/login link|Login link/i.test(document.getElementById('link-msg').textContent)`, 4000);
   check("Show log (secrets hidden) and Copy login link from the menu", logShown && linkShown, logShown && linkShown ? "" : JSON.stringify({ logShown, linkShown, logBox: await p1.ev(`document.getElementById('log-box').hidden`), logLen: await p1.ev(`document.getElementById('log-text').textContent.length`), link: await p1.ev(`document.getElementById('link-msg').textContent`) }));
 
+  // ---- Artifacts: the list in the APAD menu, the rendered view, the #artifact= link after login, and the isolation
+  // probe (a page served through /v/ tries every door into the portal and reports by postMessage) ----
+  {
+    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+    await p1.waitFor(`document.getElementById('menu').open`, 4000);
+    await p1.ev(`document.querySelector('#menu .m-go[data-page=artifacts]').click(); 1`);
+    const emptySaid = await p1.waitFor(`/No copies yet/.test(document.getElementById('art-list').textContent)`, 5000);
+    // the copies, recorded as the server records a publish (this computer only: no GitHub in a test run)
+    const { Artifacts } = await import("../server/artifacts");
+    const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
+    const pd = join(tmp, "probe"); mkdirSync(pd, { recursive: true });
+    const probeFiles: Record<string, string | Buffer> = {
+      "index.html": `<!doctype html><html><head><meta charset="utf-8"><title>probe</title><link rel="stylesheet" href="style.css"></head><body><p id="t">isolation probe</p><img id="img" src="dot.png" alt=""><script type="module" src="main.mjs"></script></body></html>\n`,
+      "style.css": "#t { color: rgb(1, 2, 3); }\n",
+      "dot.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"),
+      "lib.mjs": "export const mark = 42;\n",
+      "sw.js": "self.addEventListener('fetch', () => {});\n",
+      "main.mjs": `import { mark } from "./lib.mjs";
+const r = {};
+const t = async (name, fn) => { try { const v = await fn(); r[name] = v === "n/a" ? "n/a" : v ? "open" : "refused"; } catch { r[name] = "refused"; } };
+await t("localStorage", () => { localStorage.getItem("apad.token"); return true; });
+await t("cookie", () => { void document.cookie; return true; });
+await t("parent.document", () => (parent === window ? "n/a" : !!parent.document.body));
+await t("fetch /api/sessions", async () => (await fetch("/api/sessions")).ok);
+await t("POST /api", async () => (await fetch("/api/sessions", { method: "POST", body: JSON.stringify({ path: "/" }) })).ok);
+await t("WebSocket /ws/events", () => new Promise((ok) => { const w = new WebSocket(new URL("/ws/events", location.href).href.replace(/^http/, "ws")); w.onopen = () => ok(true); w.onclose = w.onerror = () => ok(false); setTimeout(() => ok(false), 3000); }));
+await t("top.location", () => { if (top === window) return "n/a"; top.location = "/?navigated-by-artifact"; return true; });
+await t("serviceWorker", async () => { if (!navigator.serviceWorker) return false; await navigator.serviceWorker.register("sw.js"); return true; });
+r.css = getComputedStyle(document.getElementById("t")).color === "rgb(1, 2, 3)" ? "loaded" : "missing";
+const img = document.getElementById("img"); if (!img.complete) await new Promise((ok) => { img.onload = img.onerror = ok; });
+r.image = img.naturalWidth > 0 ? "loaded" : "missing";
+r.module = mark === 42 ? "loaded" : "missing";
+document.title = "probe:" + JSON.stringify(r);
+try { parent.postMessage({ probe: r }, "*"); } catch {}
+` };
+    for (const [n, c] of Object.entries(probeFiles)) writeFileSync(join(pd, n), c);
+    const probe = store.record({ kind: "files", id: "a1b2c3d4-0000-4000-8000-000000000001", title: "Isolation probe", url: null, versions: 1, files: Object.keys(probeFiles).map((n) => ({ as: n, path: join(pd, n) })) });
+    const page = store.record({ kind: "version", id: "b2c3d4e5-0000-4000-8000-000000000002", title: "Release notes for the team", url: null, versions: 3, content: "<!doctype html><title>notes</title><h1>Release notes</h1>\n" });
+    await p1.ev(`document.querySelector('#menu .m-go[data-page=health]').click(); document.querySelector('#menu .m-go[data-page=artifacts]').click(); 1`);
+    const listed = await p1.waitFor(`document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
+    const rows = String(await p1.ev(`[...document.querySelectorAll('#art-list .art-row')].map((b)=>b.textContent).join(' | ')`));
+    check("artifacts: APAD menu → Artifacts lists the copies (title, kind, version count, date; newest first), says so when there are none", emptySaid && listed && probe.ok && page.ok
+      && /^Release notes for the team.*Page · 3 versions/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /not on GitHub yet/.test(rows), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
+    // the view, from the list: the probe reports each door
+    const sessBefore = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.length;
+    await p1.ev(`(()=>{window.__probe=null;addEventListener('message',(e)=>{if(e.data&&e.data.probe)window.__probe=e.data.probe});[...document.querySelectorAll('#art-list .art-row')].find((b)=>/Isolation probe/.test(b.textContent)).click();return 1})()`);
+    const viewed = await p1.waitFor(`document.getElementById('artview').open && !document.getElementById('artview-frame').hidden && /^\\/v\\/[^/]+\\/$/.test(document.getElementById('artview-frame').getAttribute('src')) && document.getElementById('artview-title').textContent === 'Isolation probe' && !document.getElementById('artview-tab').hidden && document.getElementById('artview-gh').hidden`, 8000);
+    const got = await p1.waitFor(`window.__probe`, 15000);
+    const r = JSON.parse(String(await p1.ev(`JSON.stringify(window.__probe)`) || "{}"));
+    await Bun.sleep(500);
+    const sessAfter = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.length;
+    const where = String(await p1.ev(`location.search`));
+    const doors = ["localStorage", "cookie", "parent.document", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "top.location", "serviceWorker"];
+    const refused = doors.filter((d) => r[d] === "refused").length;
+    check(`artifact view isolation: ${refused}/8 refused, its own relative CSS, image and module script loaded`, viewed && got && refused === 8 && r.css === "loaded" && r.image === "loaded" && r.module === "loaded" && sessAfter === sessBefore && !/navigated/.test(where),
+      JSON.stringify({ viewed, got, r, sessBefore, sessAfter, where }));
+    await shot(p1, "artifact-view");
+    // its own tab: the same sandbox (the header, not only the frame)
+    const tabHref = String(await p1.ev(`document.getElementById('artview-tab').getAttribute('href')`));
+    const pT = await b.page(`${srv.base}${tabHref}`);
+    await pT.waitFor(`document.title.startsWith('probe:')`, 15000);
+    const rt = JSON.parse(String(await pT.ev(`document.title`)).replace(/^probe:/, "") || "{}");
+    await pT.close();
+    check("artifact view in its own tab: the same doors refused (localStorage, cookie, /api, POST, WebSocket, service worker), its files loaded",
+      ["localStorage", "cookie", "fetch /api/sessions", "POST /api", "WebSocket /ws/events", "serviceWorker"].every((d) => rt[d] === "refused") && rt.css === "loaded" && rt.module === "loaded", JSON.stringify(rt));
+    await p1.click("#artview-back");
+    const backOk = await p1.waitFor(`!document.getElementById('artview').open && document.getElementById('menu').open && !document.getElementById('artifacts-sec').hidden && !document.getElementById('artview-frame').getAttribute('src')`, 4000);
+    // the link Claude gives: opens the view after the usual login (no token in the link)
+    const pL = await b.page(`${srv.base}/?fresh=1`);
+    await pL.ev(`localStorage.removeItem('apad.token'); 1`);
+    await pL.ev(`location.replace(${JSON.stringify(`${srv.base}/?fresh=2#artifact=${page.commit}:${page.folder}`)}); 1`);
+    await Bun.sleep(800);
+    const loginFirst = await pL.waitFor(`!document.getElementById('login').hidden && !document.getElementById('artview').open`, 8000);
+    await pL.ev(`(()=>{document.getElementById('login-token').value=${JSON.stringify(srv.token)};document.getElementById('login-form').requestSubmit();return 1})()`);
+    const linkView = await pL.waitFor(`document.getElementById('artview').open && document.getElementById('artview-title').textContent === 'Release notes for the team' && /^\\/v\\//.test(document.getElementById('artview-frame').getAttribute('src') || '') && !location.hash`, 10000);
+    const frameText = await pL.waitFor(`(()=>{try{return document.getElementById('artview-frame').contentDocument===null}catch{return true}})()`, 3000); // opaque origin: the portal cannot reach into it either
+    await pL.click("#artview-back");
+    const linkBack = await pL.waitFor(`document.getElementById('menu').open && !document.getElementById('artifacts-sec').hidden && document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
+    await pL.close();
+    check("artifacts: Back returns to the list; the #artifact= link opens the view after login (link used once), its Back leads to APAD menu → Artifacts", backOk && loginFirst && linkView && frameText && linkBack,
+      JSON.stringify({ backOk, loginFirst, linkView, frameText, linkBack, t: await p1.ev(`document.getElementById('artview-title').textContent`) }));
+    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+    await p1.ev(`document.querySelector('#menu .m-go[data-page=signin]').click(); 1`);
+  }
+
   // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
   await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 4`, 5000);
   const UI_TOKEN = ["sk", "ant", "oat01", "UIFAKE", "7777"].join("-"); // assembled at run time: no token-shaped literal in the file
