@@ -1,5 +1,5 @@
 // Artifact copies: APAD's PostToolUse hook, injected into APAD-launched sessions via `claude --settings` beside the
-// done sound's Stop hook and started the same way (`bun '<this file>' <apad session id>`, server/usage.ts). Claude Code
+// done sound's Stop hook and started the same way (`bun.exe '<this file>' <apad session id>`, server/usage.ts). Claude Code
 // runs it after an artifact publish (matcher: server/usage.ts TOOL_MATCHER). It hands the call to the APAD server
 // through files — <usage dir>/<id>.artifacts/<time>-<pid>.req.json (0600, written atomically) — waits for the server's
 // <same>.ans.json (at most 20 s), and gives its text to Claude as `additionalContext`. No answer in time: the server's

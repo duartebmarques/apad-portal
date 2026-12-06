@@ -1,5 +1,5 @@
 // D111 done sound: APAD's Stop hook, injected into APAD-launched sessions via `claude --settings` next to the
-// status-line wrapper and started the same way (`bun '<this file>' <apad session id>`, server/usage.ts). Claude
+// status-line wrapper and started the same way (`bun.exe '<this file>' <apad session id>`, server/usage.ts). Claude
 // Code runs it when it has finished its turn and waits for the user. It marks <usage dir>/<id>.done with the
 // current time (atomic; errors ignored), prints nothing and exits 0, so Claude Code carries on as without it.
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";

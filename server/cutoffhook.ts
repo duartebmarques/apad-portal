@@ -1,5 +1,5 @@
 // D121 Usage cutoff notes: APAD's PostToolUse and UserPromptSubmit hook, injected into every APAD-launched session
-// (helpers too) via `claude --settings` and started the same way as the done hook (`bun '<this file>' <apad session id>
+// (helpers too) via `claude --settings` and started the same way as the done hook (`bun.exe '<this file>' <apad session id>
 // <event>`, server/usage.ts). It reads the account usage APAD keeps (<state>/usage-account.json beside the usage
 // folder) and, once per threshold (85 %, 95 %) per window (5-hour, weekly) per session, tells Claude to record its
 // resume point before the cutoff (server/cutoff.ts). Silent otherwise; it never blocks: exit 0 on every path.

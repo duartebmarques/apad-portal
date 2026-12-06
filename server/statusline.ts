@@ -1,7 +1,7 @@
 // APAD status-line wrapper (M3, R11: the same on Linux and Windows), injected into APAD-launched sessions via
 // `claude --settings`. Claude Code runs the command through sh/bash (Linux, Git Bash on Windows) or PowerShell
 // (Windows without Git for Windows); the command line is built so all of them read it the same way:
-//   bun '<this file>' <apad session id> <original status-line command, base64url, or ->
+//   bun.exe '<this file>' <apad session id> <original status-line command, base64url, or ->
 // 1) saves the status JSON Claude Code feeds on stdin to <usage dir>/<id>.json (atomic; errors ignored),
 // 2) runs the user's own status-line command with the same stdin the way Claude Code would; its output passes
 //    through untouched.

@@ -449,12 +449,19 @@ async function m2m3() {
     const noop = join(capDir, "noop.ts"); writeFileSync(noop, "");
     // floor and wrapper in alternating pairs, best of 3 each: both see the same machine moment (a load spike between a
     // floor-first series and the wrapper series would count against the wrapper)
-    const fBun = () => run(sh0(WINT ? `bun '${noop.replace(/\\/g, "/")}'` : `'${process.execPath}' '${noop}'`)), fUser = () => run(innerPs ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", up] : WINT ? [gitBash!, "-c", up] : ["sh", "-c", up]);
+    const fBun = () => run(sh0(WINT ? `bun.exe '${noop.replace(/\\/g, "/")}'` : `'${process.execPath}' '${noop}'`)), fUser = () => run(innerPs ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", up] : WINT ? [gitBash!, "-c", up] : ["sh", "-c", up]);
     let floorBun = Infinity, floorUser = Infinity, tUser = Infinity, tNone = Infinity;
     for (let k = 0; k < 3; k++) { floorBun = Math.min(floorBun, fBun()); await Bun.sleep(1); tNone = Math.min(tNone, sh("").ms); await Bun.sleep(1); floorUser = Math.min(floorUser, fUser()); await Bun.sleep(1); tUser = Math.min(tUser, sh(up).ms); await Bun.sleep(1); }
     const limit = (floor: number) => floor * 1.15 + 150;
     check(`wrapper (${name}): fast — at most 15 % + 150 ms over this machine's own time to start the same programs`, tUser <= limit(floorBun + floorUser) && tNone <= limit(floorBun),
       `with a user command ${tUser.toFixed(0)} ms (floor ${(floorBun + floorUser).toFixed(0)}), without ${tNone.toFixed(0)} ms (floor ${floorBun.toFixed(0)})`);
+  }
+  if (WINT && gitBash) { // a folder used on both systems: Linux's Bun named plain `bun` earlier on PATH must not be the one Git Bash starts
+    const fake = join(tmp, "linux bun"); mkdirSync(fake, { recursive: true }); writeFileSync(join(fake, "bun"), "\x7fELF\x02\x01\x01\0not a Windows program");
+    const env: Record<string, string> = { ...ce({ apiKey: "", oauthToken: "", configDir: "" } as any), APAD_USAGE_DIR: capDir };
+    const pk = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path"; env[pk] = `${fake};${env[pk] ?? ""}`;
+    const r = Bun.spawnSync([gitBash, "-c", wrapperCommand(capFile, "")], { stdin: new TextEncoder().encode(feed), stdout: "pipe", stderr: "pipe", env });
+    check("wrapper (Git Bash): a Linux `bun` beside APAD's Windows one is never started", r.exitCode === 0 && r.stdout.toString() === "\x1b[0m", JSON.stringify([r.exitCode, r.stderr.toString().slice(0, 300)]));
   }
   if (WINT && !gitBash) log("skip: Git Bash status line (Git for Windows not installed here)");
 

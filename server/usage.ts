@@ -42,8 +42,10 @@ export function originalStatusLine(cfg: Config, projectDir: string, projectSetti
 
 /** The status-line command APAD injects (R11: one wrapper, server/statusline.ts, on both systems).
  *  Linux: sh reads it — full, quoted paths. Windows: Claude Code runs it through Git Bash OR PowerShell, which
- *  agree only on a bare program name followed by single-quoted words: `bun '<C:/…/statusline.ts>' <id> <b64>`
- *  (`bun` = the user's own, else APAD's, appended to the session's PATH by childEnv). The session id and the
+ *  agree only on a bare program name followed by single-quoted words: `bun.exe '<C:/…/statusline.ts>' <id> <b64>`
+ *  (the user's own Bun, else APAD's, appended to the session's PATH by childEnv). `bun.exe`, never `bun`: Git Bash
+ *  takes a file named exactly `bun` first, and a folder used on both systems holds Linux's `runtime/bun` beside
+ *  `runtime/bun.exe` ("cannot execute binary file"). The session id and the
  *  original command travel as [A-Za-z0-9_-] only; null = this folder's path cannot be written that way. */
 export function wrapperCommand(usageFile: string, origCmd: string): string | null {
   const id = basename(usageFile).replace(/\.json$/, ""), b64 = origCmd ? Buffer.from(origCmd, "utf8").toString("base64url") : "-";
@@ -55,7 +57,7 @@ export function bunCommand(file: string, args: string[]): string | null {
   if (!WIN) return [shq(process.execPath), shq(file), ...args].join(" ");
   const script = file.replace(/\\/g, "/");
   if (script.includes("'")) return null; // a ' in the folder path: neither shell's quoting covers both
-  return [`bun '${script}'`, ...args].join(" ");
+  return [`bun.exe '${script}'`, ...args].join(" ");
 }
 
 /** D111: Claude Code's Stop hook (it has finished its turn and waits for the user) → server/donehook.ts marks
