@@ -26,6 +26,7 @@ const gh = githubStandIn(), GB = join(base, "github");
 process.env.APAD_TEST_GITHUB_API = gh.url; process.env.APAD_TEST_GITHUB_BASE = GB;
 delete process.env.APAD_NO_FETCH;
 const TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
+const TOKEN2 = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`; // another account's token
 const REC = join(base, "git-argv.jsonl");
 writeFileSync(join(base, "git-rec.ts"), `require("node:fs").appendFileSync(${JSON.stringify(REC)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 const r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
@@ -254,12 +255,14 @@ try {
     const a9 = D9.list().find((x) => x.folder === FA);
     // another account: a fetch for a view (after a restart) moves `origin` with the branch it fetched
     gh.setLogin("o2-owner"); const D10 = device("dev10"); const r10b = await run(D10, fixture("publish_version-create"));
+    // the same server lifetime: D1 sent with the first account's token; a token of the other account, then a fetch for a view
+    tokenNow = TOKEN2; await D1.latest("artifacts/no-such--12345678"); const a1s = D1.list().find((x) => x.folder === FA); tokenNow = TOKEN;
     const D1b = device("dev1"); await D1b.latest("artifacts/no-such--12345678");
     const a1 = D1b.list().find((x) => x.folder === FA);
     gh.setLogin("test-owner");
-    check("the list after a fetch for a view: a computer that never sent links the copies GitHub has; after a change of GitHub account the links name the account the branch was fetched from",
-      !!a9?.github && a9.github.includes("/test-owner/apad-private-notes/blob/") && r10b.sent === true && !!a1?.github && a1.github.includes("/o2-owner/apad-private-notes/blob/"),
-      JSON.stringify({ a9: a9?.github, s9: a9?.sent, a1: a1?.github, r10: r10b.sent })); }
+    check("the list after a fetch for a view: a computer that never sent links the copies GitHub has; after a change of GitHub account the links name the account the branch was fetched from, in the same server lifetime and after a restart",
+      !!a9?.github && a9.github.includes("/test-owner/apad-private-notes/blob/") && r10b.sent === true && !!a1?.github && a1.github.includes("/o2-owner/apad-private-notes/blob/") && !!a1s?.github && a1s.github.includes("/o2-owner/apad-private-notes/blob/"),
+      JSON.stringify({ a9: a9?.github, a1s: a1s?.github, a1: a1?.github, r10: r10b.sent })); }
 
   // ---- another repository of that name ----
   gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);
@@ -270,7 +273,7 @@ try {
   // ---- the token; the words ----
   const argvs = readFileSync(REC, "utf8"), cfgs = ["dev1", "dev2"].flatMap((d) => [join(base, d, "notes", "artifacts", "config"), join(base, d, "notes", "main", ".git", "config")]).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");
   const apiAuth = gh.seen.filter((s) => s.host === "api" && s.auth);
-  check("token: in no git argv, no repository config, no answer; the API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !cfgs.includes(TOKEN) && cfgs.includes("apad-private-notes") && !answers.join("\n").includes(TOKEN) && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.length} ${apiAuth.length}`);
+  check("token: in no git argv, no repository config, no answer; the API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !cfgs.includes(TOKEN) && cfgs.includes("apad-private-notes") && !answers.join("\n").includes(TOKEN) && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}` || s.auth === `Bearer ${TOKEN2}`) && !argvs.includes(TOKEN2) && !cfgs.includes(TOKEN2) && !answers.join("\n").includes(TOKEN2), `${argvs.length} ${apiAuth.length}`);
   const loud = answers.filter((t) => FORBIDDEN.test(t));
   check("no answer holds a command (no backtick, gh, ./apad or git followed by a space)", answers.length > 20 && loud.length === 0, loud.join(" || "));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

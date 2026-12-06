@@ -1678,7 +1678,7 @@
   async function openArtifact(a, fromMenu) {
     const gen = ++artGen, d = $("artview"), f = $("artview-frame"), gh = artGithub(a, fromMenu);
     artFromMenu = fromMenu;
-    $("artview-title").textContent = a.title || artName(a.folder);
+    $("artview-title").textContent = a.title || "Artifact"; // the list's title; a link this computer has no title for: "Artifact"
     f.hidden = true; f.onload = null; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href"); $("artview-note").hidden = true;
     $("artview-gh").hidden = !gh; if (gh) $("artview-gh").href = gh;
     artSay("Loading…");

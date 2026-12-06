@@ -475,6 +475,7 @@ export class Artifacts {
       const pv = await stillPrivate(a, me.owner, me.name);
       if (!pv.ok || !pv.private) return; // public or unknown: nothing is read from it
       this.setOrigin(remoteUrl(me.owner, me.name)); // the remote branch and the repository it came from stay one pair (list() reads both)
+      this.repo = { owner: me.owner, name: me.name, token: a.token }; // and the repository this server knows is that one
       await runGitNet(this.c, this.dir, ["fetch", "-q", "origin", `+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}`], { token: a.token });
     }).catch(() => {});
   }
