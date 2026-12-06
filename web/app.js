@@ -1634,27 +1634,29 @@
   const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
   const artWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? "date unknown" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
   const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
-  // the GitHub file of this very commit (a sent copy), else the server's link (the branch: works once sent)
-  const artGithub = (a) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
-  let artFromMenu = false, artGen = 0, artPending = null;
+  // from the list: the server's link (the version GitHub has); from a link that names a commit (sent when the link was
+  // given): the GitHub file of that very commit
+  const artGithub = (a, fromMenu) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return !fromMenu && m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
+  let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
-    const ul = $("art-list"), msg = $("art-msg"), wait = li("empty");
+    const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
     msg.textContent = ""; msg.className = "dim"; wait.textContent = "loading…"; ul.replaceChildren(wait);
     let list;
-    try { list = (await api("/api/artifacts")).artifacts; } catch (e) { ul.replaceChildren(); if (e.message !== "unauthorized") { msg.className = "err"; msg.textContent = `The list could not be loaded: ${e.message}`; } return; }
+    try { list = (await api("/api/artifacts")).artifacts; } catch (e) { if (gen !== artListGen) return; ul.replaceChildren(); if (e.message !== "unauthorized") { msg.className = "err"; msg.textContent = `The list could not be loaded: ${e.message}`; } return; }
+    if (gen !== artListGen) return;
     ul.replaceChildren();
     if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
     for (const a of list) {
       const l = li("art"), b = document.createElement("button"); b.type = "button"; b.className = "art-row";
       const v = a.versions == null ? "versions unknown" : `${a.versions} ${a.versions === 1 ? "version" : "versions"}`;
-      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Claude Doc, shown as text" : "Page"} · ${v} · ${esc(artWhen(a.updated))}${a.github ? "" : " · not on GitHub yet"}</small>`;
+      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Claude Doc, shown as text" : "Page"} · ${v} · ${esc(artWhen(a.updated))}${a.sent ? "" : a.github ? " · newest version not on GitHub yet" : " · on this computer only, not on GitHub yet"}</small>`;
       b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}`);
       b.onclick = () => openArtifact(a, true);
       l.append(b); ul.append(l);
     }
   }
   async function openArtifact(a, fromMenu) {
-    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), m = $("artview-msg"), gh = artGithub(a);
+    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), m = $("artview-msg"), gh = artGithub(a, fromMenu);
     artFromMenu = fromMenu;
     $("artview-title").textContent = a.title || artName(a.folder);
     f.hidden = true; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href");

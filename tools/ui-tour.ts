@@ -156,7 +156,7 @@ async function artifactTour(p: Page) {
   let first: any = null;
   titles.forEach((t, i) => { const r = store.record({ kind: "version", id: `${(0xa1b2c3d0 + i).toString(16)}-0000-4000-8000-00000000000${i}`, title: t, url: null, versions: (i * 3) % 7 + 1,
     content: page(t, `<p>What changed this week, in short.</p><ul><li>The usage meters show the reset time.</li><li>The sidebar header fits on one line.</li><li>Release notes are written for each version.</li></ul>`) }); if (i === 0) first = r; });
-  const gh = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/artifacts')return r;const j=await r.clone().json();for(const a of j.artifacts||[])a.github='https://github.com/sample-user/apad-private-notes/blob/'+a.commit+'/'+a.folder+'/'+a.entry;return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+  const gh = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/artifacts')return r;const j=await r.clone().json();for(const a of j.artifacts||[]){a.github='https://github.com/sample-user/apad-private-notes/blob/'+a.commit+'/'+a.folder+'/'+a.entry;a.sent=true}return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
   await p.ev(gh);
   await shoot(p, "menu-artifacts-list", "APAD menu → Artifacts with 8 copies (one long title), newest first", menuAt("artifacts"), PAGES);

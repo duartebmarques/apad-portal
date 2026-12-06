@@ -351,7 +351,9 @@ function serveView(req: Request, url: URL): Response {
   const none = () => new Response("not found", { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/plain; charset=utf-8" } });
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405, headers: VIEW_HEADERS });
   const m = /^\/v\/([^/]+)\/(.*)$/.exec(url.pathname); if (!m) return none();
-  const k = viewKeys.check(m[1]); if (!k) return none();
+  const k = viewKeys.check(m[1]);
+  if (!k) return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This view has expired</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:2em auto;padding:0 1em"><p>This view of an artifact copy has expired: a view lasts one hour and ends when APAD restarts.</p><p>Open the copy again in the APAD portal: APAD menu → Artifacts.</p></body></html>\n`,
+    { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/html; charset=utf-8" } });
   let rel: string; try { rel = decodeURIComponent(m[2]); } catch { return none(); }
   if (rel.includes("\0")) return none();
   if (!rel) rel = artifacts.entry(k.commit, k.folder);

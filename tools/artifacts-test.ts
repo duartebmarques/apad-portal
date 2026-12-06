@@ -109,7 +109,7 @@ try {
   const r6 = await run(D1, fixture("doc-export")); keepTip();
   check("a Claude Doc's Markdown export → docs/<title>--<id8>/doc.md", r6.sent && show(`${FC}/doc.md`) === "Test." && r6.text.includes(`/${FC}/doc.md`), r6.text);
   const list = D1.list();
-  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list).slice(0, 600));
+  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list).slice(0, 600));
   check("read: a copy's file by its folder and name; `..`, absolute or backslash names → nothing", Buffer.from(D1.read(remote(), FB, "dot.png") ?? []).equals(readFileSync(dot)) && ["../index.json", "/etc/passwd", "a\\b", "", "x/../../index.json"].every((p) => D1.read(remote(), FB, p) === null), "");
 
   // ---- the publish_files checks ----
@@ -154,6 +154,9 @@ try {
   const r8 = await run(D1, p3);
   process.env.APAD_TEST_GITHUB_API = keepApi; delete process.env.APAD_NO_FETCH;
   check("APAD_NO_FETCH → recorded here, nothing sent; the answer gives the branch link and the portal link", r8.ok && r8.sent === false && r8.text.includes(`https://github.com/test-owner/apad-private-notes/tree/artifacts/${FA}`) && r8.text.includes(`${ORIGIN}/#artifact=`) && D1.unsent() && remote() !== D1.tip(), r8.text);
+  { const l8 = D1.list(), again = device("dev1").list(), a = l8.find((x) => x.folder === FA), bb = l8.find((x) => x.folder === FB), a2 = again.find((x) => x.folder === FA);
+    check("the list per copy: one whose newest version is only here → not sent, its link the version GitHub has; an unchanged one → sent; the same after a restart (the repository known from the clone)",
+      !!a && !a.sent && !!a.github && ((c) => !!c && c !== D1.tip() && G(RB(), "cat-file", "-e", `${c}:${FA}/index.html`).code === 0)(/\/blob\/([0-9a-f]{40})\//.exec(a.github)?.[1]) && !!bb?.sent && !!a2 && !a2.sent && a2.github === a.github && again.find((x) => x.folder === FB)?.sent === true, JSON.stringify({ a, bb: bb?.sent, a2 })); }
   const p4 = fixture("publish_version-create"); { const t = JSON.parse(p4.tool_response[0].text); t.slug = "22222222-0000-4000-8000-000000000010"; t.title = "Meanwhile"; p4.tool_response[0].text = JSON.stringify(t); }
   const r9 = await run(D2, p4); keepTip();
   const pushedBefore = remote(), mine = D1.tip();
@@ -173,6 +176,7 @@ try {
     && /APAD menu → Sign-in & secrets\) needs "Administration: write" once to create the private repository, and "Contents: write" on it/.test(says["403"]), JSON.stringify(says));
   tokenNow = ""; const D3 = device("dev3"), r11 = await run(D3, fixture("publish_version-create")); tokenNow = TOKEN;
   check("no sign-in → recorded on this computer only; the answer names APAD menu → Sign-in & secrets", r11.ok && !r11.sent && !!D3.tip() && r11.text.startsWith("No copy was sent to GitHub: APAD has no GitHub sign-in. Add a GitHub token in the APAD portal (APAD menu → Sign-in & secrets)"), r11.text);
+  { const l3 = D3.list(); check("the list of a computer that never sent: each copy kept here only (no GitHub link, not sent)", l3.length === 1 && l3[0].github === null && l3[0].sent === false, JSON.stringify(l3)); }
   await D1.retry(); // what 401/403 left unsent goes now
 
   // ---- git steps that fail: no copy, and the answer never says one was made ----
@@ -226,6 +230,20 @@ try {
     const l6 = D6.list(), t = l6.find((x) => x.id === "00000000-0000-4000-8000-000000000003");
     check("list: index.json fields re-checked (a non-claude.ai link, a title, date, version count or kind of the wrong type → left out or plain; an entry with a bad id → dropped)",
       !!t && t.url === null && t.title === "" && t.updated === "" && t.versions === null && t.kind === "artifact" && !l6.some((x) => x.id === "not an id"), JSON.stringify(t ?? l6)); }
+
+  // ---- titles: control characters, bidi controls, runs of whitespace and length cleaned when recorded and when read ----
+  { const D7 = device("dev7"), f = fixture("publish_version-create"), t = JSON.parse(f.tool_response[0].text);
+    t.title = "A\u0000B\u001b[31m‮evil⁦ \n\t  C\u0085" + "x".repeat(600); f.tool_response[0].text = JSON.stringify(t);
+    await run(D7, f);
+    const t7 = D7.tip(), raw = JSON.parse(Buffer.from((D7 as any).blob(t7, "index.json")).toString()), id = "00000000-0000-4000-8000-000000000003", stored = raw.artifacts[id]?.title ?? "";
+    raw.artifacts[id] = { ...raw.artifacts[id], title: "Z\u0007‏‭  y\r\n" + "\u{1F600}".repeat(400) };
+    const ib = Bun.spawnSync(["git", "-C", join(base, "dev7", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { stdin: Buffer.from(JSON.stringify(raw)), stdout: "pipe" }).stdout.toString().trim();
+    const c7 = (D7 as any).commit(t7, { "index.json": ib }, [], "planted"); G(join(base, "dev7", "notes", "artifacts"), "update-ref", "refs/heads/artifacts", c7);
+    const listed = D7.list().find((x) => x.id === id)?.title ?? "";
+    const clean = (s: string) => !/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]|\s{2}/.test(s) && [...s].length <= 200;
+    check("titles: control characters, bidi controls and whitespace runs dropped, at most 200 characters ending in … — in index.json when recorded, and in the list when index.json (from elsewhere) holds a raw one",
+      clean(stored) && stored.startsWith("AB[31mevil C") && stored.endsWith("…") && clean(listed) && listed.startsWith("Z y \u{1F600}") && listed.endsWith("…") && !listed.includes("�"),
+      JSON.stringify({ stored: stored.slice(0, 40), sl: [...stored].length, listed: listed.slice(0, 20), ll: [...listed].length })); }
 
   // ---- another repository of that name ----
   gh.setLogin("o-content"); gh.repo("o-content", "apad-private-notes"); bare("o-content", "apad-private-notes", true);

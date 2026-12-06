@@ -913,6 +913,30 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     const rows = String(await p1.ev(`[...document.querySelectorAll('#art-list .art-row')].map((b)=>b.textContent).join(' | ')`));
     check("artifacts: APAD menu → Artifacts lists the copies (title, kind, version count, date; newest first), says so when there are none", emptySaid && listed && probe.ok && page.ok
       && /^Release notes for the team.*Page · 3 versions/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /not on GitHub yet/.test(rows), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
+    { // as a user reaches it: real pointer events (press and release at the centre of what is on top), desktop and phone;
+      // on a phone the rows and the menu's buttons are at least 44 px
+      const pointer = async (sel: string) => {
+        const r = await p1.ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;e.scrollIntoView({block:'nearest'});const b=e.getBoundingClientRect();if(!b.width)return null;const x=b.left+b.width/2,y=b.top+b.height/2,h=document.elementFromPoint(x,y);return {x,y,on:!!h&&(h===e||e.contains(h))}})()`) as any;
+        if (!r?.on) return false;
+        for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await p1.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });
+        return true;
+      };
+      const seen: Record<string, unknown> = {};
+      for (const [size, w, h, dpr, mob] of [["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as const) {
+        await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.body.classList.remove('rail-open');return 1})()`);
+        await p1.viewport(w, h, dpr, mob); await Bun.sleep(400);
+        const rail = size === "phone" ? await pointer("#rail-toggle") : true; await Bun.sleep(400);
+        const menu = await pointer("#apad-menu") && await p1.waitFor(`document.getElementById('menu').open`, 4000); await Bun.sleep(300);
+        const go = await pointer("#menu .m-go[data-page=artifacts]");
+        const open = await p1.waitFor(`!document.getElementById('artifacts-sec').hidden && document.getElementById('artifacts-sec').getClientRects().length > 0 && document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
+        const short = size === "phone" ? await p1.ev(`JSON.stringify([...document.querySelectorAll('#art-list .art-row, #menu-back, #menu-close')].filter((e)=>e.getClientRects().length).map((e)=>e.getBoundingClientRect().height).filter((x)=>x<44))`) : "[]";
+        const why = open ? null : await p1.ev(`JSON.stringify({hidden:document.getElementById('artifacts-sec').hidden, rows:document.querySelectorAll('#art-list .art-row').length, paged:document.getElementById('menu').classList.contains('m-paged'), page:[...document.querySelectorAll('#menu .m-page')].filter((x)=>!x.hidden).map((x)=>x.dataset.page), list:document.getElementById('art-list').textContent.slice(0,60), msg:document.getElementById('art-msg').textContent, open:[...document.querySelectorAll('dialog[open]')].map((d)=>d.id)})`);
+        seen[size] = { rail, menu, go, open, short, ...(why ? { why } : {}) };
+      }
+      await p1.viewport(1280, 800); await Bun.sleep(400);
+      check("artifacts: reached with real pointer clicks (sidebar → APAD menu → Artifacts), desktop and phone; on a phone its rows and the menu's Back and × are at least 44 px",
+        Object.values(seen).every((s: any) => s.rail && s.menu && s.go && s.open && s.short === "[]"), JSON.stringify(seen));
+    }
     // the view, from the list: the probe reports each door
     const sessBefore = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.length;
     await p1.ev(`(()=>{window.__probe=null;addEventListener('message',(e)=>{if(e.data&&e.data.probe)window.__probe=e.data.probe});[...document.querySelectorAll('#art-list .art-row')].find((b)=>/Isolation probe/.test(b.textContent)).click();return 1})()`);

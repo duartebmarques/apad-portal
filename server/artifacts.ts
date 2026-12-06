@@ -83,6 +83,16 @@ export function readHook(h: any): Pub | null {
   return null;
 }
 
+/** A title as shown and stored: C0/C1 control characters and bidi controls dropped, whitespace runs one space, trimmed,
+ *  at most TITLE_MAX characters (code points; a longer one ends in …). Applied when a copy is recorded and again when
+ *  index.json is read, since that file may come from another computer. */
+export const TITLE_MAX = 200;
+export function cleanTitle(t: unknown): string {
+  if (typeof t !== "string") return "";
+  const s = t.replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  const cp = [...s];
+  return cp.length <= TITLE_MAX ? s : cp.slice(0, TITLE_MAX - 1).join("").trimEnd() + "\u2026";
+}
 /** `<title-slug>`: lower-case ASCII letters, digits and `-`, at most 50, else `artifact`. */
 export function titleSlug(t: string): string {
   const s = t.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/, "");
@@ -281,7 +291,7 @@ export class Artifacts {
     if ("why" in g) return { ok: false, text: `APAD made no copy of this ${w}: ${g.why}.` };
     const failed = { ok: false, text: `APAD made no copy of this ${w}: its copy could not be recorded on this computer (the local repository refused it).` };
     const put: Record<string, string> = {};
-    ix[p.id] = { folder, title: p.title.slice(0, 200), kind: w, url: p.url ?? ix[p.id]?.url ?? null, versions: p.versions ?? ix[p.id]?.versions ?? null, updated: new Date().toISOString() };
+    ix[p.id] = { folder, title: cleanTitle(p.title) || (p.kind === "doc" ? "doc" : "artifact"), kind: w, url: p.url ?? ix[p.id]?.url ?? null, versions: p.versions ?? ix[p.id]?.versions ?? null, updated: new Date().toISOString() };
     try {
       for (const [n, b] of g.put) put[`${folder}/${n}`] = this.hashBlob(b);
       put["index.json"] = this.indexBlob(ix);
@@ -390,16 +400,36 @@ export class Artifacts {
   /** `<origin>/#artifact=<commit>:<folder>`; the commit `latest` = the copy's newest version (resolved by latest()). */
   portalLink(commit: string, folder: string) { return `${this.c.origin()}/#artifact=${commit}:${folder}`; }
 
-  /** The list for the portal, newest first (the copies on this computer). */
-  list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null }[] {
+  /** The repository the copies go to: the one of this server's last send, else the one this clone last sent to (its
+   *  `origin`, kept across restarts), else null (never sent from this computer). */
+  private knownRepo(): { owner: string; name: string } | null {
+    if (this.repo) return this.repo;
+    if (!this.ready()) return null;
+    const u = this.g(["remote", "get-url", "origin"]); if (u.code !== 0) return null;
+    const m = /([A-Za-z0-9-]{1,39})[\\/]([A-Za-z0-9._-]{1,100}?)(?:\.git)?[\\/]?$/.exec(u.out.trim());
+    return m ? { owner: m[1], name: m[2] } : null;
+  }
+  /** Each copy's folder → its tree in a commit (two git calls, whatever the number of copies). */
+  private folderTrees(commit: string): Map<string, string> {
+    const m = new Map<string, string>(); if (!commit) return m;
+    for (const top of ["artifacts", "docs"]) {
+      const r = this.g(["ls-tree", commit, `${top}/`]); if (r.code !== 0) continue;
+      for (const l of r.out.split("\n")) { const x = /^\d+ tree ([0-9a-f]+)\t(.+)$/.exec(l); if (x) m.set(x[2], x[1]); }
+    }
+    return m;
+  }
+  /** The list for the portal, newest first (the copies on this computer). Per copy: `sent` = its newest version is on
+   *  GitHub (the folder is the same in GitHub's tip as here); `github` = its file in GitHub's tip, null when GitHub has
+   *  no version of it (kept on this computer only). */
+  list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null; sent: boolean }[] {
     const tip = this.tip(); if (!tip) return [];
-    const sent = tip === this.remoteTip(), repo = this.repo;
+    const there = this.remoteTip(), repo = there ? this.knownRepo() : null, here = this.folderTrees(tip), up = there === tip ? here : this.folderTrees(there);
     // index.json may come from another computer: each field is checked again (a bad one is left out, never trusted)
     return Object.entries(this.index(tip)).filter(([id, e]) => ID_RE.test(id) && e && typeof e === "object" && typeof e.folder === "string" && FOLDER_RE.test(e.folder)).map(([id, e]) => {
-      const entry = this.entry(tip, e.folder);
-      return { id, title: typeof e.title === "string" ? e.title.slice(0, 200) : "", kind: e.kind === "doc" ? "doc" : "artifact", folder: e.folder,
+      const entry = this.entry(tip, e.folder), onGh = !!repo && up.has(e.folder);
+      return { id, title: cleanTitle(e.title), kind: e.kind === "doc" ? "doc" : "artifact", folder: e.folder,
         versions: Number.isInteger(e.versions) && (e.versions as number) >= 0 ? e.versions : null, updated: typeof e.updated === "string" && !isNaN(Date.parse(e.updated)) ? e.updated : "",
-        url: claudeUrl(e.url), commit: tip, entry, github: repo ? (sent ? blobLink(repo, tip, e.folder, entry) : treeLink(repo, e.folder)) : null };
+        url: claudeUrl(e.url), commit: tip, entry, github: onGh ? blobLink(repo!, there, e.folder, this.entry(there, e.folder)) : null, sent: onGh && up.get(e.folder) === here.get(e.folder) };
     }).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
   }
   /** Is this folder of this commit here? A commit this computer lacks (another computer's copy): one fetch of the
