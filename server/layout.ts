@@ -26,7 +26,7 @@ export const CONFIG_NAME = "APAD.config.md";
  *  E1-E8 lies outside the folder): E1 the runtime binaries, E2 the playbook. E8 (development checkout only):
  *  `.git/` and Claude Code's own `.claude/settings.local.json`. */
 export const WRITE_EXCEPTIONS = ["runtime", "agentic-pipeline-playbook"];
-export const DEV_WRITE_EXCEPTIONS = [".git", ".claude/settings.local.json", "agent/private", ".claude/agents"]; // D101: the private notes (their own git repository); D104: the generated agent types
+export const DEV_WRITE_EXCEPTIONS = [".git", ".claude/settings.local.json", "agent/private", "agent/evidence", ".claude/agents"]; // D101: the private notes (their own git repository) and the stage evidence; D104: the generated agent types
 
 /** `YYMMDD-HHMMSS` (local time): short names for set-aside copies (long paths). */
 export function stamp(d = new Date()): string {
@@ -220,7 +220,7 @@ export function gitignoreText(dir = APAD_DIR): string {
     nested.get(top)!.push(`!/${e.path.split("/").map(esc).join("/")}${e.dir ? "/" : ""}`);
   }
   for (const [top, inner] of nested) lines.push(`!/${esc(top)}/`, `/${esc(top)}/*`, ...inner);
-  lines.push("/agent/private/", "node_modules/", "*.log"); // D101: the private notes are never part of the project
+  lines.push("/agent/private/", "/agent/evidence/", "node_modules/", "*.log"); // D101: the private notes and the stage evidence are never part of the project
   return lines.join("\n") + "\n";
 }
 

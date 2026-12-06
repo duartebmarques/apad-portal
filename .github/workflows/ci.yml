@@ -22,24 +22,38 @@ jobs:
         run: |
           curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: logs folder (uploaded when the job fails, DP15)
+        run: mkdir -p "$RUNNER_TEMP/logs"
       - name: leak check (D60; before anything is uploaded)
         run: bun tools/leak-check.ts --tracked
       - name: selftest
-        run: bun server/selftest.ts -v
+        shell: bash
+        run: bun server/selftest.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
       - name: launcher (double-click path)
         if: always()
-        run: bun tools/launch-test.ts -v
+        shell: bash
+        run: bun tools/launch-test.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/launch-test.log"
       - name: program intact (D60; old layout migrated, then nothing written outside PERSONAL/ — pass 1 + locked pass 2)
         if: always()
-        run: bun tools/program-intact-test.ts -v
+        shell: bash
+        run: bun tools/program-intact-test.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/program-intact.log"
       - name: browser checks (headless Chrome)
         if: always()
-        run: APAD_BROWSER="google-chrome --no-sandbox" bun tools/ui-check.ts
+        shell: bash
+        run: APAD_BROWSER="google-chrome --no-sandbox" bun tools/ui-check.ts 2>&1 | tee "$RUNNER_TEMP/logs/ui-check.log"
       - name: checkout untouched (no test left a file in it)
         if: always()
         run: |
           o="$(git status --porcelain --ignored --untracked-files=all)"
           [ -z "$o" ] || { echo "$o"; exit 1; }
+      - name: logs and test output (failed job only; no secret is in the job, its tokens are the tests' own)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-linux-logs
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
+          retention-days: 7
   windows:
     runs-on: windows-2022
     timeout-minutes: 20
@@ -53,24 +67,35 @@ jobs:
         run: |
           iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
           "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: logs folder (uploaded when the job fails, DP15)
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\logs" | Out-Null
       - name: leak check (D60; before anything is uploaded)
         shell: pwsh
         run: bun tools/leak-check.ts --tracked
       - name: selftest
         shell: pwsh
-        run: bun server/selftest.ts -v
+        run: |
+          bun server/selftest.ts -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
+          exit $LASTEXITCODE
       - name: launcher (bootstrap in Windows PowerShell 5.1, Start APAD (Windows).vbs, apad.cmd)
         if: always()
         shell: pwsh
-        run: bun tools/launch-test.ts -v
+        run: |
+          bun tools/launch-test.ts -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\launch-test.log"
+          exit $LASTEXITCODE
       - name: program intact (D60; old layout migrated, then nothing written outside PERSONAL/ — pass 1 + locked pass 2)
         if: always()
         shell: pwsh
-        run: bun tools/program-intact-test.ts -v
+        run: |
+          bun tools/program-intact-test.ts -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\program-intact.log"
+          exit $LASTEXITCODE
       - name: browser checks (headless Edge)
         if: always()
         shell: pwsh
-        run: bun tools/ui-check.ts -v --shots "$env:RUNNER_TEMP\shots"
+        run: |
+          bun tools/ui-check.ts -v --shots "$env:RUNNER_TEMP\shots" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\ui-check.log"
+          exit $LASTEXITCODE
       - name: real Claude Code (official PowerShell installer; not signed in, no model request)
         if: always()
         shell: powershell
@@ -94,5 +119,13 @@ jobs:
           path: |
             ${{ runner.temp }}/shots
             ${{ runner.temp }}/real-claude
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: logs and test output (failed job only; no secret is in the job, its tokens are the tests' own)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-windows-logs
+          path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7

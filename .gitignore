@@ -29,5 +29,6 @@
 !/.claude/settings.json
 !/.claude/agents/
 /agent/private/
+/agent/evidence/
 node_modules/
 *.log

@@ -46,7 +46,7 @@ const log = (s: string) => { if (verbose) console.error(s); };
 const TC = await import(join(APAD_DIR, "tools", "tree-check.ts"));
 const preexisting = new Set((require("node:fs").readdirSync(APAD_DIR) as string[]).map((n) => n.toLowerCase()));
 const progTops = new Set(((await import(join(APAD_DIR, "server", "layout.ts"))).programList(APAD_DIR) as { path: string }[]).map((e) => e.path.split("/")[0].toLowerCase()));
-const notTested = (rel: string) => { const top = rel.split("/")[0].toLowerCase(); return /^(\.git|agentic-pipeline-playbook|node_modules)$/.test(top) || /^agent\/private(\/|$)/i.test(rel) || /^\.claude\/(?!settings\.json$)/i.test(rel) || (!progTops.has(top) && preexisting.has(top)); };
+const notTested = (rel: string) => { const top = rel.split("/")[0].toLowerCase(); return /^(\.git|agentic-pipeline-playbook|node_modules)$/.test(top) || /^agent\/(private|evidence)(\/|$)/i.test(rel) || /^\.claude\/(?!settings\.json$)/i.test(rel) || (!progTops.has(top) && preexisting.has(top)); };
 const SNAP0 = TC.snapshot(APAD_DIR, notTested);
 
 /** The stand-ins print `ARGV:<json>` and write the same JSON to a file named on an `ARGVFILE:` line: Windows' console
@@ -1926,7 +1926,7 @@ async function leak() {
     if (hp.exitCode !== 0) Bun.spawnSync(["git", "-C", APAD_DIR, "config", "core.hooksPath", "tools/githooks"]);
   }
   const L = await import(join(APAD_DIR, "server", "layout.ts"));
-  if (existsSync(join(APAD_DIR, ".gitignore"))) check("gitignore-from-program-files: the tracked .gitignore is exactly the one generated from PROGRAM.files, and it ignores the private notes after agent/ (D101b)", readFileSync(join(APAD_DIR, ".gitignore"), "utf8").replace(/\r\n/g, "\n") === L.gitignoreText(APAD_DIR) && /^!\/agent\/\n(.*\n)*\/agent\/private\/\n/m.test(L.gitignoreText(APAD_DIR)));
+  if (existsSync(join(APAD_DIR, ".gitignore"))) check("gitignore-from-program-files: the tracked .gitignore is exactly the one generated from PROGRAM.files, and it ignores the private notes and the stage evidence after agent/ (D101b)", readFileSync(join(APAD_DIR, ".gitignore"), "utf8").replace(/\r\n/g, "\n") === L.gitignoreText(APAD_DIR) && /^!\/agent\/\n(.*\n)*\/agent\/private\/\n\/agent\/evidence\/\n/m.test(L.gitignoreText(APAD_DIR)));
   const inst: string[] = L.programFiles(APAD_DIR, "install");
   check("program-files-no-dev: the install set has the program (server, web, launchers) and no agent/, .github/, CLAUDE.md, .claude/, playbook",
     ["server/main.ts", "web/index.html", "apad", "apad.cmd", "Start APAD (Windows).vbs", "PROGRAM.files", "APAD.config.example.md"].every((f) => inst.includes(f))
@@ -2720,7 +2720,7 @@ async function personal() {
     const trace = join(base, "write-trace.tsv");
     const script = `const L = await import(${JSON.stringify(join(APAD_DIR, "server", "layout.ts"))}); const r = {};
 for (const [d, p] of ${JSON.stringify([[dn, "PERSONAL/state/sessions.json"], [dn, "runtime/bun"], [dn, "agentic-pipeline-playbook/x.md"], [dn, "server/cache.txt"], [dn, "state/sessions.json"], [dn, "APAD.config.md"], [dn, "."], [dn, "../outside.txt"],
-  [dold, "state/sessions.json"], [dold, "APAD.config.md"], [dold, "APAD.config.md.apad-tmp"], [dold, "APAD.config.md.backup-1"], [dold, ".git/config"], [dn, "agent/private/x.md"], [ddev, "agent/private/x.md"], [ddev, "agent/x.md"]])}) {
+  [dold, "state/sessions.json"], [dold, "APAD.config.md"], [dold, "APAD.config.md.apad-tmp"], [dold, "APAD.config.md.backup-1"], [dold, ".git/config"], [dn, "agent/private/x.md"], [ddev, "agent/private/x.md"], [ddev, "agent/x.md"], [dn, "agent/evidence/x.png"], [ddev, "agent/evidence/x.png"]])}) {
   const k = (d.endsWith("cw-new") ? "new:" : d.endsWith("cw-dev") ? "dev:" : "old:") + p;
   try { L.checkWrite(require("node:path").join(d, p), "test", d); r[k] = "ok"; } catch (e) { r[k] = e.constructor.name; } }
 console.log(JSON.stringify(r));`;
@@ -2728,10 +2728,10 @@ console.log(JSON.stringify(r));`;
     let r: any = {}; try { r = JSON.parse(cr.stdout.toString()); } catch {}
     const want: Record<string, string> = { "new:PERSONAL/state/sessions.json": "ok", "new:runtime/bun": "ok", "new:agentic-pipeline-playbook/x.md": "ok", "new:server/cache.txt": "ProgramWriteError", "new:state/sessions.json": "ProgramWriteError",
       "new:APAD.config.md": "ProgramWriteError", "new:.": "ProgramWriteError", "new:../outside.txt": "ok", "old:state/sessions.json": "ok", "old:APAD.config.md": "ok", "old:APAD.config.md.apad-tmp": "ok", "old:APAD.config.md.backup-1": "ProgramWriteError", "old:.git/config": "ProgramWriteError",
-      "new:agent/private/x.md": "ProgramWriteError", "dev:agent/private/x.md": "ok", "dev:agent/x.md": "ProgramWriteError" };
+      "new:agent/private/x.md": "ProgramWriteError", "dev:agent/private/x.md": "ok", "dev:agent/x.md": "ProgramWriteError", "new:agent/evidence/x.png": "ProgramWriteError", "dev:agent/evidence/x.png": "ok" };
     const tr = existsSync(trace) ? readFileSync(trace, "utf8").trim().split(/\r?\n/) : [];
-    check("checkWrite: a write into the program part (or a root state/ / config the folder no longer uses) is refused and traced; PERSONAL/, runtime/, the playbook, an old folder's own files in use and a development checkout's private notes (D101b) pass",
-      Object.entries(want).every(([k, v]) => r[k] === v) && tr.length === 8 && tr.every((l) => l.startsWith("test\t")) && tr.includes("test\tserver/cache.txt"), `${JSON.stringify(r)} trace ${JSON.stringify(tr)} ${cr.stderr.toString().slice(0, 300)}`);
+    check("checkWrite: a write into the program part (or a root state/ / config the folder no longer uses) is refused and traced; PERSONAL/, runtime/, the playbook, an old folder's own files in use and a development checkout's private notes (D101b) and stage evidence pass",
+      Object.entries(want).every(([k, v]) => r[k] === v) && tr.length === 9 && tr.every((l) => l.startsWith("test\t")) && tr.includes("test\tserver/cache.txt"), `${JSON.stringify(r)} trace ${JSON.stringify(tr)} ${cr.stderr.toString().slice(0, 300)}`);
   });
   // state-relative-config: an old folder's `config_dir: state/claude` follows the state folder (root state/ while it is
   // used, PERSONAL/state once moved) without rewriting the file; a login folder elsewhere in the APAD folder is warned about
