@@ -33,6 +33,11 @@ jobs:
         run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
       - name: selftest
         run: bun server/selftest.ts -v
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
   windows:
     runs-on: windows-2022
     timeout-minutes: 20
@@ -50,3 +55,9 @@ jobs:
       - name: selftest
         shell: pwsh
         run: bun server/selftest.ts -v
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }

@@ -34,7 +34,7 @@ const strip = (t: string) => t.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x0
 const procs = () => { if (!WIN) return Bun.spawnSync(["pgrep", "-c", "-f", claude]).stdout.toString().trim(); const r = Bun.spawnSync(["tasklist", "/FI", "IMAGENAME eq claude.exe", "/FO", "CSV", "/NH"], { stdout: "pipe" }).stdout.toString(); return String(r.split("\n").filter((l) => l.includes("claude.exe")).length); };
 
 async function server(cf = cfg) {
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cf, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1" } });
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cf, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1", APAD_RUNTIME_KEEP: "off" } }); // D77/SG14: it runs from the checkout; runtime/ stays as it is
   const rd = p.stdout.getReader(); let out = "";
   while (!/open (http:\/\/\S+)/.test(out)) { const { value, done } = await rd.read(); if (done) throw new Error("server did not start: " + out + await new Response(p.stderr).text()); out += new TextDecoder().decode(value); }
   const url = readFileSync(join(state, "url"), "utf8").trim(), base = url.replace(/\/\?.*$/, ""), token = decodeURIComponent(url.split("token=")[1]);
