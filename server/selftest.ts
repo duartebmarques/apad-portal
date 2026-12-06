@@ -532,6 +532,7 @@ for await (const line of console) {
   const vb = term(b.s.id); await vb.ready(); await vb.wait("ARGV:");
   vb.send(`status {"session_id":"y"}\r`);
   check("statusline: project-level status line wins over user's", await vb.wait("SL<PROJ>"), vb.text.slice(-60));
+  let artPath = ""; // a rendered artifact copy's key (it must die with a restart)
   // D111 done sound: the injected Stop hook → a "done" push on the events channel, only while done_sound is on (live)
   const dones = () => ev.msgs.filter((m) => m.type === "done" && m.id === b.s.id).length, stops = () => vb.text.split("STOP0<>").length - 1;
   const hookSet = JSON.parse(fullArgvOf(vb)[fullArgvOf(vb).indexOf("--settings") + 1] ?? "{}").hooks?.Stop?.[0]?.hooks?.[0];
@@ -566,6 +567,46 @@ for await (const line of console) {
         && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Artifacts/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
       JSON.stringify({ hookAt, p1, slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }).slice(0, 900));
     rmSync(lone, { recursive: true, force: true });
+    // the rendered view: a key for one folder of one commit, served with the sandbox headers only
+    const FA = "artifacts/apad-shape-test-a--00000000", vres: Response[] = [];
+    const vget = async (path: string) => { const r = await fetch(`${s3.base}${path}`, { headers: { "accept-encoding": "identity" } }); vres.push(r); return { status: r.status, h: r.headers, text: await r.text() }; };
+    const vw = await req("/api/artifacts/view", "POST", { commit: sha, folder: FA }), vj = await vw.json() as any;
+    artPath = vj.path ?? "";
+    const good = await vget(`${artPath}`), good2 = await vget(`${artPath}index.html`);
+    const csp = good.h.get("content-security-policy") ?? "";
+    const [kb, km] = (artPath.split("/")[2] ?? ".").split(".");
+    const flip = `${kb}.${km.slice(0, -2)}${km.endsWith("AA") ? "BA" : "AA"}`;
+    const otherBody = Buffer.from(Buffer.from(kb, "base64url").toString().replace(FA, "artifacts/apad-shape-test-b--00000000")).toString("base64url");
+    const bad = await Promise.all([`/v/${flip}/index.html`, `/v/${otherBody}.${km}/index.html`, `/v/nokey/index.html`, `${artPath}..%2F..%2Findex.json`, `${artPath}x/..%2F..%2F..%2Findex.json`, `${artPath}/etc/passwd`, `${artPath}index.html%00`, `${artPath}a%5Cindex.html`, `${artPath}missing.html`].map(vget));
+    // a publish with a file of an unknown type
+    const pf = JSON.parse(readFileSync(join(FX, "publish_files.json"), "utf8")), pd = mkdtempSync(join(tmpdir(), "apad-artpub-"));
+    writeFileSync(join(pd, "index.html"), "<p>files</p>"); writeFileSync(join(pd, "data.bin"), "raw"); writeFileSync(join(pd, "style.css"), "p{}");
+    pf.tool_input.files = [{ as: "index.html", path: join(pd, "index.html") }, { as: "data.bin", path: join(pd, "data.bin") }, { as: "style.css", path: join(pd, "style.css") }];
+    writeFileSync(join(pd, "hook.json"), JSON.stringify(pf));
+    // the portal link carries the address the user reached the portal at (the last request with a valid token)
+    await fetch(`${s3.base}/api/info`, { headers: { ...H(), host: `localhost:${s3.base.split(":").pop()}` } });
+    vb.send(`post ${join(pd, "hook.json")}\r`);
+    await until(() => posts().length >= 2, 25000);
+    const ctx2 = (() => { try { return JSON.parse(posts()[1].out).hookSpecificOutput.additionalContext as string; } catch { return ""; } })();
+    const FB = "artifacts/apad-shape-test-b--00000000", sha2 = /#artifact=([0-9a-f]{40}):/.exec(ctx2)?.[1] ?? "";
+    const vb2 = await (await req("/api/artifacts/view", "POST", { commit: sha2, folder: FB })).json() as any;
+    const bin = await vget(`${vb2.path}data.bin`), css = await vget(`${vb2.path}style.css`);
+    const listed = (await get("/api/artifacts")).artifacts as any[];
+    const apiBad = await Promise.all([{ commit: "abc", folder: FA }, { commit: sha, folder: "../x" }, { commit: "f".repeat(40), folder: FA }].map(async (b) => (await req("/api/artifacts/view", "POST", b)).status));
+    const { ViewKeys } = await import("./artifacts.ts"), vk = new ViewKeys(), t0 = Date.now(), k0 = vk.make(sha!, FA, t0 - 3600_000 - 1);
+    const portalRes = await Promise.all(["/", "/index.html", "/nope", "/api/artifacts"].map((x) => fetch(`${s3.base}${x}`, { headers: H() })));
+    check("artifact view: valid key → file with sandbox CSP and no allow-same-origin; wrong, expired or other-folder key → 404; `..`, absolute, NUL, backslash → 404; unknown type → attachment; every `/v/` answer has Referrer-Policy no-referrer; every non-`/v/` answer keeps frame-ancestors 'none'",
+      vw.status === 200 && /^\/v\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\/$/.test(artPath) && vj.entry === "index.html" && good.status === 200 && good.text.includes("<p>one</p>") && good2.text === good.text && /text\/html/.test(good.h.get("content-type") ?? "")
+        && csp === "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'" && !/allow-same-origin|allow-top-navigation|allow-downloads/.test(csp)
+        && good.h.get("x-frame-options") === null && good.h.get("cache-control") === "no-store" && good.h.get("x-content-type-options") === "nosniff" && good.h.get("cross-origin-opener-policy") === "same-origin"
+        && bad.every((r) => r.status === 404) && bin.status === 200 && bin.h.get("content-type") === "application/octet-stream" && bin.h.get("content-disposition") === "attachment" && /text\/css/.test(css.h.get("content-type") ?? "")
+        && vres.every((r) => r.headers.get("referrer-policy") === "no-referrer" && /^sandbox /.test(r.headers.get("content-security-policy") ?? ""))
+        && portalRes.every((r) => /frame-ancestors 'none'/.test(r.headers.get("content-security-policy") ?? "") && r.headers.get("x-frame-options") === "DENY") && /frame-src 'self'/.test(portalRes[0].headers.get("content-security-policy") ?? "")
+        && vk.check(k0, t0) === null && !!vk.check(vk.make(sha!, FA, t0), t0) && new ViewKeys().check(vk.make(sha!, FA, t0), t0) === null
+        && JSON.stringify(apiBad) === "[400,400,404]" && listed.some((x) => x.folder === FA) && listed.some((x) => x.folder === FB) && ctx2.includes(`http://localhost:${s3.base.split(":").pop()}/#artifact=`),
+      JSON.stringify({ vw: vw.status, artPath, good: [good.status, csp, good.h.get("content-type")], bad: bad.map((b) => b.status), bin: [bin.status, bin.h.get("content-type"), bin.h.get("content-disposition")], apiBad, ctx2: ctx2.slice(0, 200), listed: listed.length }).slice(0, 1200));
+    await fetch(`${s3.base}/api/info`, { headers: H() }); // the portal's address back to the usual one
+    rmSync(pd, { recursive: true, force: true });
   }
   {
     // two turn ends within one timestamp tick (FAT/exFAT keep 2 s mtimes): the second is still seen
@@ -674,6 +715,8 @@ for await (const line of console) {
   const saved = JSON.parse(readFileSync(join(state3, "sessions.json"), "utf8")).sessions as any[];
   check("stop: live sessions killed + marked interrupted", pidsBefore.every((p) => !alive(p)) && saved.length === 2 && saved.every((x) => x.state === "interrupted"), JSON.stringify(saved.map((x) => x.state)));
   s3 = await startServer(cfg3, state3); tok = s3.token;
+  const oldKey = artPath ? (await fetch(`${s3.base}${artPath}index.html`)).status : 0;
+  check("artifact view: a key made before a restart → 404 after it (the secret lives in memory only)", oldKey === 404, String(oldKey));
   const ls = (await get("/api/sessions")).sessions as any[];
   const ra = ls.find((x) => x.id === a.s.id), rb = ls.find((x) => x.id === b.s.id);
   check("restart: sessions restored as interrupted with label + claude id", ra?.state === "interrupted" && ra.label === "renamed"

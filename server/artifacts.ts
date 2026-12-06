@@ -11,11 +11,13 @@
 //            tree): recorded here first, then fetch, the unsent commits replayed on GitHub's tip (the newest publish
 //            wins a clash; index.json merged), push. Pushed commits are never rewritten, never a force push; the
 //            repository is checked to be private before every push.
+//  view      `/v/<key>/<path>` in the portal (server/main.ts): a key (HMAC under a secret made at each start) names one
+//            folder of one commit for one hour; served read-only with a CSP sandbox (opaque origin, no portal access).
 //  checks    publish_files paths: regular files outside every APAD folder and the Claude login folder; served names
 //            without `..`, absolute parts, backslashes, names Windows cannot hold or case-only twins; the guard's
 //            secret rules on text; 32 MiB a file, 64 MiB a publish.
 // Same code on Linux and Windows (git with core.autocrlf=false and core.longpaths=true; names split on `/` only).
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
@@ -401,4 +403,24 @@ function netText(s: string): string {
   if (/\b401\b|Authentication failed|could not read (Username|Password)|Invalid username or password/i.test(s)) return signInText("", 401);
   if (/\b403\b|Permission to .* denied|denied to /i.test(s)) return signInText("", 403);
   return "No copy was sent to GitHub yet: GitHub could not be reached. The copy is kept on this computer and sent with the next one.";
+}
+
+// ---------------- view keys (the rendered copy in the portal) ----------------
+/** `/v/<key>/…`: read-only, one folder of one commit, one hour; the secret lives in memory only (a restart ends every key). */
+export class ViewKeys {
+  private secret = randomBytes(32);
+  constructor(private ttlMs = 3600_000) {}
+  private mac(body: string) { return createHmac("sha256", this.secret).update(body).digest(); }
+  make(commit: string, folder: string, now = Date.now()): string {
+    const body = `${commit}\n${folder}\n${now + this.ttlMs}`;
+    return `${Buffer.from(body).toString("base64url")}.${this.mac(body).toString("base64url")}`;
+  }
+  check(k: string, now = Date.now()): { commit: string; folder: string } | null {
+    const m = /^([A-Za-z0-9_-]{1,400})\.([A-Za-z0-9_-]{43})$/.exec(k); if (!m) return null;
+    const body = Buffer.from(m[1], "base64url").toString("utf8"), want = this.mac(body), got = Buffer.from(m[2], "base64url");
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+    const [commit, folder, exp] = body.split("\n");
+    if (!COMMIT_RE.test(commit ?? "") || !FOLDER_RE.test(folder ?? "") || !(Number(exp) > now)) return null;
+    return { commit, folder };
+  }
 }

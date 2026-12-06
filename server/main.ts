@@ -12,7 +12,7 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
-import { Artifacts } from "./artifacts";
+import { Artifacts, COMMIT_RE, FOLDER_RE, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endProbes, probeClaude, type Probe } from "./claude";
@@ -214,7 +214,7 @@ const SEC_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
-  "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'",
 };
 // D117: files pasted, dropped or attached in the portal live in a folder of this user's temporary folder (never in the
 // APAD folder: they are personal and passing), readable by this user only, each in a folder of its own under its own
@@ -245,12 +245,12 @@ const json = (body: unknown, status = 200) =>
 
 function serveStatic(pathname: string): Response {
   let rel: string;
-  try { rel = decodeURIComponent(pathname); } catch { return new Response("bad request", { status: 400 }); }
-  if (rel.includes("\0")) return new Response("bad request", { status: 400 });
+  try { rel = decodeURIComponent(pathname); } catch { return new Response("bad request", { status: 400, headers: SEC_HEADERS }); }
+  if (rel.includes("\0")) return new Response("bad request", { status: 400, headers: SEC_HEADERS });
   if (rel === "/" || rel === "") rel = "/index.html";
   const file = resolve(WEB, "." + rel);
-  if (!file.startsWith(WEB + sep)) return new Response("not found", { status: 404 });
-  try { if (!statSync(file).isFile()) throw 0; } catch { return new Response("not found", { status: 404 }); }
+  if (!file.startsWith(WEB + sep)) return new Response("not found", { status: 404, headers: SEC_HEADERS });
+  try { if (!statSync(file).isFile()) throw 0; } catch { return new Response("not found", { status: 404, headers: SEC_HEADERS }); }
   return new Response(Bun.file(file), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
 }
 
@@ -329,6 +329,26 @@ setInterval(() => { for (const d of sessions.pollDone()) if (cfg.doneSound) broa
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
 const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
+const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
+// `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
+// it cannot read the portal's storage (the token), its calls to /api and /ws carry no token and a non-GET sends
+// Origin: null; framed only by the portal; the key never leaves in a Referer
+const VIEW_TYPES: Record<string, string> = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8",
+  json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", woff2: "font/woff2", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8" };
+const VIEW_HEADERS = { "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
+  "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "cache-control": "no-store", "cross-origin-opener-policy": "same-origin", "access-control-allow-origin": "*" };
+function serveView(req: Request, url: URL): Response {
+  const none = () => new Response("not found", { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/plain; charset=utf-8" } });
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405, headers: VIEW_HEADERS });
+  const m = /^\/v\/([^/]+)\/(.*)$/.exec(url.pathname); if (!m) return none();
+  const k = viewKeys.check(m[1]); if (!k) return none();
+  let rel: string; try { rel = decodeURIComponent(m[2]); } catch { return none(); }
+  if (rel.includes("\0")) return none();
+  if (!rel) rel = artifacts.entry(k.commit, k.folder);
+  const body = artifacts.read(k.commit, k.folder, rel); if (!body) return none();
+  const type = VIEW_TYPES[/\.([A-Za-z0-9]+)$/.exec(rel)?.[1].toLowerCase() ?? ""];
+  return new Response(req.method === "HEAD" ? null : body, { headers: { ...VIEW_HEADERS, ...(type ? { "content-type": type } : { "content-type": "application/octet-stream", "content-disposition": "attachment" }) } });
+}
 setInterval(() => artifacts.poll(usage.dir), Number(process.env.APAD_ARTIFACT_POLL_MS) || 500);
 setTimeout(() => void artifacts.retry(), 5000).unref?.();
 
@@ -844,6 +864,14 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
     return json({ conversations: projects.conversations(proj.path) });
   }
+  if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list() }); // the copies on this computer, newest first
+  if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
+    const b = await body(req), commit = b?.commit, folder = b?.folder;
+    if (typeof commit !== "string" || !COMMIT_RE.test(commit)) return json({ error: "commit must be a full commit id (40 or 64 hexadecimal characters)" }, 400);
+    if (typeof folder !== "string" || !FOLDER_RE.test(folder)) return json({ error: "folder must be artifacts/<name>--<id> or docs/<name>--<id>" }, 400);
+    if (!(await artifacts.ensure(commit, folder))) return json({ error: "This copy is not on this computer, and APAD could not get it from your private GitHub repository (APAD menu → Sign-in & secrets holds the GitHub token)." }, 404);
+    return json({ path: `/v/${viewKeys.make(commit, folder)}/`, entry: artifacts.entry(commit, folder) });
+  }
   if (p === "/api/usage" && req.method === "GET") return json(usage.snapshot());
   if (p === "/api/usage/refresh" && req.method === "POST") { if (!NATIVE_OFF) void native.refresh(true); return json(usage.snapshot()); }
   if (p === "/api/sessions" && req.method === "GET") return json({ sessions: sessions.list() });
@@ -1348,11 +1376,13 @@ const serveOptions = {
       if (srv.upgrade(req, { data: { kind, sessionId: id, nudgePending: false } })) return undefined as unknown as Response;
       return new Response("upgrade failed", { status: 400 });
     }
+    if (url.pathname.startsWith("/v/")) return serveView(req, url); // a rendered artifact copy: the key is the capability
     // the launcher asks "are you the server of this folder?" (Windows has no /proc): pid + a key of the folder, no secrets
     if (url.pathname === "/api/alive" && req.method === "GET") return json({ pid: process.pid, dirKey: dirKey(APAD_DIR) });
     if (url.pathname.startsWith("/api/")) {
       if (req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) return json({ error: "forbidden origin" }, 403); // QC-17
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
+      portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
       try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
         const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
         console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500); }
