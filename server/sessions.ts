@@ -81,7 +81,7 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { transcriptPath } from "./projects";
-import { claudeDir, doneHookCommand, statusLineSettings, type UsageStore } from "./usage";
+import { artifactHookCommand, claudeDir, doneHookCommand, statusLineSettings, TOOL_MATCHER, type UsageStore } from "./usage";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -629,7 +629,11 @@ export class SessionManager {
     // D111: a Stop hook marks each finished turn for the done sound; always there (the setting is read when the mark
     // is seen, so switching it applies to live sessions). Claude Code adds it to the user's own hooks.
     const done = doneHookCommand(this.usage.file(meta.id));
-    const hooks = done ? { hooks: { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } } : {};
+    // Artifact copies: after an artifact publish a PostToolUse hook hands the call to the server (server/artifacts.ts),
+    // which commits it to the user's private repository; its answer reaches Claude as additionalContext
+    const art = artifactHookCommand(this.usage.file(meta.id));
+    const hooks = done || art ? { hooks: { ...(done ? { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } : {}),
+      ...(art ? { PostToolUse: [{ matcher: TOOL_MATCHER, hooks: [{ type: "command", command: art, timeout: 30 }] }] } : {}) } } : {};
     return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { deny } });
   }
 

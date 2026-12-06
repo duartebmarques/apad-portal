@@ -1,0 +1,43 @@
+// Artifact copies: APAD's PostToolUse hook, injected into APAD-launched sessions via `claude --settings` beside the
+// done sound's Stop hook and started the same way (`bun '<this file>' <apad session id>`, server/usage.ts). Claude Code
+// runs it after an artifact publish (matcher: server/usage.ts TOOL_MATCHER). It hands the call to the APAD server
+// through files — <usage dir>/<id>.artifacts/<time>-<pid>.req.json (0600, written atomically) — waits for the server's
+// <same>.ans.json (at most 20 s), and gives its text to Claude as `additionalContext`. No answer in time: the server's
+// interim <same>.ack.json, else a line that the copy is still being made. A call that is not a successful publish (an
+// error answer, a shape it cannot read) writes nothing. It never fails the tool call: exit 0 in every case. No token,
+// port or portal key is known here.
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { readHook } from "./artifacts";
+import { testSwitch } from "./testswitch";
+
+const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || 20_000;
+const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Artifacts), with its link to your private GitHub repository.";
+const say = (text: string): never => {
+  if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));
+  process.exit(0);
+};
+const textOf = (f: string): string | null => { try { const j = JSON.parse(readFileSync(f, "utf8")); return typeof j?.text === "string" ? j.text : null; } catch { return null; } };
+
+try {
+  const id = process.argv[2] ?? "";
+  let raw = ""; try { raw = await new Response(Bun.stdin.stream()).text(); } catch {}
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say("");
+  let h: unknown = null; try { h = JSON.parse(raw); } catch {}
+  if (!readHook(h)) say("");
+  // the same folder as the status-line wrapper and the done hook
+  const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
+  const dir = join(process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage"), `${id}.artifacts`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const base = join(dir, `${Date.now()}-${process.pid}`), tmp = `${base}.tmp`;
+  try { writeFileSync(tmp, raw, { mode: 0o600 }); renameSync(tmp, `${base}.req.json`); } catch { rmSync(tmp, { force: true }); say(""); }
+  const end = Date.now() + WAIT_MS;
+  while (Date.now() < end) {
+    const t = textOf(`${base}.ans.json`);
+    if (t !== null) { rmSync(`${base}.ans.json`, { force: true }); rmSync(`${base}.ack.json`, { force: true }); say(t); }
+    await Bun.sleep(200);
+  }
+  const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
+  rmSync(`${base}.ack.json`, { force: true });
+  say(ack || STILL);
+} catch { say(""); }

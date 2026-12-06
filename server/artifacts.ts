@@ -23,13 +23,12 @@ import { ensureRepo, remoteUrl } from "./notes";
 import { NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
 import { inside, key, nameProblem, real } from "./paths";
 import { testSwitch } from "./testswitch";
+import { TOOL_MATCHER } from "./usage";
 import { localValues, Scanner } from "../tools/leak-check";
 import type { Auth } from "./release";
 
 export const BRANCH = "artifacts";
 export const MAX_FILE = 32 * 1024 * 1024, MAX_PUBLISH = 64 * 1024 * 1024;
-/** The hook's matcher (any artifact server's name; Docs only by their export). */
-export const TOOL_MATCHER = "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$";
 const PLACE = "APAD menu → Sign-in & secrets";
 const ID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
 export const FOLDER_RE = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;

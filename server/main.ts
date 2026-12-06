@@ -12,6 +12,7 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
+import { Artifacts } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endProbes, probeClaude, type Probe } from "./claude";
@@ -322,6 +323,14 @@ setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS)
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
 setInterval(() => { for (const d of sessions.pollDone()) if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); }, 1000);
+// Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
+// copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
+// CLI's); copies recorded earlier and not yet sent go at start
+let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
+const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
+  deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
+setInterval(() => artifacts.poll(usage.dir), Number(process.env.APAD_ARTIFACT_POLL_MS) || 500);
+setTimeout(() => void artifacts.retry(), 5000).unref?.();
 
 const PLAYBOOK = playbookDir(); // env APAD_PLAYBOOK_DIR: tests only
 const SERVER_STARTED = new Date().toISOString();

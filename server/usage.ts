@@ -65,6 +65,15 @@ export function doneHookCommand(usageFile: string): string | null {
   return bunCommand(DONE_HOOK, [basename(usageFile).replace(/\.json$/, "")]);
 }
 
+/** Artifact copies: the PostToolUse hook after an artifact publish → server/artifacthook.ts hands the call to the server
+ *  through <usage dir>/<id>.artifacts/ and returns the server's answer to Claude. */
+/** The hook's matcher (any artifact server's name; Docs only by their export); server/artifacts.ts reads the same tools. */
+export const TOOL_MATCHER = "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$";
+export const ARTIFACT_HOOK = join(APAD_DIR, "server", "artifacthook.ts");
+export function artifactHookCommand(usageFile: string): string | null {
+  return bunCommand(ARTIFACT_HOOK, [basename(usageFile).replace(/\.json$/, "")]);
+}
+
 /** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
 export function statusLineSettings(cfg: Config, projectDir: string, usageFile: string, projectSettings = true): string {
   const orig = originalStatusLine(cfg, projectDir, projectSettings);
@@ -184,6 +193,7 @@ export class UsageStore {
   forget(id: string) {
     this.sessions.delete(id); this.mtimes.delete(id); this.doneSeen.delete(id);
     rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true });
+    rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
   }
 
   /** D111: the turn-end mark of a session (written by server/donehook.ts). */

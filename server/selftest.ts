@@ -464,6 +464,10 @@ for await (const line of console) {
     const cmd = st.hooks.Stop[0].hooks[0].command;
     const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd] : ["sh", "-c", cmd], { stdin: new TextEncoder().encode('{"hook_event_name":"Stop","stop_hook_active":false}'), stdout: "pipe" });
     console.log("STOP" + r.exitCode + "<" + r.stdout.toString() + ">");
+  } else if (line.startsWith("post ")) { // artifact copies: what Claude Code does after an artifact publish: run the PostToolUse hook
+    const cmd = st.hooks.PostToolUse[0].hooks[0].command;
+    const r = Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd] : ["sh", "-c", cmd], { stdin: require("node:fs").readFileSync(line.slice(5)), stdout: "pipe" });
+    console.log("POST" + r.exitCode + "<" + Buffer.from(r.stdout.toString()).toString("base64") + ">");
   } else if (line === "quit") process.exit(3);
 }`);
   const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
@@ -541,6 +545,28 @@ for await (const line of console) {
   const d3 = await until(() => stops() === 3, 4000) && await until(() => dones() === 2, 3000);
   check("done sound: Claude Code's Stop hook (silent, exit 0) → \"done\" pushed to the open pages; switched off in Settings → nothing, at once, for a live session; back on → pushed again (D111)",
     hookSet?.type === "command" && d1 && dOff.status === 200 && d2 && offCount === 1 && d3, JSON.stringify([hookSet, d1, dOff.status, d2, offCount, d3, vb.text.slice(-80)]));
+  { // artifact copies: the injected PostToolUse hook hands the publish to the server and gives its answer to Claude
+    const FX = join(APAD_DIR, "server", "fixtures", "artifact-hook"), hookAt = JSON.parse(fullArgvOf(vb)[fullArgvOf(vb).indexOf("--settings") + 1] ?? "{}").hooks?.PostToolUse?.[0];
+    const posts = () => [...vb.text.matchAll(/POST(\d+)<([A-Za-z0-9+/=]*)>/g)].map((m) => ({ code: Number(m[1]), out: Buffer.from(m[2], "base64").toString("utf8") }));
+    vb.send(`post ${join(FX, "publish_version-create.json")}\r`);
+    await until(() => posts().length >= 1, 25000);
+    const p1 = posts()[0], ctx = (() => { try { return JSON.parse(p1.out).hookSpecificOutput; } catch { return null; } })();
+    const sha = /#artifact=([0-9a-f]{40}):artifacts\/apad-shape-test-a--00000000/.exec(ctx?.additionalContext ?? "")?.[1];
+    // the hook alone, outside a server: no answer in time → the still-making line; an error answer and bad input → nothing written, nothing said; exit 0 always
+    const lone = mkdtempSync(join(tmpdir(), "apad-arthook-")), hookCmd = [process.execPath, join(APAD_DIR, "server", "artifacthook.ts"), "s-1"];
+    const hrun = (input: string | Buffer, extra: Record<string, string> = {}) => { const r = Bun.spawnSync(hookCmd, { stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST: "1", APAD_USAGE_DIR: lone, APAD_TEST_ARTIFACT_WAIT_MS: "600", ...extra } }); return { code: r.exitCode, out: r.stdout.toString() }; };
+    const slow = hrun(readFileSync(join(FX, "publish_version-create.json")));
+    const errFx = JSON.parse(readFileSync(join(FX, "edit_version.json"), "utf8")); errFx.tool_response = [{ type: "text", text: "Error: base_version is not the live version" }];
+    rmSync(join(lone, "s-1.artifacts"), { recursive: true, force: true });
+    const e1 = hrun(JSON.stringify(errFx)), e2 = hrun("not json"), e3 = Bun.spawnSync([...hookCmd.slice(0, 2), "../x"], { stdin: readFileSync(join(FX, "publish_version-create.json")), stdout: "pipe", env: { ...process.env, APAD_USAGE_DIR: lone } });
+    const slowCtx = (() => { try { return JSON.parse(slow.out).hookSpecificOutput.additionalContext; } catch { return ""; } })();
+    check("artifact hook: publish → links in additionalContext; no answer in 20 s → still-sending text; an error answer → nothing written; exit 0 always",
+      hookAt?.matcher === "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$" && hookAt.hooks?.[0]?.timeout === 30 && p1?.code === 0 && ctx?.hookEventName === "PostToolUse" && !!sha && /Talking to GitHub is switched off/.test(ctx.additionalContext)
+        && Bun.spawnSync(["git", "-C", join(dirname(state3), "notes", "artifacts"), "cat-file", "-e", `${sha}:artifacts/apad-shape-test-a--00000000/index.html`]).exitCode === 0
+        && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Artifacts/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
+      JSON.stringify({ hookAt, p1, slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }).slice(0, 900));
+    rmSync(lone, { recursive: true, force: true });
+  }
   {
     // two turn ends within one timestamp tick (FAT/exFAT keep 2 s mtimes): the second is still seen
     const { UsageStore } = await import("./usage.ts");
@@ -668,7 +694,7 @@ for await (const line of console) {
   check("resume: refused without a recorded conversation", (await req(`/api/sessions/${b.s.id}/resume`, "POST", {})).status === 409);
   await vn.close();
   const dd = await req(`/api/sessions/${b.s.id}`, "DELETE");
-  check("dismiss: ended entry + saved screen removed", dd.status === 200 && !existsSync(join(state3, "screens", `${b.s.id}.bin`)));
+  check("dismiss: ended entry + saved screen removed, its artifact hand-off folder too", dd.status === 200 && !existsSync(join(state3, "screens", `${b.s.id}.bin`)) && !existsSync(join(state3, "usage", `${b.s.id}.artifacts`)));
   await stopServer(s3);
 }
 
@@ -2599,7 +2625,7 @@ console.log(JSON.stringify(r));`;
   // resume-after-move: an old folder's session whose stored transcript path names the old place stays resumable once its
   // login folder (config_dir: state/claude) lives in PERSONAL/state — sessions.json is not rewritten
   await guard("personal block 5", async () => {
-    const X = mk("resume", []); fs.cpSync(join(APAD_DIR, "server"), join(X, "server"), { recursive: true });
+    const X = mk("resume", []); for (const d of ["server", "tools"]) fs.cpSync(join(APAD_DIR, d), join(X, d), { recursive: true }); // the program's folders the server loads
     const projR = join(base, "resume-projects"), pj = join(projR, "demo"); mkdirSync(pj, { recursive: true });
     const sid = crypto.randomUUID(), cid = crypto.randomUUID(), t = new Date(Date.now() - 3600_000).toISOString();
     const P = join(X, "PERSONAL"), td = join(P, "state", "claude", "projects", pj.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(td, { recursive: true });
