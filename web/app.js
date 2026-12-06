@@ -1601,9 +1601,9 @@
   // ---- Sign-in & secrets (write-only) ----
   const SECRET_LABEL = { oauth_token: "Portable sign-in token", api_key: "Claude API key", github_token: "GitHub token", access_token: "Password for this page" };
   const SECRET_WHY = { oauth_token: "Signs in to your Claude plan on any computer a copy of this APAD folder runs on. To make one, use Create a portable sign-in token… below.", api_key: "Only if you pay Claude per use instead of a plan (billed for each request).",
-    github_token: "Only for private GitHub projects you bring in.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
+    github_token: "For private GitHub projects you bring in, and for the copies of what Claude publishes (APAD menu → Artifacts): APAD keeps them in your private GitHub repository apad-private-notes, which it creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" once, to create that repository; a classic token needs \"repo\".", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
   const SECRET_GONE = { oauth_token: "This APAD then signs in the way this computer does; a copy on another computer has to sign in there.", api_key: "Sessions then use your Claude plan again.",
-    github_token: "Private GitHub projects can then no longer be downloaded.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
+    github_token: "Private GitHub projects can then no longer be downloaded, and new artifact copies stay on this computer instead of going to your private GitHub repository.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
   async function loadSecrets() {
     const ul = $("secrets"); ul.replaceChildren();
     try {

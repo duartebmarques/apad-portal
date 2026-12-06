@@ -953,6 +953,11 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
   await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 4`, 5000);
+  { // the GitHub token row says what it is used for: private projects and the artifact copies, with the rights they need
+    const gt = String(await p1.ev(`document.querySelector('#secrets li[data-key="github_token"] .s-label').textContent`));
+    check("Sign-in & secrets: GitHub token used for artifact copies (the private repository, the rights a fine-grained or classic token needs, no command)",
+      /private GitHub projects/.test(gt) && /copies of what Claude publishes/.test(gt) && /apad-private-notes/.test(gt) && /Contents: Read and write/.test(gt) && /Administration: Read and write/.test(gt) && /"repo"/.test(gt) && !/`|\bgh |\.\/apad|\bgit /.test(gt), gt.slice(0, 400));
+  }
   const UI_TOKEN = ["sk", "ant", "oat01", "UIFAKE", "7777"].join("-"); // assembled at run time: no token-shaped literal in the file
   const secBefore = await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent`);
   await p1.ev(`(()=>{document.getElementById('secret-oauth_token').value='${UI_TOKEN}'; [...document.querySelectorAll('#secrets li[data-key="oauth_token"] button')].find(b=>b.textContent==='Save').click()})()`);
