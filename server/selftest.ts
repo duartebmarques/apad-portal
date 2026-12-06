@@ -1170,7 +1170,7 @@ async function m6() {
   const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("ARGV:"); await v.close(); return { argv: argvFromText(v.text), cwd: v.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/CWD:(\S+)/)?.[1] }; }; // ConPTY may end the line with ESC[K
   await until(() => false, 50);
   let info: any = {}; await until(() => false, 0);
-  for (let i = 0; i < 40 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25);
+  for (let i = 0; i < 600 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
   check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
