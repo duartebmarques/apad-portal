@@ -11,7 +11,7 @@ Checks on GitHub: each pull request and each push to `main` runs the leak guard 
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
-In flight (started, not finished; with its task file): hosted pr on Windows failed twice since the Windows fixes (d913486, ae33eb5), both on "multi-viewer: both see live output; replay: reattach replays scrollback"; 123d4a4 (the same code without the status commit) passed. Next: read that check (server/selftest.ts) and the run logs (`gh run view <id> --log-failed`), decide flake or regression, fix, then rerun pr. No pre-release until it is green.
+In flight (started, not finished; with its task file): none. The hosted Windows failures after the Windows fixes are the intermittent terminal block of KNOWN_ISSUES (an older commit's rerun fails the same way; the latest commit passed on rerun). Pre-release of the Windows fixes: waiting for the owner's go.
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
 Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
