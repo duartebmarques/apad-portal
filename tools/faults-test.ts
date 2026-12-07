@@ -12,6 +12,7 @@ await quietNetSelf(); // D109: the developer tools all move into the private tes
 
 const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
 const results: boolean[] = [];
+const procs: { kill: (s?: any) => void }[] = []; // servers this test started: killed on every way out
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} faults: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-faults-test-")));
@@ -128,10 +129,104 @@ try {
     check("run mark: the first start finds nothing; a start after a run that neither stopped cleanly nor crashed names that run; after a clean stop or a recorded crash nothing",
       a0 === null && b0 === a.run && c0 === null && e0 === null, JSON.stringify([a0, b0, c0, e0]));
   }
+  await serverPart();
 } finally {
+  for (const p of procs) try { p.kill("SIGKILL"); } catch {}
   rmSync(base, { recursive: true, force: true });
 }
 
+// ---- the capture points of a real server (SPEC D122 S3): test switches APAD_TEST_FAULT and a stand-in Claude Code ----
+async function serverPart() {
+  const S = join(base, "srv"), home = join(S, "home"), st = join(S, "state"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), crashNow = join(S, "crash-now");
+  for (const d of [home, st, join(root, "quick-proj"), join(root, "crash-proj"), join(root, "closed-proj")]) mkdirSync(d, { recursive: true });
+  // the stand-in: answers the probe; in quick-proj it stops at once while APAD's options are on its command line and runs
+  // without them; in crash-proj it runs until told, then ends with an error code; elsewhere it runs until closed
+  require("node:fs").writeFileSync(fake, `const a = process.argv.slice(2), here = require("node:path").basename(process.cwd());
+if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
+if (a[0] === "--help") { console.log("Usage: claude [options]\\nOptions:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --allowedTools\\n  --disallowedTools"); process.exit(0); }
+if (a[0] === "auth") { console.log('{"loggedIn":true,"authMethod":"claude.ai"}'); process.exit(0); }
+if (here === "quick-proj" && a.includes("--settings")) { console.log("refusing an option"); process.exit(3); }
+console.log("stand-in Claude Code running");
+setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync(${JSON.stringify(crashNow)})) process.exit(7); }, 100);
+`);
+  require("node:fs").writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
+  const env = (fault: string): Record<string, string> => {
+    const e: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_FAULT: fault, HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1",
+      APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
+    if (!require("node:fs").existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) e.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
+    delete e.CLAUDE_CONFIG_DIR; delete e.APAD_GUI_LOG;
+    return e;
+  };
+  const QUICK = WIN ? 8000 : 4000;
+  async function start(fault: string) {
+    rmSync(join(st, "url"), { force: true });
+    const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env: env(fault), stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
+    procs.push(p);
+    let log = ""; const dec = new TextDecoder();
+    for (const s of [p.stdout, p.stderr]) void (async () => { for await (const c of s as any) log += dec.decode(c); })();
+    let dead = false; void p.exited.then(() => { dead = true; });
+    for (let i = 0; i < 300 && !require("node:fs").existsSync(join(st, "url")) && !dead; i++) await Bun.sleep(100);
+    const up = require("node:fs").existsSync(join(st, "url"));
+    const b = up ? readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, "") : "", tok = up ? readFileSync(join(st, "token"), "utf8").trim() : "";
+    const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };
+    const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(b + path, { method, headers: H, body: body === undefined ? undefined : JSON.stringify(body) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
+    return { p, up, call, log: () => log, rows: async () => ((await call("GET", "/api/faults")).j?.faults ?? []) as any[] };
+  }
+  const stop = async (s: Awaited<ReturnType<typeof start>>) => { await s.call("POST", "/api/stop").catch(() => null); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); };
+  const find = (rows: any[], f: (r: any) => boolean) => rows.find(f) ?? null;
+
+  // 1: an API route throws (G1); sessions: a quick exit whose reduced retry runs (G5), Claude Code ending on its own (G6),
+  // a session closed by the user (no fault)
+  const s1 = await start("api");
+  if (!s1.up) { check("server: the test server started", false, s1.log().slice(-800)); return; }
+  const h = await s1.call("GET", "/api/health");
+  const quick = (await s1.call("POST", "/api/sessions", { path: join(root, "quick-proj") })).j?.session;
+  const crash = (await s1.call("POST", "/api/sessions", { path: join(root, "crash-proj") })).j?.session;
+  const closed = (await s1.call("POST", "/api/sessions", { path: join(root, "closed-proj") })).j?.session;
+  let qi: any = null; for (let i = 0; i < 60 && !(qi = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === quick?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  const retry = qi?.quickExit ? (await s1.call("POST", `/api/sessions/${quick.id}/retry-reduced`, { cols: 100, rows: 30 })).j?.session : null;
+  await Bun.sleep(QUICK + 1500); // past the quick-exit time: the crash is not a quick exit, the reduced retry "runs"
+  require("node:fs").writeFileSync(crashNow, "");
+  if (closed) await s1.call("POST", `/api/sessions/${closed.id}/kill`);
+  if (retry) await s1.call("DELETE", `/api/sessions/${retry.id}`); // dismissed while running: ended by APAD, not a fault
+  let ci: any = null; for (let i = 0; i < 60 && !(ci = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === crash?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  await Bun.sleep(400);
+  const r1 = await s1.rows();
+  const api = find(r1, (r) => r.kind === "exception" && r.topFrame === "server/main.ts:testFaultThrow");
+  check("server: an API route that throws (APAD_TEST_FAULT=api) → its answer says so, the fault is listed: exception, TypeError, top frame server/main.ts:testFaultThrow, APAD's, waiting for a repeat",
+    h.status === 500 && /APAD could not do that/.test(h.j?.error ?? "") && api?.errorClass === "TypeError" && api.who === "apad" && api.state === "waiting" && /^v1-[0-9a-f]{12}$/.test(api.sig), JSON.stringify({ h, api }));
+  const g5 = find(r1, (r) => r.kind === "session-start");
+  check("server: a session that stopped right away with APAD's options and runs without them (a stand-in Claude Code) → session-start, APAD's",
+    !!qi?.quickExit && retry?.reduced === true && g5?.who === "apad" && g5.count === 1, JSON.stringify({ qi: qi && { quickExit: qi.quickExit }, retry: retry && { reduced: retry.reduced }, g5 }));
+  const ends = r1.filter((r) => r.kind === "session-end");
+  check("server: a stand-in Claude Code that ends on its own with an error code → Claude Code's, never ready to send; a session closed by the user and one dismissed while running add nothing",
+    ci?.exitCode === 7 && ends.length === 1 && ends[0].who === "claude-code" && ends[0].state === "claude-code" && ends[0].count === 1, JSON.stringify({ ci: ci && { exitCode: ci.exitCode, endReason: ci.endReason }, ends }));
+  await stop(s1);
+
+  // 2: a crash nobody catches (G2), twice: recorded before the server ends as Bun ends it (exit 1); a crash is ready at 2
+  const codes: (number | null)[] = [], logs: string[] = [];
+  for (const _ of [1, 2]) { const s = await start("uncaught"); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); codes.push(s.p.exitCode); logs.push(s.log()); }
+  // 3: the health program crashes (G9); then the server is killed (no clean stop) and the next start says the last run ended unexpectedly
+  const s3 = await start("health");
+  const h3 = await s3.call("GET", "/api/health");
+  const r3 = await s3.rows();
+  const crashRow = find(r3, (r) => r.kind === "crash" && r.topFrame === "server/main.ts:testFaultThrow"), health = find(r3, (r) => r.topFrame === "server/doctor.ts:healthTestFault");
+  check("server: an uncaught error (APAD_TEST_FAULT=uncaught) ends the server with exit 1 and its error on stderr, recorded first; twice → crash, APAD's, ready to send",
+    codes.every((c) => c === 1) && logs.every((l) => l.includes("test fault switch: forced exception")) && crashRow?.count === 2 && crashRow.sessions === 2 && crashRow.state === "ready" && !find(r3, (r) => /ended unexpectedly/.test(r.message)),
+    JSON.stringify({ codes, crashRow, log: logs[0].slice(-300) }));
+  check("server: the health program crashing (APAD_TEST_FAULT=health) → its answer says it could not run, the fault is listed with the health program's own frame, TypeError, APAD's",
+    h3.status === 500 && health?.errorClass === "TypeError" && health.who === "apad" && api && !!find(r3, (r) => r.sig === api.sig), JSON.stringify({ h3, health }));
+  s3.p.kill("SIGKILL"); for (let i = 0; i < 50 && s3.p.exitCode === null && s3.p.signalCode === null; i++) await Bun.sleep(100);
+  const s4 = await start("");
+  const r4 = await s4.rows(), gone = find(r4, (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
+  check("server: a start after a server that was killed (no clean stop, no crash record) → \"ended unexpectedly\", held: not sure it is APAD's; a clean stop before adds nothing",
+    gone?.who === "uncertain" && gone.state === "held" && gone.count === 1, JSON.stringify(r4.map((r) => [r.kind, r.message, r.count])));
+  await stop(s4);
+  const s5 = await start("");
+  const again = find(await s5.rows(), (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
+  check("server: after a clean stop the next start records nothing new", again?.count === 1, JSON.stringify(again));
+  await stop(s5);
+}
 const failed = results.filter((r) => !r).length;
 console.log(`faults: ${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

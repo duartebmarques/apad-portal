@@ -27,6 +27,7 @@ import { ensureRepo, remoteUrl } from "./notes";
 import { NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
 import { inside, key, nameProblem, real } from "./paths";
 import { testSwitch } from "./testswitch";
+import { fromError, noteFault, plainFault } from "./faults";
 import { TOOL_MATCHER } from "./usage";
 import { localValues, Scanner } from "../tools/leak-check";
 import type { Auth } from "./release";
@@ -296,7 +297,7 @@ export class Artifacts {
     try {
       for (const [n, b] of g.put) put[`${folder}/${n}`] = this.hashBlob(b);
       put["index.json"] = this.indexBlob(ix);
-    } catch (e) { if (e instanceof GitFailed) return failed; throw e; }
+    } catch (e) { if (e instanceof GitFailed) { noteFault(fromError(e, "exception")); return failed; } throw e; } // D122 G11: a local git step of APAD's failed
     const v = ix[p.id].versions, msg = `${w}: ${folder.replace(/^.*\/|--[0-9a-f]+$/g, "")}${v ? ` v${v}` : ""}`;
     const C = this.commit(tip, put, g.drop.map((d) => `${folder}/${d}`), msg);
     if (!C || this.g(["update-ref", `refs/heads/${BRANCH}`, C, ...(tip ? [tip] : [])]).code !== 0) return failed;
@@ -315,7 +316,7 @@ export class Artifacts {
     }
     const mine = this.index(c), was = parent ? this.index(parent) : {}, ix = this.index(onto);
     for (const [id, e] of Object.entries(mine)) if (JSON.stringify(was[id]) !== JSON.stringify(e)) ix[id] = e;
-    try { put["index.json"] = this.indexBlob(ix); } catch (e) { if (e instanceof GitFailed) return ""; throw e; }
+    try { put["index.json"] = this.indexBlob(ix); } catch (e) { if (e instanceof GitFailed) { noteFault(fromError(e, "exception")); return ""; } throw e; }
     return this.commit(onto, put, drop, this.g(["log", "-1", "--format=%B", c]).out.trim());
   }
 
@@ -521,10 +522,15 @@ export class Artifacts {
       let names: string[] = []; try { names = readdirSync(dir); } catch { continue; }
       for (const n of names) {
         const f = join(dir, n);
-        if (/\.(ans|ack)\.json$|\.tmp$/.test(n)) { if (age(f) > 120_000) rmSync(f, { force: true }); continue; }
+        if (/\.(ans|ack)\.json$|\.tmp$/.test(n)) {
+          if (age(f) <= 120_000) continue;
+          // D122 G4: an answer begun (.ack) whose copy is still at work after 2 minutes: the hand-off stalled
+          if (n.endsWith(".ack.json") && this.busy.has(join(dir, n.replace(/\.ack\.json$/, ".req.json")))) noteFault(plainFault("hook", "an artifact copy was still at work 2 minutes after it began"), d.replace(/\.artifacts$/, ""));
+          rmSync(f, { force: true }); continue;
+        }
         if (!n.endsWith(".req.json") || this.busy.has(f)) continue;
         const t = /^(\d{12,16})-/.exec(n), at = t ? Number(t[1]) : now - age(f);
-        if (now - at > REQ_MAX_MS || age(f) > REQ_MAX_MS) { rmSync(f, { force: true }); continue; }
+        if (now - at > REQ_MAX_MS || age(f) > REQ_MAX_MS) { rmSync(f, { force: true }); noteFault(plainFault("hook", "an artifact request waited over 15 minutes and was dropped"), d.replace(/\.artifacts$/, "")); continue; } // D122 G4
         reqs.push({ f, at });
       }
     }

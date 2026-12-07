@@ -13,6 +13,7 @@ import { childEnv } from "./sessions";
 import { probeHud } from "./hud";
 import { claudeDir } from "./usage";
 import { tail4 } from "./redact";
+import { testSwitch } from "./testswitch";
 
 const args = process.argv.slice(2);
 const mode = args[0];
@@ -40,6 +41,8 @@ if (mode === "check-config") {
 let problems = 0;
 let runtimeReport: unknown = null; // D79: versions for Health → Advanced
 const JSON_OUT = args.includes("--json");
+// D122 test switch (test runs only): the health program crashes, as a defect of its own would
+if (testSwitch("APAD_TEST_FAULT") === "health") (function healthTestFault() { throw new TypeError("test fault switch: the health check crashed"); })();
 const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string }[] = [];
 const line = (ok: boolean | "warn", name: string, detail: string, fix?: string) => {
   if (ok === false) problems++;

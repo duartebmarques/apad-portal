@@ -267,3 +267,22 @@ export class RunMark {
   running() { try { this.write({ run: this.run, clean: false, crashed: false }); } catch {} }
 }
 
+// The capture points (SPEC D122 G1-G11) hand their records here; the server installs the sink that keeps them. In a
+// program without one (the CLI, a test of one module) nothing is kept.
+let sink: ((rec: FaultRecord, run?: string) => void) | null = null;
+export function setFaultSink(fn: typeof sink) { sink = fn; }
+/** Record one fault; never throws (a fault while recording a fault is only logged). `run` = the session it came from. */
+export function noteFault(rec: FaultRecord | null, run?: string): void {
+  if (!rec || !sink) return;
+  try { sink(rec, run); } catch (e) { console.error("faults: a fault could not be recorded:", String((e as Error)?.message ?? e).split("\n")[0]); }
+}
+/** A fault APAD noticed without an error object (a hand-off that never finished, a session's end, …). */
+export const plainFault = (kind: Kind, message: string, errorClass = "Unknown", o: { errno?: string; frames?: string[]; time?: number } = {}): FaultRecord =>
+  ({ v: 1, source: "server", kind, errorClass, errno: o.errno ?? "", message, frames: o.frames ?? [], where: "", time: o.time ?? Date.now() });
+/** A crashed program's error output (the health check's stderr): its error line and stack, or null when it has neither. */
+export function fromOutput(text: string, kind: Kind): FaultRecord | null {
+  const t = String(text ?? ""), m = t.match(/^\s*([A-Z][A-Za-z]{2,40}(?:Error|Exception)): (.*)$/m);
+  const frames = framesOf(t);
+  if (!m && !frames.length) return null;
+  return plainFault(kind, (m?.[2] ?? "").slice(0, 2000), m?.[1] ?? "Unknown", { frames });
+}

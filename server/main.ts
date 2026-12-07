@@ -31,6 +31,7 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { testSwitch } from "./testswitch";
+import { FaultJournal, fromError, fromOutput, noteFault, plainFault, RunMark, setFaultSink } from "./faults";
 import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
@@ -206,6 +207,21 @@ const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
 function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitPush, () => {}); }
 // D60: the helper's and the tasks' working folder — PERSONAL/work (with --state: beside that folder; never the program part)
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
+// ---- D122 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
+const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
+setFaultSink((rec, run) => { faults.add(rec, run ?? RUN); });
+// G2: a crash is recorded first, then the server ends as Bun ends it (the error on stderr, exit 1)
+function crashed(e: unknown) {
+  try { faults.add(fromError(e, "crash"), RUN); } catch {}
+  runMark.crashed();
+  console.error(e); process.exit(1);
+}
+process.on("uncaughtException", crashed);
+process.on("unhandledRejection", crashed);
+/** D122 test switch APAD_TEST_FAULT (test runs only): api = the health route throws; uncaught = an error nobody catches
+ *  half a second after the start; health = the health program crashes (server/doctor.ts). */
+const TEST_FAULT = testSwitch("APAD_TEST_FAULT");
+function testFaultThrow(): never { throw new TypeError("test fault switch: forced exception"); }
 // QE-08: after a move, point this machine's start/menu entries at the new location quietly
 if (movedFrom) { try { const st = integration.status(STATE); if (st.moved || st.broken) { integration.repair(STATE); console.error("apad: start/menu entries now point at the new location"); } } catch (e) { console.error("apad: could not update the start/menu entries:", (e as Error).message); } }
 
@@ -1142,10 +1158,13 @@ async function api(req: Request, url: URL): Promise<Response> {
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
+  if (p === "/api/faults" && req.method === "GET") return json({ faults: faults.rows(), dropped: faults.bad, pausedUntil: faults.pausedUntil() || null }); // D122: the local journal (nothing is sent)
   if (p === "/api/health" && req.method === "GET") {
+    if (TEST_FAULT === "api") testFaultThrow();
     const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || 20000);
     try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch {
       console.error(`health check: ${r.timedOut ? "ended after 20 s" : `exit ${r.code}`}; ${(r.err.trim() || r.out.trim()).split("\n").slice(-3).join(" | ").slice(0, 600) || "no output"}`);
+      noteFault(r.timedOut ? plainFault("exception", "the health check did not finish within its time limit", "TimeoutError") : fromOutput(r.err, "exception") ?? plainFault("exception", "the health check could not run")); // D122 G9
       return json({ error: r.timedOut ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500);
     }
   }
@@ -1405,6 +1424,7 @@ const serveOptions = {
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
       portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
       try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
+        noteFault(fromError(e, "exception")); // D122 G1
         const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
         console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500); }
     }
@@ -1415,7 +1435,7 @@ const serveOptions = {
     maxPayloadLength: 4 * 1024 * 1024,
     idleTimeout: 0, // terminal sessions may sit idle for hours
     sendPings: true,
-    open(ws) {
+    open(ws) { try { // D122 G7: a handler's exception is recorded and logged, the server goes on
       if (ws.data.kind === "events") {
         eventSockets.add(ws);
         ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown }));
@@ -1423,8 +1443,8 @@ const serveOptions = {
       }
       const s = sessions.sessions.get(ws.data.sessionId);
       if (s) s.attach(ws); else ws.close(4404, "no such session"); // never leave a silent socket open
-    },
-    message(ws, msg) {
+    } catch (e) { wsFault(e, ws.data.sessionId); } },
+    message(ws, msg) { try {
       if (ws.data.kind === "events") return;
       const s = sessions.sessions.get(ws.data.sessionId);
       if (!s) return;
@@ -1432,13 +1452,14 @@ const serveOptions = {
       let m: any;
       try { m = JSON.parse(msg); } catch { return; }
       if (m?.type === "resize") s.resize(ws, m.cols, m.rows);
-    },
-    close(ws) {
+    } catch (e) { wsFault(e, ws.data.sessionId); } },
+    close(ws) { try {
       if (ws.data.kind === "events") eventSockets.delete(ws);
       else sessions.sessions.get(ws.data.sessionId)?.detach(ws);
-    },
+    } catch (e) { wsFault(e, ws.data.sessionId); } },
   },
 } as Parameters<typeof Bun.serve<ViewerData>>[0];
+function wsFault(e: unknown, id: string) { noteFault(fromError(e, "exception"), sessions.sessions.has(id) ? id : undefined); console.error("websocket handler failed:", (e as Error)?.message ?? e); }
 try {
   if (process.env.APAD_FAIL_START) fail("test: forced start failure (APAD_FAIL_START)");
   server = Bun.serve<ViewerData>(serveOptions);
@@ -1457,6 +1478,11 @@ if (!SAFE && cfg.port !== 0) { try { writeFileSync(join(STATE, "last-port"), Str
 let restartFailed = "";
 const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
 writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
+{ // D122 G2: the last server run here ended without a clean stop or a recorded crash; G10: an update put back for APAD's own cause
+  const prev = runMark.start(); if (prev) noteFault(plainFault("crash", "the APAD server ended unexpectedly"), prev);
+  try { const l = updateCore.status().last; if (l?.state === "rolledback" && l.cause === "apad" && faults.once(`update ${l.at}`)) noteFault(plainFault("update", l.error ?? "the update was put back")); } catch {}
+  if (TEST_FAULT === "uncaught") setTimeout(testFaultThrow, 500);
+}
 for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}
 writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
 // The one place the token is printed: a terminal, once. Any other stdout (--daemon's log file, the system journal
@@ -1501,6 +1527,7 @@ async function shutdown(sig: string, restart = false) {
   await Promise.race([sessions.shutdown(), Bun.sleep(5000)]);
   endProbes(); // a check of Claude Code still running must not outlive the server
   for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
+  runMark.clean(); // D122: a clean stop (a restart's new server starts its own run)
   if (restart) {
     // portal "restart" (D24): a fresh background server with the same arguments (minus --safe); it writes
     // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
@@ -1529,7 +1556,7 @@ async function shutdown(sig: string, restart = false) {
     if (switched) { const c = await RT.selfCheck(join(RT.runtimeDir(), RT.fileOf(RT.THIS))); if (c && RT.rollback(APAD_DIR, c)) console.error(`apad: Bun ${switched.to} does not run APAD here (${c}); back on Bun ${switched.from || "the previous version"}`); }
     try {
       server = Bun.serve<ViewerData>({ ...serveOptions, port: BOUND_PORT });
-      stopping = false; sessions.stopping = false;
+      stopping = false; sessions.stopping = false; runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
       restartFailed = `The restart failed: the new server did not start (APAD menu → Show log has the details). APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
       console.error("apad: " + restartFailed);
