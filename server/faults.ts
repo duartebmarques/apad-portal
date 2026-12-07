@@ -1,0 +1,266 @@
+// D122 Problem reports, the local half: the one owner of fault records and of the fault journal. Nothing here sends
+// anything; sending is server/reports.ts (S6), the report format server/report-schema.ts.
+//  record    one JSON object per fault (`<time>-<pid>.json` in a fault folder, or handed in by the server itself):
+//            {"v":1,"source","kind","errorClass","errno","message","frames":["<file>:<function>",…],"where","time"} plus,
+//            for an agent's report, "component" and "defect", and "inApad" (an EACCES/EPERM path inside the APAD folder).
+//            parseRecord() checks it once where it enters; a malformed one or one over 8 KB is dropped and counted.
+//  journal   <state>/faults/journal.json (0600, written whole by tmp + rename): one entry per signature with its last
+//            occurrences (time + the session or server run it came from), the attribution and why, the storm breaker.
+//  attribute who a fault belongs to (SPEC D122 table): apad or playbook (the only ones a report may go to), claude-code,
+//            environment, misuse (a tool used wrongly) or uncertain; anything not plainly APAD's stays local.
+//  threshold a fault counts as repeated (ready to send) at 3 occurrences in at least 2 sessions or server runs within
+//            7 days; a crash at 2; an agent's report once 2 distinct sessions made it.
+// Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { APAD_DIR, checkWrite } from "./layout";
+import { replaceFile } from "./os";
+import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, placesAt, relTo, signature, template, type Places, type Vocab } from "./report-schema";
+
+export const RECORD_MAX = 8192;
+export const WINDOW_MS = 7 * 86400_000;
+export const STORM_MAX = 10, STORM_WINDOW_MS = 3600_000, STORM_PAUSE_MS = 24 * 3600_000;
+const MAX_ENTRIES = 500, MAX_OCC = 100;
+
+export const SOURCES = ["server", "hook", "client", "playbook", "agent"] as const;
+/** Report kinds (SPEC D122 section 7) plus the local-only ones: a session that ended on its own (G6) and a playbook
+ *  tool's usage error (G12). */
+export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report", "session-end", "tool-usage"] as const;
+/** errno values that mean this computer, not APAD (EACCES/EPERM only outside the APAD folder); HTTP401/HTTP403 = a
+ *  sign-in GitHub refused. */
+export const ENV_ERRNOS = [...ERRNOS, "HTTP401", "HTTP403"] as const;
+const CRASH_KINDS = new Set(["crash", "hook", "tool-crash"]);
+/** The reports part's own files: a fault there is never reported (SPEC D122 section 11.3). */
+export const OWN_FILES = ["server/faults.ts", "server/report-schema.ts", "server/reports.ts"];
+
+export type Source = typeof SOURCES[number];
+export type Kind = typeof KINDS[number];
+export interface FaultRecord {
+  v: 1; source: Source; kind: Kind; errorClass: string; errno: string; message: string; frames: string[]; where: string; time: number;
+  component?: "apad" | "playbook" | "host"; defect?: typeof DEFECTS[number]; inApad?: boolean;
+}
+
+/** One record as it enters (a file's text or the server's own object): null = malformed (the caller counts it). */
+export function parseRecord(input: string | unknown): FaultRecord | null {
+  let j: any = input;
+  if (typeof input === "string") { if (input.length > RECORD_MAX) return null; try { j = JSON.parse(input); } catch { return null; } }
+  else { try { if (JSON.stringify(input).length > RECORD_MAX) return null; } catch { return null; } }
+  if (!j || typeof j !== "object" || Array.isArray(j) || j.v !== 1) return null;
+  const s = (x: unknown, max: number) => (typeof x === "string" && x.length <= max ? x : null);
+  const source = SOURCES.find((x) => x === j.source), kind = KINDS.find((x) => x === j.kind);
+  const errorClass = s(j.errorClass ?? "", 100), errno = s(j.errno ?? "", 40), message = s(j.message ?? "", 2000), where = s(j.where ?? "", 300);
+  if (!source || !kind || errorClass === null || errno === null || message === null || where === null) return null;
+  if (!Array.isArray(j.frames ?? []) || (j.frames ?? []).length > 32 || (j.frames ?? []).some((f: unknown) => s(f, 600) === null)) return null;
+  if (typeof j.time !== "number" || !Number.isFinite(j.time) || j.time <= 0) return null;
+  if (j.inApad !== undefined && typeof j.inApad !== "boolean") return null;
+  const r: FaultRecord = { v: 1, source, kind, errorClass, errno, message, frames: [...(j.frames ?? [])], where, time: j.time };
+  if (j.inApad !== undefined) r.inApad = j.inApad;
+  if (kind === "agent-report") {
+    if (source !== "agent" || !["apad", "playbook", "host"].includes(j.component) || !DEFECTS.includes(j.defect) || !where) return null;
+    r.component = j.component; r.defect = j.defect;
+  } else if (j.component !== undefined || j.defect !== undefined) return null;
+  return r;
+}
+
+const ENGINE = /^(native|node:|bun:|internal[:/]|\[native code\]|<anonymous>$|$)/;
+/** `<file>:<function>` frames of a stack text (V8/JavaScriptCore `at fn (file:l:c)` / `at file:l:c`, Python
+ *  `File "file", line n, in fn`); the engine's own frames are left out. */
+export function framesOf(stack: string): string[] {
+  const out: string[] = [];
+  for (const l of String(stack ?? "").split(/\r?\n/)) {
+    let file = "", fn = "";
+    const js = l.match(/^\s*at (?:async )?(?:(.+?) \()?(.+?)(?::\d+)?(?::\d+)\)?\s*$/);
+    const py = l.match(/^\s*File "(.+)", line \d+, in (\S+)\s*$/);
+    if (js) { file = js[2]; fn = js[1] ?? ""; } else if (py) { file = py[1]; fn = py[2]; } else continue;
+    fn = fn.replace(/^(new |async )/, "").replace(/ \[as \w+\]$/, "").split(".").pop() ?? "";
+    if (ENGINE.test(file)) continue;
+    out.push(`${file}:${fn || "<anonymous>"}`);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+/** A frame string back into file and function (the function is after the last colon: a Windows path has one too). */
+export function splitFrame(f: string): { file: string; fn: string } {
+  const i = f.lastIndexOf(":");
+  return i <= 0 ? { file: f, fn: "" } : { file: f.slice(0, i), fn: f.slice(i + 1) };
+}
+
+/** A record of an error the server caught itself. */
+export function fromError(e: unknown, kind: Kind, o: { source?: Source; message?: string; time?: number } = {}): FaultRecord {
+  const err = e as any, cls = err?.constructor?.name && err instanceof Error ? (err.name !== "Error" ? err.name : err.constructor.name) : "Unknown";
+  const errno = typeof err?.code === "string" ? err.code.slice(0, 40) : "";
+  const r: FaultRecord = { v: 1, source: o.source ?? "server", kind, errorClass: String(cls).slice(0, 100), errno, message: String(o.message ?? err?.message ?? err ?? "").split("\n")[0].slice(0, 2000),
+    frames: framesOf(err?.stack ?? ""), where: "", time: o.time ?? Date.now() };
+  if ((errno === "EACCES" || errno === "EPERM") && typeof err?.path === "string") r.inApad = !!relTo(err.path, APAD_DIR);
+  return r;
+}
+
+/** The places frames are mapped against: this APAD folder and its playbook (report-schema owns the mapping). */
+export const places = (apadDir = APAD_DIR, playbookDir = process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook")): Places => placesAt(apadDir, playbookDir);
+/** The shipped vocabulary; a missing or unreadable one (an old copy) maps every word and frame away, and says so once. */
+function vocab(): Vocab {
+  try { return loadVocab(); } catch (e) { console.error("faults: the report vocabulary cannot be read; faults are kept without words or frames:", (e as Error).message.split("\n")[0]); return parseVocab(""); }
+}
+
+export type Who = "apad" | "playbook" | "claude-code" | "environment" | "misuse" | "uncertain";
+interface Facts { source: Source; kind: Kind; errno: string; inApad?: boolean; topFrame: string; component: "apad" | "playbook" | "host"; sessions: number }
+/** SPEC D122 section 5, in its order; `why` is shown on the fault's row. */
+export function attribute(f: Facts): { who: Who; why: string } {
+  if (f.kind === "agent-report") {
+    if (f.component === "host") return { who: "claude-code", why: "an agent named the program that runs it, not APAD" };
+    return f.sessions >= 2 ? { who: f.component, why: `an agent reported it in ${f.sessions} sessions` } : { who: "uncertain", why: "an agent reported it in one session so far" };
+  }
+  if (f.kind === "session-end") return { who: "claude-code", why: "Claude Code ended on its own (not closed by you or by APAD)" };
+  if (ENV_ERRNOS.includes(f.errno as any) && !((f.errno === "EACCES" || f.errno === "EPERM") && f.inApad))
+    return { who: "environment", why: f.errno.startsWith("HTTP") ? "GitHub refused the sign-in" : `this computer answered ${f.errno}` };
+  if (f.kind === "tool-usage") return { who: "misuse", why: "a playbook tool was called the wrong way" };
+  if (f.kind === "tool-crash") return { who: "playbook", why: "a playbook tool crashed" };
+  if (f.kind === "session-start") return { who: "apad", why: "Claude Code stopped at once with APAD's options and runs without them" };
+  if (f.kind === "update") return { who: "apad", why: "an update was put back because of APAD itself" };
+  const top = splitFrame(f.topFrame).file;
+  if (OWN_FILES.includes(top)) return { who: "uncertain", why: "a fault of the problem reports part itself is never reported" };
+  if (top.startsWith("web/vendor/")) return { who: "uncertain", why: "it came from a library APAD ships, not from APAD's own code" };
+  if (top.startsWith("bin/")) return { who: "playbook", why: "it came from a playbook tool" };
+  if (f.topFrame !== "-" && f.topFrame !== "<other>") return { who: "apad", why: "it came from APAD's own program" };
+  if (f.kind === "hook") return { who: "uncertain", why: "a hand-off did not finish in time (a busy computer?)" };
+  return { who: "uncertain", why: "APAD cannot tell where it came from" };
+}
+
+// The journal keeps only the allow-listed fields (server/report-schema.ts), so its signature is the report's.
+const componentOf = (r: FaultRecord): "apad" | "playbook" | "host" => r.component ?? (r.source === "playbook" ? "playbook" : "apad");
+
+interface Occ { t: number; run: string }
+export interface JournalEntry {
+  sig: string; source: Source; kind: Kind; component: "apad" | "playbook" | "host"; errorClass: string; errno: string; inApad?: boolean;
+  topFrame: string; frames: string[]; message: string; where: string; defect: string;
+  occ: Occ[]; count: number; firstSeen: number; lastSeen: number;
+}
+interface JournalFile { v: 1; entries: Record<string, JournalEntry>; bad: number; storm: { firsts: number[]; pausedUntil: number }; marks: string[] }
+export type RowState = "waiting" | "ready" | "held" | "claude-code" | "environment" | "misuse";
+export const STATE_TEXT: Record<RowState, string> = {
+  waiting: "waiting for a repeat", ready: "ready to send", held: "held: not sure it is APAD's", "claude-code": "not APAD's: Claude Code",
+  environment: "not APAD's: this computer", misuse: "not APAD's: a playbook tool used the wrong way",
+};
+export interface Row {
+  sig: string; component: string; kind: Kind; errorClass: string; topFrame: string; message: string; where: string; defect: string;
+  count: number; sessions: number; firstSeen: number; lastSeen: number; who: Who; why: string; state: RowState; stateText: string;
+}
+
+/** The journal of one state folder. Only the server writes it (one process); every change is saved at once. */
+export class FaultJournal {
+  readonly dir: string; readonly file: string;
+  private j: JournalFile;
+  constructor(state: string, private pl: Places = places(), private v: Vocab = vocab()) {
+    this.dir = join(state, "faults"); this.file = join(this.dir, "journal.json");
+    this.j = this.read();
+  }
+  private read(): JournalFile {
+    const empty: JournalFile = { v: 1, entries: {}, bad: 0, storm: { firsts: [], pausedUntil: 0 }, marks: [] };
+    let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return empty; }
+    if (!j || j.v !== 1 || typeof j.entries !== "object" || !j.entries) return empty;
+    return { v: 1, entries: j.entries, bad: Number(j.bad) || 0, storm: { firsts: Array.isArray(j.storm?.firsts) ? j.storm.firsts : [], pausedUntil: Number(j.storm?.pausedUntil) || 0 }, marks: Array.isArray(j.marks) ? j.marks : [] };
+  }
+  private save() {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    checkWrite(tmp, "fault journal");
+    writeFileSync(tmp, JSON.stringify(this.j) + "\n", { mode: 0o600 });
+    try { replaceFile(tmp, this.file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  }
+  get bad() { return this.j.bad; }
+  /** A malformed record was dropped (counted, never reported). */
+  dropped(n = 1) { this.j.bad += n; this.save(); }
+  /** Once per key (an update journal already recorded, …): true the first time. */
+  once(key: string): boolean {
+    if (this.j.marks.includes(key)) return false;
+    this.j.marks = [...this.j.marks, key].slice(-50); this.save(); return true;
+  }
+  /** Sending is paused until this time (storm breaker), or 0. */
+  pausedUntil(now = Date.now()) { return this.j.storm.pausedUntil > now ? this.j.storm.pausedUntil : 0; }
+
+  /** One occurrence from session or server run `run`; returns the entry's signature. */
+  add(rec: FaultRecord, run: string, now = Date.now()): string {
+    const frames = rec.frames.slice(0, 8).map((f) => mapFrame(f, this.v, this.pl));
+    const topFrame = rec.kind === "agent-report" ? "-" : frames[0] ?? "-";
+    const errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec.errorClass, ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "", this.v);
+    const component = componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v, this.pl);
+    const sig = rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, rec.where]) : signature([component, rec.kind, errorClass, topFrame, message]);
+    let e = this.j.entries[sig];
+    if (!e) {
+      e = this.j.entries[sig] = { sig, source: rec.source, kind: rec.kind, component, errorClass, errno: rec.errno, ...(rec.inApad !== undefined ? { inApad: rec.inApad } : {}),
+        topFrame, frames, message, where: rec.where, defect: rec.defect ?? "", occ: [], count: 0, firstSeen: now, lastSeen: now };
+      const who = this.judge(e, now).who;
+      if (who === "apad" || who === "playbook") { // storm breaker: many new reportable faults in an hour pause sending for a day
+        const st = this.j.storm; st.firsts = [...st.firsts.filter((t) => now - t < STORM_WINDOW_MS), now];
+        if (st.firsts.length > STORM_MAX) st.pausedUntil = now + STORM_PAUSE_MS;
+      }
+    }
+    e.occ = [...e.occ, { t: now, run }].slice(-MAX_OCC); e.count++; e.lastSeen = Math.max(e.lastSeen, now);
+    const keys = Object.keys(this.j.entries);
+    if (keys.length > MAX_ENTRIES) for (const k of keys.sort((a, b) => this.j.entries[a].lastSeen - this.j.entries[b].lastSeen).slice(0, keys.length - MAX_ENTRIES)) delete this.j.entries[k];
+    this.save();
+    return sig;
+  }
+  private recent(e: JournalEntry, now: number) { const occ = e.occ.filter((o) => now - o.t <= WINDOW_MS); return { occ: occ.length, runs: new Set(occ.map((o) => o.run)).size }; }
+  private judge(e: JournalEntry, now: number) {
+    return attribute({ source: e.source, kind: e.kind, errno: e.errno, inApad: e.inApad, topFrame: e.topFrame, component: e.component, sessions: this.recent(e, now).runs });
+  }
+  /** Repeated enough to be sent (SPEC D122 section 6). */
+  repeated(e: JournalEntry, now = Date.now()): boolean {
+    const r = this.recent(e, now);
+    if (e.kind === "agent-report") return r.runs >= 2;
+    if (CRASH_KINDS.has(e.kind)) return r.occ >= 2;
+    return r.occ >= 3 && r.runs >= 2;
+  }
+  entry(sig: string): JournalEntry | null { return this.j.entries[sig] ?? null; }
+  rows(now = Date.now()): Row[] {
+    return Object.values(this.j.entries).sort((a, b) => b.lastSeen - a.lastSeen).map((e) => {
+      const { who, why } = this.judge(e, now);
+      const state: RowState = who === "apad" || who === "playbook" ? (this.repeated(e, now) ? "ready" : "waiting") : who === "uncertain" ? "held" : who;
+      return { sig: e.sig, component: e.component, kind: e.kind, errorClass: e.errorClass, topFrame: e.topFrame, message: e.message, where: e.where, defect: e.defect,
+        count: e.count, sessions: new Set(e.occ.map((o) => o.run)).size, firstSeen: e.firstSeen, lastSeen: e.lastSeen, who, why, state, stateText: STATE_TEXT[state] };
+    });
+  }
+}
+
+/** The server run's mark (`faults/run.json`): a start that finds the last run neither stopped cleanly nor recorded as a
+ *  crash records "ended unexpectedly" (power cut, killed, the computer stopped). */
+export class RunMark {
+  readonly file: string; readonly run: string;
+  constructor(state: string, pid = process.pid, now = Date.now()) { this.file = join(state, "faults", "run.json"); this.run = `run-${pid}-${now}`; }
+  private write(o: object) {
+    mkdirSync(join(this.file, ".."), { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`; checkWrite(tmp, "fault journal");
+    writeFileSync(tmp, JSON.stringify(o) + "\n", { mode: 0o600 }); replaceFile(tmp, this.file);
+  }
+  /** At start: the previous run if it ended unexpectedly (its run id), then this run is marked as running. */
+  start(): string | null {
+    let prev: any = null; try { prev = JSON.parse(readFileSync(this.file, "utf8")); } catch {}
+    this.write({ run: this.run, clean: false, crashed: false });
+    return prev && typeof prev.run === "string" && prev.run !== this.run && prev.clean === false && prev.crashed === false ? prev.run : null;
+  }
+  clean() { try { this.write({ run: this.run, clean: true, crashed: false }); } catch {} }
+  crashed() { try { this.write({ run: this.run, clean: false, crashed: true }); } catch {} }
+  /** A restart that fell back to this server: running again. */
+  running() { try { this.write({ run: this.run, clean: false, crashed: false }); } catch {} }
+}
+
+// The capture points (SPEC D122 G1-G11) hand their records here; the server installs the sink that keeps them. In a
+// program without one (the CLI, a test of one module) nothing is kept.
+let sink: ((rec: FaultRecord, run?: string) => void) | null = null;
+export function setFaultSink(fn: typeof sink) { sink = fn; }
+/** Record one fault; never throws (a fault while recording a fault is only logged). `run` = the session it came from. */
+export function noteFault(rec: FaultRecord | null, run?: string): void {
+  if (!rec || !sink) return;
+  try { sink(rec, run); } catch (e) { console.error("faults: a fault could not be recorded:", String((e as Error)?.message ?? e).split("\n")[0]); }
+}
+/** A fault APAD noticed without an error object (a hand-off that never finished, a session's end, …). */
+export const plainFault = (kind: Kind, message: string, errorClass = "Unknown", o: { errno?: string; frames?: string[]; time?: number } = {}): FaultRecord =>
+  ({ v: 1, source: "server", kind, errorClass, errno: o.errno ?? "", message, frames: o.frames ?? [], where: "", time: o.time ?? Date.now() });
+/** A crashed program's error output (the health check's stderr): its error line and stack, or null when it has neither. */
+export function fromOutput(text: string, kind: Kind): FaultRecord | null {
+  const t = String(text ?? ""), m = t.match(/^\s*([A-Z][A-Za-z]{2,40}(?:Error|Exception)): (.*)$/m);
+  const frames = framesOf(t);
+  if (!m && !frames.length) return null;
+  return plainFault(kind, (m?.[2] ?? "").slice(0, 2000), m?.[1] ?? "Unknown", { frames });
+}

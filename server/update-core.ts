@@ -16,6 +16,7 @@ import { manifest } from "./copy";
 import { spawnDetached, WIN } from "./os";
 import { leavesFolder, inside, key, real } from "./paths";
 import { repoGuardSync } from "./gitsafe";
+import { fromError, noteFault, plainFault } from "./faults";
 import type { Journal } from "../tools/swap";
 // the swapper's journal helpers, loaded on use: a server copied without tools/ still starts
 const SW = () => require("../tools/swap") as typeof import("../tools/swap");
@@ -73,8 +74,8 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
       for (const f of files) if (own.files[f]?.exec === true) m.files[f].exec = true; // the staged bytes carry no mode: the list's exec bit travels (swap.ts sets it)
     }
     writeFileSync(join(S, MANIFEST_NAME), JSON.stringify(m, null, 1) + "\n");
-    const v = verify(dir); if (v) return fail(v);
-  } catch (e) { return fail(`The new version could not be copied (${(e as Error).message.split("\n")[0]}). Nothing was changed.`); }
+    const v = verify(dir); if (v) { if (v.startsWith("The copied file")) noteFault(plainFault("update", v)); return fail(v); } // D122 G10: the copy just made does not match its own list
+  } catch (e) { noteFault(fromError(e, "update")); return fail(`The new version could not be copied (${(e as Error).message.split("\n")[0]}). Nothing was changed.`); }
   const cur = readJson(join(dir, MANIFEST_NAME))?.files ?? null, next = readJson(join(S, MANIFEST_NAME)).files;
   let changed = 0, added = 0, removed = 0;
   for (const f of Object.keys(next)) { const p = P(dir, f); if (!existsSync(p)) added++; else if (sha(p) !== next[f].sha256) changed++; }
@@ -106,7 +107,7 @@ export function status(dir = APAD_DIR) {
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
     version, source, staged: staged && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
-    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at } : null,
+    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     busy: !!j && ["swapping", "placed", "undoing"].includes(j.state),
   };

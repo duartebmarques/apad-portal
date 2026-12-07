@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, replaceFile, WIN } from "./os";
+import { fromError, noteFault, plainFault } from "./faults";
 import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
@@ -142,6 +143,8 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
 // QG-05: tasks whose output carries a secret (setup-token prints the portable sign-in token; claude-login shows
 // a sign-in link and code, D60): their screen is never written to disk (no final screen, no periodic
 // snapshot) and leaves memory when the session is closed
+/** R12: a session that ends within this time of its start (not closed by the user) stopped right away. */
+const QUICK_MS = WIN ? 8000 : 4000; // ConPTY + a cold start are slower on Windows
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
 export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
 export const SPECIAL = new Set<Mode>(["helper", "playbook", "sync"]);
@@ -224,6 +227,8 @@ export class Session {
 
   /** someone typed into it or dismissed it (then a quick exit is theirs, not a refused option) */
   typed = false;
+  /** APAD ended it (closed by the user, dismissed, server stop): its end is never a fault (D122 G6; ConPTY reports a kill as exit 1) */
+  private killed = false;
   constructor(meta: Meta, private mgr: SessionManager, cols = 120, rows = 32) {
     this.meta = meta; this.cols = cols; this.rows = rows;
   }
@@ -235,11 +240,13 @@ export class Session {
       env: this.envFor(cfg),
       terminal: {
         cols: this.cols, rows: this.rows, name: "xterm-256color",
-        data: (_t, data) => this.output(data, cfg.scrollbackBytes),
+        data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { noteFault(fromError(e, "exception"), this.id); } }, // D122 G7
       },
       onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
     });
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
+    // D122 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
+    if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) noteFault(plainFault("session-start", "Claude Code stopped right away with the options APAD adds and runs without them"), this.id); }, QUICK_MS + 500).unref?.();
   }
 
   /** QG-06: the helper and the sync session get the portable token only when it is the ONLY sign-in (a machine
@@ -308,7 +315,11 @@ export class Session {
     this.meta.exitSignal = signal;
     this.meta.state = this.mgr.stopping ? "interrupted" : "ended";
     // R12: Claude Code stopped right away (not closed by the user) → the portal explains and offers a reduced retry
-    if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < (WIN ? 8000 : 4000)) this.meta.quickExit = true; // ConPTY + a cold start are slower on Windows
+    if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < QUICK_MS) this.meta.quickExit = true; // ConPTY + a cold start are slower on Windows
+    // D122 G6: an end neither the user nor APAD caused, judged by who ended it (never by the exit code alone: ConPTY
+    // reports a kill as 1); a quick exit is R12's (above), a task's end its own result. Claude Code's, never sent.
+    if (!this.mgr.stopping && !this.meta.closedByUser && !this.killed && !this.meta.quickExit && this.meta.mode !== "task" && (code !== 0 || signal))
+      noteFault(plainFault("session-end", signal ? "Claude Code was stopped by a signal" : "Claude Code ended with an error code"), this.id);
     // let the last PTY output drain to viewers before closing it and announcing the exit
     setTimeout(() => {
       try { this.proc?.terminal?.close(); } catch {}
@@ -389,6 +400,7 @@ export class Session {
   /** Kill the whole process group (the PTY child is a session leader). */
   kill(): Promise<void> {
     if (!this.running || !this.proc) return Promise.resolve();
+    this.killed = true;
     const pid = this.proc.pid;
     if (WIN) { // no process groups or signals: end the whole tree (claude.exe and what it started)
       void killTreeAsync(pid);

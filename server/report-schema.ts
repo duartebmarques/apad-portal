@@ -1,0 +1,386 @@
+// D122 Problem reports: the report format, the one owner of what a report may hold (SPEC D122 section 7). A report is
+// built ONLY from the enumerated fields below, each value checked against its grammar; no field is copied from free
+// text. The validator parses a body back and refuses anything else, so the same file checks a report before it leaves
+// an install and again in the receiving workflow of APAD's and the playbook's repositories (a byte-identical copy at
+// the playbook's tools/report-schema.ts; APAD's selftest compares them). Node built-ins only, no other APAD module.
+//  vocabulary  server/report-vocab.txt (generated: `bun server/report-schema.ts --vocab`; the selftest compares): the
+//              words of APAD's own program code and of the playbook's bin/ tools, a fixed list of JavaScript engine and
+//              Python error words, the files a frame may name, the playbook's files and rule ids. A word of an error
+//              message passes only when APAD's own public text has it; any other is replaced by "…", digit runs by N.
+//  signature   v1- + 12 hex of sha256 over component|kind|errorClass|topFrame|message (agent reports:
+//              component|agent-report|defect|where): every install and the workflow compute the same one.
+// Same code on Linux and Windows (paths of either form are mapped; the vocabulary file is read with either line end).
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const FORMAT = 1;
+export const COMPONENTS = ["apad", "playbook"] as const;
+export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report"] as const;
+export const DEFECTS = ["wrong-rule", "contradiction", "missing-route", "tool-bug", "host-bug"] as const;
+/** errno values a report may name (SPEC D122 section 5); the attribution keeps faults with most of them local. */
+export const ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EADDRINUSE", "EMFILE"] as const;
+export const OSES = ["linux", "windows", "macos"] as const, ARCHES = ["x64", "arm64"] as const;
+export const COUNT_BUCKETS = ["1", "2-5", "6-20", "20+"] as const, DAY_BUCKETS = ["0", "1-7", "8-30", "30+"] as const;
+export const VERSION_RE = /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/, TOOL_VERSION_RE = /^\d+\.\d+\.\d+$/, CLASS_RE = /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/;
+export const IDENT_RE = /^[A-Za-z_$][\w$]{0,60}$/, RULE_RE = /^[A-Z]{2,3}\d{1,3}$/, SIG_RE = /^v1-[0-9a-f]{12}$/;
+export const MAX_FRAMES = 8, MAX_MESSAGE = 160;
+/** Q2: a fault with any frame here goes only as a private vulnerability report (`fns` absent = the whole file). The
+ *  secrets form's handler is inline in main.ts `api` and is covered only through config.ts setConfigValues. */
+export const SECURITY_SITES: { file: string; fns?: string[] }[] = [
+  { file: "server/main.ts", fns: ["tokenOk", "originOk", "hostOk", "serveView", "loadToken", "headerToken"] },
+  { file: "server/artifacts.ts", fns: ["make", "check"] }, // ViewKeys
+  { file: "tools/leak-check.ts" }, { file: "server/redact.ts" }, { file: "server/github.ts" },
+  { file: "server/release.ts", fns: ["auth", "get"] }, { file: "server/config.ts", fns: ["setConfigValues"] },
+];
+/** Words of JavaScript engine (JavaScriptCore, V8) and Python error messages; written into the vocabulary's [engine]
+ *  section. Only words: no names, no paths. */
+export const ENGINE_WORDS = `a able about access accessed after already an and argument arguments array as assign assignment at attribute
+  bad base be before body broken buffer but by call called calls can cannot circular class closed code connect connection
+  constant constructor could data decode decoding defined denied device directory division does done during element empty end
+  entry error errno evaluating exceeded exist exists expected expecting failed fetch file files find for found from function
+  given got has have identifier immutable import in index initialization input instance int integer interrupted invalid is
+  it item iterable iterator json key length limit list literal loaded local long many match maximum memory method missing module
+  must name no non none not null number object of on only open operand operation or out parse parsed path permission point
+  property properties range read reading reached readonly reference refused reset resolve response result root s self set
+  size socket space stack status str string such support supported syntax that the this time timed timeout to token too type
+  unable undefined unexpected unexpectedly unknown unpack unsupported url using value values was were with without write zero
+  AbortError AggregateError AssertionError AttributeError BlockingIOError BrokenPipeError Cannot ConnectionError
+  ConnectionRefusedError ConnectionResetError DOMException Errno EvalError Exception FileExistsError FileNotFoundError
+  IndexError InterruptedError InvalidStateError IsADirectoryError JSON KeyError LookupError Maximum MemoryError
+  ModuleNotFoundError NameError NoneType NotADirectoryError NotFoundError NotImplementedError OSError OverflowError Parse
+  PermissionError RangeError RecursionError ReferenceError RuntimeError SyntaxError SystemError TimeoutError Traceback
+  TypeError URIError Unable UnicodeDecodeError UnicodeError Unexpected ValueError ZeroDivisionError`.split(/\s+/).filter(Boolean);
+
+// ---------------- the vocabulary ----------------
+export interface Vocab { words: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; sections: Map<string, string[]> }
+export const VOCAB_FILE = join(import.meta.dir, "report-vocab.txt");
+export const VOCAB_SECTIONS = ["words", "engine", "files", "playbook-words", "playbook-files", "playbook-places", "rules"] as const;
+/** The vocabulary file: `[section]` lines, then one entry per line (`#` lines are comments). */
+export function parseVocab(text: string): Vocab {
+  const sections = new Map<string, string[]>(); let cur: string[] | null = null;
+  for (const l of text.split(/\r?\n/)) {
+    if (!l || l.startsWith("#")) continue;
+    const m = l.match(/^\[([a-z-]+)\]$/);
+    if (m) { cur = []; sections.set(m[1], cur); continue; }
+    if (cur) cur.push(l);
+  }
+  const of = (...n: string[]) => new Set(n.flatMap((x) => sections.get(x) ?? []));
+  return { words: of("words", "engine", "playbook-words"), files: of("files", "playbook-files"), places: of("files", "playbook-places"), rules: of("rules"), sections };
+}
+let cached: Vocab | null = null;
+export function loadVocab(file = VOCAB_FILE): Vocab { if (file !== VOCAB_FILE) return parseVocab(readFileSync(file, "utf8")); return (cached ??= parseVocab(readFileSync(file, "utf8"))); }
+
+const WORD = /^[A-Za-z][A-Za-z0-9_]{1,40}$/;
+/** Word tokens of a text: whole runs of letters, digits and _ that start with a letter, 2 to 41 characters (a longer
+ *  run, a hash or a key, gives none). */
+export function wordsOf(text: string): string[] { return (text.match(/[A-Za-z0-9_]+/g) ?? []).filter((w) => WORD.test(w)); }
+const CODE_EXT = /\.(ts|js|mjs|cjs|html|sh|ps1|vbs|cmd)$/;
+/** The files a frame may name: APAD's program code (with the libraries it ships), not its texts or data. */
+export const isCodeFile = (rel: string) => CODE_EXT.test(rel) && !/\s/.test(rel); // a frame is one word in the body
+const SCRIPTS = new Set(["apad", "Start APAD", "PROGRAM.files"]);
+/** Whose words go into [words]: APAD's own code and data, not its prose (docs, *.md), not the shipped libraries. */
+export const isWordSource = (rel: string) => !rel.startsWith("web/vendor/") && !rel.startsWith("docs/") && !rel.endsWith(".md") && rel !== "server/report-vocab.txt"
+  && (CODE_EXT.test(rel) || /\.(json|txt|css|desktop)$/.test(rel) || SCRIPTS.has(rel));
+export interface VocabSources {
+  /** APAD's install set (relative paths) and a reader */
+  apad: { files: string[]; read: (rel: string) => string | null };
+  /** the playbook at the commit APAD points at; null = not present here (its sections are left out) */
+  playbook: { files: string[]; read: (rel: string) => string | null } | null;
+}
+/** The vocabulary text from its sources (deterministic: sorted, "\n" line ends). */
+export function vocabText(src: VocabSources): string {
+  const sorted = (s: Iterable<string>) => [...new Set(s)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const words = new Set<string>(), files: string[] = [];
+  for (const f of src.apad.files) {
+    if (isCodeFile(f)) files.push(f);
+    if (!isWordSource(f)) continue;
+    const t = src.apad.read(f); if (t === null || t.includes("\0")) continue;
+    for (const w of wordsOf(t)) words.add(w);
+  }
+  const out = ["# APAD problem report vocabulary (SPEC D122): generated by `bun server/report-schema.ts --vocab`, do not edit; the selftest compares.",
+    "[words]", ...sorted(words), "[engine]", ...sorted(ENGINE_WORDS), "[files]", ...sorted(files)];
+  if (src.playbook) {
+    const pw = new Set<string>(), bin = src.playbook.files.filter((f) => /^bin\/[A-Za-z0-9_.-]+$/.test(f)), rules = new Set<string>();
+    for (const f of bin) { const t = src.playbook.read(f); if (t !== null && !t.includes("\0")) for (const w of wordsOf(t)) pw.add(w); }
+    for (const f of src.playbook.files.filter((x) => x.endsWith(".md"))) for (const m of (src.playbook.read(f) ?? "").matchAll(/^- ([A-Z]{2,3}\d{1,3}) /gm)) rules.add(m[1]);
+    out.push("[playbook-words]", ...sorted(pw), "[playbook-files]", ...sorted(bin), "[playbook-places]", ...sorted(src.playbook.files), "[rules]", ...sorted(rules));
+  }
+  return out.join("\n") + "\n";
+}
+/** Sections of `fresh` that differ from `current` (a section absent from `fresh` is not compared: the playbook is not here). */
+export function vocabDiff(current: string, fresh: string): string[] {
+  const a = parseVocab(current).sections, b = parseVocab(fresh).sections, out: string[] = [];
+  for (const [name, entries] of b) {
+    const had = a.get(name) ?? [];
+    if (had.join("\n") === entries.join("\n")) continue;
+    const add = entries.filter((x) => !had.includes(x)), drop = had.filter((x) => !entries.includes(x));
+    out.push(`[${name}]: ${add.length} new (${add.slice(0, 3).join(", ")}${add.length > 3 ? ", …" : ""}), ${drop.length} gone (${drop.slice(0, 3).join(", ")}${drop.length > 3 ? ", …" : ""})`);
+  }
+  return out;
+}
+
+// ---------------- the fields ----------------
+/** `p` relative to `root` with "/" separators, or null when not inside. Either path form on either system; a drive or
+ *  UNC root compares without case. A `file://` URL is read as its path. */
+export function relTo(p: string, root: string): string | null {
+  const norm = (x: string) => x.replace(/^file:\/\/\/?/, (m) => (/^[A-Za-z]:/.test(x.slice(m.length)) ? "" : "/")).replace(/\\/g, "/").replace(/\/+$/, "");
+  const a = norm(p), r = norm(root);
+  if (!r) return null;
+  const win = /^[A-Za-z]:\//.test(r + "/") || r.startsWith("//");
+  if (!(win ? a.toLowerCase().startsWith(r.toLowerCase() + "/") : a.startsWith(r + "/"))) return null;
+  const rel = a.slice(r.length + 1);
+  return rel.split("/").some((s) => s === ".." || s === "." || s === "") ? null : rel;
+}
+const REL_RE = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_. -]+)*$/;
+export interface Places {
+  apadDir: string; playbookDir: string;
+  /** the text of an APAD program file (`bin/…` = the playbook's), by its relative path; null = not readable */
+  text: (rel: string) => string | null;
+}
+/** The places of this install: APAD's folder and its playbook, read from disk. */
+export function placesAt(apadDir: string, playbookDir = join(apadDir, "agentic-pipeline-playbook")): Places {
+  const memo = new Map<string, string | null>();
+  return { apadDir, playbookDir, text: (rel) => {
+    if (!memo.has(rel)) { let t: string | null = null; try { t = readFileSync(rel.startsWith("bin/") ? join(playbookDir, ...rel.split("/")) : join(apadDir, ...rel.split("/")), "utf8"); } catch {} memo.set(rel, t); }
+    return memo.get(rel)!;
+  } };
+}
+/** A path (absolute, or relative already) as a file a report may name: an APAD program code file or a playbook
+ *  `bin/` tool, relative; else null. */
+export function mapFile(file: string, v: Vocab, pl: Places, set: "files" | "places" = "files"): string | null {
+  const rel = relTo(file, pl.playbookDir) ?? relTo(file, pl.apadDir) ?? (REL_RE.test(file) ? file : null);
+  // a playbook path goes in as the playbook's own (bin/x), whichever root it was found under
+  const pb = rel !== null && relTo(file, pl.playbookDir) !== null ? rel : null;
+  const r = pb ?? rel;
+  return r !== null && v[set].has(r) && (pb === null || set === "places" || r.startsWith("bin/")) ? r : null;
+}
+/** One frame `<file>:<function>` as a report shows it: `<file>:<function>` with the function checked (an identifier
+ *  that occurs in that file's own text), `<file>:<other>` when only the file passes, `<other>` when the file does not. */
+export function mapFrame(frame: string, v: Vocab, pl: Places): string {
+  const i = frame.lastIndexOf(":"), file = i > 0 ? frame.slice(0, i) : frame, fn = i > 0 ? frame.slice(i + 1) : "";
+  const rel = mapFile(file, v, pl);
+  if (rel === null) return "<other>";
+  const t = pl.text(rel);
+  return IDENT_RE.test(fn) && v.words.has(fn) && t !== null && new RegExp(`(^|[^\\w$])${fn.replace(/\$/g, "\\$")}($|[^\\w$])`).test(t) ? `${rel}:${fn}` : `${rel}:<other>`;
+}
+const PUNCT = new Set([..." .,:;'\"()[]{}=/?+-"]);
+/** The message as a report may carry it: words of the vocabulary kept, every other word, character or symbol "…",
+ *  digit runs N, at most 160 characters (cut between tokens). `template(template(x)) === template(x)`. */
+export function template(message: string, v: Vocab, pl?: Pick<Places, "apadDir" | "playbookDir">): string {
+  const parts: string[] = [];
+  const push = (t: string) => {
+    if (t === " ") { if (parts.length && parts[parts.length - 1] !== " ") parts.push(t); return; }
+    if (t === "…" && parts[parts.length - 1] === "…") return; // one "…" for a run of them (not across a space: a word after it stays apart)
+    parts.push(t);
+  };
+  // before any word is looked at: an address keeps only its scheme, an e-mail address goes whole, a path is APAD's own
+  // file (relative) or goes whole — a user's or folder's name that happens to be a word of APAD's never shows that way
+  let text = String(message ?? "")
+    .replace(/\b([a-z][a-z0-9+.-]{1,15}):\/\/[^\s'"`<>()]+/gi, (_m, s: string) => `${s.toLowerCase()}://…`)
+    .replace(/[^\s'"`<>()@]*@[^\s'"`<>()@]+/g, "…")
+    .replace(/(^|[\s'"`(=,[])((?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/)[^\s'"`<>()]*)/g, (_m, pre: string, p: string) => {
+      const rel = pl ? relTo(p, pl.playbookDir) ?? relTo(p, pl.apadDir) : null;
+      return pre + (rel !== null && v.places.has(rel) ? rel : "…");
+    });
+  // a run of one symbol (the ----- of a key's first line, a ==== line) is one "…"
+  text = text.replace(/([^A-Za-z0-9_\s])\1{2,}/gu, "…");
+  for (const m of text.matchAll(/[A-Za-z0-9_]+|[\s\S]/gu)) {
+    const t = m[0];
+    if (/^[A-Za-z0-9_]+$/.test(t)) push(/^\d+$/.test(t) || t === "N" ? "N" : WORD.test(t) && v.words.has(t) ? t : "…");
+    else if (/^\s$/u.test(t)) push(" ");
+    else push(PUNCT.has(t) ? t : "…");
+  }
+  while (parts[0] === " ") parts.shift();
+  while (parts[parts.length - 1] === " ") parts.pop();
+  let s = parts.join("");
+  if (s.length > MAX_MESSAGE) { // cut between tokens, the rest marked
+    let n = 0, k = 0; while (k < parts.length && n + parts[k].length <= MAX_MESSAGE - 2) n += parts[k++].length;
+    const head = parts.slice(0, k); while (head[head.length - 1] === " " || head[head.length - 1] === "…") head.pop();
+    s = head.join("") + " …";
+  }
+  return s;
+}
+/** The error class a report may name: an errno of the list, else a class name of the vocabulary, else Unknown. */
+export function errorClassOf(errorClass: string, errno: string, v: Vocab): string {
+  if ((ERRNOS as readonly string[]).includes(errno)) return errno;
+  if ((ERRNOS as readonly string[]).includes(errorClass)) return errorClass; // already allow-listed
+  return CLASS_RE.test(errorClass) && v.words.has(errorClass) ? errorClass : "Unknown";
+}
+export const countBucket = (n: number) => (n <= 1 ? "1" : n <= 5 ? "2-5" : n <= 20 ? "6-20" : "20+");
+export const dayBucket = (d: number) => (d < 1 ? "0" : d <= 7 ? "1-7" : d <= 30 ? "8-30" : "30+");
+export function signature(parts: string[]): string { return "v1-" + createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 12); }
+/** Is any of these (mapped) frames at a security-relevant site (SPEC D122 section 9)? */
+export function securitySite(frames: string[]): boolean {
+  return frames.some((f) => { const i = f.lastIndexOf(":"), file = f.slice(0, i), fn = f.slice(i + 1); return SECURITY_SITES.some((s) => s.file === file && (!s.fns || s.fns.includes(fn))); });
+}
+
+// ---------------- building ----------------
+export type Component = typeof COMPONENTS[number];
+export type Kind = typeof KINDS[number];
+/** The fields of one report, each already allow-listed. */
+export interface Fields {
+  component: Component; kind: Kind; version: string; prerelease: "yes" | "no"; os: string; arch: string; bun: string; claudeCode: string;
+  errorClass?: string; frames?: string[]; message?: string; defect?: string; where?: string;
+  count: string; sessions: string; firstSeen: string;
+}
+/** What a report is built from: a fault as the journal keeps it plus this install's facts. */
+export interface Input {
+  component: string; kind: string; version: string; prerelease: boolean; os: string; arch: string; bun: string; claudeCode: string;
+  errorClass?: string; errno?: string; frames?: string[]; message?: string; defect?: string; where?: string;
+  count: number; sessions: number; firstSeenDays: number;
+}
+const ORDER_FAULT = ["component", "kind", "version", "prerelease", "os", "arch", "bun", "claudeCode", "errorClass", "frames", "message", "count", "sessions", "firstSeen"] as const;
+const ORDER_AGENT = ["component", "kind", "version", "prerelease", "os", "arch", "bun", "claudeCode", "defect", "where", "count", "sessions", "firstSeen"] as const;
+const ORDER_PLUS = ["version", "prerelease", "os", "arch", "count"] as const;
+export const HEAD = ["<!-- apad-report v1 -->", "**APAD problem report** (sent by APAD with the user's consent)", "| field | value |", "|---|---|"];
+const one = <T extends string>(what: string, v: string, list: readonly T[]): T => { if (!list.includes(v as T)) throw new Error(`report field ${what}: ${JSON.stringify(String(v).slice(0, 40))} is not one of ${list.join(", ")}`); return v as T; };
+/** The `where` of an agent's report: a program or playbook file, or a rule id the playbook has; else refused. */
+export function mapWhere(where: string, v: Vocab, pl: Places): string | null {
+  if (RULE_RE.test(where)) return v.rules.has(where) ? where : null;
+  return mapFile(where, v, pl, "places");
+}
+/** Every field allow-listed from `inp`; throws (naming the field) when a value that cannot be replaced is wrong. */
+export function fieldsOf(inp: Input, v: Vocab, pl: Places): Fields {
+  const kind = one("kind", inp.kind, KINDS);
+  const version = inp.version === "dev" || VERSION_RE.test(inp.version) ? inp.version : (() => { throw new Error("report field version: not a release tag or dev"); })();
+  const f: Fields = { component: one("component", inp.component, COMPONENTS), kind, version, prerelease: inp.prerelease ? "yes" : "no", os: one("os", inp.os, OSES), arch: one("arch", inp.arch, ARCHES),
+    bun: TOOL_VERSION_RE.test(inp.bun) ? inp.bun : "unknown", claudeCode: TOOL_VERSION_RE.test(inp.claudeCode) ? inp.claudeCode : "unknown",
+    count: countBucket(inp.count), sessions: countBucket(inp.sessions), firstSeen: dayBucket(inp.firstSeenDays) };
+  if (kind === "agent-report") {
+    f.defect = one("defect", inp.defect ?? "", DEFECTS);
+    const w = mapWhere(inp.where ?? "", v, pl); if (w === null) throw new Error("report field where: not a file of APAD or the playbook, nor a rule id the playbook has");
+    f.where = w;
+  } else {
+    f.errorClass = errorClassOf(inp.errorClass ?? "", inp.errno ?? "", v);
+    f.frames = (inp.frames ?? []).slice(0, MAX_FRAMES).map((x) => mapFrame(x, v, pl));
+    f.message = template(inp.message ?? "", v, pl);
+  }
+  return f;
+}
+export const topFrame = (f: Pick<Fields, "frames">) => f.frames?.[0] ?? "-";
+export const sigOf = (f: Fields) => (f.kind === "agent-report" ? signature([f.component, "agent-report", f.defect!, f.where!]) : signature([f.component, f.kind, f.errorClass!, topFrame(f), f.message!]));
+export const titleOf = (f: Fields, sig = sigOf(f)) => (f.kind === "agent-report" ? `[report] ${f.component} agent-report: ${f.defect} in ${f.where} (${sig})` : `[report] ${f.component} ${f.kind}: ${f.errorClass} in ${topFrame(f)} (${sig})`);
+const cell = (k: string, f: Fields): string => {
+  if (k === "frames") return f.frames!.length ? f.frames!.map((x) => `\`${x}\``).join(" ") : "-";
+  if (k === "message") return f.message ? `\`${f.message}\`` : "-";
+  return String((f as any)[k]);
+};
+/** The issue: title and body (SPEC D122 section 7 grammar). */
+export function build(inp: Input, v: Vocab, pl: Places): { title: string; body: string; sig: string; fields: Fields } {
+  const f = fieldsOf(inp, v, pl), sig = sigOf(f);
+  const body = [HEAD[0], `<!-- apad-sig: ${sig} -->`, ...HEAD.slice(1), ...(f.kind === "agent-report" ? ORDER_AGENT : ORDER_FAULT).map((k) => `| ${k} | ${cell(k, f)} |`)].join("\n") + "\n";
+  return { title: titleOf(f, sig), body, sig, fields: f };
+}
+/** A later reporter's comment (one per install and signature); `regression` = seen again after the fix. */
+export function buildComment(sig: string, inp: Pick<Input, "version" | "prerelease" | "os" | "arch" | "count">, regression = false): string {
+  if (!SIG_RE.test(sig)) throw new Error("report comment: not a report signature");
+  const version = inp.version === "dev" || VERSION_RE.test(inp.version) ? inp.version : (() => { throw new Error("report field version: not a release tag or dev"); })();
+  const f: Record<string, string> = { version, prerelease: inp.prerelease ? "yes" : "no", os: one("os", inp.os, OSES), arch: one("arch", inp.arch, ARCHES), count: countBucket(inp.count) };
+  return [`<!-- apad-report-plus v1 sig=${sig} -->`, HEAD[2], HEAD[3], ...ORDER_PLUS.map((k) => `| ${k} | ${f[k]} |`), ...(regression ? ["seen again after the fix"] : [])].join("\n") + "\n";
+}
+
+// ---------------- validating ----------------
+export type Checked<T> = { ok: true; fields: T; sig: string } | { ok: false; error: string };
+const lines = (text: string) => { const l = String(text ?? "").replace(/\r\n/g, "\n").split("\n"); if (l[l.length - 1] === "") l.pop(); return l; };
+function rows(ls: string[], order: readonly string[]): Record<string, string> | string {
+  if (ls.length !== order.length) return `${ls.length} table rows where ${order.length} belong`;
+  const out: Record<string, string> = {};
+  for (let i = 0; i < order.length; i++) {
+    const m = ls[i].match(/^\| ([A-Za-z]+) \| (.+) \|$/);
+    if (!m || m[1] !== order[i]) return `row ${i + 1} is not the ${order[i]} row`;
+    out[m[1]] = m[2];
+  }
+  return out;
+}
+/** A field value back from its cell; null = outside its grammar. */
+function value(k: string, c: string, v: Vocab): string | string[] | null {
+  const inList = (list: readonly string[]) => (list.includes(c) ? c : null);
+  switch (k) {
+    case "component": return inList(COMPONENTS); case "kind": return inList(KINDS); case "prerelease": return inList(["yes", "no"]);
+    case "os": return inList(OSES); case "arch": return inList(ARCHES); case "defect": return inList(DEFECTS);
+    case "count": case "sessions": return inList(COUNT_BUCKETS); case "firstSeen": return inList(DAY_BUCKETS);
+    case "version": return c === "dev" || VERSION_RE.test(c) ? c : null;
+    case "bun": case "claudeCode": return c === "unknown" || TOOL_VERSION_RE.test(c) ? c : null;
+    case "errorClass": return c === "Unknown" || (ERRNOS as readonly string[]).includes(c) || (CLASS_RE.test(c) && v.words.has(c)) ? c : null;
+    case "where": return (RULE_RE.test(c) ? v.rules.has(c) : v.places.has(c)) ? c : null;
+    case "message": {
+      if (c === "-") return "";
+      const m = c.match(/^`([^`]+)`$/);
+      return m && m[1].length <= MAX_MESSAGE && template(m[1], v) === m[1] ? m[1] : null;
+    }
+    case "frames": {
+      if (c === "-") return [];
+      const fs = c.split(" ");
+      if (fs.length > MAX_FRAMES) return null;
+      const out: string[] = [];
+      for (const x of fs) {
+        const m = x.match(/^`([^`]+)`$/); if (!m) return null;
+        const f = m[1]; if (f === "<other>") { out.push(f); continue; }
+        const i = f.lastIndexOf(":"), file = f.slice(0, i), fn = f.slice(i + 1);
+        if (i <= 0 || !v.files.has(file) || !(fn === "<other>" || (IDENT_RE.test(fn) && v.words.has(fn)))) return null;
+        out.push(f);
+      }
+      return out;
+    }
+  }
+  return null;
+}
+/** An issue body back into its fields, or why it is not one APAD made. Nothing beyond the grammar is accepted. */
+export function validate(body: string, v: Vocab): Checked<Fields> {
+  const ls = lines(body);
+  if (ls[0] !== HEAD[0]) return { ok: false, error: "no report marker on the first line" };
+  const s = (ls[1] ?? "").match(/^<!-- apad-sig: (v1-[0-9a-f]{12}) -->$/); if (!s) return { ok: false, error: "no signature line" };
+  for (let i = 1; i < HEAD.length; i++) if (ls[i + 1] !== HEAD[i]) return { ok: false, error: `line ${i + 2} is not the report's own` };
+  const kind = (ls[HEAD.length + 2] ?? "").match(/^\| kind \| (.+) \|$/)?.[1];
+  const r = rows(ls.slice(HEAD.length + 1), kind === "agent-report" ? ORDER_AGENT : ORDER_FAULT);
+  if (typeof r === "string") return { ok: false, error: r };
+  const f: any = {};
+  for (const [k, c] of Object.entries(r)) { const x = value(k, c, v); if (x === null) return { ok: false, error: `the ${k} value is outside its grammar` }; f[k] = x; }
+  const sig = sigOf(f as Fields);
+  if (sig !== s[1]) return { ok: false, error: "the signature does not match the fields" };
+  return { ok: true, fields: f as Fields, sig };
+}
+/** A title back against its body's fields. */
+export const validTitle = (title: string, f: Fields) => title === titleOf(f);
+/** A later reporter's comment back into its fields (and whether it says seen again after the fix). */
+export function validateComment(body: string): Checked<Record<string, string> & { regression: boolean }> {
+  const ls = lines(body);
+  const s = (ls[0] ?? "").match(/^<!-- apad-report-plus v1 sig=(v1-[0-9a-f]{12}) -->$/); if (!s) return { ok: false, error: "no report comment marker" };
+  if (ls[1] !== HEAD[2] || ls[2] !== HEAD[3]) return { ok: false, error: "no table head" };
+  const n = 3 + ORDER_PLUS.length, regression = ls.length === n + 1;
+  if (ls.length !== n && !regression) return { ok: false, error: `${ls.length} lines where ${n} (or ${n + 1} with the regression line) belong` };
+  if (regression && ls[n] !== "seen again after the fix") return { ok: false, error: "a line after the table that is not the regression line" };
+  const r = rows(ls.slice(3, n), ORDER_PLUS);
+  if (typeof r === "string") return { ok: false, error: r };
+  const empty: Vocab = { words: new Set(), files: new Set(), places: new Set(), rules: new Set(), sections: new Map() };
+  for (const [k, c] of Object.entries(r)) if (value(k, c, empty) === null) return { ok: false, error: `the ${k} value is outside its grammar` };
+  return { ok: true, fields: { ...r, regression }, sig: s[1] };
+}
+
+// ---------------- generating the vocabulary (APAD's checkout only) ----------------
+/** The sources of a development checkout: APAD's install set, and the playbook at the commit APAD's index points at
+ *  (read from git, so a playbook checked out at another commit gives the same text); null playbook = not here. */
+export async function checkoutSources(apadDir: string): Promise<VocabSources> {
+  const L = await import("./layout");
+  const files = L.programFiles(apadDir, "install");
+  const read = (rel: string) => { try { return readFileSync(join(apadDir, ...rel.split("/")), "utf8"); } catch { return null; } };
+  const git = (dir: string, a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, "-c", "core.quotepath=off", ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return r.exitCode === 0 ? r.stdout.toString() : null; };
+  const ptr = git(apadDir, ["ls-files", "-s", "agentic-pipeline-playbook"])?.match(/^160000 ([0-9a-f]{40}) /)?.[1];
+  const pbDir = join(apadDir, "agentic-pipeline-playbook");
+  const list = ptr ? git(pbDir, ["ls-tree", "-r", "-z", "--name-only", ptr]) : null;
+  if (!ptr || list === null) return { apad: { files, read }, playbook: null };
+  const pfiles = list.split("\0").filter(Boolean);
+  return { apad: { files, read }, playbook: { files: pfiles, read: (rel) => git(pbDir, ["show", `${ptr}:${rel}`]) } };
+}
+
+if (import.meta.main) {
+  const a = process.argv.slice(2), apadDir = join(import.meta.dir, "..");
+  if (a[0] === "--vocab" && a.length === 1) {
+    const src = await checkoutSources(apadDir);
+    if (!src.playbook) { console.error("report-schema: ERROR — the playbook at the commit APAD points at is not here (agentic-pipeline-playbook), so its part of the vocabulary cannot be made; nothing written"); process.exit(2); }
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(VOCAB_FILE, vocabText(src));
+    console.log(`report-schema: OK — ${VOCAB_FILE} written`);
+  } else { console.error("usage: bun server/report-schema.ts --vocab"); process.exit(2); }
+}

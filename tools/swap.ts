@@ -25,6 +25,9 @@ export interface Journal {
   kind: "update" | "undo"; version: string; fromVersion: string;
   pid: number; swapPid?: number; argv: string[]; bun: string; stateDir: string;
   steps: Step[]; error?: string; file?: string; at: string; seen?: boolean;
+  /** why an update was put back (D122 G10): apad = a step of APAD's failed or the new version did not start; environment = a file or
+   *  server of this computer was in the way; interrupted = cut off */
+  cause?: "apad" | "environment" | "interrupted";
 }
 export const upd = (apad: string) => join(apad, "PERSONAL", "update");
 const jfile = (apad: string) => join(upd(apad), "journal.json");
@@ -149,7 +152,7 @@ export function recover(apad: string): string | null {
   if (!j || !["swapping", "placed", "undoing"].includes(j.state) || alive(j.swapPid ?? 0)) return null;
   try { reverse(apad, j); } catch (e) { return `the interrupted update could not be put back yet (${(e as Error).message}); APAD tries again at the next start`; }
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
-  else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; }
+  else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
   return j.kind === "undo" ? "the interrupted undo was finished" : "the interrupted update was put back";
 }
@@ -163,13 +166,13 @@ export async function run(apad: string): Promise<number> {
   const own = () => { try { return Number(readFileSync(join(j.stateDir, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
   for (const t = Date.now(); j.kind === "update" && own() && alive(own()) && Date.now() - t < (Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 15000);) await new Promise((r) => setTimeout(r, 200));
   if (j.kind === "update" && own() && alive(own())) {
-    j.state = "rolledback"; j.steps = [];
+    j.state = "rolledback"; j.steps = []; j.cause = "environment";
     j.error = "Another APAD server of this folder was still running, so nothing was changed. Stop it, then try again."; j.seen = false; saveJournal(apad, j); return 1;
   }
   const U = upd(apad);
-  const fail = async (msg: string, file?: string) => {
+  const fail = async (msg: string, file?: string, cause: Journal["cause"] = "apad") => {
     try { reverse(apad, j); } catch (e) { msg += ` Some files could not be put back yet (${(e as Error).message}); APAD finishes that at its next start.`; saveJournal(apad, j); await startServer(apad, j); return 1; }
-    j.state = "rolledback"; j.error = msg; j.file = file; j.seen = false; saveJournal(apad, j);
+    j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; j.seen = false; saveJournal(apad, j);
     await startServer(apad, j); return 1;
   };
   if (j.kind === "undo") {
@@ -179,7 +182,7 @@ export async function run(apad: string): Promise<number> {
   }
   try { place(apad, j); }
   catch (e) {
-    if (e instanceof Locked) return fail(`${e.rel} is in use by another program. Close it, then choose Retry.`, e.rel);
+    if (e instanceof Locked) return fail(`${e.rel} is in use by another program. Close it, then choose Retry.`, e.rel, "environment");
     return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`);
   }
   if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");

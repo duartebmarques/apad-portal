@@ -1,0 +1,20 @@
+[report] apad client: Unknown in web/vendor/xterm/xterm.js:<other> (v1-4c5660402f6c)
+<!-- apad-report v1 -->
+<!-- apad-sig: v1-4c5660402f6c -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | apad |
+| kind | client |
+| version | v2026.12.07-f07f3d5 |
+| prerelease | no |
+| os | windows |
+| arch | arm64 |
+| bun | 1.4.5 |
+| claudeCode | 2.1.325 |
+| errorClass | Unknown |
+| frames | `web/vendor/xterm/xterm.js:<other>` `web/app.js:<other>` |
+| message | `fetch failed: https://… for … …evil` |
+| count | 20+ |
+| sessions | 6-20 |
+| firstSeen | 30+ |

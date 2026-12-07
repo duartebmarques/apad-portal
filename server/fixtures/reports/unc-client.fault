@@ -1,0 +1,24 @@
+{
+ "apadDir": "\\\\nas01\\share\\someone\\APAD",
+ "playbookDir": "\\\\nas01\\share\\someone\\APAD\\agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": false,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "count": 25,
+  "sessions": 9,
+  "firstSeenDays": 40,
+  "component": "apad",
+  "kind": "client",
+  "os": "windows",
+  "arch": "arm64",
+  "errorClass": "ZorbexError",
+  "errno": "",
+  "frames": [
+   "\\\\nas01\\share\\someone\\APAD\\web\\vendor\\xterm\\xterm.js:t",
+   "\\\\nas01\\share\\someone\\APAD\\web\\app.js:render"
+  ],
+  "message": "fetch failed: https://ann:hunter2@intranet.zorbex.example/api?id=42 for ann.lee@zorbex.example \u202eevil"
+ }
+}

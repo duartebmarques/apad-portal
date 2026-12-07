@@ -1,0 +1,19 @@
+[report] playbook agent-report: wrong-rule in TE4 (v1-34c62b01b801)
+<!-- apad-report v1 -->
+<!-- apad-sig: v1-34c62b01b801 -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | playbook |
+| kind | agent-report |
+| version | v2026.12.07-f07f3d5 |
+| prerelease | no |
+| os | linux |
+| arch | arm64 |
+| bun | 1.4.5 |
+| claudeCode | 2.1.325 |
+| defect | wrong-rule |
+| where | TE4 |
+| count | 2-5 |
+| sessions | 2-5 |
+| firstSeen | 8-30 |
