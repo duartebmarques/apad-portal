@@ -1,0 +1,19 @@
+[report] apad agent-report: tool-bug in server/sessions.ts (v1-7793dd99dc5f)
+<!-- apad-report v1 -->
+<!-- apad-sig: v1-7793dd99dc5f -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | apad |
+| kind | agent-report |
+| version | dev |
+| prerelease | no |
+| os | macos |
+| arch | arm64 |
+| bun | unknown |
+| claudeCode | unknown |
+| defect | tool-bug |
+| where | server/sessions.ts |
+| count | 2-5 |
+| sessions | 2-5 |
+| firstSeen | 1-7 |

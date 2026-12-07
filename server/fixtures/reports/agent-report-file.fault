@@ -1,0 +1,19 @@
+{
+ "apadDir": "/home/someone/APAD",
+ "playbookDir": "/home/someone/APAD/agentic-pipeline-playbook",
+ "input": {
+  "version": "dev",
+  "prerelease": false,
+  "bun": "1.4.5-canary",
+  "claudeCode": "unknown",
+  "count": 3,
+  "sessions": 2,
+  "firstSeenDays": 2,
+  "component": "apad",
+  "kind": "agent-report",
+  "os": "macos",
+  "arch": "arm64",
+  "defect": "tool-bug",
+  "where": "/home/someone/APAD/server/sessions.ts"
+ }
+}

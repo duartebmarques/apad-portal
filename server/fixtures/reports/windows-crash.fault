@@ -1,0 +1,25 @@
+{
+ "apadDir": "C:\\Users\\someone\\Desktop\\APAD",
+ "playbookDir": "C:\\Users\\someone\\Desktop\\APAD\\agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": true,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "count": 2,
+  "sessions": 1,
+  "firstSeenDays": 0,
+  "component": "apad",
+  "kind": "crash",
+  "os": "windows",
+  "arch": "x64",
+  "errorClass": "TypeError",
+  "errno": "",
+  "frames": [
+   "C:\\Users\\someone\\Desktop\\APAD\\server\\sessions.ts:ended",
+   "C:\\Users\\someone\\Desktop\\APAD\\server\\sessions.ts:zorbexHelper",
+   "D:\\Work\\zorbex\\tool.ts:run"
+  ],
+  "message": "Cannot read properties of undefined (reading 'zorbexKey')"
+ }
+}

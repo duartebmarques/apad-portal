@@ -1,0 +1,25 @@
+{
+ "apadDir": "/home/someone/Apps/APAD",
+ "playbookDir": "/home/someone/Apps/APAD/agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": false,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "count": 3,
+  "sessions": 2,
+  "firstSeenDays": 2,
+  "component": "apad",
+  "kind": "exception",
+  "os": "linux",
+  "arch": "x64",
+  "errorClass": "Error",
+  "errno": "ENOENT",
+  "frames": [
+   "/home/someone/Apps/APAD/server/projects.ts:list",
+   "/home/someone/Apps/APAD/server/main.ts:api",
+   "node:fs:readdirSync"
+  ],
+  "message": "ENOENT: no such file or directory, scandir '/home/someone/Clients/Zorbex Ltd/2027 budget'"
+ }
+}
