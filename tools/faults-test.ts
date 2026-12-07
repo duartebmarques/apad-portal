@@ -5,8 +5,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attribute, FaultJournal, framesOf, fromError, mapFrame, parseRecord, places, RunMark, ENV_ERRNOS, type FaultRecord, type Places } from "../server/faults";
-import { APAD_DIR, programList } from "../server/layout";
+import { attribute, FaultJournal, framesOf, fromError, parseRecord, places, RunMark, ENV_ERRNOS, type FaultRecord } from "../server/faults";
+import { loadVocab, mapFrame as schemaMap, type Places } from "../server/report-schema";
+import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
@@ -18,8 +19,9 @@ const check = (name: string, ok: boolean, detail = "") => { results.push(ok); co
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-faults-test-")));
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0), H = 3600_000, D = 24 * H;
 // a stand-in APAD folder of either system: the real program list, a root in the other system's form too
-const PL: Places = places(APAD_DIR, join(APAD_DIR, "agentic-pipeline-playbook"));
-const WPL: Places = { apadDir: "C:\\Users\\someone\\Desktop\\APAD", playbookDir: "C:\\Users\\someone\\Desktop\\APAD\\agentic-pipeline-playbook", list: programList(APAD_DIR) };
+const PL: Places = places(APAD_DIR, join(APAD_DIR, "agentic-pipeline-playbook")), V = loadVocab();
+const WPL: Places = { apadDir: "C:\\Users\\someone\\Desktop\\APAD", playbookDir: "C:\\Users\\someone\\Desktop\\APAD\\agentic-pipeline-playbook", text: PL.text };
+const mapFrame = (f: string, pl: Places) => schemaMap(f, V, pl);
 const rec = (o: Partial<FaultRecord> = {}): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "x is not a function", frames: [`${join(APAD_DIR, "server", "main.ts")}:api`], where: "", time: NOW, ...o });
 let n = 0;
 const fresh = (pl = PL) => { const d = join(base, `s${n++}`); mkdirSync(d, { recursive: true }); return { d, j: new FaultJournal(d, pl) }; };
@@ -42,9 +44,10 @@ try {
     const own = framesOf(real), mapped = own.map((f) => mapFrame(f, PL));
     const win = framesOf("TypeError: boom\n    at ended (C:\\Users\\someone\\Desktop\\APAD\\server\\sessions.ts:311:9)\n    at <anonymous> (native:1:2)\n    at C:\\Users\\someone\\Desktop\\APAD\\server\\main.ts:12:3\n    at processTicksAndRejections (native:7:39)");
     const py = framesOf('Traceback (most recent call last):\n  File "/home/someone/APAD/agentic-pipeline-playbook/bin/lock", line 40, in main\n  File "/usr/lib/python3.12/json/__init__.py", line 3, in loads\nValueError: x');
+    const pyWant = PL.text("bin/lock") === null ? "bin/lock:<other>" : "bin/lock:main"; // a checkout without the playbook: its file text is not here to check the function in
     check("frames: this system's stack names this test file and function; a Windows stack maps to APAD's own files on either system; engine frames left out; Python frames read",
-      mapped[0] === "tools/faults-test.ts:testThrower" && win.length === 2 && mapFrame(win[0], WPL) === "server/sessions.ts:ended" && mapFrame(win[1], WPL) === "server/main.ts:<anonymous>"
-        && mapFrame(py[0], places("/home/someone/APAD", "/home/someone/APAD/agentic-pipeline-playbook")) === "bin/lock:main" && mapFrame(py[1], PL) === "<other>",
+      mapped[0] === "tools/faults-test.ts:testThrower" && win.length === 2 && mapFrame(win[0], WPL) === "server/sessions.ts:ended" && mapFrame(win[1], WPL) === "server/main.ts:<other>"
+        && mapFrame(py[0], { apadDir: "/home/someone/APAD", playbookDir: "/home/someone/APAD/agentic-pipeline-playbook", text: PL.text }) === pyWant && mapFrame(py[1], PL) === "<other>",
       JSON.stringify({ mapped, win, py }));
     const outside = [WIN ? "D:\\Projects\\mine\\x.ts:f" : "/home/someone/Projects/mine/x.ts:f", "C:\\Users\\someone\\Desktop\\APADX\\server\\main.ts:f", `${APAD_DIR}/server/../../elsewhere/server/main.ts:f`, `${join(APAD_DIR, "PERSONAL", "x.ts")}:f`];
     check("frames outside APAD's program files (a project, a look-alike folder, a path with .., the personal folder) map to <other>", outside.every((f) => mapFrame(f, PL) === "<other>" && mapFrame(f, WPL) === "<other>"), JSON.stringify(outside.map((f) => [mapFrame(f, PL), mapFrame(f, WPL)])));
@@ -108,15 +111,16 @@ try {
     const g = new FaultJournal(d2, PL); g.add(rec(), "r", NOW);
     check("an unreadable journal starts empty and is replaced by a good one", JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).v === 1 && g.rows(NOW).length === 1, readFileSync(join(d2, "faults", "journal.json"), "utf8").slice(0, 100));
   }
-  { // storm breaker
+  { // storm breaker (distinct signatures: words of the vocabulary, as a report keeps them)
+    const WORDS = ["access", "argument", "array", "buffer", "connection", "directory", "element", "iterator", "module", "operand", "socket"];
     const { j } = fresh();
-    for (let i = 0; i < 10; i++) j.add(rec({ message: `fault ${"abcdefghij"[i]}` }), "r", NOW + i * 60_000);
+    for (let i = 0; i < 10; i++) j.add(rec({ message: `fault ${WORDS[i]}` }), "r", NOW + i * 60_000);
     const p10 = j.pausedUntil(NOW + 10 * 60_000);
-    for (let i = 0; i < 5; i++) j.add(rec({ errno: "ENOSPC", message: `disk ${"abcde"[i]}` }), "r", NOW + 11 * 60_000);
+    for (let i = 0; i < 5; i++) j.add(rec({ errno: "ENOSPC", message: `disk ${WORDS[i]}` }), "r", NOW + 11 * 60_000);
     const pEnv = j.pausedUntil(NOW + 11 * 60_000);
-    j.add(rec({ message: "fault k" }), "r", NOW + 12 * 60_000);
+    j.add(rec({ message: `fault ${WORDS[10]}` }), "r", NOW + 12 * 60_000);
     const p11 = j.pausedUntil(NOW + 12 * 60_000), later = j.pausedUntil(NOW + 12 * 60_000 + 25 * H);
-    const { j: j2 } = fresh(); for (let i = 0; i < 11; i++) j2.add(rec({ message: `fault ${"abcdefghijk"[i]}` }), "r", NOW + i * 7 * 60_000);
+    const { j: j2 } = fresh(); for (let i = 0; i < 11; i++) j2.add(rec({ message: `fault ${WORDS[i]}` }), "r", NOW + i * 7 * 60_000);
     check("storm breaker: more than 10 new reportable signatures within an hour pause sending for 24 h; faults of this computer do not count; spread over more than an hour no pause",
       p10 === 0 && pEnv === 0 && p11 === NOW + 12 * 60_000 + 24 * H && later === 0 && j2.pausedUntil(NOW + 70 * 60_000) === 0, JSON.stringify({ p10, pEnv, p11, later }));
   }

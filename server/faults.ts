@@ -11,11 +11,11 @@
 //  threshold a fault counts as repeated (ready to send) at 3 occurrences in at least 2 sessions or server runs within
 //            7 days; a crash at 2; an agent's report once 2 distinct sessions made it.
 // Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { APAD_DIR, checkWrite, covered, programList, type Entry as ListEntry } from "./layout";
+import { APAD_DIR, checkWrite } from "./layout";
 import { replaceFile } from "./os";
+import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, placesAt, relTo, signature, template, type Places, type Vocab } from "./report-schema";
 
 export const RECORD_MAX = 8192;
 export const WINDOW_MS = 7 * 86400_000;
@@ -26,10 +26,9 @@ export const SOURCES = ["server", "hook", "client", "playbook", "agent"] as cons
 /** Report kinds (SPEC D122 section 7) plus the local-only ones: a session that ended on its own (G6) and a playbook
  *  tool's usage error (G12). */
 export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report", "session-end", "tool-usage"] as const;
-export const DEFECTS = ["wrong-rule", "contradiction", "missing-route", "tool-bug", "host-bug"] as const;
 /** errno values that mean this computer, not APAD (EACCES/EPERM only outside the APAD folder); HTTP401/HTTP403 = a
  *  sign-in GitHub refused. */
-export const ENV_ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EADDRINUSE", "EMFILE", "HTTP401", "HTTP403"] as const;
+export const ENV_ERRNOS = [...ERRNOS, "HTTP401", "HTTP403"] as const;
 const CRASH_KINDS = new Set(["crash", "hook", "tool-crash"]);
 /** The reports part's own files: a fault there is never reported (SPEC D122 section 11.3). */
 export const OWN_FILES = ["server/faults.ts", "server/report-schema.ts", "server/reports.ts"];
@@ -96,30 +95,11 @@ export function fromError(e: unknown, kind: Kind, o: { source?: Source; message?
   return r;
 }
 
-/** `p` relative to `root` with "/" separators, or null when it is not inside. Either path form on either system
- *  (a record may come from the other system's folder): a drive-letter or UNC root compares without case. */
-export function relTo(p: string, root: string): string | null {
-  const norm = (x: string) => x.replace(/^file:\/\/\/?/, (m) => (/^[A-Za-z]:/.test(x.slice(m.length)) ? "" : "/")).replace(/\\/g, "/").replace(/\/+$/, "");
-  const a = norm(p), r = norm(root);
-  if (!r) return null;
-  const win = /^[A-Za-z]:\//.test(r + "/") || r.startsWith("//");
-  const [x, y] = win ? [a.toLowerCase(), r.toLowerCase()] : [a, r];
-  if (!x.startsWith(y + "/")) return null;
-  const rel = a.slice(r.length + 1);
-  return rel.split("/").some((s) => s === ".." || s === ".") ? null : rel;
-}
-
-export interface Places { apadDir: string; playbookDir: string; list: ListEntry[] }
-export const places = (apadDir = APAD_DIR, playbookDir = process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook")): Places => ({ apadDir, playbookDir, list: programList(apadDir) });
-const IDENT = /^[A-Za-z_$][\w$]{0,60}$/;
-/** A frame as the journal keeps it: an APAD program file or a playbook `bin/` file, relative, with its function; else `<other>`. */
-export function mapFrame(f: string, pl: Places): string {
-  const { file, fn } = splitFrame(f), name = IDENT.test(fn) ? fn : "<anonymous>";
-  const relative = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_. -]+)*$/.test(file) ? file : null; // a record may name the file relative already
-  const pb = relTo(file, pl.playbookDir) ?? (relative?.startsWith("bin/") ? relative : null);
-  if (pb !== null) return /^bin\/[A-Za-z0-9_.-]+$/.test(pb) ? `${pb}:${name}` : "<other>";
-  const rel = relTo(file, pl.apadDir) ?? relative;
-  return rel !== null && covered(rel, pl.list.filter((e) => e.tag === "program")) ? `${rel}:${name}` : "<other>";
+/** The places frames are mapped against: this APAD folder and its playbook (report-schema owns the mapping). */
+export const places = (apadDir = APAD_DIR, playbookDir = process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook")): Places => placesAt(apadDir, playbookDir);
+/** The shipped vocabulary; a missing or unreadable one (an old copy) maps every word and frame away, and says so once. */
+function vocab(): Vocab {
+  try { return loadVocab(); } catch (e) { console.error("faults: the report vocabulary cannot be read; faults are kept without words or frames:", (e as Error).message.split("\n")[0]); return parseVocab(""); }
 }
 
 export type Who = "apad" | "playbook" | "claude-code" | "environment" | "misuse" | "uncertain";
@@ -146,11 +126,8 @@ export function attribute(f: Facts): { who: Who; why: string } {
   return { who: "uncertain", why: "APAD cannot tell where it came from" };
 }
 
-// The fields a signature is made of. S2 keeps a plain local form; server/report-schema.ts owns the allow-listed one.
-const errorClassOf = (r: FaultRecord) => (ENV_ERRNOS.includes(r.errno as any) ? r.errno : /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/.test(r.errorClass) ? r.errorClass : "Unknown");
-const templateOf = (m: string) => m.replace(/\d+/g, "N").replace(/\s+/g, " ").trim().slice(0, 160);
+// The journal keeps only the allow-listed fields (server/report-schema.ts), so its signature is the report's.
 const componentOf = (r: FaultRecord): "apad" | "playbook" | "host" => r.component ?? (r.source === "playbook" ? "playbook" : "apad");
-export function signature(parts: string[]): string { return "v1-" + createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 12); }
 
 interface Occ { t: number; run: string }
 export interface JournalEntry {
@@ -173,7 +150,7 @@ export interface Row {
 export class FaultJournal {
   readonly dir: string; readonly file: string;
   private j: JournalFile;
-  constructor(state: string, private pl: Places = places()) {
+  constructor(state: string, private pl: Places = places(), private v: Vocab = vocab()) {
     this.dir = join(state, "faults"); this.file = join(this.dir, "journal.json");
     this.j = this.read();
   }
@@ -203,9 +180,10 @@ export class FaultJournal {
 
   /** One occurrence from session or server run `run`; returns the entry's signature. */
   add(rec: FaultRecord, run: string, now = Date.now()): string {
-    const frames = rec.frames.map((f) => mapFrame(f, this.pl)).slice(0, 8);
+    const frames = rec.frames.slice(0, 8).map((f) => mapFrame(f, this.v, this.pl));
     const topFrame = rec.kind === "agent-report" ? "-" : frames[0] ?? "-";
-    const component = componentOf(rec), errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec), message = rec.kind === "agent-report" ? "" : templateOf(rec.message);
+    const errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec.errorClass, ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "", this.v);
+    const component = componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v, this.pl);
     const sig = rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, rec.where]) : signature([component, rec.kind, errorClass, topFrame, message]);
     let e = this.j.entries[sig];
     if (!e) {
