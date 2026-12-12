@@ -9,4 +9,7 @@ Done-when:
 4. KNOWN_ISSUES lines on the key bar and the oauth check replaced by what is now true; TOOLS.md has the `--only` line; SPEC updated if a product behaviour changed.
 
 ## Log
+- Measured (VM, direct Bun PTY probe, no server or browser): a lone ESC written to the PTY reaches both a Git Bash `stty raw; cat -v` reader and a Bun raw-mode reader within 600 ms, alone and before a Tab; "ESC TAB" in one write arrives as both bytes. So ConPTY does not lose a lone ESC on its own. uicheck now names the bytes the page sent in the key bar detail (WebSocket.send wrapper); one uicheck on the quiet VM passed 80/80.
+- Measured: the statusline failure's detail held PowerShell's window-title escape, so the stand-in had received the line and PowerShell had started; the 4 s wait ended before PowerShell printed. The oauth failure's empty detail = no CREDS line at all in 15 s; its READY wait (4 s) was never checked.
+- Built (uncommitted): `selftest --only/--list` (checks tagged with their phase via AsyncLocalStorage; FAIL prints `rerun with --only …`); `Viewer.see()` stall-aware wait naming what was seen; vm-suites selftest2 only after a failed selftest, only its phases.
 - Start: base 7e9676c. Next: read how the two selftest checks wait (tools/selftest.ts), measure the key bar bytes on Windows (raw bytes reaching the PTY vs what the recorder reads).

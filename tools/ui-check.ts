@@ -123,7 +123,8 @@ try {
   const sess = (await r.json() as any).session;
   sessPid = sess.pid;
   const url = `${srv.base}/?token=${encodeURIComponent(srv.token)}`;
-  const p1 = await b.page(url);
+  // every byte the page sends a terminal (not JSON control messages), with its time: a key check names what left the page
+  const p1 = await b.page(url, `(()=>{const W=WebSocket,o=W.prototype.send;window.__sent=[];window.WebSocket=class extends W{constructor(...a){super(...a);const u=String(a[0]).replace(/\\?.*/,"").replace(/^.*\\/ws\\//,"");const n=(e)=>window.__sent.length<4000&&window.__sent.push([Math.round(performance.now()),e+" "+u]);n("new");this.addEventListener("open",()=>n("open"));this.addEventListener("close",(e)=>n("close "+e.code))}};WebSocket.prototype.send=function(d){try{if(typeof d!=="string"&&window.__sent.length<4000)window.__sent.push([Math.round(performance.now()),JSON.stringify(new TextDecoder().decode(d instanceof ArrayBuffer?new Uint8Array(d):d)).slice(1,-1)])}catch{}return o.call(this,d)}})()`);
   const openSession = async (p: Page) => {
     await p.waitFor("document.querySelector('#sessions li.sess .item')", 8000);
     await p.ev(`document.querySelector('#sessions li.sess .item').click()`);
@@ -279,12 +280,13 @@ try {
   check("key bar: arrows as an inverted T at phone width", tee === true);
   // a lone Esc: Windows' console layer (ConPTY) waits a moment to tell it from the start of a key sequence — a key that
   // follows too soon can swallow it (seen on CI), so the next key comes only after that wait
+  const sentMark = await p1.ev(`window.__sent.length`);
   for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); await Bun.sleep(k === "esc" && process.platform === "win32" ? 600 : 60); }
   await p1.click('#keys button[data-k="ctrl"]'); await p1.type("c");
   await until(() => recText().length >= mark + 30, 3000);
   const got = recText().slice(mark);
   // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
-  check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", JSON.stringify(got));
+  check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", `${JSON.stringify(got)}; the page sent ${await p1.ev(`JSON.stringify(window.__sent.slice(${sentMark}))`)}`);
   check("key bar: buttons never take focus (soft keyboard stays)", (await p1.ev(`document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')`)) === true);
   // ---- D116: Ctrl+V pastes the browser's clipboard (not the ^V byte); no text and no image, or no paste event → ^V ----
   // ---- D117: a pasted image is saved by the server and its path pasted, marked as a paste ----

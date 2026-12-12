@@ -18,6 +18,23 @@ const WINS = process.platform === "win32"; // the one command line on both syste
 const PB_SRC = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
 const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK_DIR: PB_SRC };
 const verbose = process.argv.includes("-v");
+/** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
+ *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "suggest", "workflows", "agents", "python", "hud", "native", "integrate", "sweep"];
+const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
+const ONLY: Set<string> | null = (() => {
+  const a = process.argv.slice(2); let only: Set<string> | null = null;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === "-v") continue;
+    if (a[i] === "--list") { console.log(PHASE_IDS.join("\n")); process.exit(0); }
+    const v = a[i] === "--only" ? a[++i] : a[i].startsWith("--only=") ? a[i].slice(7) : undefined;
+    if (v === undefined) { console.log(`apad selftest: unknown argument ${JSON.stringify(a[i])} (use -v, --only <phase>[,<phase>…], --list)`); process.exit(2); }
+    const ids = v.split(",").map((x) => x.trim()).filter(Boolean), bad = ids.filter((x) => !PHASE_IDS.includes(x));
+    if (!ids.length || bad.length) { console.log(`apad selftest: --only needs phase names from --list${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`); process.exit(2); }
+    only = new Set([...(only ?? []), ...ids]);
+  }
+  return only;
+})();
 /** Linux: what a process and its children wait on (state, kernel wait channel, open sockets and files), for a check
  *  that failed by stalling; "" elsewhere. Never reads the files themselves. */
 function procSnap(pid: number, depth = 0): string {
@@ -36,7 +53,9 @@ function procSnap(pid: number, depth = 0): string {
   return `[${pid} ${(rd(`/proc/${pid}/comm`)).trim()} ${state} threads:${threads} fds:${peers}${kids.map((k) => " " + procSnap(k, depth + 1)).join("")}]`;
 }
 const t0 = performance.now();
-const results: { name: string; ok: boolean; detail?: string }[] = [];
+const results: { name: string; ok: boolean; detail?: string; phase?: string }[] = [];
+/** the phase a check runs in (phases run side by side): a failed run names its phases, for a rerun of only those */
+const inPhase = new (require("node:async_hooks").AsyncLocalStorage)();
 const spawnedPids: number[] = []; // every session pid we caused; all must be dead at the end
 const serverPids: number[] = []; // every server we started
 const log = (s: string) => { if (verbose) console.error(s); };
@@ -86,7 +105,7 @@ function cutoffHooksMissing(settings: any, id: string): string {
 const TOOL_MATCHER_WANT = "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$";
 const permOf = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
 function check(name: string, ok: boolean, detail = "") {
-  results.push({ name, ok, detail });
+  results.push({ name, ok, detail, phase: inPhase.getStore() });
   log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -165,6 +184,8 @@ const stopping = new Set<number>(), ended: string[] = []; // test servers stoppe
 /** Time this test process spent stalled (a phase's blocking spawnSync runs hold the event loop; seconds on a loaded Windows):
  *  subtracted from measured times, so a stall here never counts as slowness of the server under test. */
 let stallMs = 0;
+/** A step that starts PowerShell (a stand-in running a status line or hook as Claude Code does on Windows). */
+const SLOW_SHELL_MS = WINS ? 30000 : 4000;
 { let last = performance.now(); (setInterval(() => { const n = performance.now(); if (n - last > 300) stallMs += n - last - 100; last = n; }, 100) as any).unref?.(); }
 const settled = async (s0: number) => { await Bun.sleep(150); return stallMs - s0; }; // the stall since mark s0, once the ticker has seen it
 async function startServer(cfg: string, state: string, extraEnv: Record<string, string> = {}, extraArgs: string[] = [], umask?: string): Promise<Srv> {
@@ -232,6 +253,15 @@ class Viewer {
   resize(cols: number, rows: number) { this.ws.send(JSON.stringify({ type: "resize", cols, rows })); }
   wait(re: RegExp | string, ms = 4000) { return until(() => (typeof re === "string" ? this.text.includes(re) : re.test(this.text)), ms); }
   close() { this.ws.close(); return until(() => this.closed, 2000); }
+  /** Waits for `re` on the screen; the deadline moves out by the time this process was stalled meanwhile. `seen` is
+   *  what a failed check names: the time waited and the screen's last characters, escaped. */
+  async see(re: RegExp | string, ms: number): Promise<{ ok: boolean; seen: string }> {
+    const t0 = Date.now(), s0 = stallMs, has = () => (typeof re === "string" ? this.text.includes(re) : re.test(this.text));
+    while (!has() && Date.now() - (stallMs - s0) < t0 + ms) await Bun.sleep(50);
+    const ok = has();
+    if (Date.now() - t0 > 2000) log(`slow screen line ${JSON.stringify(String(re))}: ${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms`);
+    return { ok, seen: `${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms (${Math.round(stallMs - s0)} ms of it this process stalled): ${JSON.stringify(this.text.slice(-240))}` };
+  }
 }
 
 async function phase1() {
@@ -356,8 +386,11 @@ async function phase1() {
 }
 /** A phase that throws is one failed check, never the end of the run: the phases beside it and after it still run
  *  and are counted (an error here once hid half of the checks). */
-const phase = (n: string, f: () => Promise<void>) => { const t = performance.now(); return f().then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600) + (/ECONNREFUSED|Unable to connect/.test(String(e)) ? ` | test servers that ended without stopServer: ${ended.slice(-4).join(" ; ") || "none"}` : ""))); };
+const phase = (n: string, f: () => Promise<void>) => { if (!PHASE_IDS.includes(phaseId(n))) check(`selftest: phase "${phaseId(n)}" is in the --only list`, false); if (ONLY && !ONLY.has(phaseId(n))) return Promise.resolve(); const t = performance.now(); return inPhase.run(phaseId(n), f).then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => inPhase.run(phaseId(n), () => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600) + (/ECONNREFUSED|Unable to connect/.test(String(e)) ? ` | test servers that ended without stopServer: ${ended.slice(-4).join(" ; ") || "none"}` : "")))); };
+/** a stand-in Claude Code that prints its cwd and argv (m4m5 and m6 use it; written before any phase, for `--only`) */
+const FAKE2 = join(tmp, "fake2.ts");
 async function run() {
+  writeFileSync(FAKE2, `console.log("FAKE2 READY");\nconsole.log("CWD:" + process.cwd());\n${ARGV_JS("process.argv.slice(2)")}\nfor await (const _ of console) {}`);
   await phase("phase 1", phase1);
   // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
   const r12p = phase("r12", r12);
@@ -574,9 +607,11 @@ for await (const line of console) {
   const mu2 = await get("/api/usage");
   check("usage: plan limits from any Claude Code session on this computer (HUD heartbeat), nothing else from it", mu && mu2.account.from === "machine" && mu2.account.fiveHour?.pct === 3 && !JSON.stringify(mu2).includes('"/x"'), JSON.stringify(mu2.account));
   const b = await launch({ path: proj2, cols: 100, rows: 30 });
-  const vb = term(b.s.id); await vb.ready(); await vb.wait("ARGV:");
+  const vb = term(b.s.id); await vb.ready(); const vbUp = await vb.see("ARGV:", 20000);
   vb.send(`status {"session_id":"y"}\r`);
-  check("statusline: project-level status line wins over user's", await vb.wait("SL<PROJ>"), vb.text.slice(-60));
+  // the stand-in runs the status line as Claude Code does on Windows: a PowerShell start, seconds on a loaded computer
+  const slp = await vb.see("SL<PROJ>", SLOW_SHELL_MS);
+  check("statusline: project-level status line wins over user's", vbUp.ok && slp.ok, vbUp.ok ? slp.seen : `the stand-in did not start: ${vbUp.seen}`);
   let artPath = ""; // a rendered artifact copy's key (it must die with a restart)
   // D111 done sound: the injected Stop hook → a "done" push on the events channel, only while done_sound is on (live)
   const dones = () => ev.msgs.filter((m) => m.type === "done" && m.id === b.s.id).length, stops = () => vb.text.split("STOP0<>").length - 1;
@@ -906,8 +941,7 @@ async function configChecks() {
 }
 // ================= M4 (setup helper, first launch, check-config, hot reload, restart) + M5 (new project) =================
 async function m4m5() {
-  const fake = join(tmp, "fake2.ts");
-  writeFileSync(fake, `console.log("FAKE2 READY");\nconsole.log("CWD:" + process.cwd());\n${ARGV_JS("process.argv.slice(2)")}\nfor await (const _ of console) {}`);
+  const fake = FAKE2;
   const root2 = join(tmp, "roots", "rootB");
   mkdirSync(join(root2, "other"), { recursive: true });
   const cfgPath = join(tmp, "cfg45.md");
@@ -1035,7 +1069,7 @@ async function m6() {
   w(join(pO, "CLAUDE.md"), `Playbook (defaults): ${pb2} — rules\n`); g(pO, "init", "-q"); g(pO, "add", "-A"); g(pO, "commit", "-qm", "init");
   const ccfg = join(base, "claudecfg"); w(join(ccfg, "CLAUDE.md"), `# global\nPlaybook at ${gone} always.\nOther: ${pb2}\n`);
   const cfgPath = join(base, "cfg.md");
-  const writeCfg = (extra = "") => writeFileSync(cfgPath, `## Portal\n- port: 0\n## Projects\n- root: ${r6}\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${join(tmp, "fake2.ts")}\n- config_dir: ${ccfg}\n${extra}`);
+  const writeCfg = (extra = "") => writeFileSync(cfgPath, `## Portal\n- port: 0\n## Projects\n- root: ${r6}\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${FAKE2}\n- config_dir: ${ccfg}\n${extra}`);
   writeCfg();
   process.env.APAD_PLAYBOOK_DIR = pb;
   Object.assign(process.env, { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }); // temp repos have no identity
@@ -1072,7 +1106,7 @@ async function m6() {
   const stO = (await PB.scanPointers(cfg)).find((p: any) => p.name === "pO")?.pointers.map((x: any) => x.state).join(",");
   const glO = PB.globalPointers(cfg);
   const cfg7 = join(base, "cfg7.md"), ccfg7 = join(base, "claudecfg7"); w(join(ccfg7, "CLAUDE.md"), `Playbook: ${pb2}\n`);
-  writeFileSync(cfg7, `## Portal\n- port: 0\n## Projects\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${join(tmp, "fake2.ts")}\n- config_dir: ${ccfg7}\n`);
+  writeFileSync(cfg7, `## Portal\n- port: 0\n## Projects\n- root: ${r7}\n## Claude\n- command: ${process.execPath} ${FAKE2}\n- config_dir: ${ccfg7}\n`);
   const cliO = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "playbook-cli.ts"), "status", "--config", cfg7, "--state", join(base, "st7")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_PLAYBOOK_DIR: pb } });
   const cliOut = cliO.stdout.toString() + cliO.stderr.toString();
   check("pointer at another APAD folder's playbook: not stale, not repointed by default, CLI status OK + one info line (QH-02)", stO === "other" && !again.files.some((f: any) => f.project === "pO")
@@ -1689,11 +1723,11 @@ async function tok() {
   const post = async (p: string, b: unknown) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); return { status: r.status, j: await r.json() as any }; };
   const se = (await post("/api/sessions", { path: proj })).j.session;
   spawnedPids.push(se.pid);
-  const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("READY");
-  v.send("creds\r"); await v.wait(/CREDS:\S+\|\S+\|\S+\s/, 15000); // the whole line: under load it can arrive in pieces
+  const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const up = await v.see("READY", 20000);
+  v.send("creds\r"); const cr = await v.see(/CREDS:\S+\|\S+\|\S+\s/, 15000); // the whole line: under load it can arrive in pieces
   const cmdline = WINS ? "" : readFileSync(`/proc/${se.pid}/cmdline`, "utf8"); // Windows: the token is never an argument either (same code path)
   await v.close();
-  check("oauth_token from the config → CLAUDE_CODE_OAUTH_TOKEN in the session; inherited API key/auth/oauth stripped; not in argv", v.text.includes(`CREDS:${T}|none|none`) && !cmdline.includes(T), v.text.match(/CREDS:\S+/)?.[0] ?? "");
+  check("oauth_token from the config → CLAUDE_CODE_OAUTH_TOKEN in the session; inherited API key/auth/oauth stripped; not in argv", v.text.includes(`CREDS:${T}|none|none`) && !cmdline.includes(T), !up.ok ? `the session did not start: ${up.seen}` : !cr.ok ? cr.seen : v.text.match(/CREDS:\S+/)?.[0] ?? "");
   const info = JSON.stringify(await get("/api/info")) + JSON.stringify(await get("/api/sessions")) + JSON.stringify(await get("/api/secrets"));
   const u = await get("/api/usage"), sec = await get("/api/secrets");
   check("token never in /api/info, /api/sessions, /api/secrets (last 4 only); billing stays subscription", !info.includes(T) && !info.includes("FAKEtoken") && sec.oauth_token.set && sec.oauth_token.last4 === "1234" && u.billing === "subscription"
@@ -3150,6 +3184,7 @@ for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGTERM
 if (serverPids.some(alive)) await Bun.sleep(1500);
 for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
 for (const pid of spawnedPids) if (alive(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} try { process.kill(pid, "SIGKILL"); } catch {} }
+await fakeBuilt.catch(() => {}); // its compiler writes a temporary file into this folder until it is done (a short `--only` run)
 const wrote = TC.compare(SNAP0, TC.snapshot(APAD_DIR, notTested));
 check("selftest-leaves-folder-intact: nothing in this APAD folder was added, removed or changed by the run (D60)", wrote.length === 0, TC.show(wrote));
 check("cleanup: no spawned process left", spawnedPids.every((p) => !alive(p)) && serverPids.every((p) => !alive(p)));
@@ -3158,13 +3193,16 @@ rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: tru
 
 const failed = results.filter((r) => !r.ok);
 const secs = ((performance.now() - t0) / 1000).toFixed(1);
+const onlyNote = ONLY ? ` (only ${[...ONLY].join(",")}; no green record)` : "";
 if (fatal || failed.length) {
-  console.log(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
+  console.log(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
+  // one line for a rerun: `--only` these (a failed check outside every phase = the whole run)
+  console.log(`apad selftest: rerun with ${failed.some((f) => !f.phase) || fatal ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase))].join(",")}`}`);
   process.exit(1);
 }
 // D60 the green record: the tree of the working files this run passed on (`.git/apad-green`, E8) — "Create my
 // daily APAD" accepts only a clean checkout whose HEAD is exactly that tree. A temporary index: the real one is untouched.
-if (existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
+if (!ONLY && existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
   const gd = Bun.spawnSync(["git", "-C", APAD_DIR, "rev-parse", "--absolute-git-dir"], { stdout: "pipe" }).stdout.toString().trim();
   const idx = join(tmpdir(), `apad-green-index-${process.pid}`), e = { ...process.env, GIT_INDEX_FILE: idx };
   try {
@@ -3174,7 +3212,7 @@ if (existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
     if (gd && /^[0-9a-f]{40,64}$/.test(tree)) writeFileSync(join(gd, "apad-green"), tree + "\n");
   } finally { rmSync(idx, { force: true }); }
 }
-console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s`);
+console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}`);
 process.exit(0);
 
 // ================= D95-D97: what happens when a session starts (Remote Control, git, other sessions) =================

@@ -257,7 +257,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   update [--check | --stash]                     fast-forward a git checkout of APAD (+ playbook submodule)
   release [--dry-run] [--notes FILE] [--out DIR] publish HEAD as a GitHub release (clean, pushed, tested)
   integrate status|autostart on|off|menu on|off|repair   per-machine integration (also in the portal menu)
-  selftest [-v] | uicheck [-v] [--shots DIR] | launchtest [-v] | sticktest [--keep] | ui-shot <url> <out-prefix> [--phone] | ui-tour [--out DIR] [--only desktop|phone] [--coverage]`;
+  selftest [-v] [--only <phase>[,<phase>…]] [--list] | uicheck [-v] [--shots DIR] | launchtest [-v] | sticktest [--keep] | ui-shot <url> <out-prefix> [--phone] | ui-tour [--out DIR] [--only desktop|phone] [--coverage]`;
 
 /** D60, development checkout only: the PreToolUse hook of `.claude/settings.json` for Bash. A command that
  *  names the PERSONAL folder, an old folder's root `state/` or an `APAD.config.md` is blocked (exit 2, reason on
