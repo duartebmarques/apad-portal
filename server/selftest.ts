@@ -2209,8 +2209,26 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
   };
   const min = (t: number) => Math.floor(t / 60000) * 60000;
   const now0 = Date.now(), r5 = min(now0 + 2 * 3600e3), rW = min(now0 + 3 * 86400e3) - (min(now0 + 3 * 86400e3) % 3600e3), rF = min(now0 + 5 * 86400e3);
-  const good = `You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 10% used · resets ${fmt(r5, "America/New_York")}\nCurrent week (all models): 50% used · resets ${fmt(rW, "America/New_York")}\nCurrent week (Fable): 100% used · resets ${fmt(rF, "America/New_York")}\n\nLast 24h · 100 requests · 1 session\n  50%  Something`;
+  const good = `You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 10% used · 3h 0m of 5h · resets ${fmt(r5, "America/New_York")}\nCurrent week (all models): 50% used · day 4 of 7 · resets ${fmt(rW, "America/New_York")}\nCurrent week (Fable): 100% used · resets ${fmt(rF, "America/New_York")}\n\nLast 24h · 100 requests · 1 session\n  50%  Something`;
   const set = (mode: string, text = good) => { writeFileSync(modeF, mode); writeFileSync(resF, text); };
+  { // Claude Code 2.1.346 added a middle part (time into the window) between "used" and "resets": new and old shapes
+    // read the same; a middle part is tolerated only as the format note of server/usage-native.ts says
+    const { parseUsageText: P } = await import(join(APAD_DIR, "server", "usage-native.ts"));
+    const r5s = fmt(r5, "America/New_York"), rWs = fmt(rW, "America/New_York");
+    const read = (t: string) => { const r = P(t, now0); return r.ok ? `${r.usage.fiveHour?.pct}@${r.usage.fiveHour?.resetsAt}/${r.usage.sevenDay?.pct}@${r.usage.sevenDay?.resetsAt}` : "refused"; };
+    const want = `10@${r5}/50@${rW}`;
+    const shapes = { new: `Current session: 10% used · 3h 0m of 5h · resets ${r5s}\nCurrent week (all models): 50% used · day 4 of 7 · resets ${rWs}`,
+      old: `Current session: 10% used · resets ${r5s}\nCurrent week (all models): 50% used · resets ${rWs}` };
+    const got = Object.entries(shapes).map(([k, t]) => `${k}=${read(t)}`);
+    check("native usage: the session and week lines of Claude Code 2.1.346 (\"N% used · 3h 0m of 5h · resets …\", \"· day 4 of 7 ·\") and the older shape read the same",
+      got.every((g) => g.endsWith("=" + want)), got.join(" "));
+    const week = `\nCurrent week (all models): 50% used · resets ${rWs}`;
+    const badMid = [`10% used · 3h 0m of 5h`, `10% used · 40% of 5h · resets ${r5s}`, `10% used · 3h · 0m · resets ${r5s}`, `10% used · resets 3pm · resets ${r5s}`,
+      `10% used · ${"x".repeat(41)} · resets ${r5s}`, `10% used ·  · resets ${r5s}`, `10% used · (3h) · resets ${r5s}`, `10% used · 3h 0m of 5h · resets soon`];
+    const v = badMid.map((b) => read(`Current session: ${b}${week}`));
+    check("native usage: a bad middle part (no reset after it, a percentage, two parts, a second reset, too long, empty, brackets, an unread reset) is refused",
+      v.every((x) => x === "refused"), v.join(" "));
+  }
   const usageRuns = () => { try { return readFileSync(runs, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.a[0] === "-p"); } catch { return []; } }; // not the server's checks of Claude Code
   const nRuns = () => usageRuns().length, lastRun = () => usageRuns().pop() ?? null;
   set("ok");
@@ -2766,7 +2784,9 @@ console.log(JSON.stringify(r));`;
     writeFileSync(join(P, "APAD.config.md"), `## Portal\n- port: 0\n## Projects\n- root: ${projR}\n## Claude\n- config_dir: state/claude\n`);
     writeFileSync(join(P, "state", "sessions.json"), JSON.stringify({ version: 1, sessions: [{ id: sid, path: pj, name: "demo", label: "", mode: "new", resumeId: null, extra: [], claudeSessionId: cid,
       transcriptPath: join(X, "state", "claude", "projects", pj.replace(/[^a-zA-Z0-9]/g, "-"), `${cid}.jsonl`), startedAt: t, endedAt: t, exitCode: 0, state: "ended" }] }));
-    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", ...PB_ENV } });
+    const envR = { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" } as Record<string, string>;
+    delete envR.APAD_PLAYBOOK_DIR; // the m6 phase alongside sets it for its test playbook: this copy's server would give that playbook its own hooks path
+    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { stdout: "pipe", stderr: "pipe", env: { ...envR, ...PB_ENV } });
     serverPids.push(p.pid);
     let s: any = null, info = "";
     try {

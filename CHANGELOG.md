@@ -12,6 +12,7 @@ APAD now keeps your own copy of the pages Claude publishes, and reminds Claude t
 - Share APAD: Make the copy works again (it stopped with an error).
 - Windows: the usage strip and the done sound work again in an APAD folder that holds the programs for both systems (they failed with "cannot execute binary file: Exec format error").
 - Bring up to date also moves the project's bundled playbook to the version the project records, so the next check no longer says the playbook is behind.
+- The usage strip shows your plan's limits again with the newest Claude Code (it said it could not read Claude Code's answer).
 
 ### After updating
 - Nothing to do. To have artifact copies sent to GitHub, save a GitHub token in APAD menu → Sign-in & secrets (it must be allowed to create and write to your private repositories); without one, the copies stay on this computer.

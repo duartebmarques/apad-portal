@@ -1,8 +1,14 @@
 // D71 Native usage: Claude Code reports the plan's usage itself, with no model request and no cost:
-// `claude -p /usage --output-format json` → `.result` is text such as
+// `claude -p /usage --output-format json` → `.result` is text such as (Claude Code 2.1.346 and later)
+//   Current session: 10% used · 1h 45m of 5h · resets Jan 5, 3pm (America/New_York)
+//   Current week (all models): 50% used · day 2 of 7 · resets Jan 8, 9am (America/New_York)
+//   Current week (Fable): 100% used · resets Jan 8, 9:30am (America/New_York)
+// and before 2.1.346 without the middle part (time into the window):
 //   Current session: 10% used · resets Jan 5, 3pm (America/New_York)
 //   Current week (all models): 50% used · resets Jan 8, 9am (America/New_York)
-//   Current week (Fable): 100% used · resets Jan 8, 9:30am (America/New_York)
+// Middle-part rule: at most one part between "used" and "resets", 1-40 characters of letters, digits, spaces, ":"
+// and "." (no "%", no separator, no bracket, not the word "resets"), and only when a reset follows; it is ignored.
+// The percentage and the reset are read exactly as before; any other line stays a refusal.
 // It is APAD's primary source of plan limits. Parsed defensively: an unknown shape → "unavailable", never a guess.
 import { mkdirSync } from "node:fs";
 import { checkWrite } from "./layout";
@@ -82,15 +88,15 @@ export function parseUsageText(text: unknown, now = Date.now()): Parsed {
     if (!head) continue;
     seen++;
     const kind = head[1].toLowerCase(), scope = (head[2] ?? "").trim(), rest = head[3];
-    const m = rest.match(/^(\d{1,3}(?:\.\d+)?)\s*%\s*used(?:\s*[·•|,-]\s*resets\s+(.+))?$/i);
-    if (!m) return { ok: false, why: `unknown line "${line.slice(0, 80)}"` };
+    const m = rest.match(/^(\d{1,3}(?:\.\d+)?)\s*%\s*used(?:(?:\s*[·•|,-]\s*([A-Za-z0-9][A-Za-z0-9 :.]{0,39}?))?\s*[·•|,-]\s*resets\s+(.+))?$/i);
+    if (!m || (m[2] && /\bresets\b/i.test(m[2]))) return { ok: false, why: `unknown line "${line.slice(0, 80)}"` };
     const pct = +m[1];
     if (!(pct >= 0 && pct <= 100)) return { ok: false, why: `implausible percentage in "${line.slice(0, 80)}"` };
     let resetsAt: number | null = null;
-    if (m[2]) {
-      resetsAt = parseReset(m[2], now);
-      if (resetsAt === null) return { ok: false, why: `unknown reset time "${m[2].slice(0, 60)}"` };
-      if (resetsAt > now + SPAN[kind] + 15 * 60e3 || resetsAt < now - H) return { ok: false, why: `reset time outside the ${kind} window: "${m[2].slice(0, 60)}"` };
+    if (m[3]) {
+      resetsAt = parseReset(m[3], now);
+      if (resetsAt === null) return { ok: false, why: `unknown reset time "${m[3].slice(0, 60)}"` };
+      if (resetsAt > now + SPAN[kind] + 15 * 60e3 || resetsAt < now - H) return { ok: false, why: `reset time outside the ${kind} window: "${m[3].slice(0, 60)}"` };
     }
     const w: Window = { pct, resetsAt };
     if (kind === "session") { if (scope) return { ok: false, why: `unknown line "${line.slice(0, 80)}"` }; u.fiveHour = w; }
