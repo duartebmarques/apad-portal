@@ -1,1 +1,1 @@
-# LEARNINGS — lessons and facts for this project. One line each: `- WHEN <situation> -> <action>. Why: <reason>.` or `- fact: <what is true here>`
+# LEARNINGS — lessons and facts for this project. One line each: `- WHEN <situation> -> <action>. Why: <reason>.`, `- fact: <what is true here>` or, for a lesson that fits other projects, `- proposal (playbook): <observed failure>; remedy: <remedy>`

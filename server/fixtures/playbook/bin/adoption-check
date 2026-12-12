@@ -10,7 +10,10 @@ Last line, always exactly one:
   adoption-check: OK — <p>/<n> checks[, <b> blocked]                        exit 0: adoption is done
   adoption-check: TODO — <p>/<n> checks; next: <id> <what to do> (<file>:<line>)  exit 1: do that item, run again
   adoption-check: ERROR — <why>                                             exit 2: bad arguments, templates missing, crash
-Review reports in agent/review/runs/ are never checked. It opens files and runs only `git status --porcelain` and `git check-ignore`; it writes nothing and runs no project code.
+A14: each top-level folder that holds tracked work files (as bin/stages counts them), and the root's own work
+files, must have a file agent/PIPELINE.md matches, so a stage map kept from the template is caught.
+Review reports in agent/review/runs/ are never checked. It opens files and runs only `git status --porcelain`,
+`git check-ignore` and `git ls-files`; it writes nothing and runs no project code.
 Standard library only; Linux and Windows.
 """
 import os, re, shutil, subprocess, sys
@@ -273,6 +276,33 @@ class Project:
                                "%s:%d" % (rel, at))
         return "no playbook rule text is copied"
 
+    def a14(self):
+        rel = "agent/PIPELINE.md"
+        if not os.path.isfile(os.path.join(self.root, rel)):
+            raise Skip("no %s (A4)" % rel)
+        ls = git(self.root, "ls-files", "-z")
+        if ls is None or ls.returncode != 0:
+            raise Skip("git ls-files does not run here")
+        st = load_stages()
+        work = [p for p in ls.stdout.split("\0") if p and st.is_work(self.root, p)]
+        if not work:
+            raise Skip("no tracked work files yet")
+        try:
+            rules = st.read_map(st.Path(self.root, rel))
+        except st.Error as e:
+            raise Fail("fix the stage map: %s" % e, rel + ":1")
+        groups = {}  # top-level folder ("" = files at the root) -> does any of its work files match a pattern
+        for p in work:
+            top = p.split("/", 1)[0] + "/" if "/" in p else ""
+            groups[top] = groups.get(top, False) or any(rx.match(p) for _, _, rx, _ in rules)
+        bare = sorted(g or "the root files" for g, hit in groups.items() if not hit)
+        if bare:
+            names = ", ".join(bare[:5]) + (" and %d more" % (len(bare) - 5) if len(bare) > 5 else "")
+            raise Fail("map %s in the stage map (a stage, or `gate` for files that need no review): none of their "
+                       "tracked work files matches a pattern, so `bin/stages` makes only the gate due for them"
+                       % names, rel + ":1")
+        return "the stage map matches every top-level folder of work files"
+
     def a11(self):
         if not os.path.isdir(os.path.join(self.root, "agent")) and not os.path.isfile(os.path.join(self.root, "CLAUDE.md")):
             raise Skip("nothing to check")
@@ -290,6 +320,17 @@ class Project:
         return "CLAUDE.md and agent/ are committed"
 
 
+def load_stages():
+    """bin/stages as a module, so A14 counts work files and reads the map exactly as it does."""
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader("stages_tool", os.path.join(PB, "bin", "stages"))
+    mod = module_from_spec(spec_from_loader("stages_tool", loader))
+    loader.exec_module(mod)
+    return mod
+
+
 def listdir(path):
     try:
         return os.listdir(path)
@@ -301,7 +342,7 @@ def squash(s):
     return re.sub(r"\s+", "", s).lower()
 
 
-CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13"]
+CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14"]
 TEMPLATE_CHECKS = ["a3", "a4", "a5", "a12", "a13"]  # what bin/new-project --adopt repairs; --templates runs only these
 
 

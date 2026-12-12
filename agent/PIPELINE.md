@@ -6,6 +6,9 @@
 - `apad` -> reviewer, qa
 - `apad.cmd` -> reviewer, qa
 - `*.vbs` -> reviewer, qa
+- `/APAD.desktop` -> reviewer, qa
+# `?` in the next line stands for the space of "Start APAD" (a pattern holds no space)
+- `/Start?APAD` -> reviewer, qa
 - `PROGRAM.files` -> reviewer, release
 - `docs/` -> docs
 - `/README.md` -> docs, product
