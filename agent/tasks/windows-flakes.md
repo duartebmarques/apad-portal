@@ -1,6 +1,6 @@
 # Task: the Windows check failures get their cause fixed, and a rerun runs only what failed
 Owner: backend
-State: in progress
+State: done (key bar cause open: see KNOWN_ISSUES)
 Goal: three Windows failures found and fixed at their cause (no longer waits): uicheck "key bar: exact bytes" (leading Esc missing), selftest "oauth_token … in the session" and "statusline: project-level status line wins" (a fixed wait for a line); `./apad selftest --only <phase>[,…]` + `--list`.
 Done-when:
 1. Each cause stated with the measurement that shows it, and fixed.
@@ -21,3 +21,4 @@ Done-when:
 - Running (last series, bounded): the same probe with a background `read; sleep 0.2` loop in the recorder's console, as uicheck's query poller has (10 runs). If ESC goes missing there, the cause is the test recorder's own poller subshell sharing the console; if not, stop and write up.
 - Start: base 7e9676c. Next: read how the two selftest checks wait (tools/selftest.ts), measure the key bar bytes on Windows (raw bytes reaching the PTY vs what the recorder reads).
 - Poller probe (background read+sleep loop in the recorder's console, quiet VM): ESC arrived 10/10 — not the cause. Chase stopped (bound). KNOWN_ISSUES rewritten. Next: VM `selftest --only phase-m2m3,tok` ×5, then `vm-suites --only python-install,selftest,uicheck`, then `vm-suites --end`.
+- Final at b56e447 (Windows): python-install OK, selftest 628/628 (selftest2 not run), uicheck 80/80; then `selftest --only phase-m2m3,tok` 5/5 PASS (75/75 each), uicheck 2 more PASS (3 in a row). Linux: selftest 633/633, uicheck 85/85. Hosted pr.yml green at 61c1254 and b56e447.
