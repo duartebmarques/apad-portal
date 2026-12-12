@@ -66,20 +66,28 @@ if (notesFile) {
 } else {
   const cl = changelogAt("HEAD"), sec = cl === null ? null : newestSection(cl);
   const missing = cl === null ? `there is no ${CHANGELOG} at HEAD` : !sec ? `${CHANGELOG} has no section (a line starting with "## APAD ")` : "";
-  // the newest section is new unless it is byte-equal to the newest section at the last regular release's tag
+  // the newest section is new unless its body equals (spaces aside) the newest section's body at the last regular release's
+  // tag: a section whose only change is its heading's date is not new
   let fresh = !!sec;
-  if (sec && !(process.env.APAD_NO_FETCH && !process.env.APAD_TEST_GITHUB_API)) {
+  const say = (m: string) => console.error(`release${dry ? " (dry run)" : ""}: ${m}`);
+  const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+  if (sec && process.env.APAD_NO_FETCH && !process.env.APAD_TEST_GITHUB_API) say("the notes were not compared with the last regular release (APAD_NO_FETCH: GitHub is not asked)");
+  else if (sec) {
     const gh = Bun.which("gh"), envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "";
     const lt = await latestTag(repo, envTok ? { token: envTok, from: "settings" } : auth("", gh ? [gh] : null));
-    if (!lt.ok) { notCompared = `GitHub could not tell the last regular release, so the notes could not be compared with it: ${lt.error}`; if (dry) console.error(`release (dry run): ${notCompared}`); }
-    else if (lt.tag) {
+    if (!lt.ok) { notCompared = `GitHub could not tell the last regular release, so the notes could not be compared with it: ${lt.error}`; say(notCompared); }
+    else if (!lt.tag) say(`GitHub shows no regular release of ${repo} (none yet, or a private repository asked without a sign-in): the notes were not compared with one`);
+    else {
+      // the tag is looked for here first, then fetched from origin once (not in a test run)
       if (git("rev-parse", "-q", "--verify", `refs/tags/${lt.tag}`).code !== 0 && !process.env.APAD_NO_FETCH) git("fetch", "-q", "origin", `refs/tags/${lt.tag}:refs/tags/${lt.tag}`);
-      const was = git("rev-parse", "-q", "--verify", `refs/tags/${lt.tag}`).code === 0 ? changelogAt(lt.tag) : undefined;
-      if (was === undefined) { notCompared = `the tag ${lt.tag} of the last regular release is not in this checkout, so the notes could not be compared with it`; if (dry) console.error(`release (dry run): ${notCompared}`); }
-      else if (was !== null && newestSection(was)?.text === sec.text) fresh = false;
+      const was = git("rev-parse", "-q", "--verify", `refs/tags/${lt.tag}`).code === 0 ? changelogAt(`refs/tags/${lt.tag}`) : undefined;
+      if (was === undefined) { notCompared = `the tag ${lt.tag} of the last regular release is not in this checkout and could not be fetched, so the notes could not be compared with it`; say(notCompared); }
+      else if (was === null) say(`${lt.tag} has no ${CHANGELOG}: the notes were not compared with it`);
+      else { const old = newestSection(was); if (old && same(old.body, sec.body)) fresh = false; }
       if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
     }
   }
+  if (notCompared && pre) fresh = false; // not compared: a pre-release keeps its one line rather than repeat published notes
   if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
   if (sec && fresh) {
     const probs = [...(/^## APAD \d{4}-\d{2}-\d{2}\s*$/.test(sec.heading) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD <YYYY-MM-DD>"`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
@@ -153,7 +161,7 @@ if (dry) {
   const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
 }
-if (notCompared) die(notCompared);
+if (notCompared && !pre) die(notCompared); // a pre-release needs no comparison: without one it keeps its one line
 const gh = Bun.which("gh"); if (!gh) die("the GitHub CLI (gh) is not installed");
 const r = Bun.spawnSync([gh, ...argv], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
 if (r.exitCode !== 0) die(`gh release create failed (exit ${r.exitCode}); the package stays in ${out}`);

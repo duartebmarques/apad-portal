@@ -11,10 +11,13 @@ import { PAGE_ONLY } from "../server/release";
 export const CHANGELOG = "CHANGELOG.md";
 export const SECTIONS = ["Added", "Changed", "Fixed", "After updating"];
 /** Words of the team's work that users do not know; extended when a release note slips through (data, not rules). */
-export const DEV_WORDS = ["selftest", "self-test", "submodule", "hook", "hooks", "bun", "PTY", "stdout", "stderr", "argv", "CI", "regex", "refactor",
+export const DEV_WORDS = ["selftest", "self-test", "submodule", "hook", "bun", "PTY", "stdout", "stderr", "argv", "CI", "regex", "refactor",
   "refactored", "lint", "linter", "uicheck", "sticktest", "repo", "env", "JSON", "TypeScript", "pr.yml", "ci.yml", "SPEC", "QA"];
-const DEV_RE = new RegExp(`(?<![\\w.-])(${DEV_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "i");
-const ID_RE = /\b(D\d{1,3}[a-z]?|R\d{1,2}|Q[A-Z]-\d{1,3}|M\d)\b/; // the spec's decision, requirement, review and milestone ids
+// a whole word, also as a plural ("submodules", "PTYs") or a part joined by a hyphen ("hook-based"); never inside a word ("Bunny")
+const DEV_RE = new RegExp(`(?<![\\w.])(${DEV_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:e?s)?(?![\\w])`, "i");
+// the ids this project's spec gives its decisions (D10-D999, D60a), its requirements R10-R15 and its review findings (QJ-12);
+// shorter forms ("D1", "R2", "M1") are ordinary words in user text and pass
+const ID_RE = /\b(D\d{2,3}[a-z]?|R1[0-5]|Q[A-Z]-\d{2,3})\b/;
 const HEX_RE = /(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![\w-])/i;
 
 export interface Section { heading: string; body: string; line: number; bodyLine: number; text: string }
@@ -73,6 +76,8 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
 
 /** Below the notes on the Releases page only (What is new drops it, server/release.ts `plain()`): which file to take. */
 export const downloadHint = (tag: string) => `${PAGE_ONLY}
+APAD is a local web portal for Claude Code: pick a project on this computer and work with Claude Code in it from your browser.
+
 **Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *Getting APAD onto a computer* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
 
 /** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint. */

@@ -336,6 +336,10 @@ try {
     const got = bad.map(([text, line, why], i) => { const f = join(base, `bad-notes-${i}.md`), o2 = join(base, `bad-out-${i}`); writeFileSync(f, text); const r = rel("--dry-run", "--notes", f, "--out", o2);
       return { ok: r.code === 1 && (r.j.error ?? "").includes(`${f} ${line}:`) && why.test(r.j.error ?? "") && !existsSync(o2), e: r.j.error }; });
     check("release tool (D122): notes that tell the user to run a command, hold a commit hash or a word of the team's work, lack the summary or After updating are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
+    { const one = (l: string) => N.notesProblems(`${l}\n### After updating\n- Nothing to do.`, "f.md", 1).filter((x) => !/After updating/.test(x));
+      const honest = ["Works on M1 and M2 Macs.", "Press D1 or R2 to choose.", "A bunny walks in a circle."], dev = ["The submodules follow.", "Two PTYs are open.", "A hook-based copy.", "As D122 says.", "R10 holds.", "QJ-12 is fixed."];
+      const hp = honest.map(one), dp = dev.map(one);
+      check("release notes wording (D122): plurals and hyphen-joined team words and the spec's own ids are refused; ordinary words and short forms (M1, D1, R2, bunny) pass", hp.every((x) => x.length === 0) && dp.every((x) => x.length === 1), JSON.stringify({ hp, dp })); }
     // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
     const cl0 = read(join(T, "CHANGELOG.md"));
     const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); writeFileSync(join(gd, "apad-green"), g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0] + "\n"); };
@@ -351,6 +355,14 @@ try {
     const relA = async (...a: string[]) => { const p = Bun.spawn([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe" }); // the stand-in answers from this process: never block it
       const [o1, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); const code = await p.exited; let j: any = {}; try { j = JSON.parse(o1.trim().split("\n").pop() ?? ""); } catch {} return { code, j, err: e }; };
     const e1 = await relA("--dry-run", "--out", join(base, "notes-e1")), e2 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e2")), e2n = read(e2.j.notes ?? "");
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace(/\n## APAD \d{4}-\d{2}-\d{2}/, "\n## APAD 2026-01-31")); push("date only");
+    const e1d = await relA("--dry-run", "--out", join(base, "notes-e1d"));
+    const prevApi = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // GitHub cannot be asked
+    const e4 = await relA("--dry-run", "--out", join(base, "notes-e4")), e5 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e5")), e5n = read(e5.j.notes ?? ""); env.APAD_TEST_GITHUB_API = prevApi;
+    gh.setMode("none"); const e6 = await relA("--dry-run", "--out", join(base, "notes-e6")); gh.setMode("ok");
+    check("release tool (D122): a section whose only change is its heading's date is not new; when GitHub cannot be asked, or shows no regular release, the output says the notes were not compared (a pre-release then keeps its one line)",
+      e1d.code === 1 && (e1d.j.error ?? "").includes(`already published with ${oldTag}`) && e4.code === 0 && /could not be compared/.test(e4.err) && e5.code === 0 && e5n.startsWith(`APAD ${e5.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`)
+        && e6.code === 0 && /shows no regular release/.test(e6.err), JSON.stringify([e1d.j.error, e4.err.slice(0, 300), e5n.slice(0, 120), e6.err.slice(0, 300)]));
     writeFileSync(join(T, "CHANGELOG.md"), cl0.replace("\n## ", "\n## APAD 2026-02-02\nA newer version with one fix.\n\n### Fixed\n- A window no longer flickers.\n\n### After updating\n- Nothing to do.\n\n## ")); push("new section");
     const e3 = await relA("--dry-run", "--out", join(base, "notes-e3")), e3n = read(e3.j.notes ?? "");
     for (const [k, v] of [["APAD_TEST_GITHUB_API", prevE.api], ["GH_TOKEN", prevE.tok]] as const) if (v === undefined) delete env[k]; else env[k] = v;
