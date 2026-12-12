@@ -71,7 +71,11 @@ for (const d of [pbDir, pbPlain]) cpSync(join(APAD_DIR, "agentic-pipeline-playbo
   g("init", "-q"); g("config", "user.name", "Sample User"); g("config", "user.email", "sample@example.invalid"); g("add", "-A"); g("commit", "-qm", "playbook"); }
 mkdirSync(join(tmp, "drives", "USB STICK"), { recursive: true }); // a stand-in removable drive: never this computer's own in a shot
 const env = { ...process.env, APAD_TEST_RC: "on", APAD_TEST_COPY_PLACES: join(tmp, "drives"), APAD_NO_FETCH: "1", APAD_TEST_GITHUB_API: "http://127.0.0.1:9", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "500",
-  APAD_PLAYBOOK_DIR: pbDir, HOME: home, ...(WIN ? { USERPROFILE: home } : {}) } as Record<string, string>;
+  APAD_PLAYBOOK_DIR: pbDir, HOME: home, ...(WIN ? { USERPROFILE: home } : {}), GH_CONFIG_DIR: join(tmp, "gh"), GH_HOST: "github.invalid" } as Record<string, string>;
+// no GitHub sign-in but the tour's own (D120's copies are sent only with one): never this computer's GitHub CLI login,
+// which `gh auth token` finds by these variables, in its configuration folder (on Windows under %AppData%) or in the
+// system's keyring for its default host (here a host that does not exist)
+for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete env[k];
 
 const procs: Bun.Subprocess[] = []; // every server this tour started, ended in `finally` whatever happens
 async function startServer(state: string, more: Record<string, string> = {}, config = cfg) {
@@ -133,6 +137,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
 }
 // ---- D76: every dialog, every page of the APAD menu, each confirmation open — scrolled to the end, both sizes ----
 const J = JSON.stringify;
+const TOUR_GH_TOKEN = "gh" + "p_tourSampleNotARealToken1234"; // a sample GitHub token (the tour never reaches GitHub)
 const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.body.classList.remove('rail-open');return 1})()`;
 // the menu on one page (desktop: the list and the page; a phone: the page with Back); `adv` opens its Advanced and "Show …" parts
 const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
@@ -148,7 +153,7 @@ const confirmOf = (page: string, click: string, adv = false) => async (pg: Page)
 // Artifacts: the list with copies (many, long titles), the rendered view (from the list and from a link), opening, an
 // error. The copies are recorded as the server records a publish (this computer only); a sent copy's GitHub link is
 // staged in the list's answer (a test run never reaches GitHub)
-async function artifactTour(p: Page) {
+async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   const { Artifacts } = await import("../server/artifacts");
   const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
   const page = (h: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h}</title><style>body{font:16px system-ui,sans-serif;margin:0;color:#1d2430;background:#f6f4ef}header{background:#1d2430;color:#fff;padding:22px 24px}h1{margin:0;font-size:24px}main{padding:16px 24px;max-width:46em}li{margin:6px 0}</style></head><body><header><h1>${h}</h1></header><main>${body}</main></body></html>\n`;
@@ -172,9 +177,22 @@ async function artifactTour(p: Page) {
   await shoot(p, "artifact-view-bad-link", "a link to a copy that was cut short (an incomplete commit id)", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=abc:artifacts/weekly-status--deadbeef';return 1})()`); await Bun.sleep(800); });
   await p.ev(closeAll);
+  // without a GitHub sign-in (the token removed for these shots, saved again after): the list says the copies stay on
+  // this computer, a link to a copy this computer lacks offers Sign-in & secrets, and the list can fail to load
+  const ghToken = (value: string | null) => s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value }) });
+  await ghToken(null);
+  await shoot(p, "menu-artifacts-local", "APAD menu → Artifacts with no GitHub sign-in: the copies stay on this computer (each marked so), with the way to Sign-in & secrets", async (pg) => { await menuAt("artifacts")(pg); await pg.waitFor(`!document.getElementById('art-nosend').hidden`, 8000); }, PAGES);
+  await shoot(p, "artifact-view-error-local", "with no GitHub sign-in, a link to a copy this computer does not have: the view says why and offers Sign-in & secrets", async (pg) => { await pg.ev(closeAll);
+    await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`!document.getElementById('artview-msg-act').hidden`, 20000); });
+  await p.ev(closeAll);
+  // the list when APAD does not answer while it loads (stopped, or the connection dropped): the browser's network error
+  const drop = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).split('?')[0]==='/api/artifacts'?Promise.reject(new TypeError('Failed to fetch')):f(u,o);return 1})()`;
+  await shoot(p, "menu-artifacts-error", "APAD menu → Artifacts, still with no GitHub sign-in, when APAD does not answer while the list loads (the connection dropped): the reason and Try again", async (pg) => {
+    await pg.ev(drop); await menuAt("artifacts")(pg); await pg.waitFor(`!document.getElementById('art-err').hidden`, 8000); await pg.ev(unfake); }, PAGES);
+  await p.ev(unfake); await p.ev(closeAll); await ghToken(TOUR_GH_TOKEN);
 }
 async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
-  await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) }); // a saved key, for its Remove confirmation
+  await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) }); // a saved key, for its Remove confirmation
   await shoot(p, "menu-checking", "APAD menu in the first seconds after opening: the health check is still running", async (pg) => { await pg.ev(closeAll); await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);document.getElementById('health-recheck').click();document.getElementById('apad-menu').click();setTimeout(()=>{window.fetch=f},500);return 1})()`); await Bun.sleep(300); }); // the check held for 6 s, so its running state is what the shot shows
   await shoot(p, "menu-open", "APAD menu opened from the sidebar, the health check done (a phone shows the list of sections first)", async (pg) => { await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, (z) => (z === "phone" ? "#menu .m-nav" : PAGES));
   const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["artifacts", "Artifacts (no copies yet)"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
@@ -182,7 +200,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await shoot(p, `menu-${pg}`, `APAD menu → ${what}`, menuAt(pg), PAGES);
     if (await p.ev(`!!document.querySelector('#menu .m-page[data-page=${J(pg)}] details')`)) await shoot(p, `menu-${pg}-advanced`, `APAD menu → ${what}, with "Advanced" and every "Show …" part opened`, menuAt(pg, true), PAGES);
   }
-  await artifactTour(p);
+  await artifactTour(p, s);
   await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
@@ -375,7 +393,7 @@ try {
       const clickText = (t: string) => `(()=>{const b=[...document.querySelectorAll('#pb-info button')].find((x)=>x.textContent.trim()===${J(t)}&&x.getClientRects().length);if(b)b.click();return !!b})()`;
       const railOpen = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") await pg.ev(`document.getElementById('home-pb').click(); 1`); await Bun.sleep(400); };
       await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer", async (pg, size) => { await railOpen(pg, size); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
-      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: "gh" + "p_tourSampleNotARealToken1234" }) });
+      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) });
       await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500); await hideGetStarted(pL);
       await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project was set up with an older playbook", async (pg) => { await pg.ev(closeAll); });
       await shoot(pL, "home-playbook-sidebar", "the same state with the sidebar open (a phone: after a tap on the start screen's \"Playbook: … show me\")", railOpen);
