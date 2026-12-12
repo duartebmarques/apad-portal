@@ -20,3 +20,4 @@ Done-when:
 - Same load, direct Bun PTY probe (no server, no browser), cat recorder and Bun recorder: ESC arrived 12/12. So plain ConPTY + recorder under load does not lose it.
 - Running (last series, bounded): the same probe with a background `read; sleep 0.2` loop in the recorder's console, as uicheck's query poller has (10 runs). If ESC goes missing there, the cause is the test recorder's own poller subshell sharing the console; if not, stop and write up.
 - Start: base 7e9676c. Next: read how the two selftest checks wait (tools/selftest.ts), measure the key bar bytes on Windows (raw bytes reaching the PTY vs what the recorder reads).
+- Poller probe (background read+sleep loop in the recorder's console, quiet VM): ESC arrived 10/10 — not the cause. Chase stopped (bound). KNOWN_ISSUES rewritten. Next: VM `selftest --only phase-m2m3,tok` ×5, then `vm-suites --only python-install,selftest,uicheck`, then `vm-suites --end`.
