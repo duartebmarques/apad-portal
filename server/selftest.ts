@@ -826,8 +826,8 @@ async function configChecks() {
     const fx = join(APAD_DIR, "server", "fixtures", "playbook");
     const list = (d: string): string[] => require("node:fs").readdirSync(d, { recursive: true }).map(String).filter((f: string) => require("node:fs").statSync(join(d, f)).isFile()).sort();
     const a = list(join(REAL_PB, "templates")), b = list(join(fx, "templates"));
-    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => readFileSync(join(REAL_PB, "templates", f)).equals(readFileSync(join(fx, "templates", f)))) && ["new-project", "adoption-check"].every((f) => readFileSync(join(REAL_PB, "bin", f)).equals(readFileSync(join(fx, "bin", f))));
-    check("test fixture playbook matches the real playbook's stamp sources and adoption check (re-copy when the playbook changes)", same);
+    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => readFileSync(join(REAL_PB, "templates", f)).equals(readFileSync(join(fx, "templates", f)))) && ["new-project", "adoption-check", "stages"].every((f) => { try { return readFileSync(join(REAL_PB, "bin", f)).equals(readFileSync(join(fx, "bin", f))); } catch { return false; } }); // adoption-check loads stages (A14)
+    check("test fixture playbook matches the real playbook's stamp sources, adoption check and the stages tool it loads (re-copy when the playbook changes)", same);
   }
   const runBad = async (name: string, body: string, extra: string[] = []) => {
     const f = join(tmp, name); writeFileSync(f, body);

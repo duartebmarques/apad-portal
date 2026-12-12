@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""stages: print the pipeline stages a git range is due for, one per line, in pipeline order.
+
+usage: python3 bin/stages <base>..<head> [--project DIR]
+<base>..<head>  any range `git diff --name-only` takes (A..B, A...B); its changed paths (both names of a rename)
+                are matched against the stage map.
+--project DIR   the project folder (default: the current folder). Its stage map is agent/PIPELINE.md; without
+                one the playbook's templates/project/agent/PIPELINE.md is used and the verdict says so.
+Stage map lines: `<path pattern> -> <stage>[, <stage>]`, optionally as a list item (`- `) and with the pattern in
+backticks; `#` lines, blank lines and other prose are ignored. A pattern without `/` matches a file name in any
+folder; with `/` the path from the project root; `*` and `?` stay inside one folder, `**` crosses folders, and a
+pattern ending in `/` matches everything below that folder. Stages, in pipeline order:
+  architect docs gate reviewer qa ux product release
+`gate` (the scripts: self-test, lint, guards) is due whenever any file changed.
+Output: the due stages, one per line, then one verdict line (a stage name never starts with `stages:`):
+  stages: OK — <n> due for <m> changed files[, default map]          exit 0
+  stages: ERROR — <why>                                              exit 2 (bad range, unknown stage, crash)
+On stderr, before the verdict and without changing it or the exit code:
+  stages: WARN — <k> changed files match no pattern ... (first: <path>) ...
+when changed files that count as work match no pattern: the map may not fit the project, so they make no stage
+due. Work is every path except text files (.md .txt .rst), licence files (LICENSE COPYING NOTICE), agent/,
+dot-files or dot-folders at the project root and submodules. A file that needs no review is mapped to `gate`.
+Standard library only; Linux and Windows.
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PB = Path(__file__).resolve().parent.parent
+DEFAULT_MAP = PB / "templates" / "project" / "agent" / "PIPELINE.md"
+ORDER = ("architect", "docs", "gate", "reviewer", "qa", "ux", "product", "release")
+LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?`?([^`\s]+)`?\s+->\s+([a-z, ]+?)\.?\s*$")
+
+
+class Error(Exception):
+    pass
+
+
+def glob_re(pattern):
+    """Compile a stage-map pattern to a regex over posix paths relative to the project root."""
+    anchored = "/" in pattern   # `src/` too: a folder pattern names the folder at the project root
+    p = pattern.lstrip("/")
+    if p.endswith("/"):
+        p += "**"
+    out, i = [], 0
+    while i < len(p):
+        if p.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif p.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif p[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif p[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(p[i]))
+            i += 1
+    body = "".join(out)
+    return re.compile(("^" if anchored else "^(?:.*/)?") + body + "$")
+
+
+def read_map(path):
+    """[(line number, pattern, compiled, stages)]; raises Error on an unknown stage."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Error(f"cannot read the stage map {path.name}: {type(e).__name__}")
+    rules = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if raw.lstrip().startswith("#"):
+            continue
+        m = LINE_RE.match(raw)
+        if not m:
+            continue
+        stages = [s.strip() for s in m.group(2).split(",") if s.strip()]
+        bad = [s for s in stages if s not in ORDER]
+        if bad:
+            raise Error(f"agent/PIPELINE.md:{n}: unknown stage `{bad[0]}` (stages: {' '.join(ORDER)})")
+        rules.append((n, m.group(1), glob_re(m.group(1)), stages))
+    return rules
+
+
+def changed(project, rng):
+    try:
+        r = subprocess.run(["git", "-C", str(project), "diff", "--name-only", "--no-renames", "-z", rng, "--"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+    except FileNotFoundError:
+        raise Error("git not found")
+    except subprocess.TimeoutExpired:
+        raise Error("git diff timed out")
+    if r.returncode:
+        why = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["?"])[0]
+        raise Error(f"git diff {rng} failed: {why[:200]}")
+    return sorted({p for p in r.stdout.decode("utf-8", "replace").split("\0") if p})
+
+
+def due(rules, paths):
+    got = set()
+    if paths:
+        got.add("gate")
+    for p in paths:
+        for _, _, rx, stages in rules:
+            if rx.match(p):
+                got.update(stages)
+    return [s for s in ORDER if s in got]
+
+
+TEXT_EXT = (".md", ".txt", ".rst")
+
+
+META_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")  # no extension, no behaviour
+
+
+def is_work(project, path):
+    """A changed posix path that should make some stage due: not a text file or licence file, not under agent/,
+    not a root dot-path, not a submodule (a folder in the work tree)."""
+    return (not path.startswith(("agent/", ".")) and not path.lower().endswith(TEXT_EXT)
+            and path.rsplit("/", 1)[-1].upper() not in META_NAMES and not (Path(project) / path).is_dir())
+
+
+def unmatched(project, rules, paths):
+    """The work paths no stage-map pattern matches."""
+    return [p for p in paths if is_work(project, p) and not any(rx.match(p) for _, _, rx, _ in rules)]
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    rng, project, rest = None, ".", list(argv)
+    while rest:
+        a = rest.pop(0)
+        if a == "--project":
+            if not rest:
+                raise Error("usage: --project needs a folder (see --help)")
+            project = rest.pop(0)
+        elif a.startswith("-") or rng is not None:
+            raise Error(f"usage: unexpected argument {a} (see --help)")
+        else:
+            rng = a
+    if not rng:
+        raise Error("usage: python3 bin/stages <base>..<head> [--project DIR]")
+    project = Path(project)
+    if not project.is_dir():
+        raise Error(f"--project is not a folder: {project}")
+    own = project / "agent" / "PIPELINE.md"
+    path = own if own.is_file() else DEFAULT_MAP
+    if not path.is_file():
+        raise Error("no agent/PIPELINE.md in the project and no playbook default")
+    rules = read_map(path)
+    paths = changed(project, rng)
+    stages = due(rules, paths)
+    for s in stages:
+        print(s)
+    miss = unmatched(project, rules, paths)
+    if miss:
+        where = "agent/PIPELINE.md" if path == own else "the default map (the project has no agent/PIPELINE.md)"
+        sys.stdout.flush()
+        print(f"stages: WARN — {len(miss)} changed files match no pattern of {where}, so they make no stage due "
+              f"(first: {miss[0]}); map their folders in agent/PIPELINE.md (`-> gate` when they need no review)",
+              file=sys.stderr)
+        sys.stderr.flush()
+    note = "" if path == own else ", default map"
+    print(f"stages: OK — {len(stages)} due for {len(paths)} changed files{note}")
+    return 0
+
+
+if __name__ == "__main__":
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        code = main(sys.argv[1:])
+    except Error as e:
+        print(f"stages: ERROR — {e}")
+        code = 2
+    except KeyboardInterrupt:
+        print("stages: ERROR — interrupted")
+        code = 2
+    except BaseException as e:  # a crash must never look like a pass
+        print(f"stages: ERROR — {type(e).__name__}: {e}")
+        code = 2
+    sys.stdout.flush()
+    sys.exit(code)
