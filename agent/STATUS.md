@@ -15,5 +15,5 @@ Machine changes (outside this folder, each with how to undo it): the routing hoo
 Pending restore: none.
 In flight (started, not finished; with its task file): none (agent/tasks/windows-flakes.md done: `selftest --only`; oauth/status-line waits fixed; key bar Esc loss under heavy Windows load still open, KNOWN_ISSUES). The hosted Windows failures after the Windows fixes are the intermittent terminal block of KNOWN_ISSUES (an older commit's rerun fails the same way; the latest commit passed on rerun). Published as pre-release v2026.12.07-f07f3d5 (hosted pr green on both systems at f07f3d5).
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
-Next: the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
+Next: the open points in agent/ideas/BACKLOG.md from the product, review and test passes of the release-notes change; the intermittent checks in KNOWN_ISSUES (Windows update test, real-Claude first-run check, the hud test's refused connection) report their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).

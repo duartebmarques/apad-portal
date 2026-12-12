@@ -9,3 +9,12 @@
 - A proper icon in the desktop file once the KDE/GNOME relative-icon behaviour is checked on a real desktop — a theme icon for now; integration entries already use web/apad.svg.
 - Windows by hand, end to end: unpack a downloaded copy → Unblock; double-click "Start APAD (Windows)" (SmartScreen / "Open File" warning path as in README); Bun download dialog; portal opens signed in; Install Claude Code (PowerShell installer) → Sign in → a session; usage strip after the first reply; Start menu + desktop shortcuts and start-with-Windows on/off; Stop/Restart; Health "secrets" on a FAT32 stick; same folder on Linux after "Prepare this copy for Linux too" — the user's path, not only the suites.
 - macOS: never run; the per-OS layer has no macOS branches beyond the managed-settings path (Bun + Terminal would need a launcher like the Linux one) — a third system.
+- [todo] Key bar Esc lost on a heavily loaded Windows computer: log the server's terminal writes for that session under load — tells whether the server wrote the byte (KNOWN_ISSUES).
+- [todo] Selftest waits: a hard upper bound on the stall-aware deadline; `--only` with no value and with an unknown name say what is valid — a starved machine fails in bounded time, plain refusals.
+- [todo] Release tool: a size limit on notes, the right line number in the empty-section refusal, the dry run says that What is new hides the page-only hint, a pre-release that cannot ask GitHub still takes a new section — the black-box pass's open points.
+- [todo] Public pictures: a healthy sample state for the tour (no warning, no test path, no stand-in text) and two pictures on the front page — a newcomer sees the product before installing.
+- [todo] Screen wording from the product pass: the empty home offers one clear first action; "roots" and "RC" said in plain words — first-run clarity.
+- [todo] Usage strip: show the time into the window that Claude Code now prints ("1h 45m of 5h") — pace at a glance.
+- [todo] Playbook: a pre-tool check that refuses a wait loop on `pgrep -f`, a stray-process lister for each stopping point, builder profiles that cite the wait rules — a rule broken twice gets a guard.
+- [todo] Playbook copies that sessions load live refuse commits (a development-clone mark), or the playbook's main branch takes pull requests only — the maintainer decides which.
+- [todo] The Windows test computer's base state without what slows test runs (the stock state kept beside it), each step timed against the selftest — shorter Windows rounds.
