@@ -16,7 +16,7 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 const which = (c: string) => Bun.which(c) ?? "";
 const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"];
 
-function browserCmd(profile: string, port: number): string[] {
+function browserCmd(profile: string, port: number, read: string[] = []): string[] {
   const flags = ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "about:blank"];
   if (process.env.APAD_BROWSER) return [...process.env.APAD_BROWSER.split(/\s+/).filter(Boolean), ...flags];
@@ -27,7 +27,7 @@ function browserCmd(profile: string, port: number): string[] {
       for (const b of pf) { const p = require("node:path").join(b, ...rel); if (require("node:fs").existsSync(p)) return [p, ...flags]; }
   }
   if (which("flatpak")) for (const id of FLATPAK_IDS)
-    if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", `--filesystem=${profile}`, id, ...flags];
+    if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", `--filesystem=${profile}`, ...read.map((d) => `--filesystem=${resolve(d)}:ro`), id, ...flags]; // a Flatpak browser reads only the folders it is given (Chrome's gets no /tmp)
   throw new Error("no Chromium-family browser found (set APAD_BROWSER)");
 }
 
@@ -49,13 +49,14 @@ export interface Page {
   close(): Promise<void>;
 }
 
-export async function launchBrowser(scratch: string) {
+/** `o.read`: folders the browser must be able to read (files given to a file field); only a Flatpak browser needs them. */
+export async function launchBrowser(scratch: string, o: { read?: string[] } = {}) {
   mkdirSync(scratch, { recursive: true });
   const profile = mkdtempSync(join(resolve(scratch), "ui-shot-profile-"));
   const port = await freePort();
   // setsid: own process group, so close() can take the whole browser tree down by pgid
   // Windows: no process groups — close() ends the tree with taskkill /T
-  const proc = Bun.spawn(process.platform === "win32" ? browserCmd(profile, port) : ["setsid", ...browserCmd(profile, port)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  const proc = Bun.spawn(process.platform === "win32" ? browserCmd(profile, port, o.read) : ["setsid", ...browserCmd(profile, port, o.read)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   const base = `http://127.0.0.1:${port}`;
   const end = Date.now() + 20000;
   while (Date.now() < end) {

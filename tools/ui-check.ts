@@ -105,7 +105,7 @@ const recText = () => { try { return readFileSync(rec, "utf8"); } catch { return
 const shot = async (p: Page, name: string) => { if (shotsDir) { mkdirSync(shotsDir, { recursive: true }); await p.shot(join(shotsDir, `${name}.png`)); } };
 
 let srv = await startServer();
-const b = await launchBrowser(join(tmp, "browser"));
+const b = await launchBrowser(join(tmp, "browser"), { read: [tmp] }); // D117 Attach: the picked file lies in tmp
 let fatal = "";
 let sessPid = 0;
 try {
