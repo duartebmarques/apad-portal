@@ -1,6 +1,6 @@
 # Task: a product role in the playbook
 Owner: coordinator
-State: in progress
+State: done (follow-ups in release-notes.md)
 Goal: the playbook gains a role `product` that speaks for the product's users and its public image, at two points: before design (what a change must give its users) and before release (what a newcomer sees of the product). APAD installs it as an agent type like every other role.
 Done-when:
 1. playbook: `agents/product/` (PROFILE.md, skills/public-face.md, workflows/user-outcome.md, workflows/public-face.md) exists, `python3 bin/playbook-lint --strict --private-terms <terms>` prints OK, `python3 bin/selftest` passes; committed and pushed.
@@ -34,3 +34,4 @@ File texts: the coordinator's drafts are in the brief's folder `agent/evidence/p
 - 2026-12-12 19:08 Done-when 3: agents/README.md role line, agents/PIPELINE.md (three fixed-point stages, row 7 product, release 8, product findings triaged, a fail on a public text goes to docs), coordinator rules CD5 (public texts: docs) and CD6, workflows/feature.md step 2; in 0d3c7f6.
 - 2026-12-12 19:11 Done-when 4: playbook bumped to c8a8e65 with .claude/agents/product.md (deb893a); ./apad agents --check exit 0 (9 roles); agent/PIPELINE.md `README.md -> docs, product`; fixture template byte-equal (cmp); SPEC D104 and tools/agents-test.ts name or count no roles, unchanged; ./apad selftest PASS 624/624.
 - 2026-12-12 19:23 stages for d24c3fe..HEAD: gate, reviewer, qa. Gate: lint OK, playbook selftest OK, ./apad selftest 624/624, hosted checks green in both repositories. Reviewer: VERDICT: pass — 0 high, 1 medium (the map pattern `README.md` matches a README in any folder; fix: `/README.md`), 3 low (docs profile does not name public texts; who supplies the first-minute surfaces and whether `Not seen` may pass; no release-notes path in the template). Queued as one follow-up with the findings of the first public-face pass.
+- 2026-12-12 20:10 Done-when 5: the product agent type ran both workflows on this project. public-face: VERDICT: fail — 2 high, 12 medium open (17 findings, 6 questions for the maintainer, a draft of the next release's notes); triage: real 13 / artifact 1 / unclear 3. user-outcome (release notes): VERDICT: pass — 6 acceptance checks, 5 open questions. Reports in the private notes' review folder. Follow-ups: agent/tasks/release-notes.md (the high finding on the release page, and the reviewer's map findings); the front page's reorder and pictures after it.
