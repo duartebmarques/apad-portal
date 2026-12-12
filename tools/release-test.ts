@@ -297,11 +297,11 @@ try {
       JSON.stringify({ zip: dr.j?.zip, n: names.length, want: wantNames.length, same, modes, lines, inst, again: again.j?.zipSha256 }).slice(0, 600));
   }
   { // D103: the hosted checks are asked before publishing; an answer that is not a green HEAD refuses the release
-    const prev = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // nothing listens: GitHub cannot be asked
-    const wr = rel("--out", join(base, "release-out-wf")); if (prev === undefined) delete env.APAD_TEST_GITHUB_API; else env.APAD_TEST_GITHUB_API = prev;
+    const prev = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; env.GH_TOKEN = "fake-token"; // nothing listens: GitHub cannot be asked (a token: the stand-in gh records publishing only)
+    const wr = rel("--out", join(base, "release-out-wf")); if (prev === undefined) delete env.APAD_TEST_GITHUB_API; else env.APAD_TEST_GITHUB_API = prev; delete env.GH_TOKEN;
     check("release tool (D103): when the hosted checks of HEAD cannot be confirmed green, nothing is published and the reason is named", wr.code === 1 && /hosted checks are not ready/.test(wr.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(wr.j).slice(0, 400));
   }
-  const notes = join(base, "notes.txt"); writeFileSync(notes, "What is new\n");
+  const notes = join(base, "notes.txt"); writeFileSync(notes, "What is new in short.\n\n### After updating\n- Nothing to do.\n");
   const pr = rel("--notes", notes, "--out", join(base, "release-out-2")), argv = JSON.parse(read(ghArgv) || "[]");
   const tag = pr.j.tag, ver = pr.j.version;
   { // D90
@@ -309,7 +309,7 @@ try {
     check("release tool --prerelease: gh gets --prerelease and a title that says so; without the option neither", pd.code === 0 && pd.j.prerelease === true && pd.j.gh.includes("--prerelease") && pd.j.gh[pd.j.gh.indexOf("--title") + 1] === `APAD ${pd.j.version} (pre-release)` && pr.j.prerelease === false && !pr.j.gh.includes("--prerelease"), JSON.stringify([pd.j, pd.err.slice(-200)]));
   }
   check("release tool: the stand-in gh gets `release create <tag> <package> <zip> SHA256SUMS --repo <origin> --target <HEAD> --title … --notes-file …`",
-    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.zip, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", resolve(notes)]) && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
+    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.zip, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", pr.j.notes]) && read(pr.j.notes).startsWith("What is new in short.") && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
   { // D102: a release from a repository that moved is refused without --bridge
     const key = Object.keys(JSON.parse(read(join(T, "server", "moved.json")) || "{}"))[0];
     if (key) {
@@ -318,6 +318,53 @@ try {
       g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");
       check("release tool (D102): a repository that moved (server/moved.json) → refused, naming where it moved; with --bridge it is made", b1.code === 1 && /moved\.json sends the installs/.test(b1.j.error) && b2.code === 0 && b2.j.dryRun === true, JSON.stringify([b1.j, b2.j, b2.err.slice(-300)]));
     } else check("release tool (D102): server/moved.json names a moved repository", false, "no entry");
+  }
+  { // D122 notes for users: the newest CHANGELOG.md section, judged; the download hint for the Releases page only
+    const N = await import("./release-notes");
+    const nf = read(dr.j.notes ?? ""), sec = N.newestSection(read(join(T, "CHANGELOG.md")));
+    check("release tool (D122) --dry-run: prints the notes it would publish (the newest CHANGELOG.md section, then the download hint below the page-only marker) and gives them to gh as --notes-file",
+      dr.code === 0 && !!sec && dr.j.notesFrom === `CHANGELOG.md line ${sec.line}` && nf === N.compose({ tag: dr.j.tag, notes: sec.body }) && nf.indexOf(sec.body) < nf.indexOf(R.PAGE_ONLY) && nf.includes(`APAD-${dr.j.tag}.zip`)
+        && dr.err.includes("the notes it would publish") && dr.err.includes(sec.body.split("\n")[0]) && dr.j.gh.includes("--notes-file") && dr.j.gh[dr.j.gh.indexOf("--notes-file") + 1] === dr.j.notes,
+      JSON.stringify({ j: dr.j, err: dr.err.slice(-600) }));
+    const bad: [string, string, RegExp][] = [
+      ["Fixes things.\n### Fixed\n- Run `./apad update` once.\n### After updating\n- Nothing to do.\n", "line 3", /run a command/],
+      ["Fixes things.\n### Fixed\n- The crash of abc1234f is gone.\n### After updating\n- Nothing to do.\n", "line 3", /commit hash/],
+      ["Fixes things.\n\n### Fixed\n- The selftest is faster.\n### After updating\n- Nothing to do.\n", "line 4", /word of the team's work/],
+      ["### Fixed\n- A fix.\n### After updating\n- Nothing to do.\n", "line 1", /without a summary/],
+      ["## APAD 2026-01-01\nFixes things.\n### Fixed\n- A fix.\n", "line 4", /no "### After updating"/],
+    ];
+    const got = bad.map(([text, line, why], i) => { const f = join(base, `bad-notes-${i}.md`), o2 = join(base, `bad-out-${i}`); writeFileSync(f, text); const r = rel("--dry-run", "--notes", f, "--out", o2);
+      return { ok: r.code === 1 && (r.j.error ?? "").includes(`${f} ${line}:`) && why.test(r.j.error ?? "") && !existsSync(o2), e: r.j.error }; });
+    check("release tool (D122): notes that tell the user to run a command, hold a commit hash or a word of the team's work, lack the summary or After updating are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
+    // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
+    const cl0 = read(join(T, "CHANGELOG.md"));
+    const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); writeFileSync(join(gd, "apad-green"), g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0] + "\n"); };
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.slice(0, cl0.indexOf("\n## ") + 1)); push("no section");
+    const m1 = rel("--dry-run", "--out", join(base, "notes-m1")), m2 = rel("--dry-run", "--prerelease", "--out", join(base, "notes-m2")), m2n = read(m2.j.notes ?? "");
+    check("release tool (D122): a regular release whose CHANGELOG.md has no section is refused, saying notes are needed and where; nothing written. A pre-release is made with its one line and the hint",
+      m1.code === 1 && /notes for users are needed/.test(m1.j.error ?? "") && /CHANGELOG\.md/.test(m1.j.error ?? "") && !existsSync(join(base, "notes-m1"))
+        && m2.code === 0 && m2n.startsWith(`APAD ${m2.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`), JSON.stringify([m1.j, m2.j, m2n.slice(0, 200)]));
+    // the newest section is the one the last regular release had (GitHub's "latest", the stand-in): refused until a new one is written
+    writeFileSync(join(T, "CHANGELOG.md"), cl0); push("section back");
+    const oldTag = "v2026.01.01-aaaaaaa"; g(T, "tag", oldTag); gh.setMode("ok"); gh.publish(oldTag, "old notes", []);
+    const prevE = { api: env.APAD_TEST_GITHUB_API, tok: env.GH_TOKEN }; env.APAD_TEST_GITHUB_API = gh.url; env.GH_TOKEN = "fake-token-for-the-stand-in";
+    const relA = async (...a: string[]) => { const p = Bun.spawn([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe" }); // the stand-in answers from this process: never block it
+      const [o1, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); const code = await p.exited; let j: any = {}; try { j = JSON.parse(o1.trim().split("\n").pop() ?? ""); } catch {} return { code, j, err: e }; };
+    const e1 = await relA("--dry-run", "--out", join(base, "notes-e1")), e2 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e2")), e2n = read(e2.j.notes ?? "");
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace("\n## ", "\n## APAD 2026-02-02\nA newer version with one fix.\n\n### Fixed\n- A window no longer flickers.\n\n### After updating\n- Nothing to do.\n\n## ")); push("new section");
+    const e3 = await relA("--dry-run", "--out", join(base, "notes-e3")), e3n = read(e3.j.notes ?? "");
+    for (const [k, v] of [["APAD_TEST_GITHUB_API", prevE.api], ["GH_TOKEN", prevE.tok]] as const) if (v === undefined) delete env[k]; else env[k] = v;
+    check("release tool (D122): a section byte-equal to the newest one at the last regular release's tag is refused for a regular release (naming the tag) and left out of a pre-release; a new section at the top is taken",
+      e1.code === 1 && (e1.j.error ?? "").includes(`already published with ${oldTag}`) && e2.code === 0 && !e2n.includes(sec?.body.split("\n")[0] ?? "-")
+        && e3.code === 0 && e3.j.notesFrom === "CHANGELOG.md line 4" && e3n.startsWith("A newer version with one fix."), JSON.stringify([e1.j, e2.j.error, e2n.slice(0, 200), e3.j.error, e3.err.slice(-300)]));
+    // What is new (server/release.ts plain): the hint and the marker never shown; an old release without notes says so
+    const body = N.compose({ tag: "v2026.03.03-bbbbbbb", notes: "Summary sentence.\n\n### Fixed\n- **A fix** in `Share APAD`.\n\n### After updating\n- Nothing to do." });
+    const rp = "test-owner/APAD";
+    const p1 = R.plain(body, rp), p2 = R.plain("APAD 2026-04-04 1234abc", rp), p3 = R.plain("APAD 2026-04-05 5678def — pre-release: checked on Linux only, not yet on Windows", rp);
+    gh.publish("v2026.03.03-bbbbbbb", body.replace(/\n/g, "\r\n"), []); const c9 = keep(await R.check(A, o));
+    check("What is new (D122): the notes without the download hint or marker, headings and emphasis as plain words; a release whose notes only name it says it has no notes and points to its Releases page",
+      p1 === "Summary sentence.\n\nFixed\n- A fix in Share APAD.\n\nAfter updating\n- Nothing to do." && c9.notes === p1
+        && p2 === `This release has no notes on what changed. Its Releases page on GitHub: https://github.com/${rp}/releases` && p3 === p2, JSON.stringify([p1, p2, p3, c9.notes]));
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {

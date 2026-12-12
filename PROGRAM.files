@@ -21,6 +21,7 @@ dev .github/
 dev CLAUDE.md
 dev CONTRIBUTING.md
 dev SECURITY.md
+dev CHANGELOG.md
 dev .claude/settings.json
 dev .claude/agents/
 dev .gitignore

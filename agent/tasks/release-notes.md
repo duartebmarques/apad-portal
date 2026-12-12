@@ -29,3 +29,6 @@ Open questions for the maintainer (the defaults below hold until answered): the 
 
 ## Log
 - 2026-12-12 20:10 user outcome written by the product role (6 acceptance checks), design settled; builder (backend, large tier) started.
+- 2026-12-12 20:27 playbook bf9a2a1: stage-map template anchors /README.md and adds /CHANGELOG.md; docs profile names public texts; product pass fails on a missing changed surface; test screenshots judged for the first minute only (lint OK, playbook selftest OK, hosted check green).
+- 2026-12-12 20:27 Done-when 1, 3, 4, 6: tools/release.ts takes the newest CHANGELOG.md section (tools/release-notes.ts checks form and wording, naming file and line), refuses a regular release without a new section, appends the page-only download hint; pre-release keeps its first line. release-test 44/44.
+- 2026-12-12 20:27 Done-when 2, 5: server/release.ts plain() drops the hint, shows headings as words, and says a release without notes has none with the Releases page link (web unchanged: the text comes from the server). CHANGELOG.md first section checked against SPEC (left out: the append-option merge, fixes inside unreleased artifact and cutoff work, the launcher under Git Bash, the private test network). SPEC D122. selftest 629/629, uicheck 85/85.

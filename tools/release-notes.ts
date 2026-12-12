@@ -1,0 +1,80 @@
+// Release notes for users (SPEC D122) — the release tool's (tools/release.ts) source and checks of the notes.
+// The notes are the newest section of the tracked CHANGELOG.md, written for users:
+//   ## APAD <YYYY-MM-DD>
+//   <one summary sentence>
+//   ### Added / ### Changed / ### Fixed   (each optional, never empty)
+//   ### After updating                    (required; "Nothing to do." when so)
+// The checks (form and wording) give one plain sentence per problem, naming the file and the line.
+import { flags } from "./text-lint";
+import { PAGE_ONLY } from "../server/release";
+
+export const CHANGELOG = "CHANGELOG.md";
+export const SECTIONS = ["Added", "Changed", "Fixed", "After updating"];
+/** Words of the team's work that users do not know; extended when a release note slips through (data, not rules). */
+export const DEV_WORDS = ["selftest", "self-test", "submodule", "hook", "hooks", "bun", "PTY", "stdout", "stderr", "argv", "CI", "regex", "refactor",
+  "refactored", "lint", "linter", "uicheck", "sticktest", "repo", "env", "JSON", "TypeScript", "pr.yml", "ci.yml", "SPEC", "QA"];
+const DEV_RE = new RegExp(`(?<![\\w.-])(${DEV_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "i");
+const ID_RE = /\b(D\d{1,3}[a-z]?|R\d{1,2}|Q[A-Z]-\d{1,3}|M\d)\b/; // the spec's decision, requirement, review and milestone ids
+const HEX_RE = /(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![\w-])/i;
+
+export interface Section { heading: string; body: string; line: number; bodyLine: number; text: string }
+/** The newest section (`## ` heading) of a changelog: its heading, body (trimmed), the file line of the heading and
+ *  of the body's first line. */
+export function newestSection(changelog: string): Section | null {
+  const lines = changelog.replace(/\r\n?/g, "\n").split("\n");
+  const start = lines.findIndex((l) => /^## /.test(l)); if (start < 0) return null;
+  let end = lines.findIndex((l, i) => i > start && /^## /.test(l)); if (end < 0) end = lines.length;
+  let b = start + 1; while (b < end && !lines[b].trim()) b++;
+  return { heading: lines[start], body: lines.slice(start + 1, end).join("\n").trim(), line: start + 1, bodyLine: b + 1, text: lines.slice(start, end).join("\n").trim() };
+}
+/** A notes file given by hand: its own `## ` heading (if it starts with one) is left out, like a changelog section's. */
+export function notesOfFile(text: string): { body: string; bodyLine: number } {
+  const sec = newestSection(text), lines = text.replace(/\r\n?/g, "\n").split("\n"), first = lines.findIndex((l) => l.trim());
+  if (sec && sec.line === first + 1 && !lines.slice(sec.line).some((l) => /^## /.test(l))) return { body: sec.body, bodyLine: sec.bodyLine };
+  return { body: text.trim(), bodyLine: first < 0 ? 1 : first + 1 };
+}
+
+/** Problems of a notes body (the section without its heading); `first` = the file line of the body's first line. */
+export function notesProblems(body: string, file: string, first = 1): string[] {
+  const out: string[] = [], at = (i: number) => `${file} line ${first + i}`;
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  let i = lines.findIndex((l) => l.trim());
+  if (i < 0) return [`${file} line ${first}: the notes are empty; write a summary sentence, the sections that apply (Added, Changed, Fixed) and After updating`];
+  const summary = lines[i].trim();
+  if (/^(#|[-*+] |\d+\. )/.test(summary)) out.push(`${at(i)}: the notes start without a summary; their first line must be one sentence saying what this version brings`);
+  else if (!/[.!]$/.test(summary) || /[.!?] +[A-Z]/.test(summary)) out.push(`${at(i)}: the summary must be one sentence ending with a full stop`);
+  const seen: string[] = []; let current = "", lineCount = 0, headAt = -1;
+  const close = () => { if (current && lineCount === 0) out.push(`${at(headAt)}: the section "${current}" is empty; write its lines or remove the heading`); };
+  for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[j], h = l.match(/^#{1,6}\s+(.*?)\s*$/);
+    if (h) {
+      close();
+      if (!/^### /.test(l) || !SECTIONS.includes(h[1])) { out.push(`${at(j)}: "${l.trim()}" is not one of the sections ### ${SECTIONS.join(", ### ")}`); current = ""; continue; }
+      if (seen.includes(h[1])) out.push(`${at(j)}: the section "${h[1]}" appears twice`);
+      else if (seen.length && SECTIONS.indexOf(h[1]) < SECTIONS.indexOf(seen[seen.length - 1])) out.push(`${at(j)}: the section "${h[1]}" is out of order (${SECTIONS.join(", ")})`);
+      seen.push(h[1]); current = h[1]; lineCount = 0; headAt = j; continue;
+    }
+    if (!l.trim()) continue;
+    if (!current) out.push(`${at(j)}: a line between the summary and the first section; the summary is one line, then the sections`);
+    else lineCount++;
+  }
+  close();
+  if (!seen.includes("After updating")) out.push(`${file} line ${first + lines.length - 1}: the notes have no "### After updating" section; say what a user must do after updating ("Nothing to do." when so)`);
+  lines.forEach((l, j) => {
+    if (!l.trim()) return;
+    if (flags(l)) out.push(`${at(j)}: tells the user to run a command; name the place in APAD instead`);
+    const hex = l.match(HEX_RE); if (hex) out.push(`${at(j)}: "${hex[0]}" looks like a commit hash; users know versions, not commits`);
+    const dev = l.match(DEV_RE); if (dev) out.push(`${at(j)}: "${dev[1]}" is a word of the team's work; say what changed for the user`);
+    const id = l.match(ID_RE); if (id) out.push(`${at(j)}: "${id[1]}" is an internal id; say what changed for the user`);
+    if (l.includes(PAGE_ONLY)) out.push(`${at(j)}: holds the release tool's own marker line`);
+  });
+  return out;
+}
+
+/** Below the notes on the Releases page only (What is new drops it, server/release.ts `plain()`): which file to take. */
+export const downloadHint = (tag: string) => `${PAGE_ONLY}
+**Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *Getting APAD onto a computer* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
+
+/** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint. */
+export const compose = (o: { tag: string; first?: string; notes?: string }) =>
+  [o.first, o.notes?.trim(), downloadHint(o.tag)].filter((x) => x).join("\n\n") + "\n";

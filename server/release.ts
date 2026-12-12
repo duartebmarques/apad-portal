@@ -180,7 +180,21 @@ export function parseTag(tag: string): { version: string; date: string; sha7: st
 }
 /** The release tag for a commit: `v<YYYY.MM.DD>-<short sha>` (commit date). */
 export const tagFor = (committed: string, commit: string) => `v${committed.slice(0, 10).replace(/-/g, ".")}-${commit.slice(0, 7)}`;
-const plain = (s: unknown) => String(s ?? "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").slice(0, 4000).trim();
+/** The line the release tool (tools/release-notes.ts) puts between a release's notes and the download hint, which is
+ *  for the Releases page only. */
+export const PAGE_ONLY = "<!-- apad:page-only -->";
+/** What What is new shows of a release's notes (plain text, never HTML): the part above PAGE_ONLY, Markdown headings
+ *  and bold as plain words, a first line that only names the release (its title, or the one line an older release
+ *  tool wrote) dropped. Nothing left → one sentence that the release has no notes, with its Releases page. */
+export function plain(s: unknown, repo = ""): string {
+  let t = String(s ?? "").replace(/\r\n?/g, "\n");
+  const cut = t.indexOf(PAGE_ONLY); if (cut >= 0) t = t.slice(0, cut);
+  const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
+  while (lines.length && !lines[0].trim()) lines.shift();
+  if (lines.length && /^APAD \d{4}-\d{2}-\d{2} [0-9a-f]{7,40}( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
+  const out = lines.join("\n").slice(0, 4000).trim();
+  return out || `This release has no notes on what changed.${repo ? ` Its Releases page on GitHub: https://github.com/${repo}/releases` : ""}`;
+}
 
 /** The release this install updates to. GitHub's "latest" never is a pre-release; an install that takes pre-releases
  *  (D90) asks for the list instead and takes the one published last, pre-release or not (drafts never). */
@@ -200,10 +214,20 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   if (!tag) return { ok: false, error: "GitHub's answer names no release. Try again later. Nothing was changed." };
   const assets: Asset[] = (Array.isArray(j.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
   const pkgs = assets.filter((x) => x.name.endsWith(PKG_EXT));
-  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null } };
+  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null } };
 }
 
 // ---------------- check + download ----------------
+/** The release tool (tools/release.ts): the tag of the newest regular release of `repo` (GitHub's "latest"), null
+ *  when none is published. */
+export async function latestTag(repo: string, a: Auth | null): Promise<{ ok: true; tag: string | null } | { ok: false; error: string }> {
+  const g = await get(`${apiBase()}/repos/${repo}/releases/latest`, a, "application/vnd.github+json", MB, 9000, "GitHub's answer");
+  if (!g.ok) return g;
+  if (g.status === 404) return { ok: true, tag: null };
+  if (g.status !== 200) return { ok: false, error: refused(g.status, g.headers, a, repo) };
+  try { const t = JSON.parse(Buffer.from(g.body).toString("utf8"))?.tag_name; return typeof t === "string" && t ? { ok: true, tag: t } : { ok: false, error: "GitHub's answer names no release." }; }
+  catch { return { ok: false, error: "GitHub's answer could not be read." }; }
+}
 export interface Installed { version: string | null; commit: string; committed: string; repo: string }
 export function installed(dir = APAD_DIR): Installed {
   const m = readJson(join(dir, MANIFEST_NAME)) ?? {};
