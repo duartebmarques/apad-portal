@@ -3,5 +3,6 @@
 - `web/` -> reviewer, qa, ux
 - `*.css` -> ux
 - `docs/` -> docs
-- `README.md` -> docs, product
+- `/README.md` -> docs, product
+- `/CHANGELOG.md` -> docs, product
 - `.github/` -> release

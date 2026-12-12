@@ -1,16 +1,16 @@
 # templates — the project stamp
-Contract for every stamper. Change the stamp by editing project/, never the stampers.
+Contract for every stamper; change the stamp in project/, never the stampers.
 1. Create agent/{tasks,experiments,ideas,review} in the target.
-2. Write every file under project/ to the same relative path only if nothing exists there. Copy bytes unchanged (UTF-8, LF) except placeholders.
-3. Placeholders (no others exist): {{PLAYBOOK}} = absolute path of this playbook folder; {{TODAY}} = local date, YYYY-MM-DD.
+2. Write each file under project/ to its relative path only if nothing is there. Copy bytes unchanged (UTF-8, LF) except placeholders.
+3. Placeholders (only these): {{PLAYBOOK}} = absolute path of this playbook folder; {{TODAY}} = local date, YYYY-MM-DD.
 4. Run `git init` unless `--no-git` or `--adopt` was given or <target>/.git exists.
-5. Print a line per file, `new  <path>` or `skip <path>`, then `git init (<folder name>)` if step 4 ran. Exit 0; 2 = bad arguments; 3 = no project/.
-6. A second run changes nothing (only `skip`, `already on` lines).
+5. Print a line per file, `new  <path>` or `skip <path>`, then `git init (<folder name>)` if step 4 ran. Exit 0; 2 = bad args; 3 = no project/.
+6. A rerun changes nothing (only `skip`, `already on` lines).
 Adopt mode (`--adopt`, existing project), only if CLAUDE.md existed before:
 7. The playbook block is every line of project/CLAUDE.md after its title, placeholders filled; each block line starts with `Playbook `.
 8. There remove each line starting with `Playbook (defaults):`, `Playbook state:` or `Playbook missing:` and each retired stamp line; write the block where the first removed line stood, or after the last line if none was. Change no other line.
 9. Print `merge CLAUDE.md` if the file changed, else `skip CLAUDE.md`.
-10. Before writing, refuse (exit 4) a path of steps 1-2 that a link takes outside the target or nowhere. CLAUDE.md linked to a file inside: step 8 edits that file.
+10. Before writing, refuse (exit 4) any path of steps 1-2 a link takes outside the target or nowhere. CLAUDE.md linked to a file inside: step 8 edits that file.
 Retired stamp lines: the line "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`." and any line starting with "Reusable lessons (rules, workflows, tools another project could use)".
 11. Last, both modes: run `<playbook>/bin/route-gate --install <target>`.
 Stamped files hold fill-in lines (`<…>`); setup is done when `python3 bin/adoption-check <target> --new` prints OK.

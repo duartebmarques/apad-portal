@@ -8,5 +8,6 @@
 - `*.vbs` -> reviewer, qa
 - `PROGRAM.files` -> reviewer, release
 - `docs/` -> docs
-- `README.md` -> docs, product
+- `/README.md` -> docs, product
+- `/CHANGELOG.md` -> docs, product
 - `.github/` -> release
