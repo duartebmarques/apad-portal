@@ -181,6 +181,7 @@ async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => P
   // this computer, a link to a copy this computer lacks offers Sign-in & secrets, and the list can fail to load
   const ghToken = (value: string | null) => s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value }) });
   await ghToken(null);
+  try {
   await shoot(p, "menu-artifacts-local", "APAD menu → Artifacts with no GitHub sign-in: the copies stay on this computer (each marked so), with the way to Sign-in & secrets", async (pg) => { await menuAt("artifacts")(pg); await pg.waitFor(`!document.getElementById('art-nosend').hidden`, 8000); }, PAGES);
   await shoot(p, "artifact-view-error-local", "with no GitHub sign-in, a link to a copy this computer does not have: the view says why and offers Sign-in & secrets", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`!document.getElementById('artview-msg-act').hidden`, 20000); });
@@ -189,7 +190,7 @@ async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => P
   const drop = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).split('?')[0]==='/api/artifacts'?Promise.reject(new TypeError('Failed to fetch')):f(u,o);return 1})()`;
   await shoot(p, "menu-artifacts-error", "APAD menu → Artifacts, still with no GitHub sign-in, when APAD does not answer while the list loads (the connection dropped): the reason and Try again", async (pg) => {
     await pg.ev(drop); await menuAt("artifacts")(pg); await pg.waitFor(`!document.getElementById('art-err').hidden`, 8000); await pg.ev(unfake); }, PAGES);
-  await p.ev(unfake); await p.ev(closeAll); await ghToken(TOUR_GH_TOKEN);
+  } finally { await p.ev(unfake); await p.ev(closeAll); await ghToken(TOUR_GH_TOKEN); } // a failed shot never leaves the later shots without the saved token
 }
 async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) }); // a saved key, for its Remove confirmation
