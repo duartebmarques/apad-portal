@@ -520,6 +520,8 @@ dialog label.choice { display: flex; gap: 8px; align-items: flex-start; color: v
 .set-row textarea { white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; }
 #menu ol.steps .row { margin: 6px 0 4px; }
 dialog button:disabled, #menu button:disabled { opacity: 1; color: var(--dim); border-color: var(--line); background: none; cursor: not-allowed; }
+/* D3a: a disabled button keeps the divider outline also where a dialog's own row rule outranks the one above */
+#launch .row button:disabled, #newproj .row button:disabled, #repoint .row button:disabled, #suggest .row button:disabled, #task-confirm .row button:disabled, #ask .row button:disabled { border-color: var(--line); }
 @media (max-width: 720px), (pointer: coarse) {
   #menu label.choice input, #menu label.m-switch input, dialog label.inline input, dialog label.choice input { width: 22px; height: 22px; flex: none; }
   dialog label.inline { display: flex; gap: 10px; align-items: center; min-height: 44px; }
