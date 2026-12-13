@@ -31,6 +31,7 @@ import { auth as authOf, movedTo, releaseManifest, tagFor, type Auth } from "./r
 import { build, buildComment, securitySite, validate, validTitle, VERSION_RE, type Input, type Vocab } from "./report-schema";
 import { STATE_TEXT as FAULT_TEXT, type FaultJournal, type Row as FaultRow } from "./faults";
 import { homeForms, localValues, Scanner } from "../tools/leak-check";
+import * as Rules from "./report-rules";
 
 export type Mode = "off" | "ask" | "auto";
 export const MODES: Mode[] = ["off", "ask", "auto"];
@@ -67,7 +68,6 @@ const SAY = {
   unknown: "There is no such problem in the list.",
   notReady: "This problem is not ready to be sent (it has not repeated, or it is not APAD's).",
   dismissed: "You chose not to send this one.",
-  done: "This problem was already reported from here.",
   paused: "Sending is paused: many different problems appeared within an hour.",
   backoff: "GitHub asked APAD to wait; it tries again within the hour.",
   noVocab: "This APAD has no report vocabulary, so it builds no report. Nothing was sent.",
@@ -125,7 +125,7 @@ export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
   state: RowState; stateText: string; why: string; reason?: "no-manifest"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
 }
-export interface Preview { repo: string; title: string; body: string; hash?: string; path: "api" | "link"; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number } }
+export interface Preview { repo: string; title: string; body: string; hash: string; path: "api" | "link"; show: import("./report-rules").Show; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number } }
 type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" };
 /** Who chose a send: the user's own Send (after seeing its text) or the automatic mode. An outbox entry keeps it. */
 type By = "user" | "auto";
@@ -303,80 +303,75 @@ export class Reporter {
     return sc.findings.length === 0;
   }
   private faultRow(sig: string): FaultRow | undefined { return this.d.journal.rows(this.now()).find((r) => r.sig === sig); }
-  private linkUrl(repo: string, title: string, body: string, priv: boolean): string {
-    return priv ? `https://github.com/${repo}/security/advisories/new` : `https://github.com/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-  }
-  /** The path a send would take now: api with a usable sign-in GitHub has not refused for this repository, else link. */
-  private pathFor(repo: string, prefer?: "link"): "api" | "link" { const a = this.signIn(); return prefer === "link" || !a || this.refusedNow(a) || this.cannotFileHere(repo, a) ? "link" : "api"; }
   /** The comment this install would post on issue #n (one per install and version; `regression` = seen after the fix). */
   private commentText(sig: string, n: number, regression: boolean): { title: string; body: string } {
     const f = this.d.facts(), row = this.faultRow(sig);
     return { title: regression ? `Comment on #${n}: seen again after the fix` : `Comment on #${n}`, body: buildComment(sig, { version: f.version, prerelease: f.prerelease, os: f.os, arch: f.arch, count: row?.count ?? 1 }, regression) };
   }
-  /** R5: what the API path would post now, as far as this install knows: a comment on a known open issue it did not
-   *  open, a regression comment on a known closed one whose fix came in a release older than this version, else the
-   *  report itself. */
-  private shown(sig: string, rep: { title: string; body: string }): { title: string; body: string; comment?: { n: number; url: string; regression: boolean } } {
-    const iss = this.s.issues[sig], mine = this.s.done[sig] ?? [], v = this.d.facts().version;
-    if (iss?.state === "open" && !mine.some((d) => d.what === "issue")) return { ...this.commentText(sig, iss.n, false), comment: { n: iss.n, url: iss.url, regression: false } };
-    if (iss?.state === "closed" && iss.releasedIn && this.newerThan(iss.releasedIn) && !mine.some((d) => d.what === "regression" && d.version === v)) return { ...this.commentText(sig, iss.n, true), comment: { n: iss.n, url: iss.url, regression: true } };
-    return rep;
+
+  // ---------------- the facts of a signature (server/report-rules.ts decides on them) ----------------
+  private dismissedRow(r: { sig: string; component: string; kind: string }) { return this.s.dismissed.includes(r.sig) || this.s.dismissedKinds.includes(`${r.component}|${r.kind}`); }
+  /** Eligibility as the table knows it (no request: `eligible()` asks nothing before the first confirmation). */
+  private async eligibleFact(): Promise<Rules.SigFacts["eligible"]> {
+    const e = await this.eligible();
+    if (e === null) return "yes";
+    if (e === "unchecked") return installRelease(this.d.apadDir) && this.now() - this.s.manifestFailAt < MANIFEST_RETRY_MS ? "held" : "unchecked";
+    return "no";
   }
-  /** An open issue of this signature known here (S1). */
-  private knownOpen(sig: string): Issue | null { const i = this.s.issues[sig]; return i?.state === "open" ? i : null; }
-  /** T1: an issue known here and confirmed by a search within the last day */
-  private fresh(i: Issue | null): Issue | null { return i && this.now() - i.at < REFRESH_MS ? i : null; }
-  /** GET /api/reports/preview: exactly what the sender would hand over (no request is made): the report, or the comment
-   *  on its known issue (R5); `hash` covers that text. */
+  /** Everything the table needs about one signature, with time applied here (fresh = searched within a day). */
+  private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
+    const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig], now = this.now(), a = this.signIn();
+    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
+    const known: Rules.Known = !iss ? "none" : iss.state === "open" ? "open" : iss.releasedIn && this.newerThan(iss.releasedIn) ? "closed-released" : "closed";
+    return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
+      signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
+      backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
+      did: last ? last.what : "nothing", newer: !!last && this.newerThan(last.version),
+      pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none" };
+  }
+  /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
+  private stateFrom(r: FaultRow, f: Rules.SigFacts): RowState { const st = Rules.rowState(f); return st === "waiting" ? r.state : st; }
+  private linkUrl(repo: string, title: string, body: string, priv: boolean): string {
+    return priv ? `https://github.com/${repo}/security/advisories/new` : `https://github.com/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  }
+  /** The text the table's `show` stands for (empty when nothing is sent: "existing", "none"). */
+  private textOf(sig: string, show: Rules.Show, rep: { title: string; body: string }): { title: string; body: string } {
+    const iss = this.s.issues[sig];
+    if (show === "report") return { title: rep.title, body: rep.body };
+    if ((show === "comment" || show === "regression") && iss) return this.commentText(sig, iss.n, show === "regression");
+    return { title: "", body: "" };
+  }
+  /** GET /api/reports/preview: exactly what a Send with this path would hand over now (no request is made), from the
+   *  table: the report, the comment on the issue known here, an issue to open (existing: no text), or nothing. `hash`
+   *  always covers the text shown (empty text included); the user's Send gives it back. */
   preview(sig: string, prefer?: unknown): { ok: true; preview: Preview } | { ok: false; status: number; error: string } {
     if (!SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
     if (prefer !== undefined && prefer !== "link") return { ok: false, status: 400, error: "path: only link may be chosen" };
     const r = this.report(sig);
     if (!r.ok) return { ok: false, status: r.why === "unknown" ? 404 : 409, error: SAY[r.why] };
-    const path = this.pathFor(r.repo, prefer as "link" | undefined);
-    // S1: the link path with an open issue known here sends nothing: the page opens that issue (a thumbs-up there)
-    const known = this.fresh(this.knownOpen(sig)); // T1: not confirmed for a day: the form with the full report instead
-    if (path === "link" && !r.security && known) return { ok: true, preview: { repo: r.repo, title: "", body: "", path, private: false, linkUrl: known.url, existing: { n: known.n, url: known.url, seenAt: known.at } } };
-    const t = path === "api" && !r.security ? this.shown(sig, r) : r;
-    return { ok: true, preview: { repo: r.repo, title: t.title, body: t.body, hash: textHash(t.title, t.body), path, private: r.security, ...("comment" in t && t.comment ? { comment: t.comment } : {}),
-      ...(path === "link" ? { linkUrl: this.linkUrl(r.repo, r.title, r.body, r.security) } : {}) } };
-  }
-
-  // ---------------- rows ----------------
-  private dismissedRow(r: { sig: string; component: string; kind: string }) { return this.s.dismissed.includes(r.sig) || this.s.dismissedKinds.includes(`${r.component}|${r.kind}`); }
-  private stateOf(r: FaultRow): RowState {
-    const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig];
-    if (this.s.suppressed.includes(sig)) return "suppressed";
-    if (this.dismissedRow(r)) return "dismissed";
-    if (this.s.held[sig]) return "privacy";
-    if (last?.what === "private") return "private";
-    // a closed issue known here is looked at again after a day (reopened, released, …): ready again, never stuck
-    if (iss?.state === "closed" && !last?.what.startsWith("regression")) return r.state === "ready" && this.now() - iss.at >= REFRESH_MS ? "ready" : "fix-coming";
-    // L3: repeated on a newer version than it was sent from: ready again (its issue is looked at again, at most once a
-    // day), so a closed and released fix gets its regression comment, also from the install that opened the issue
-    const again = !!last && r.state === "ready" && this.newerThan(last.version) && this.now() - (iss?.at ?? 0) >= REFRESH_MS;
-    if (last && !again) return last.what === "issue" ? "sent" : "commented";
-    if (!last && iss && this.s.opened[sig]?.existing) return "commented";
-    if (!last && this.s.opened[sig]) return "opened";
-    if (existsSync(join(this.outbox, `${sig}.json`))) return "queued";
-    // GitHub refused this sign-in for the repository: the row offers the link path (the user's browser sign-in);
-    // checked before "ready" also for a signature ready again (R2), so no send without the user takes the link path
-    const a = this.signIn();
-    if (r.state === "ready" && (this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a))) return "signin";
-    return again ? "ready" : r.state;
+    const row = this.faultRow(sig)!, f = this.factsOf(row, "yes" /* the preview does not depend on it */), pv = Rules.previewOf(f, prefer === "link" ? "link" : null);
+    const t = this.textOf(sig, pv.show, r), iss = this.s.issues[sig];
+    return { ok: true, preview: { repo: r.repo, title: t.title, body: t.body, hash: textHash(t.title, t.body), path: pv.path, private: r.security, show: pv.show,
+      ...((pv.show === "comment" || pv.show === "regression") && iss ? { comment: { n: iss.n, url: iss.url, regression: pv.show === "regression" } } : {}),
+      ...(pv.show === "existing" && iss ? { existing: { n: iss.n, url: iss.url, seenAt: iss.at }, linkUrl: iss.url } : pv.path === "link" && pv.show === "report" ? { linkUrl: this.linkUrl(r.repo, r.title, r.body, r.security) } : {}) } };
   }
   /** GET /api/reports */
   async list(): Promise<object> {
     const now = this.now(), e0 = await this.eligible(), notE = e0 === "unchecked" ? null : e0, a = this.signIn(), paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
     const login = a && this.s.mode !== "off" && this.s.firstSendConfirmed ? await this.loginOf(a) : ""; // C4: never before the first confirmation
+    const ef = await this.eligibleFact();
     const rows: ReportRow[] = this.d.journal.rows(now).map((r) => {
-      const st0 = this.stateOf(r), held = st0 === "ready" && this.s.manifestHeld, state: RowState = held ? "held" : st0, iss = this.s.issues[r.sig];
-      const canSend = this.s.mode !== "off" && !notE && !paused && (["ready", "signin", "queued", "opened"].includes(state) || held) && !!this.repoFor(r.component) && !!this.vocab();
-      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state], why: held ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(held ? { reason: "no-manifest" } : {}),
-        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: this.isSecurity(r.sig) };
+      const f = this.factsOf(r, ef), state = this.stateFrom(r, f), iss = this.s.issues[r.sig];
+      // a user's Send could do something now (their click is the confirmation)
+      const act = Rules.sendStep({ ...f, confirmed: true }, "user", null, false);
+      const canSend = act.do !== "refuse" && act.do !== "hold" && !!this.repoFor(r.component) && !!this.vocab();
+      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
+        why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
+        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: f.security };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
-      eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}), ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
+      eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
+      ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
@@ -448,9 +443,10 @@ export class Reporter {
   /** Is this install's version newer than the release `tag` (a later commit day; `dev` never is)? */
   private newerThan(tag: string): boolean { const v = this.d.facts().version; return VERSION_RE.test(v) && VERSION_RE.test(tag) && v.slice(1, 11) > tag.slice(1, 11); }
 
-  /** POST /api/reports/send (`user` + `hash`: the user chose Send after seeing exactly this text, C3; that is also the
-   *  first confirmation), the automatic mode and the outbox (an entry keeps who chose it, C1). Never throws for
-   *  GitHub's answers; each refusal is one plain sentence. */
+  /** POST /api/reports/send (`user` + `hash`: the user chose Send after seeing exactly this text; that is also the
+   *  first confirmation), the automatic mode and the outbox (an entry keeps who chose it and, for the user's, the hash).
+   *  What happens is the table's (server/report-rules.ts sendStep); this carries it out. Never throws for GitHub's
+   *  answers; each refusal is one plain sentence. */
   send(sig: unknown, o: SendOpts = { user: true }): Promise<SendResult> {
     const p = this.chain.then(() => this.sendNow(sig, o)); // L1: one send after the other (the user's, the outbox's, the automatic round's)
     this.chain = p.catch(() => {});
@@ -459,70 +455,94 @@ export class Reporter {
   private chain: Promise<unknown> = Promise.resolve();
   /** the send under way (sends run one at a time): the user's, with the hash of the text they were shown */
   private cur: { user: boolean; typed: boolean; hash?: string } = { user: false, typed: false };
-  /** R4/R5: the text about to be posted is the one the user was shown (sends without the user need no hash) */
+  /** The text about to be posted or put in the form is the one the user was shown (sends without the user need none). */
   private asShown(t: { title: string; body: string }) { return !this.cur.user || this.cur.hash === textHash(t.title, t.body); }
+  private refusal(why: Rules.Why, state?: RowState): SendResult {
+    const text: Record<Rules.Why, string> = { off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, privacy: SAY.privacy, notReady: SAY.notReady,
+      paused: SAY.paused, security: "A security-relevant problem is sent only after you choose Send.", notEligible: "", needsUser: SAY.needsUser };
+    return { ok: false, status: 409, error: why === "notEligible" ? "" : text[why], ...(state ? { state } : {}) };
+  }
   private async sendNow(sig: unknown, o: SendOpts): Promise<SendResult> {
     if (typeof sig !== "string" || !SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
     if (o.prefer !== undefined && o.prefer !== "link") return { ok: false, status: 400, error: "path: only link may be chosen" };
     if (o.hash !== undefined && (typeof o.hash !== "string" || !/^[0-9a-f]{64}$/.test(o.hash))) return { ok: false, status: 400, error: "hash: the hash the preview gave (64 hex digits) is required" };
-    const by: By = o.user ? "user" : "auto", typed = o.user && !o.outbox; // typed = the click itself, with its hash
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    if (!o.user && !this.s.firstSendConfirmed) return { ok: false, status: 409, error: SAY.unconfirmed };
+    const asker: Rules.Asker = o.user ? (o.outbox ? "outbox-user" : "user") : (o.outbox ? "outbox-auto" : "auto"), by: By = o.user ? "user" : "auto", typed = asker === "user", prefer = o.prefer ?? null;
+    if (this.stopped(by)) return this.refusal("off");
     const row = this.faultRow(sig); if (!row) return { ok: false, status: 404, error: SAY.unknown };
-    const state = this.stateOf(row);
-    if (state === "dismissed" || state === "suppressed") { this.unqueue(sig); return { ok: false, status: 409, error: SAY.dismissed, state }; }
-    if (!["ready", "queued", "signin", "opened", "fix-coming"].includes(state) || (state === "fix-coming" && row.state !== "ready")) return { ok: false, status: 409, error: state === "waiting" || state === "held" || ["claude-code", "environment", "misuse"].includes(state) ? SAY.notReady : SAY.done, state };
-    if (this.d.journal.pausedUntil(this.now())) return { ok: false, status: 409, error: SAY.paused };
     const rep = this.report(sig);
     if (!rep.ok) { if (rep.held) { this.s.held[sig] = "privacy"; this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; } return { ok: false, status: 409, error: SAY[rep.why] }; }
     this.cur = { user: o.user, typed, ...(o.user && o.hash ? { hash: o.hash } : {}) };
-    const backoff = this.s.backoffUntil > this.now();
-    // R3: the sign-in's login is known before a cannot-file mark is compared (asked only after the first confirmation,
-    // and not while GitHub asks APAD to wait)
-    const a0 = this.signIn();
-    if (a0 && this.s.firstSendConfirmed && !backoff) { await this.loginOf(a0); if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off }; }
-    // R1: the path first: the link path needs the user there, never queues, and works under a back-off
-    const path = this.pathFor(rep.repo, o.prefer);
-    if (path === "link" && !typed) { this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.needsUser, state: "signin" }; } // R2: never without the user
-    // S1: the link path with an open issue known here: nothing is sent and no text prefilled; the page opens the issue
-    // T1: the user's Send on the link path searches first (not during a back-off: then the issue as last seen here);
-    // the result corrects what is known here, and only an issue the search finds open is opened instead of the form
-    let searched = false;
-    // C4: before the first confirmed send nothing is asked: the text shown (the report) must match first
-    if (typed && !this.s.firstSendConfirmed && !this.asShown(rep)) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
-    if (path === "link" && !rep.security && typed) {
-      if (backoff) {
-        const k = this.knownOpen(sig);
-        if (k) { this.save(); return { ok: true, state, open: k.url, text: `As last seen, this was already reported as #${k.n}: you can add a thumbs-up there.` }; }
-      } else {
-        const found = await this.search(rep.repo, sig, null); // unauthenticated (allowed: 10 a minute)
-        if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-        if (found.ok) {
-          searched = true;
-          if (found.issue) this.s.issues[sig] = found.issue; else delete this.s.issues[sig];
-          if (found.issue?.state === "open") { this.save(); return { ok: true, state, open: found.issue.url, text: `Already reported as #${found.issue.n}: you can add a thumbs-up there.` }; }
-        } else if (!found.ok && found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS;
-      }
+    let f = this.factsOf(row, await this.eligibleFact());
+    // the user's click names the text it was shown: checked before anything is asked of GitHub, and it is the
+    // confirmation, whatever the Send then does (also when it only opens an issue or finds nothing to do)
+    if (typed) {
+      if (f.mode === "off") return this.refusal("off");
+      if (!this.asShown(this.textOf(sig, Rules.previewOf(f, prefer).show, rep))) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
+      if (!this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); }
+      f = this.factsOf(row, await this.eligibleFact());
     }
-    // C3/R4/R5: the user's Send (or their queued entry) names the text it was shown; built again here, it must be the same
-    const expect = path === "api" && !rep.security ? this.shown(sig, rep) : rep;
-    if (o.user && !this.asShown(expect)) { if (o.outbox) this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
-    if (typed && !this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); }
-    if (rep.security && !o.user) return { ok: false, status: 409, error: "A security-relevant problem is sent only after you choose Send." };
-    // L4: while GitHub asks APAD to wait, nothing is asked at all (the link path asks nothing it needs)
-    if (backoff && path === "api") { if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off }; this.save(); return { ok: false, status: 503, error: SAY.backoff, state: "queued" }; }
-    const e0 = backoff ? await this.eligible() : null;
-    if (backoff && e0 === "unchecked" && !installRelease(this.d.apadDir)) { this.save(); return { ok: false, status: 409, error: SAY.laterCheck, state: "held" }; } // S3: held, not refused
-    const notE = backoff ? (e0 === "unchecked" ? "no-manifest" : e0) : await this.verifyInstall();
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off }; // C2: re-read after every wait
-    if (notE === "no-manifest" && installRelease(this.d.apadDir)) { this.s.manifestHeld = true; this.save(); return { ok: false, status: 409, error: NOT_ELIGIBLE[notE], state: "held" }; }
-    if (notE) { this.save(); return { ok: false, status: 409, error: NOT_ELIGIBLE[notE] }; }
-    if (this.s.manifestHeld) { this.s.manifestHeld = false; this.save(); }
+    // R3: a cannot-file mark is compared with the login known (asked only once confirmed, not during a back-off)
+    const a0 = this.signIn();
+    if (a0 && f.confirmed && !f.backoff) { await this.loginOf(a0); if (this.stopped(by)) return this.refusal("off"); f = this.factsOf(row, f.eligible); }
+    let searched = false;
     try {
-      if (path === "link") return await this.sendLink(sig, rep, by, backoff || searched || typed);
-      const a = this.signIn()!;
-      return rep.security ? await this.sendPrivate(sig, rep, a, by) : await this.sendApi(sig, rep, a, by);
+      for (let step = 0; step < 6; step++) {
+        const act = Rules.sendStep(f, asker, prefer, searched);
+        switch (act.do) {
+          case "refuse": {
+            if (o.outbox) this.unqueue(sig);
+            if (act.why === "notEligible") { const e = await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
+            return this.refusal(act.why, act.state);
+          }
+          case "hold": return { ok: false, status: 409, error: f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
+          case "verify": {
+            const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off");
+            if (e === "no-manifest" && installRelease(this.d.apadDir)) this.s.manifestHeld = true; else if (!e) this.s.manifestHeld = false;
+            f = { ...this.factsOf(row, e === null ? "yes" : e === "no-manifest" && installRelease(this.d.apadDir) ? "held" : "no") }; continue;
+          }
+          case "queue": return this.queue(sig, by) ? { ok: false, status: 503, error: SAY.backoff, state: "queued" } : this.refusal("off");
+          case "search": {
+            const path = Rules.pathOf(f, prefer), a = path === "api" ? this.signIn() : null; // the link path searches without the sign-in
+            const found = await this.search(rep.repo, sig, a);
+            if (this.stopped(by)) return this.refusal("off");
+            if (!found.ok) {
+              if (found.unauthorized && a) return this.unauthorized(sig, a);
+              if (found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS;
+              if (path === "link") return { ok: false, status: 503, error: found.limited ? SAY.backoff : "GitHub could not be reached. Try again later." }; // the link path never queues
+              return this.queue(sig, by) ? { ok: false, status: 503, error: found.limited ? SAY.backoff : SAY.offline, state: "queued" } : this.refusal("off");
+            }
+            await this.learn(sig, found.issue, a); if (this.stopped(by)) return this.refusal("off");
+            searched = true; f = this.factsOf(row, f.eligible); continue;
+          }
+          case "post": return await this.post(sig, act.kind, rep, by);
+          case "open-form": {
+            if (!this.asShown(rep)) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
+            if (rep.body.length >= LINK_BODY_MAX) return { ok: false, status: 409, error: "The report is too long for GitHub's form." };
+            this.s.opened[sig] = { repo: rep.repo, at: this.now(), ...(act.private ? { private: true } : {}) }; this.unqueue(sig);
+            return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, act.private),
+              text: act.private ? "Paste the report shown into GitHub's private report form." : "GitHub opens with the report filled in: choose Submit there." };
+          }
+          case "open-issue": {
+            const iss = this.s.issues[sig]!;
+            return { ok: true, state: this.stateFrom(row, this.factsOf(row, f.eligible)), open: iss.url,
+              text: act.lastSeen ? `As last seen, this was already reported as #${iss.n}: you can add a thumbs-up or a comment there.` : `Already reported as #${iss.n}: you can add a thumbs-up or a comment there.` };
+          }
+          case "nothing": {
+            this.unqueue(sig); const st = this.stateFrom(row, this.factsOf(row, f.eligible)), iss = this.s.issues[sig];
+            return { ok: true, state: st, text: st === "suppressed" ? "APAD's developer decided this is not APAD's problem; it is not sent." : iss ? (iss.state === "closed" ? `#${iss.n} is closed; its fix is on its way.` : `Already reported as #${iss.n}.`) : "Nothing more is sent for this one." };
+          }
+        }
+      }
+      return { ok: false, status: 409, error: SAY.notReady };
     } finally { this.save(); }
+  }
+  /** A search's answer becomes what is known here (also when it says there is none). A closed issue's labels decide:
+   *  not APAD's (suppressed here), or released (its release read from the owner's comment). */
+  private async learn(sig: string, iss: Issue | null, a: Auth | null) {
+    if (!iss) { delete this.s.issues[sig]; return; }
+    if (iss.state === "closed" && iss.labels.some((l) => SUPPRESS.includes(l)) && !this.s.suppressed.includes(sig)) this.s.suppressed.push(sig);
+    if (iss.state === "closed" && iss.labels.includes("released")) { const tag = await this.releasedIn(iss, a); if (tag) iss.releasedIn = tag; }
+    this.s.issues[sig] = iss;
   }
   private offline(sig: string, by: By, r?: Answer): SendResult {
     const limited = !!r && this.limited(r);
@@ -535,16 +555,26 @@ export class Reporter {
     this.refused401.add(createHash("sha256").update(a.token).digest("hex"));
     this.unqueue(sig); return { ok: false, status: 409, error: SAY.refusedSignin, state: "signin" };
   }
-  private async sendApi(sig: string, rep: { title: string; body: string; repo: string }, a: Auth, by: By): Promise<SendResult> {
-    const found = await this.search(rep.repo, sig, a);
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    if (!found.ok) return found.unauthorized ? this.unauthorized(sig, a) : this.offline(sig, by, found.limited ? { ok: true, status: 429, json: null } : undefined);
-    const iss = found.issue, f = this.d.facts();
-    if (!iss) {
-      delete this.s.issues[sig]; // S2: the search corrects the issue known here first, so the next preview shows the report
-      const day = this.today();
-      if (day.issues >= DAY_ISSUES) { if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off }; return { ok: false, status: 429, error: SAY.dayIssues, state: "queued" }; }
+  /** Post what the table chose: the report as an issue, a comment or regression comment on the known issue, or the
+   *  private report. The text must be the one the user was shown (else 409 changed: the page shows it again). */
+  private async post(sig: string, kind: Rules.Kind | "private", rep: { title: string; body: string; repo: string }, by: By): Promise<SendResult> {
+    const a = this.signIn()!, day = this.today(), iss = this.s.issues[sig];
+    if (kind === "private") {
       if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      const r = await api("POST", `/repos/${rep.repo}/security-advisories/reports`, a, { summary: rep.title, description: rep.body });
+      if (r.ok && r.status === 201 && typeof r.json?.html_url === "string") { this.unqueue(sig); this.record(sig, { what: "private", url: r.json.html_url }); return { ok: true, state: "private", text: "Sent as a private security report." }; }
+      if (r.ok && r.status === 401) return this.unauthorized(sig, a);
+      // not switched on, or this sign-in may not: the private form, with the user there (the repository is not marked)
+      if (r.ok && (r.status === 403 || r.status === 404 || r.status === 422) && !this.limited(r)) {
+        if (!this.cur.typed) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.needsUser, state: "signin" }; }
+        this.s.opened[sig] = { repo: rep.repo, at: this.now(), private: true };
+        return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, true), text: "Paste the report shown into GitHub's private report form." };
+      }
+      return this.offline(sig, by, r);
+    }
+    if (kind === "report") {
+      if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      if (day.issues >= DAY_ISSUES) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayIssues, state: "queued" } : this.refusal("off");
       day.issues++; this.save(); // L1: counted before the request, given back when nothing was created
       const r = await api("POST", `/repos/${rep.repo}/issues`, a, { title: rep.title, body: rep.body });
       if (r.ok && r.status === 201 && Number.isInteger(r.json?.number)) {
@@ -563,38 +593,17 @@ export class Reporter {
       }
       return this.offline(sig, by, r);
     }
-    this.s.issues[sig] = iss;
-    if (iss.state === "closed") {
-      if (iss.labels.some((l) => SUPPRESS.includes(l))) { if (!this.s.suppressed.includes(sig)) this.s.suppressed.push(sig); this.unqueue(sig); return { ok: true, state: "suppressed", text: "APAD's developer decided this is not APAD's problem; it is not sent." }; }
-      const tag = iss.labels.includes("released") ? await this.releasedIn(iss, a) : "";
-      if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-      if (tag) iss.releasedIn = tag;
-      iss.checkedBy = f.version; // the automatic round asks again only from another version
-      const already = (this.s.done[sig] ?? []).some((d) => d.what === "regression" && d.version === f.version);
-      if (!tag || !this.newerThan(tag) || already) { this.unqueue(sig); return { ok: true, state: "fix-coming", text: `#${iss.n} is closed; its fix is on its way.` }; }
-      return this.comment(sig, rep.repo, iss, a, true, by);
-    }
-    // one comment per signature from this install; again only from a newer version
-    const mine = this.s.done[sig] ?? [], own = mine.some((d) => d.what === "issue"), commented = mine.filter((d) => d.what === "comment" || d.what === "regression");
-    if (own || commented.some((d) => !this.newerThan(d.version))) { this.unqueue(sig); return { ok: true, state: own ? "sent" : "commented", text: `Already reported as #${iss.n}.` }; }
-    return this.comment(sig, rep.repo, iss, a, false, by);
-  }
-  private async comment(sig: string, repo: string, iss: Issue, a: Auth, regression: boolean, by: By): Promise<SendResult> {
-    const day = this.today(), f = this.d.facts(), row = this.faultRow(sig);
-    if (day.comments >= DAY_COMMENTS) { if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off }; return { ok: false, status: 429, error: SAY.dayComments, state: "queued" }; }
-    void f; void row;
-    // R5: the user was shown this comment (its issue known here when they looked), else they see it first: nothing posted
-    const ct = this.commentText(sig, iss.n, regression), body = ct.body;
+    // a comment (or the regression comment) on the issue known here
+    const regression = kind === "regression", ct = this.commentText(sig, iss!.n, regression);
     if (!this.asShown(ct)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
-    if (!this.leakFree(body)) { this.s.held[sig] = "privacy"; this.unqueue(sig); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; }
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
+    if (day.comments >= DAY_COMMENTS) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayComments, state: "queued" } : this.refusal("off");
+    if (!this.leakFree(ct.body)) { this.s.held[sig] = "privacy"; this.unqueue(sig); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; }
     day.comments++; this.save(); // L1: counted before the request
-    const r = await api("POST", `/repos/${repo}/issues/${iss.n}/comments`, a, { body });
+    const r = await api("POST", `/repos/${iss!.repo}/issues/${iss!.n}/comments`, a, { body: ct.body });
     if (r.ok && r.status === 201) {
       this.unqueue(sig);
-      const url = String(r.json?.html_url ?? iss.url);
-      this.record(sig, { what: regression ? "regression" : "comment", n: iss.n, url });
-      return { ok: true, state: "commented", text: regression ? `Reported again on #${iss.n}: seen after its fix.` : `Added to #${iss.n}.` };
+      this.record(sig, { what: regression ? "regression" : "comment", n: iss!.n, url: String(r.json?.html_url ?? iss!.url) });
+      return { ok: true, state: "commented", text: regression ? `Reported again on #${iss!.n}: seen after its fix.` : `Added to #${iss!.n}.` };
     }
     this.today().comments = Math.max(0, this.today().comments - 1);
     if (r.ok && r.status === 401) return this.unauthorized(sig, a);
@@ -602,45 +611,14 @@ export class Reporter {
     if (r.ok && (r.status === 403 || r.status === 404 || r.status === 410 || r.status === 422) && !this.limited(r)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.refusedComment }; }
     return this.offline(sig, by, r);
   }
-  private async sendPrivate(sig: string, rep: { title: string; body: string; repo: string }, a: Auth, by: By): Promise<SendResult> {
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    const r = await api("POST", `/repos/${rep.repo}/security-advisories/reports`, a, { summary: rep.title, description: rep.body });
-    if (r.ok && r.status === 201 && typeof r.json?.html_url === "string") {
-      this.unqueue(sig); this.record(sig, { what: "private", url: r.json.html_url });
-      return { ok: true, state: "private", text: "Sent as a private security report." };
-    }
-    if (r.ok && r.status === 401) return this.unauthorized(sig, a);
-    // not switched on, or this sign-in may not: this report takes the link path (L2: the repository is not marked)
-    if (r.ok && (r.status === 403 || r.status === 404 || r.status === 422) && !this.limited(r)) {
-      if (!this.cur.typed) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.needsUser, state: "signin" }; } // R2: the form needs the user there
-      return this.sendLink(sig, { ...rep, security: true }, by);
-    }
-    return this.offline(sig, by, r);
-  }
-  /** The link path: the page opens the returned address. A new issue is found later by a search (tick). */
-  private async sendLink(sig: string, rep: { title: string; body: string; repo: string; security: boolean }, by: By, noSearch = false): Promise<SendResult> {
-    this.unqueue(sig);
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    if (rep.security) { this.s.opened[sig] = { repo: rep.repo, at: this.now(), private: true }; return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, true), text: "Paste the report shown into GitHub's private report form." }; }
-    if (rep.body.length >= LINK_BODY_MAX) return { ok: false, status: 409, error: "The report is too long for GitHub's form." };
-    const found = noSearch ? { ok: false as const } : await this.search(rep.repo, sig, null); // unauthenticated (allowed: 10 a minute); none under a back-off
-    if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    if (found.ok && found.issue && found.issue.state === "open") { // S1: known from now on; nothing is recorded as sent
-      this.s.issues[sig] = found.issue;
-      return { ok: true, state: "ready", open: found.issue.url, text: `Already reported as #${found.issue.n}: you can add a thumbs-up there.` };
-    }
-    if (found.ok && !found.issue) delete this.s.issues[sig]; // S2: the search corrects what was known
-    this.s.opened[sig] = { repo: rep.repo, at: this.now() };
-    return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, false), text: "GitHub opens with the report filled in: choose Submit there." };
-  }
 
   // ---------------- in the background ----------------
   private lastLinkSearch = 0;
   private linkCursor = 0;
   private busy = false;
   /** One background round (the server calls it every minute, at start, and after a fault was kept): link-path issues
-   *  found by search, the outbox (at start and every 15 min while not empty: the user's entries in ask or auto mode,
-   *  the automatic mode's only in auto mode, C1), automatic sends. Nothing while off. */
+   *  found by search (5 a round, in turn), the outbox (at start and every 15 min while not empty), and the rows the
+   *  table lets the automatic mode send (report-rules roundSends). Nothing while off. */
   async tick(o: { outbox?: boolean } = {}): Promise<void> {
     if (this.busy || this.s.mode === "off") return;
     this.busy = true;
@@ -665,12 +643,11 @@ export class Reporter {
         if (!this.faultRow(x.sig) || (x.by === "auto" && this.s.mode !== "auto")) { this.unqueue(x.sig); continue; } // C1
         await this.send(x.sig, { user: x.by === "user", outbox: true, ...(x.hash ? { hash: x.hash } : {}) });
       }
-      if (this.s.mode !== "auto" || !this.signIn()) return; // automatic sending needs a sign-in (the link path needs the user)
+      if (this.s.mode !== "auto") return;
+      const ef = await this.eligibleFact();
       for (const r of this.d.journal.rows(this.now())) {
         if (this.s.mode !== "auto") break;
-        const st = this.stateOf(r), iss = this.s.issues[r.sig];
-        if (this.isSecurity(r.sig) || !(st === "ready" || (st === "fix-coming" && r.state === "ready" && iss?.checkedBy !== this.d.facts().version))) continue;
-        await this.send(r.sig, { user: false });
+        if (Rules.roundSends(this.factsOf(r, ef))) await this.send(r.sig, { user: false });
       }
     } catch (e) { console.error("reports: a background round failed:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }
     finally { this.busy = false; }

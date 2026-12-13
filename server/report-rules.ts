@@ -1,0 +1,123 @@
+// D123 Problem reports: the ONE table of what a report's row shows, what its preview shows and what a Send does
+// (SPEC D123 k). Pure: no I/O, no clock, no state of its own. server/reports.ts gathers the facts of a signature
+// (time already applied: "fresh" is decided by the caller) and carries out what these functions answer; the row
+// state, the preview, every Send (the user's, the outbox's, the automatic round's) and the round's choice of rows come
+// from here and nowhere else. tools/reports-send-test.ts enumerates every combination of the facts and checks the
+// invariants (what is posted is what was shown, no link path without the user, no stuck state, …).
+
+/** Why a row cannot be sent now, in the order checked; "none" = it can. */
+export type Block = "none" | "suppressed" | "dismissed" | "privacy" | "waiting" | "paused";
+/** The issue of the signature as known here: none, open, closed (its fix not in a release older than this
+ *  version), closed-released (closed, its fix released in a version older than this one: a regression). */
+export type Known = "none" | "open" | "closed" | "closed-released";
+/** The last thing this install did for the signature. */
+export type Did = "nothing" | "issue" | "comment" | "regression" | "private";
+export interface SigFacts {
+  mode: "off" | "ask" | "auto";
+  confirmed: boolean;
+  block: Block;
+  security: boolean;
+  /** usable = a sign-in GitHub has not refused here; refused = 401, or it may not open issues in this repository */
+  signin: "usable" | "none" | "refused";
+  backoff: boolean;
+  /** yes; no (modified install, another login); unchecked (not yet: checked when sending); held (could not be had) */
+  eligible: "yes" | "no" | "unchecked" | "held";
+  known: Known;
+  /** the knowledge of the issue is from a search within a day (or from this very Send) */
+  fresh: boolean;
+  did: Did;
+  /** this version is of a later day than the version `did` was done from */
+  newer: boolean;
+  /** a link handed over and not yet found submitted, or an outbox entry */
+  pending: "none" | "opened" | "queued";
+}
+export type Asker = "user" | "outbox-user" | "auto" | "outbox-auto";
+export type Path = "api" | "link";
+export type Kind = "report" | "comment" | "regression";
+/** What the preview shows: the text a Send would post or put in GitHub's form, or "existing" (an open issue to
+ *  open, no text), or "none" (nothing would be sent). */
+export type Show = Kind | "existing" | "none";
+export type RowState = "waiting" | "ready" | "held" | "privacy" | "signin" | "opened" | "queued" | "sent" | "commented" | "private" | "fix-coming" | "suppressed" | "dismissed";
+export type Why = "off" | "unconfirmed" | "dismissed" | "suppressed" | "privacy" | "notReady" | "paused" | "security" | "notEligible" | "needsUser";
+export type Act =
+  | { do: "refuse"; why: Why; state?: RowState }
+  | { do: "hold" } | { do: "verify" } | { do: "queue" } | { do: "search" }
+  | { do: "post"; kind: Kind | "private" }
+  | { do: "open-form"; private: boolean } | { do: "open-issue"; lastSeen: boolean }
+  | { do: "nothing" };
+
+const user = (a: Asker) => a === "user" || a === "outbox-user";
+/** Already done from this version: nothing more is sent for the signature (one report per version). */
+const final = (f: SigFacts) => (f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer;
+
+/** The path a Send takes: a security fault goes as a private report (the API with a usable sign-in, else the form);
+ *  otherwise the API with a usable sign-in unless the link is preferred. */
+export function pathOf(f: SigFacts, prefer: "link" | null): Path {
+  if (f.security) return f.signin === "usable" ? "api" : "link";
+  return prefer === "link" || f.signin !== "usable" ? "link" : "api";
+}
+
+/** What a Send would do with these facts taken as GitHub's truth (after its search). */
+function outcome(f: SigFacts, path: Path): Act {
+  if (f.security) return f.did === "private" ? { do: "nothing" } : path === "api" ? { do: "post", kind: "private" } : { do: "open-form", private: true };
+  if (final(f)) return { do: "nothing" };
+  const own = f.did === "issue"; // this install opened it (and is on a newer version, else final)
+  switch (f.known) {
+    case "none": return path === "api" ? { do: "post", kind: "report" } : { do: "open-form", private: false };
+    case "open": return own ? { do: "nothing" } : path === "api" ? { do: "post", kind: "comment" } : { do: "open-issue", lastSeen: false };
+    case "closed": return { do: "nothing" };
+    case "closed-released": return path === "api" ? { do: "post", kind: "regression" } : { do: "open-issue", lastSeen: false };
+  }
+}
+const showOf = (a: Act): Show => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : "none");
+/** Knowledge older than a day is not trusted: the preview and the row treat the issue as not known (a Send searches). */
+const trusted = (f: SigFacts): SigFacts => (f.fresh ? f : { ...f, known: "none" });
+
+/** The preview: what a Send with this path preference would hand over, with what is known here. */
+export function previewOf(f: SigFacts, prefer: "link" | null): { path: Path; show: Show } {
+  const path = pathOf(f, prefer);
+  if (f.block !== "none") return { path, show: "none" };
+  return { path, show: showOf(outcome(trusted(f), path)) };
+}
+
+/** The row's state. */
+export function rowState(f: SigFacts): RowState {
+  switch (f.block) {
+    case "suppressed": return "suppressed"; case "dismissed": return "dismissed"; case "privacy": return "privacy"; case "waiting": return "waiting";
+    default: break;
+  }
+  if (f.did === "private") return "private";
+  if (f.pending === "opened") return "opened";
+  if (f.pending === "queued") return "queued";
+  if (final(f)) return f.did === "issue" ? "sent" : "commented";
+  const t = trusted(f), o = outcome(t, pathOf(t, null));
+  if (o.do === "nothing") return t.known === "closed" ? "fix-coming" : t.did === "issue" ? "sent" : "commented";
+  if (f.signin === "refused") return "signin";
+  if (f.eligible === "held") return "held";
+  return "ready"; // (paused: ready, but no Send goes now)
+}
+/** May the automatic round send this row? Only a ready one, never a security fault. */
+export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && !f.security && f.block === "none" && rowState(f) === "ready";
+
+/** One step of a Send by `asker`. `searched`: the issue facts come from this Send's own search (or none was needed).
+ *  The caller has already checked a user's click against the text shown and confirmed (see reports.ts). */
+export function sendStep(f: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean): Act {
+  if (f.mode === "off") return { do: "refuse", why: "off" };
+  if (!user(asker) && f.mode !== "auto") return { do: "refuse", why: "off" };
+  if (!f.confirmed) return { do: "refuse", why: "unconfirmed" };
+  if (f.block !== "none") return { do: "refuse", why: f.block === "waiting" ? "notReady" : f.block, state: rowState(f) };
+  if (f.security && !user(asker)) return { do: "refuse", why: "security" };
+  if (f.eligible === "no") return { do: "refuse", why: "notEligible" };
+  if (f.eligible === "held") return { do: "hold" };
+  if (f.eligible === "unchecked") return f.backoff ? { do: "hold" } : { do: "verify" };
+  const path = pathOf(f, prefer);
+  if (path === "link" && asker !== "user") return { do: "refuse", why: "needsUser", state: "signin" }; // the form needs the user there
+  if (path === "api" && f.backoff && !(f.security ? f.did === "private" : final(f))) return { do: "queue" }; // nothing asked of GitHub meanwhile
+  if (f.security) return outcome(f, path); // a private report is not searched for
+  if (final(f)) return { do: "nothing" };
+  if (!searched) {
+    if (path === "link" && f.backoff) { const o = outcome(trusted(f), path); return o.do === "open-issue" ? { ...o, lastSeen: true } : o; } // nothing asked: as last seen
+    return { do: "search" };
+  }
+  return outcome(f, path);
+}

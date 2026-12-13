@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { FaultJournal, fromClient, places, reportVocab, type FaultRecord } from "../server/faults";
-import { installRelease, originRepo, Reporter, unmodified, type Deps, type Facts } from "../server/reports";
+import { installRelease, originRepo, Reporter, textHash, unmodified, type Deps, type Facts } from "../server/reports";
+import { previewOf, roundSends, rowState, sendStep, type Asker, type Known, type SigFacts } from "../server/report-rules";
 import { validate, validateComment, type Vocab } from "../server/report-schema";
 import { folderFiles, pack, releaseManifest } from "../server/release";
 import { githubStandIn } from "./github-standin";
@@ -88,6 +89,71 @@ const TOKEN2 = "other-reports-token-0123456789abcd"; // L2's second sign-in
 const tokenElsewhere = () => gh.seen.some((s) => [TOKEN, TOKEN2].some((t) => (s.path + (s.search ?? "") + (s.body ?? "")).includes(t))) || gh.seen.some((s) => s.auth !== null && s.auth !== `Bearer ${TOKEN}` && s.auth !== `Bearer ${TOKEN2}`);
 
 try {
+  { // the rules table (server/report-rules.ts): every combination of the facts, the invariants (pure, about 2 s)
+    const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "privacy", "waiting", "paused"], security: [false, true],
+      signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released"], fresh: [false, true],
+      did: ["nothing", "issue", "comment", "regression", "private"], newer: [false, true], pending: ["none", "opened", "queued"] } as const;
+    const keys = Object.keys(V) as (keyof typeof V)[], all: SigFacts[] = [];
+    (function rec(i: number, f: any) { if (i === keys.length) { if (f.did !== "private" || f.security) all.push({ ...f }); return; } for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
+    const ASKERS: Asker[] = ["user", "outbox-user", "auto", "outbox-auto"], PREFS = [null, "link"] as const, TRUTH: Known[] = ["none", "open", "closed", "closed-released"];
+    const kindOf = (a: any) => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : null);
+    /** a Send carried out on the table as reports.ts does: the user's click with the preview's text confirms; a search answers `truth` */
+    const run = (f0: SigFacts, asker: Asker, prefer: "link" | null, truth: Known, shown: string | null) => {
+      let f = { ...f0 }, searched = false;
+      if (asker === "user") { if (f.mode === "off") return { a: { do: "refuse", why: "off" } as any, f }; if (shown === previewOf(f, prefer).show) f = { ...f, confirmed: true }; else return { a: { do: "changed" } as any, f }; }
+      for (let step = 0; step < 6; step++) {
+        const a: any = sendStep(f, asker, prefer, searched);
+        if (a.do === "verify") { f = { ...f, eligible: "yes" }; continue; }
+        if (a.do === "search") { f = { ...f, known: truth, fresh: true }; searched = true; continue; }
+        const k = kindOf(a);
+        if (shown !== null && (a.do === "post" || a.do === "open-form") && k !== shown) return { a: { do: "changed" } as any, f };
+        return { a, f };
+      }
+      return { a: { do: "loop" } as any, f };
+    };
+    const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x).slice(0, 400)); };
+    const FINAL = new Set(["sent", "commented", "private", "suppressed", "dismissed", "privacy", "waiting"]);
+    let sends = 0; const t0 = performance.now();
+    for (const f of all) {
+      const st = rowState(f);
+      if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
+      if (!FINAL.has(st) && f.eligible !== "no") { // a modified install is final until its program is (the page says so once)
+        const later: SigFacts = { ...f, block: f.block === "paused" ? "none" : f.block, fresh: false, backoff: false, signin: f.signin === "refused" ? "usable" : f.signin, eligible: f.eligible === "held" ? "unchecked" : f.eligible, pending: "none" };
+        let moves = rowState(later) !== st;
+        for (const g of [f, later]) { // a user Send now, or after time has passed
+          const on = { ...g, mode: g.mode === "off" ? "ask" as const : g.mode };
+          for (const tr of TRUTH) { const r = run(on, "user", null, tr, previewOf(on, null).show); if (!["refuse", "loop", "hold", "changed"].includes(r.a.do)) moves = true; }
+        }
+        if (!moves) fail("no stuck state (time or a user Send leaves every state that is not final)", { f, st });
+        // a state that waits (not ready, not final) ends by time alone: no click needed to look again
+        if (st !== "ready" && rowState(later) === st) fail("a waiting state ends by time alone", { f, st });
+      }
+      for (const prefer of PREFS) {
+        const shownNow = previewOf(f, prefer).show;
+        for (const asker of ASKERS) for (const truth of TRUTH) {
+          sends++;
+          const r = run(f, asker, prefer, truth, asker === "user" ? shownNow : null), a: any = r.a;
+          if (asker !== "user" && (a.do === "open-form" || a.do === "open-issue")) fail("no link path, form or issue address without the user", { f, asker, prefer, truth });
+          if (a.do === "post" && (f.mode === "off" || (!f.confirmed && asker !== "user") || f.backoff || f.block !== "none" || f.eligible === "no" || f.eligible === "held"
+              || (f.security && (asker === "auto" || asker === "outbox-auto")) || ((asker === "auto" || asker === "outbox-auto") && f.mode !== "auto"))) fail("nothing posts while off, unconfirmed, backing off, blocked, not eligible, or security without the user", { f, asker, prefer, truth });
+          if (a.do === "loop") fail("every Send ends", { f, asker, prefer, truth });
+          if (asker === "user" && f.mode !== "off" && a.do === "refuse" && a.why === "unconfirmed") fail("a user Send with the text shown is the confirmation on every path", { f, prefer, truth });
+          if (asker === "user" && (a.do === "post" || a.do === "open-form") && kindOf(a) !== previewOf(r.f, prefer).show) fail("what a user Send posts is what the preview shows for the same facts", { f: r.f, prefer, a });
+          if (a.do === "changed" && asker === "user") { const r2 = run(r.f, asker, prefer, truth, previewOf(r.f, prefer).show); if (r2.a.do === "changed") fail("a Send answers changed at most once on unchanged facts", { f, prefer, truth }); }
+          if (asker === "user" && f.mode !== "off" && f.block === "none") {
+            const after: SigFacts | null = a.do === "post" ? { ...r.f, did: a.kind === "report" ? "issue" : a.kind === "private" ? "private" : a.kind, newer: false, known: a.kind === "private" ? r.f.known : r.f.known === "closed-released" ? "closed-released" : "open", fresh: true, pending: "none" }
+              : a.do === "open-form" ? { ...r.f, pending: "opened" } : null;
+            const want = a.do === "post" ? (a.kind === "private" ? "private" : a.kind === "report" ? "sent" : "commented") : a.do === "open-form" ? "opened" : null;
+            if (after && rowState(after) !== want) fail("the row state after a Send agrees with its answer", { f, a, got: rowState(after), want });
+            if (a.do === "nothing" && ["ready", "signin", "held"].includes(rowState(r.f))) fail("a Send that does nothing leaves a row that is not ready", { f: r.f, st: rowState(r.f) });
+          }
+        }
+      }
+    }
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
+    check(`the rules table: ${all.length} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
+      Object.keys(bad).length === 0 && all.length > 300000, JSON.stringify(bad));
+  }
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
     const pv = r.preview(sigs[0]), s = await r.send(sigs[0], us(r, sigs[0])); await r.tick({ outbox: true });
@@ -112,15 +178,15 @@ try {
       JSON.stringify({ s, iss: iss?.number, reqs: reqs(at).map((x) => `${x.method} ${x.path}`), rows: list.rows, sent: list.sent }));
     check("the token went only into the Authorization header (never a path, query or body), and no answer of the page's API holds it", !tokenElsewhere() && !JSON.stringify(list).includes(TOKEN) && !JSON.stringify(pv).includes(TOKEN), "");
     const again = await r.send(sigs[0], us(r, sigs[0]));
-    check("the same install does not send the same signature again", !again.ok && posts(at).length === 1, JSON.stringify(again));
+    check("the same install does not send the same signature again (nothing done, the row stays sent)", (again.ok ? again.state === "sent" : false) && posts(at).length === 1, JSON.stringify(again));
   }
   { // a second install: the search finds the issue → one comment; again → none; from a newer version → one more
     const clock = { t: T0 }, a = reporter({ clock, facts: { version: V_OLD } }); a.r.setMode("ask");
     const at = gh.seen.length, s1 = await usAgain(a.r, issueSig), s2 = await a.r.send(issueSig, us(a.r, issueSig));
     const iss = gh.issues.find((i) => i.body.includes(issueSig))!, c1 = iss.comments.length;
-    a.facts.version = V_NEW; clock.t += D; const s3 = await a.r.send(issueSig, us(a.r, issueSig)); // its issue is looked at again at most once a day
+    a.facts.version = V_NEW; clock.t += D; const s3 = await usAgain(a.r, issueSig); // its issue is looked at again at most once a day
     check("a second install: the search finds the issue → one comment (version, system, count only; valid); no second comment from the same version; one more from a newer version",
-      s1.ok && s1.state === "commented" && !s2.ok && c1 === 1 && validateComment(iss.comments[0].body).ok && s3.ok && iss.comments.length === 2 && posts(at).filter((x) => /\/issues$/.test(x.path)).length === 0,
+      s1.ok && s1.state === "commented" && s2.ok && s2.state === "commented" && c1 === 1 && validateComment(iss.comments[0].body).ok && s3.ok && iss.comments.length === 2 && posts(at).filter((x) => /\/issues$/.test(x.path)).length === 0,
       JSON.stringify({ s1, s2, s3, comments: iss.comments.map((c) => c.body) }));
   }
   { // caps: 3 new issues a day; the 4th queued and sent the next day (outbox)
@@ -179,7 +245,7 @@ try {
     const a = reporter({ recs: [rec({ frames: [fr("ensureNewRoot")], message: "cannot find", errorClass: "RangeError" })] }); a.r.setMode("ask");
     const pv = a.r.preview(a.sigs[0]); if (pv.ok) gh.issue(REPO, pv.preview.title, pv.preview.body, { state: "closed", labels: ["not-apad"] });
     const at = gh.seen.length, s = await a.r.send(a.sigs[0], us(a.r, a.sigs[0])), row = ((await a.r.list()) as any).rows[0];
-    check("closed as not APAD's → suppressed here (row: not APAD's, decided by its developer), nothing posted", s.ok && s.state === "suppressed" && row.state === "suppressed" && posts(at).length === 0, JSON.stringify({ s, row: row.state }));
+    check("closed as not APAD's → suppressed here (row: not APAD's, decided by its developer), nothing posted", s.state === "suppressed" && row.state === "suppressed" && posts(at).length === 0, JSON.stringify({ s, row: row.state }));
     const b = reporter({ recs: [rec({ frames: [fr("serveStatic")], message: "cannot parse", errorClass: "RangeError" })], facts: { version: V_OLD } }); b.r.setMode("ask");
     const pb = b.r.preview(b.sigs[0]);
     const iss = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body, { state: "closed", labels: ["released"], comments: [{ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" }, { body: "Released in v2026.12.30-ddddddd.", author_association: "NONE", html_url: "y" }] }) : null;
@@ -276,7 +342,7 @@ try {
     const c2 = reporter({ recs: [uniq()], deps: { apadDir: inst, releaseManifest: async (repo, tag, a) => { rr!.setMode("off"); return releaseManifest(repo, tag, a); } } }); rr = c2.r; c2.r.setMode("ask");
     const at2 = gh.seen.length, s2 = await c2.r.send(c2.sigs[0], us(c2.r, c2.sigs[0]));
     check("C2: Stop reporting while a send waits on GitHub: the send stops there (no search, no issue) and leaves nothing in the outbox",
-      !s2.ok && reqs(at2).filter((x) => !x.path.includes("/releases/")).length === 0 && !existsSync(c2.r.outbox) && c2.r.mode === "off", JSON.stringify({ s2, reqs: reqs(at2).map((x) => x.path) }));
+      !s2.ok && reqs(at2).filter((x) => !x.path.includes("/releases/") && x.path !== "/user").length === 0 && !existsSync(c2.r.outbox) && c2.r.mode === "off", JSON.stringify({ s2, reqs: reqs(at2).map((x) => x.path) }));
   }
   { // C3: the user's Send must name the text it was shown
     const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
@@ -432,9 +498,9 @@ try {
     const p0 = r.preview(sigs[0]); const iss = p0.ok ? gh.issue(REPO, p0.preview.title, p0.preview.body) : null; // someone else's issue
     await r.send(sigs[0], us(r, sigs[0])); // found at send time: 409 changed, now known here
     const pa = r.preview(sigs[0]), pl = r.preview(sigs[0], "link"), at = gh.seen.length;
-    const s1 = await r.send(sigs[0], { user: true, prefer: "link" }), row = ((await r.list()) as any).rows[0];
-    check("S1: with an open issue known here the link path sends nothing: its preview prefills no text and needs no hash, Send answers the issue's address once an unauthenticated search confirms it open, nothing is posted or recorded as sent; the API path's preview is the comment",
-      !!iss && pa.ok && !!pa.preview.comment && pl.ok && pl.preview.path === "link" && pl.preview.existing?.n === iss.number && !pl.preview.hash && pl.preview.body === "" && pl.preview.linkUrl === iss.html_url
+    const s1 = await r.send(sigs[0], { user: true, prefer: "link", ...(pl.ok ? { hash: pl.preview.hash } : {}) }), row = ((await r.list()) as any).rows[0];
+    check("S1: with an open issue known here the link path sends nothing: its preview prefills no text (its hash is that of the empty text), Send answers the issue's address once an unauthenticated search confirms it open, nothing is posted or recorded as sent; the API path's preview is the comment",
+      !!iss && pa.ok && !!pa.preview.comment && pl.ok && pl.preview.path === "link" && pl.preview.existing?.n === iss.number && pl.preview.hash === textHash("", "") && pl.preview.body === "" && pl.preview.linkUrl === iss.html_url
         && s1.ok && s1.open === iss.html_url && reqs(at).every((x) => x.method === "GET" && x.path === "/search/issues" && x.auth === null) && posts(at).length === 0 && !((r as any).s.done[sigs[0]]) && row.state === "ready", JSON.stringify({ pl: pl.ok && pl.preview, s1, row: row.state }));
   }
   { // S2: the search contradicts the issue known here: the cache is corrected first, the page shows the new text
@@ -459,17 +525,17 @@ try {
     const i0 = mk(0)!, i1 = mk(1)!;
     await r.send(sigs[0], us(r, sigs[0])); await r.send(sigs[1], us(r, sigs[1])); // both known here as open now
     i0.state = "closed"; gh.issues.splice(gh.issues.indexOf(i1), 1); // one closed, one deleted on GitHub
-    const pl0 = r.preview(sigs[0], "link"), s0 = await r.send(sigs[0], { user: true, prefer: "link" }), pf0 = r.preview(sigs[0], "link");
-    const s0b = await r.send(sigs[0], pf0.ok ? { user: true, prefer: "link", hash: pf0.preview.hash } : { user: true, prefer: "link" });
-    const s1 = await r.send(sigs[1], { user: true, prefer: "link" }), known1 = !!(r as any).s.issues[sigs[1]], pf1 = r.preview(sigs[1], "link");
-    check("T1: an issue known here as open that GitHub has closed or deleted: the link Send searches, corrects what is known, answers changed; the next preview is the full report for the form, and its Send opens the form",
-      pl0.ok && !!pl0.preview.existing && !s0.ok && s0.state === "changed" && pf0.ok && !pf0.preview.existing && !!pf0.preview.hash && s0b.ok && s0b.state === "opened" && !!s0b.open?.includes("/issues/new?")
-        && !s1.ok && s1.state === "changed" && !known1 && pf1.ok && !pf1.preview.existing, JSON.stringify({ s0, s0b: s0b.ok && s0b.state, s1, known1 }));
+    const pl0 = r.preview(sigs[0], "link"), s0 = await r.send(sigs[0], { user: true, prefer: "link", ...(pl0.ok ? { hash: pl0.preview.hash } : {}) }), pf0 = r.preview(sigs[0], "link");
+    const pl1 = r.preview(sigs[1], "link"), s1 = await r.send(sigs[1], { user: true, prefer: "link", ...(pl1.ok ? { hash: pl1.preview.hash } : {}) }), known1 = !!(r as any).s.issues[sigs[1]], pf1 = r.preview(sigs[1], "link");
+    const s1b = await r.send(sigs[1], pf1.ok ? { user: true, prefer: "link", hash: pf1.preview.hash } : { user: true, prefer: "link" });
+    check("T1: an issue known here as open that GitHub has closed or deleted: the link Send searches and corrects what is known; closed → nothing is opened, the row says fix on its way (its preview shows nothing); deleted → changed, the next preview is the full report for the form, and its Send opens the form",
+      pl0.ok && !!pl0.preview.existing && s0.ok && s0.state === "fix-coming" && !s0.open && pf0.ok && pf0.preview.show === "none" && ((r as any).s.issues[sigs[0]]?.state === "closed")
+        && !s1.ok && s1.state === "changed" && !known1 && pf1.ok && pf1.preview.show === "report" && s1b.ok && s1b.state === "opened" && !!s1b.open?.includes("/issues/new?"), JSON.stringify({ s0, s1, s1b, known1 }));
     // during a back-off: the issue as last seen, nothing asked; an entry not confirmed for a day is not shown as existing
     const b = reporter({ recs: [uniq()], clock }); b.r.setMode("ask");
     const pb = b.r.preview(b.sigs[0]); const ib = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body) : null;
     await b.r.send(b.sigs[0], us(b.r, b.sigs[0])); (b.r as any).s.backoffUntil = clock.t + H;
-    const at = gh.seen.length, sb = await b.r.send(b.sigs[0], { user: true, prefer: "link" }), quiet = gh.seen.length === at;
+    const plb = b.r.preview(b.sigs[0], "link"), at = gh.seen.length, sb = await b.r.send(b.sigs[0], { user: true, prefer: "link", ...(plb.ok ? { hash: plb.preview.hash } : {}) }), quiet = gh.seen.length === at;
     clock.t += D + 1000; (b.r as any).s.backoffUntil = 0; const old = b.r.preview(b.sigs[0], "link");
     check("T1: during a back-off the link Send answers the issue as last seen here (it says so) and asks nothing; an issue not confirmed for a day is not shown as existing in the preview",
       !!ib && sb.ok && sb.open === ib.html_url && /last seen/.test(sb.text) && quiet && old.ok && !old.preview.existing && !!old.preview.hash, JSON.stringify({ sb, quiet, old: old.ok && old.preview.existing }));
@@ -486,6 +552,22 @@ try {
     const inst = reporter({ recs: [uniq()], deps: { apadDir: makeInstall(join(base, "install-t2")) } }); inst.r.setMode("ask"); const man: any = await inst.r.list();
     check("T2: not checked yet says why: off, unconfirmed (checked at the first Send), manifest (the release's program files checked at the first Send)",
       off.eligible === null && off.unchecked?.reason === "off" && unc.unchecked?.reason === "unconfirmed" && !!unc.unchecked?.text && man.eligible === null && man.unchecked?.reason === "manifest", JSON.stringify({ off: off.unchecked, unc: unc.unchecked, man: man.unchecked }));
+  }
+  { // (a)–(c) as the table decides them, on the real sender
+    // (a) the first ever Send on the link path finds an open issue: it opens it, and it was the confirmation
+    const a = reporter({ recs: [uniq()], deps: { settingsToken: () => "", apadDir: makeInstall(join(base, "install-abc")) } }); a.r.setMode("ask");
+    const pa = a.r.preview(a.sigs[0], "link"); if (pa.ok) gh.issue(REPO, pa.preview.title, pa.preview.body);
+    const s1 = await a.r.send(a.sigs[0], { user: true, prefer: "link", ...(pa.ok ? { hash: pa.preview.hash } : {}) }), conf = a.r.firstSendConfirmed;
+    const pb = a.r.preview(a.sigs[0], "link"), s2 = await a.r.send(a.sigs[0], { user: true, prefer: "link", ...(pb.ok ? { hash: pb.preview.hash } : {}) });
+    check("(a) the first Send on the link path that finds an open issue opens it and counts as the confirmation; the next Send with its preview opens it again (never changed)",
+      s1.ok && !!s1.open && !s1.open.includes("/issues/new") && conf && pb.ok && pb.preview.show === "existing" && s2.ok && s2.open === s1.open, JSON.stringify({ s1, conf, s2 }));
+    // (c) automatic mode: a closed issue known for more than a day while the sign-in is refused: the round asks nothing
+    const c = reporter({ recs: [uniq()] }); c.r.setMode("auto"); (c.r as any).s.firstSendConfirmed = true;
+    await (c.r as any).loginOf(c.r.signIn());
+    (c.r as any).s.issues[c.sigs[0]] = { repo: REPO, n: 999, url: "https://github.com/x/y/issues/999", state: "closed", labels: [], at: c.clock.t - 2 * D };
+    (c.r as any).s.cannotFile = [{ repo: REPO, who: "settings:test-owner", at: c.clock.t }];
+    const st = ((await c.r.list()) as any).rows[0].state, at = gh.seen.length; await c.r.tick();
+    check("(c) a day-old closed issue with a refused sign-in: the row says waiting for a GitHub sign-in and the automatic round asks GitHub nothing", st === "signin" && reqs(at).filter((x) => x.path !== "/user").length === 0, JSON.stringify({ st }));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });
