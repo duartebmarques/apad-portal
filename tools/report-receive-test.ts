@@ -26,14 +26,15 @@ const BOT = { login: X.BOT, type: "Bot" };
 const person = (login: string) => ({ login, type: "User" });
 
 // ---- the stand-in: GitHub's issues API, kept in memory ----
-interface SIssue { number: number; title: string; body: string; state: "open" | "closed"; state_reason: string | null; user: any; labels: string[]; closed_at: string | null; pull_request?: object }
+interface SIssue { number: number; title: string; body: string; state: "open" | "closed"; state_reason: string | null; user: any; labels: string[]; closed_at: string | null; closed_by: any; pull_request?: object }
 let issues = new Map<number, SIssue>(), comments = new Map<number, { id: number; body: string; user: any; created_at: string }[]>(), labels = new Map<string, string>();
 let writes: string[] = [], auth = new Set<string>(), clock = Date.parse("2026-12-01T00:00:00Z"), nextComment = 1;
 const now = () => new Date((clock += 60000)).toISOString();
 const reset = () => { issues = new Map(); comments = new Map(); labels = new Map(); writes = []; auth = new Set(); };
-const open = (n: number, title: string, body: string, user = person("alice"), extra: Partial<SIssue> = {}) => { issues.set(n, { number: n, title, body, state: "open", state_reason: null, user, labels: [], closed_at: null, ...extra }); comments.set(n, []); };
+const open = (n: number, title: string, body: string, user = person("alice"), extra: Partial<SIssue> = {}) => { issues.set(n, { number: n, title, body, state: "open", state_reason: null, user, labels: [], closed_at: null, closed_by: null, ...extra }); comments.set(n, []); };
 const say = (n: number, body: string, user: any = person("carol")) => comments.get(n)!.push({ id: nextComment++, body, user, created_at: now() });
-const close = (n: number, ...ls: string[]) => { const i = issues.get(n)!; i.state = "closed"; i.closed_at = now(); i.labels.push(...ls); };
+const close = (n: number, by: any, ...ls: string[]) => { const i = issues.get(n)!; i.state = "closed"; i.closed_at = now(); i.closed_by = by; i.labels.push(...ls); };
+const PERMS: Record<string, string> = { maint: "write", owner: "admin", reader: "read" };
 const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   const u = new URL(req.url), p = u.pathname.replace(/^\/repos\/test-owner\/demo/, ""), page = Number(u.searchParams.get("page") ?? "1");
   auth.add(req.headers.get("authorization") ?? "-");
@@ -43,15 +44,17 @@ const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   const view = (i: SIssue) => ({ ...i, labels: i.labels.map((name) => ({ name })) });
   const pageOf = (xs: any[]) => xs.slice((page - 1) * 100, page * 100);
   let m: RegExpMatchArray | null;
-  if (req.method === "GET" && p === "/issues") return j(pageOf([...issues.values()].filter((i) => i.state === u.searchParams.get("state") && i.labels.includes(u.searchParams.get("labels")!)).map(view)));
+  if (req.method === "GET" && p === "/issues") return j(pageOf([...issues.values()].filter((i) => i.state === u.searchParams.get("state") && (!u.searchParams.get("labels") || i.labels.includes(u.searchParams.get("labels")!))).map(view)));
   if (req.method === "GET" && p === "/labels") return j(pageOf([...labels.keys()].map((name) => ({ name }))));
   if (req.method === "POST" && p === "/labels") { if (labels.has(body.name)) return j({ message: "exists" }, 422); labels.set(body.name, body.color); return j({ name: body.name }, 201); }
+  if ((m = p.match(/^\/collaborators\/([^/]+)\/permission$/)) && req.method === "GET") return PERMS[m[1]] ? j({ permission: PERMS[m[1]] }) : j({ message: "Not Found" }, 404);
+  if ((m = p.match(/^\/issues\/comments\/(\d+)$/)) && req.method === "DELETE") { for (const cs of comments.values()) { const k = cs.findIndex((c) => c.id === Number(m![1])); if (k >= 0) { cs.splice(k, 1); return j(null, 204); } } return j({}, 404); }
   if ((m = p.match(/^\/issues\/comments\/(\d+)$/)) && req.method === "PATCH") { for (const cs of comments.values()) for (const c of cs) if (c.id === Number(m[1])) { c.body = body.body; return j(c); } return j({}, 404); }
   if (!(m = p.match(/^\/issues\/(\d+)(\/.*)?$/))) return j({ message: "Not Found" }, 404);
   const n = Number(m[1]), rest = m[2] ?? "", is = issues.get(n);
   if (!is) return j({ message: "Not Found" }, 404);
   if (rest === "" && req.method === "GET") return j(view(is));
-  if (rest === "" && req.method === "PATCH") { if (body.state === "closed" && is.state === "open") is.closed_at = now(); is.state = body.state; is.state_reason = body.state_reason ?? null; return j(view(is)); }
+  if (rest === "" && req.method === "PATCH") { if (body.state === "closed" && is.state === "open") { is.closed_at = now(); is.closed_by = BOT; } is.state = body.state; is.state_reason = body.state_reason ?? null; return j(view(is)); }
   if (rest === "/comments" && req.method === "GET") return j(pageOf(comments.get(n)!));
   if (rest === "/comments" && req.method === "POST") { say(n, body.body, BOT); return j({}, 201); }
   if (rest === "/labels" && req.method === "POST") { for (const l of body.labels) { if (!labels.has(l)) labels.set(l, "ededed"); if (!is.labels.includes(l)) is.labels.push(l); } return j([]); }
@@ -61,7 +64,11 @@ const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
 const API = `http://127.0.0.1:${api.port}`;
 const gh = X.restGh(API, "test-owner/demo", "fake-token-receive");
 const vocabs = X.vocabsFrom(V, null);
-const run = (n: number) => X.reconcile(n, gh, vocabs);
+/** The release tags of the fixture "checkout" (the command reads the real checkout's). */
+const TAGS = new Set(["v2026.12.07-f07f3d5", "v2026.12.10-abcdef1", "v2026.12.12-1234567", "v2026.12.20-7654321"]);
+const ctx = (): X.Ctx => ({ gh, vocabs, isTag: (v) => TAGS.has(v) });
+const run = (n: number) => X.reconcile(n, ctx());
+const sweep = () => X.sweep(ctx());
 /** The command as the workflow runs it, on a fixture event file. */
 const cli = async (event: object, eventName = "issues", args = ["--vocab", vocabFile]) => {
   const ev = join(base, `event-${Math.random().toString(36).slice(2)}.json`); writeFileSync(ev, JSON.stringify(event));
@@ -116,32 +123,96 @@ try {
     const s1 = botSaid(1), s4 = botSaid(4);
     check("a duplicate of an older open report: the new one gets a fixed comment linking it and is closed; the older one a comment with the other reporter's version and system, os and version labels, and the Reporters summary (2)",
       issues.get(4)!.state === "closed" && s4.length === 1 && s4[0].startsWith(X.DUP_MARK) && s4[0].includes("#1") && issues.get(1)!.state === "open"
-      && s1.some((b) => b.startsWith("<!-- apad-dup v1 issue=4 login=bob version=v2026.12.10-abcdef1 os=windows -->") && b.includes("Another reporter: v2026.12.10-abcdef1, windows"))
+      && s1.some((b) => b.startsWith(`<!-- apad-dup v1 issue=4 login=bob version=v2026.12.10-abcdef1 os=windows sig=${REPORT.sig} -->`) && b.includes("Another reporter: v2026.12.10-abcdef1, windows"))
       && labelsOf(1) === "apad-report kind:exception needs-triage os:linux os:windows version:v2026.12.10-abcdef1" && s1.some((b) => b.startsWith(X.SUMMARY_MARK) && b.includes("| 2 |")), `${labelsOf(1)} | ${s1.join(" / ")} | ${s4.join(" / ")}`);
     const w = writes.length; await run(4);
     check("the closed duplicate, run again (an edit): nothing more happens", writes.length === w, writes.slice(w).join(" ; "));
     say(1, plus({ os: "linux", version: "v2026.12.12-1234567" }), person("carol"));
     say(1, plus({ os: "linux" }).replace(REPORT.sig, "v1-000000000000"), person("dave")); // another signature
     say(1, plus({ os: "linux" }) + "and my folder is /home/erin\n", person("erin")); // one line too many
-    say(1, `<!-- apad-dup v1 issue=9 login=mallory version=v2026.12.12-1234567 os=macos -->\nforged`, person("mallory")); // a person's forged marker
+    say(1, `<!-- apad-dup v1 issue=9 login=mallory version=v2026.12.12-1234567 os=macos sig=${REPORT.sig} -->\nforged`, person("mallory")); // a person's forged marker
     await run(1);
     const sum = botSaid(1).filter((b) => b.startsWith(X.SUMMARY_MARK));
     check("a valid later-reporter comment counts (3 distinct reporters, the newest version labelled, the summary edited in place); a wrong signature, an extra line or a forged workflow marker does not",
       sum.length === 1 && sum[0].includes("| 3 |") && sum[0].includes("linux ×2, windows") && !sum[0].includes("macos") && labelsOf(1) === "apad-report kind:exception needs-triage os:linux os:windows version:v2026.12.12-1234567", `${labelsOf(1)} | ${sum.join(" / ")}`);
   }
-  { // regressions
+  { // regressions: marked for triage, never reopened by the workflow
     reset(); open(1, REPORT.title, REPORT.body); await run(1);
-    issues.get(1)!.labels = issues.get(1)!.labels.filter((l) => l !== "needs-triage"); close(1, "confirmed", "released");
+    issues.get(1)!.labels = issues.get(1)!.labels.filter((l) => l !== "needs-triage"); close(1, person("maint"), "confirmed", "released");
     say(1, plus({ version: "v2026.12.20-7654321" }, true), person("frank"));
     const r = await cli({ action: "created", issue: { number: 1 }, comment: { id: 99, body: "ignored" } }, "issue_comment");
-    check("a regression comment after the fix was released (through the command, an issue_comment event): reopened, label regression, the fix label removed",
-      r.code === 0 && issues.get(1)!.state === "open" && labelsOf(1) === "apad-report confirmed kind:exception os:linux regression version:v2026.12.20-7654321", `${labelsOf(1)} | ${r.out}`);
+    const ls = issues.get(1)!.labels;
+    check("a regression comment after the fix was released (through the command, an issue_comment event): labels regression and needs-triage added, the fix label kept, the issue stays closed",
+      r.code === 0 && issues.get(1)!.state === "closed" && ["regression", "needs-triage", "released", "confirmed"].every((l) => ls.includes(l)), `${labelsOf(1)} | ${r.out}`);
     reset(); open(1, REPORT.title, REPORT.body); await run(1);
-    say(1, plus({}, true), person("frank")); close(1, "fixed-unreleased"); await run(1);
-    check("a regression comment made before the issue was closed: no reopening", issues.get(1)!.state === "closed", labelsOf(1));
+    say(1, plus({}, true), person("frank")); close(1, person("maint"), "fixed-unreleased"); await run(1);
+    check("a regression comment made before the issue was closed: nothing", issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("regression"), labelsOf(1));
     reset(); open(1, REPORT.title, REPORT.body); await run(1);
-    close(1, "not-apad"); say(1, plus({}, true), person("frank")); await run(1);
-    check("a regression comment on a report closed as not APAD's: no reopening", issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("regression"), labelsOf(1));
+    close(1, person("maint"), "not-apad"); say(1, plus({}, true), person("frank")); await run(1);
+    check("a regression comment on a report closed as not APAD's: nothing", issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("regression"), labelsOf(1));
+  }
+  { // review fixes: reopening only what the workflow closed, versions only from release tags, stale labels
+    reset(); open(1, REPORT.title, REPORT.body + "x\n"); await run(1);
+    issues.get(1)!.body = REPORT.body; await run(1);
+    const a1 = issues.get(1)!.state;
+    reset(); open(1, REPORT.title, REPORT.body + "x\n"); await run(1);
+    close(1, person("maint")); issues.get(1)!.state = "closed"; issues.get(1)!.body = REPORT.body; await run(1);
+    const a2 = issues.get(1)!.state;
+    reset(); open(1, REPORT.title, REPORT.body + "x\n"); await run(1);
+    issues.get(1)!.labels.push("not-apad"); issues.get(1)!.body = REPORT.body; await run(1);
+    check("an invalid report edited valid: reopened only when the workflow closed it last and no closing state label is set; a maintainer's close stays",
+      a1 === "open" && a2 === "closed" && issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("invalid-report"), `${a1} ${a2} ${labelsOf(1)}`);
+    reset(); const odd = R.build(input({ version: "v2026.12.08-deadbee" }), V, PL); open(1, odd.title, odd.body); await run(1);
+    check("a version that is not a release tag of the checkout: the report stays valid, no version label, no label made from it",
+      labelsOf(1) === "apad-report kind:exception needs-triage os:linux" && ![...labels.keys()].some((l) => l.startsWith("version:")), labelsOf(1));
+    reset(); open(1, REPORT.title, REPORT.body); issues.get(1)!.labels.push("kind:crash", "os:macos", "version:v2026.12.10-abcdef1"); await run(1);
+    check("kind:, os: and version: labels the current state does not justify are removed", labelsOf(1) === "apad-report kind:exception needs-triage os:linux version:v2026.12.07-f07f3d5", labelsOf(1));
+  }
+  { // a stranger cannot bury a report
+    reset(); open(1, REPORT.title, REPORT.body, person("mallory")); await run(1);
+    close(1, person("mallory")); await run(1); await run(1);
+    const once = botSaid(1).filter((b) => b.startsWith(X.REOPEN_MARK));
+    const stateA = issues.get(1)!.state;
+    close(1, person("mallory")); await run(1);
+    const twice = botSaid(1).filter((b) => b.startsWith(X.REOPEN_MARK)).length;
+    close(1, person("maint")); await run(1);
+    const byMaint = issues.get(1)!.state;
+    reset(); open(1, REPORT.title, REPORT.body); await run(1); close(1, person("reader"), "not-apad"); await run(1);
+    check("a report closed by an account without write permission and no closing label: reopened with the fixed comment, once per close; closed by a maintainer, or with a closing label: stays closed",
+      stateA === "open" && once.length === 1 && once[0].endsWith(`${X.REOPEN_TEXT}\n`) && twice === 2 && byMaint === "closed" && issues.get(1)!.state === "closed", `${stateA} ${once.length} ${twice} ${byMaint}`);
+    // a stranger's report takes in real ones, then is blanked or changed: the merged ones are released
+    reset(); open(1, REPORT.title, REPORT.body, person("mallory")); await run(1);
+    const r2 = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL), r3 = R.build(input({ os: "macos", arch: "arm64" }), V, PL);
+    open(2, r2.title, r2.body, person("bob")); await run(2); open(3, r3.title, r3.body, person("carol")); await run(3);
+    const mergedOk = issues.get(2)!.state === "closed" && issues.get(3)!.state === "closed";
+    issues.get(1)!.body = "nothing here"; issues.get(1)!.body = REPORT.body.replace("| count | 2-5 |", "| count | 2-5 |\nbye"); await run(1);
+    check("a report with merged duplicates becomes invalid: closed; the lowest merged one reopened as the main report, the next merged into it again (reporters 2)",
+      mergedOk && issues.get(1)!.state === "closed" && issues.get(2)!.state === "open" && issues.get(3)!.state === "closed" && botSaid(2).some((b) => b.startsWith(X.SUMMARY_MARK) && b.includes("| 2 |"))
+      && botSaid(3).some((b) => b.startsWith(X.DUP_MARK) && b.includes("#2")) && botSaid(3).some((b) => b.startsWith(X.UNMERGED_MARK)), `${[1, 2, 3].map((n) => `${n}:${issues.get(n)!.state} ${botSaid(n).map((b) => b.split("\n")[0]).join(",")}`).join(" | ")}`);
+    reset(); open(1, REPORT.title, REPORT.body, person("mallory")); await run(1); open(2, r2.title, r2.body, person("bob")); await run(2);
+    const other = R.build(input({ errorClass: "RangeError" }), V, PL); issues.get(1)!.title = other.title; issues.get(1)!.body = other.body; await run(1);
+    check("a report with a merged duplicate changes signature: the merged one is released and followed on its own",
+      issues.get(1)!.state === "open" && issues.get(2)!.state === "open" && !botSaid(1).some((b) => b.startsWith("<!-- apad-dup v1 ")), `${issues.get(2)!.state} ${botSaid(1).map((b) => b.split("\n")[0]).join(",")}`);
+  }
+  { // idempotence across interrupted runs and concurrent ones; the sweep
+    reset(); open(1, REPORT.title, REPORT.body); await run(1);
+    const r2 = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL);
+    open(2, r2.title, r2.body, person("bob"));
+    say(1, `<!-- apad-dup v1 issue=2 login=bob version=v2026.12.10-abcdef1 os=windows sig=${REPORT.sig} -->\nAnother reporter`, BOT); // a run that stopped after this comment
+    await run(2);
+    const dups = botSaid(1).filter((b) => b.startsWith("<!-- apad-dup v1 issue=2 ")).length, sum = botSaid(1).filter((b) => b.startsWith(X.SUMMARY_MARK));
+    check("a merge interrupted after its first comment, run again: one merge comment, the reporter counted once", dups === 1 && sum.length === 1 && sum[0].includes("| 2 |"), `${dups} ${sum.join(" / ")}`);
+    say(1, sum[0], BOT); say(1, sum[0].replace("| 2 |", "| 9 |"), BOT); await run(1);
+    const sums = comments.get(1)!.filter((c) => c.user.type === "Bot" && c.body.startsWith(X.SUMMARY_MARK));
+    check("two runs made summaries at once: the oldest is kept (and correct), the later ones deleted", sums.length === 1 && sums[0].body === sum[0], sums.map((c) => `${c.id}`).join(","));
+    reset(); open(1, REPORT.title, REPORT.body); open(2, r2.title, r2.body, person("bob")); open(3, "Feature idea", "dark mode please"); labels.set("apad-report", "1d76db");
+    issues.get(1)!.labels.push("apad-report"); issues.get(2)!.labels.push("apad-report"); // two open reports of one signature (dropped runs)
+    const d1 = await sweep();
+    const merged = issues.get(2)!.state === "closed" && issues.get(1)!.state === "open" && labelsOf(3) === "";
+    const w = writes.length; const d2 = await sweep(); const quiet = writes.length === w;
+    const r = await cli({}, "workflow_dispatch"); // the command reads this checkout's own release tags, so its version label may differ
+    check("the sweep (also through the command on workflow_dispatch): two open reports of one signature merged, a non-report left alone; on a consistent repository it writes nothing",
+      merged && quiet && r.code === 0 && /OK — sweep/.test(r.out) && d1.length > 0 && d2.every((l) => /valid report|closed as a duplicate|merged into/.test(l)), `${d1.join(" ; ")} || ${r.out}`);
   }
   { // left alone
     reset(); open(6, "Feature idea: dark mode", "Could the portal have a dark mode?\n<!-- apad-report v1 -->\n"); open(7, REPORT.title, REPORT.body, person("alice"), { pull_request: {} });
@@ -177,8 +248,8 @@ try {
   { // the workflow file itself
     const wf = readFileSync(join(APAD_DIR, ".github", "workflows", "reports.yml"), "utf8");
     const exprs = [...wf.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1].trim());
-    check("reports.yml: issues opened, edited, reopened and issue_comment created; issues write and contents read only; this command with --history; the only ${{ }} are the issue number (concurrency group) and the token (env)",
-      /issues:\n\s+types: \[opened, edited, reopened\]/.test(wf) && /issue_comment:\n\s+types: \[created\]/.test(wf) && /permissions:\n\s+contents: read\n\s+issues: write\n(?!\s+\w+: )/.test(wf)
+    check("reports.yml: issues opened, edited, reopened, closed, issue_comment created, a hand start and a daily sweep; issues write and contents read only; this command with --history; the only ${{ }} are the issue number (concurrency group) and the token (env)",
+      /issues:\n\s+types: \[opened, edited, reopened, closed\]/.test(wf) && /workflow_dispatch:/.test(wf) && /schedule:\n\s+- cron: /.test(wf) && /issue_comment:\n\s+types: \[created\]/.test(wf) && /permissions:\n\s+contents: read\n\s+issues: write\n(?!\s+\w+: )/.test(wf)
       && /bun tools\/report-receive\.ts --vocab "\$RUNNER_TEMP\/report-vocab\.txt" --history/.test(wf) && /bun server\/report-schema\.ts --vocab/.test(wf) && exprs.join(" ") === "github.event.issue.number github.token", `expressions: ${exprs.join(" | ")}`);
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

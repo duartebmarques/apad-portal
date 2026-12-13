@@ -1,25 +1,39 @@
 // bun tools/report-receive.ts --vocab FILE [--history] — SPEC D123 (f): the receiving side of problem reports, run by
-// .github/workflows/reports.yml on an `issues` or `issue_comment` event, on the repository's own code at its default
-// branch. Everything it reads from the issue is hostile input: the event file ($GITHUB_EVENT_PATH) gives only the issue
-// number; the issue and its comments are then read afresh from the API and judged only by server/report-schema.ts.
-// No text of an issue or comment is ever executed, put into a command line, echoed into a comment or printed to the
-// log; the run log names the issue number and this file's own fixed reasons.
-// Each run reconciles the whole issue from its current state (idempotent: a run that GitHub drops or repeats loses
-// nothing, the next one decides the same):
+// .github/workflows/reports.yml on an `issues` or `issue_comment` event (one issue), or on `workflow_dispatch` and the
+// daily `schedule` (the sweep: every open issue whose body starts with the report marker), on the repository's own
+// code at its default branch. Everything it reads from an issue is hostile input: the event file ($GITHUB_EVENT_PATH)
+// gives only the issue number; the issue and its comments are then read afresh from the API and judged only by
+// server/report-schema.ts. No text of an issue or comment is ever executed, put into a command line, echoed into a
+// comment or printed to the log; the run log names issue numbers and this file's own fixed reasons. A label is made
+// only from a closed set (the fixed labels, `kind:` and `os:` of the schema's lists) or a release tag of this checkout.
+// Each run reconciles the whole issue from its current state (idempotent: a run GitHub drops or repeats loses
+// nothing, the next one or the sweep decides the same; on a consistent repository the sweep writes nothing):
 //  - not a report (first line is not the report marker) → left alone;
-//  - invalid body, or a title that is not the body's own → label invalid-report, one fixed comment, closed;
-//  - valid → labels apad-report, kind:<kind>, os:<each system seen>, version:<newest seen> (one, replaced), and
-//    needs-triage while it carries no state label; a report later made valid loses invalid-report and is reopened;
-//  - an older OPEN report with the same signature → there a comment naming the other reporter's version and system,
-//    here a fixed comment linking it, and this one closed;
-//  - a valid later-reporter comment (apad-report-plus, same signature) counts in the "Reporters" summary comment the
-//    workflow keeps (distinct logins, versions, systems: for ordering the work only; never `confirmed`);
-//  - such a comment marked "seen again after the fix", made after the issue was closed with a fix label
-//    (fixed-unreleased or released) → reopened, label regression, the fix labels removed.
+//  - invalid body, or a title that is not the body's own → label invalid-report, one fixed comment, closed; the
+//    reports merged into it are released (below);
+//  - valid → labels apad-report, kind:<kind>, os:<each system seen>, version:<newest release seen> (only versions that
+//    are release tags of this checkout; none otherwise); kind:/os:/version: labels the state does not justify are
+//    removed; needs-triage while it carries no state label;
+//  - one made valid again loses invalid-report; it is reopened only when the workflow itself closed it last and no
+//    closing state label (fixed-unreleased, released, not-apad, cannot-reproduce) is set: a maintainer's close stays;
+//  - closed by an account that is neither the workflow nor one with write permission (unknown = none), with no
+//    closing state label → reopened with a fixed comment, once per close (a stranger cannot bury a report);
+//  - an older OPEN report with the same signature → there a comment naming the other reporter's version and system
+//    (once per issue), here a fixed comment linking it, and this one closed;
+//  - merged reports stay merged only while the issue they went to holds a valid report of their signature: when it
+//    becomes invalid or changes signature, each merged one is released (its merge comments marked, reopened) and
+//    reconciled in number order, so the lowest becomes the main report and the others merge into it again;
+//  - a valid later-reporter comment (apad-report-plus, same signature) counts in the "Reporters" summary comment
+//    (distinct logins, versions, systems: for ordering the work only; never `confirmed`); one summary is kept (the
+//    oldest; later ones from concurrent runs are deleted);
+//  - such a comment marked "seen again after the fix", made after the issue was closed with fixed-unreleased or
+//    released → labels regression and needs-triage only; reopening is the maintainers' triage decision.
+// Paging: issues, comments and labels are read 100 a page, at most 20 pages (2000). Past that, open reports beyond
+// the first 2000 are not seen as older duplicates nor swept, comments beyond an issue's first 2000 are not counted,
+// and a label beyond the first 2000 is created again (GitHub refuses it, which is ignored).
 // The vocabulary: FILE = the one of the checked-out default branch (`bun server/report-schema.ts --vocab`). With
 // --history, a body refused by it is checked again against the vocabulary of the release commit its version names
-// (the 7 hex of the tag), made from this checkout's history, so a report of an older release is not refused because
-// a word or file has left the program since.
+// (the 7 hex of the tag), made from this checkout's history.
 // Sign-in: GITHUB_TOKEN (the workflow's own token: issues write, contents read), only in the Authorization header to
 // GITHUB_API_URL. Same code on Linux and Windows.
 import { readFileSync } from "node:fs";
@@ -31,6 +45,10 @@ export const BOT = "github-actions[bot]";
 export const INVALID_MARK = "<!-- apad-receive invalid v1 -->";
 export const INVALID_TEXT = "This report does not match APAD's report format, so it was closed.";
 export const DUP_MARK = "<!-- apad-receive duplicate v1 -->";
+export const UNMERGED_MARK = "<!-- apad-receive unmerged v1 -->";
+export const UNDUP_MARK = "<!-- apad-undup v1 -->";
+export const REOPEN_MARK = "<!-- apad-receive reopened v1";
+export const REOPEN_TEXT = "Reopened: a problem report is closed by the maintainers once it is triaged or fixed.";
 export const SUMMARY_MARK = "<!-- apad-reporters v1 -->";
 /** The labels the workflow keeps, with their colours and descriptions (created when missing). */
 export const LABELS: Record<string, [string, string]> = {
@@ -45,24 +63,33 @@ export const LABELS: Record<string, [string, string]> = {
   "released": ["0e8a16", "The fix is in a release"],
 };
 const STATES = ["needs-triage", "confirmed", "cannot-reproduce", "not-apad", "invalid-report", "fixed-unreleased", "released"];
-const labelLook = (name: string): [string, string] => LABELS[name] ?? (name.startsWith("kind:") ? ["c5def5", "Report kind"] : name.startsWith("os:") ? ["bfdadc", "System of a reporter"] : ["ededed", "Newest version a reporter runs"]);
+/** State labels a maintainer closes a report with: a close carrying one is never undone by the workflow. */
+const CLOSING = ["fixed-unreleased", "released", "not-apad", "cannot-reproduce"];
+const labelLook = (name: string): [string, string] => LABELS[name] ?? (name.startsWith("kind:") ? ["c5def5", "Report kind"] : name.startsWith("os:") ? ["bfdadc", "System of a reporter"] : ["ededed", "Newest release a reporter runs"]);
 
 export interface User { login: string; type: string }
-export interface Issue { number: number; title: string; body: string; state: "open" | "closed"; user: User; labels: string[]; closed_at: string | null; pull_request: boolean }
+export interface Issue { number: number; title: string; body: string; state: "open" | "closed"; user: User; labels: string[]; closed_at: string | null; closed_by: User | null; pull_request: boolean }
 export interface Comment { id: number; body: string; user: User; created_at: string }
 /** What the workflow asks of GitHub. */
 export interface Gh {
   issue(n: number): Promise<Issue | null>;
   comments(n: number): Promise<Comment[]>;
+  /** open issues labelled apad-report */
   openReports(): Promise<Issue[]>;
+  /** every open issue (the sweep) */
+  openIssues(): Promise<Issue[]>;
   labels(): Promise<Set<string>>;
   createLabel(name: string, color: string, description: string): Promise<void>;
   addLabels(n: number, names: string[]): Promise<void>;
   removeLabel(n: number, name: string): Promise<void>;
   comment(n: number, body: string): Promise<void>;
   editComment(id: number, body: string): Promise<void>;
+  deleteComment(id: number): Promise<void>;
   setState(n: number, state: "open" | "closed", reason: "not_planned" | "reopened"): Promise<void>;
+  /** may this login write to the repository? false when it cannot be told */
+  canWrite(login: string): Promise<boolean>;
 }
+const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 /** The GitHub REST client: `base` = GITHUB_API_URL, `repo` = owner/name. The token goes only into the header. */
 export function restGh(base: string, repo: string, token: string): Gh {
@@ -78,18 +105,24 @@ export function restGh(base: string, repo: string, token: string): Gh {
   const pages = async (path: string) => { const out: any[] = []; for (let p = 1; p <= 20; p++) { const j = await call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${p}`); if (!Array.isArray(j)) break; out.push(...j); if (j.length < 100) break; } return out; };
   const user = (u: any): User => ({ login: String(u?.login ?? ""), type: String(u?.type ?? "") });
   const toIssue = (j: any): Issue => ({ number: Number(j.number), title: String(j.title ?? ""), body: String(j.body ?? ""), state: j.state === "closed" ? "closed" : "open",
-    user: user(j.user), labels: (j.labels ?? []).map((l: any) => String(typeof l === "string" ? l : l?.name ?? "")), closed_at: j.closed_at ?? null, pull_request: !!j.pull_request });
+    user: user(j.user), labels: (j.labels ?? []).map((l: any) => String(typeof l === "string" ? l : l?.name ?? "")), closed_at: j.closed_at ?? null, closed_by: j.closed_by ? user(j.closed_by) : null, pull_request: !!j.pull_request });
   return {
     issue: async (n) => { const j = await call("GET", `/issues/${n}`, undefined, true); return j ? toIssue(j) : null; },
     comments: async (n) => (await pages(`/issues/${n}/comments`)).map((c) => ({ id: Number(c.id), body: String(c.body ?? ""), user: user(c.user), created_at: String(c.created_at ?? "") })),
     openReports: async () => (await pages(`/issues?state=open&labels=apad-report`)).map(toIssue).filter((i) => !i.pull_request),
+    openIssues: async () => (await pages(`/issues?state=open`)).map(toIssue).filter((i) => !i.pull_request),
     labels: async () => new Set((await pages(`/labels`)).map((l) => String(l.name))),
     createLabel: async (name, color, description) => { await call("POST", `/labels`, { name, color, description }, true); }, // 422: made meanwhile
     addLabels: async (n, names) => { await call("POST", `/issues/${n}/labels`, { labels: names }); },
     removeLabel: async (n, name) => { await call("DELETE", `/issues/${n}/labels/${encodeURIComponent(name)}`, undefined, true); },
     comment: async (n, body) => { await call("POST", `/issues/${n}/comments`, { body }); },
     editComment: async (id, body) => { await call("PATCH", `/issues/comments/${id}`, { body }); },
+    deleteComment: async (id) => { await call("DELETE", `/issues/comments/${id}`, undefined, true); },
     setState: async (n, state, reason) => { await call("PATCH", `/issues/${n}`, { state, state_reason: reason }); },
+    canWrite: async (login) => {
+      if (!LOGIN_RE.test(login)) return false;
+      try { const j = await call("GET", `/collaborators/${login}/permission`, undefined, true); return j?.permission === "admin" || j?.permission === "write"; } catch { return false; }
+    },
   };
 }
 
@@ -107,20 +140,25 @@ export function judge(title: string, body: string, vocabs: Vocabs): R.Checked<R.
   }
   return { ok: false, error: first ?? "there is no report vocabulary to check it against" };
 }
-const isBot = (u: User) => u.login === BOT && u.type === "Bot";
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const isBot = (u: User | null) => !!u && u.login === BOT && u.type === "Bot";
 interface Reporter { login: string; version: string; os: string }
-/** Newest version seen: the latest release tag (tags start with their date), else dev. */
-export const newest = (vs: string[]) => vs.filter((v) => R.VERSION_RE.test(v)).sort().pop() ?? "dev";
+/** The newest of these versions that is a release tag of this checkout (tags start with their date), else null. */
+export const newest = (vs: string[], isTag: (v: string) => boolean) => vs.filter((v) => R.VERSION_RE.test(v) && isTag(v)).sort().pop() ?? null;
 const tally = (xs: string[]) => [...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([x, k]) => (k > 1 ? `${x} ×${k}` : x)).join(", ");
+const DUP_RE = /^<!-- apad-dup v1 issue=(\d+) login=(\S+) version=(\S+) os=(\S+) sig=(v1-[0-9a-f]{12}) -->/;
+
+/** What a run works with: GitHub, the vocabularies, the release tags of this checkout. */
+export interface Ctx { gh: Gh; vocabs: Vocabs; isTag: (version: string) => boolean; known?: Set<string> }
+const isReport = (body: string) => body.replace(/\r\n/g, "\n").split("\n")[0] === MARK;
 
 /** One run: reconcile issue `n` with what its current state says. Returns the decisions taken, one fixed line each. */
-export async function reconcile(n: number, gh: Gh, vocabs: Vocabs): Promise<string[]> {
-  const did: string[] = [], say = (s: string) => { did.push(`#${n}: ${s}`); };
+export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[]> {
+  const { gh, vocabs } = ctx, did: string[] = [], say = (s: string) => { did.push(`#${n}: ${s}`); };
+  if (depth > 4) { say("left for the next run (too many linked reports in one run)"); return did; }
   const is = await gh.issue(n);
   if (!is || is.pull_request) { say("not an issue: left alone"); return did; }
-  if (is.body.replace(/\r\n/g, "\n").split("\n")[0] !== MARK) { say("not a report: left alone"); return did; }
-  const have = new Set(is.labels), known = await gh.labels();
+  if (!isReport(is.body)) { say("not a report: left alone"); return did; }
+  const have = new Set(is.labels), known = (ctx.known ??= await gh.labels());
   const make = async (x: string) => { if (!known.has(x)) { const [c, d] = labelLook(x); await gh.createLabel(x, c, d); known.add(x); } };
   const add = async (names: string[]) => {
     const want = names.filter((x) => !have.has(x)); if (!want.length) return;
@@ -129,28 +167,60 @@ export async function reconcile(n: number, gh: Gh, vocabs: Vocabs): Promise<stri
   };
   const drop = async (names: string[]) => { for (const x of names.filter((y) => have.has(y))) { await gh.removeLabel(n, x); have.delete(x); say(`label - ${x}`); } };
   for (const x of Object.keys(LABELS)) await make(x); // the fixed set exists for triage and release tools too
-  const comments = await gh.comments(n), ours = (mark: string) => comments.find((c) => isBot(c.user) && c.body.startsWith(mark));
+  const comments = await gh.comments(n), ours = (mark: string) => comments.filter((c) => isBot(c.user) && c.body.startsWith(mark));
+  // the reports merged into this one (the workflow's own merge comments; one per issue)
+  const merged = new Map<number, { id: number; r: Reporter; sig: string }>();
+  for (const cm of ours("<!-- apad-dup v1 ")) {
+    const m = cm.body.match(DUP_RE); if (!m || merged.has(Number(m[1]))) continue;
+    if (LOGIN_RE.test(m[2]) && (m[3] === "dev" || R.VERSION_RE.test(m[3])) && (R.OSES as readonly string[]).includes(m[4])) merged.set(Number(m[1]), { id: cm.id, r: { login: m[2], version: m[3], os: m[4] }, sig: m[5] });
+  }
+  /** Release the merged reports whose signature this issue no longer holds (all when `keep` is null), then reconcile
+   *  them in number order: the lowest becomes the main report, the others merge into it again. */
+  const release = async (keep: string | null) => {
+    const out = [...merged].filter(([, x]) => x.sig !== keep).sort((a, b) => a[0] - b[0]);
+    for (const [m, x] of out) {
+      await gh.editComment(x.id, `${UNDUP_MARK}\nNo longer followed here: #${m} is followed on its own again.\n`);
+      const dup = (await gh.comments(m)).find((c) => isBot(c.user) && c.body.startsWith(DUP_MARK));
+      if (dup) await gh.editComment(dup.id, `${UNMERGED_MARK}\nReopened: #${n} no longer holds this report.\n`);
+      const mi = await gh.issue(m);
+      if (mi && mi.state === "closed" && dup) await gh.setState(m, "open", "reopened");
+      say(`released #${m}`);
+    }
+    for (const [m] of out) did.push(...await reconcile(m, ctx, depth + 1));
+  };
   const c = judge(is.title, is.body, vocabs);
   if (!c.ok) {
     say(`invalid: ${c.error}`);
     await add(["invalid-report"]);
-    if (!ours(INVALID_MARK)) { await gh.comment(n, `${INVALID_MARK}\n${INVALID_TEXT}\n`); say("invalid comment"); }
+    if (!ours(INVALID_MARK).length) { await gh.comment(n, `${INVALID_MARK}\n${INVALID_TEXT}\n`); say("invalid comment"); }
     if (is.state === "open") { await gh.setState(n, "closed", "not_planned"); say("closed"); }
+    await release(null);
     return did;
   }
-  const f = c.fields, sig = c.sig;
+  const f = c.fields, sig = c.sig, closing = () => CLOSING.some((s) => have.has(s));
   say(`valid report ${sig}`);
-  if (ours(DUP_MARK)) { say("closed as a duplicate: followed in the older report"); return did; }
-  if (have.has("invalid-report")) { await drop(["invalid-report"]); if (is.state === "closed") { await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: valid now"); } }
-  // later reporters: valid plus-comments of this signature, and duplicates merged into this issue (the workflow's own marker)
-  const reporters: Reporter[] = [{ login: is.user.login, version: f.version, os: f.os }];
+  if (ours(DUP_MARK).length) { // merged into another report: stays closed (also after a run that stopped half-way)
+    if (is.state === "open") { await gh.setState(n, "closed", "not_planned"); say("closed again: merged into another report"); }
+    return did;
+  }
+  if (have.has("invalid-report")) {
+    await drop(["invalid-report"]);
+    if (is.state === "closed" && isBot(is.closed_by) && !closing()) { await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: valid now"); }
+  }
+  // closed by someone who may not close reports (a stranger burying one): reopened, once per close
+  if (is.state === "closed" && !closing() && !have.has("invalid-report") && !isBot(is.closed_by)) {
+    const mark = `${REOPEN_MARK} closed_at=${String(is.closed_at).replace(/[^0-9TZ:.-]/g, "")} -->`;
+    if (!ours(mark).length && !(is.closed_by && await gh.canWrite(is.closed_by.login))) {
+      await gh.comment(n, `${mark}\n${REOPEN_TEXT}\n`); await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: closed by an account that does not triage reports");
+    }
+  }
+  await release(sig);
+  for (const [m] of [...merged].filter(([, x]) => x.sig !== sig)) merged.delete(m);
+  // later reporters: valid plus-comments of this signature, and the reports merged here
+  const reporters: Reporter[] = [{ login: is.user.login, version: f.version, os: f.os }, ...[...merged.values()].map((x) => x.r)];
   let regressionAt = "";
   for (const cm of comments) {
-    if (isBot(cm.user)) {
-      const m = cm.body.match(/^<!-- apad-dup v1 issue=\d+ login=(\S+) version=(\S+) os=(\S+) -->/);
-      if (m && LOGIN_RE.test(m[1]) && (m[2] === "dev" || R.VERSION_RE.test(m[2])) && (R.OSES as readonly string[]).includes(m[3])) reporters.push({ login: m[1], version: m[2], os: m[3] });
-      continue;
-    }
+    if (isBot(cm.user)) continue;
     const p = R.validateComment(cm.body);
     if (!p.ok || p.sig !== sig) continue;
     reporters.push({ login: cm.user.login, version: p.fields.version, os: p.fields.os });
@@ -162,32 +232,40 @@ export async function reconcile(n: number, gh: Gh, vocabs: Vocabs): Promise<stri
       .find((o) => { const oc = judge(o.title, o.body, vocabs); return oc.ok && oc.sig === sig; });
     if (older) {
       const login = LOGIN_RE.test(is.user.login) ? is.user.login : "unknown";
-      await gh.comment(older.number, `<!-- apad-dup v1 issue=${n} login=${login} version=${f.version} os=${f.os} -->\nAnother reporter: ${f.version}, ${f.os} (#${n}, closed as a duplicate of this report).\n`);
+      if (!(await gh.comments(older.number)).some((cm) => isBot(cm.user) && cm.body.startsWith(`<!-- apad-dup v1 issue=${n} `)))
+        await gh.comment(older.number, `<!-- apad-dup v1 issue=${n} login=${login} version=${f.version} os=${f.os} sig=${sig} -->\nAnother reporter: ${f.version}, ${f.os} (#${n}, closed as a duplicate of this report).\n`);
       await add(["apad-report"]);
       await gh.comment(n, `${DUP_MARK}\nDuplicate of #${older.number}, which has the same report signature (${sig}); it is followed there.\n`);
       await gh.setState(n, "closed", "not_planned");
       say(`duplicate of #${older.number}: merged there, closed`);
-      did.push(...await reconcile(older.number, gh, vocabs));
+      did.push(...await reconcile(older.number, ctx, depth + 1));
       return did;
     }
   }
-  // a regression: reopened when seen again after the issue was closed with a fix
-  if (is.state === "closed" && regressionAt && is.closed_at && regressionAt > is.closed_at && (have.has("fixed-unreleased") || have.has("released"))) {
-    await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: seen again after the fix");
-    await drop(["fixed-unreleased", "released"]);
-    await add(["regression"]);
-  }
-  const vNew = newest(reporters.map((r) => r.version));
-  await drop([...have].filter((x) => x.startsWith("version:") && x !== `version:${vNew}`));
-  await add(["apad-report", `kind:${f.kind}`, ...[...new Set(reporters.map((r) => `os:${r.os}`))].sort(), `version:${vNew}`]);
+  // seen again after the fix: marked for triage (reopening is the maintainers' decision)
+  const regression = is.state === "closed" && !!regressionAt && !!is.closed_at && regressionAt > is.closed_at && (have.has("fixed-unreleased") || have.has("released"));
+  if (regression) await add(["regression", "needs-triage"]);
+  const vNew = newest(reporters.map((r) => r.version), ctx.isTag), kinds = [`kind:${f.kind}`], oses = [...new Set(reporters.map((r) => `os:${r.os}`))].sort();
+  await drop([...have].filter((x) => (x.startsWith("version:") && x !== `version:${vNew}`) || (x.startsWith("kind:") && !kinds.includes(x)) || (x.startsWith("os:") && !oses.includes(x))));
+  await add(["apad-report", ...kinds, ...oses, ...(vNew ? [`version:${vNew}`] : [])]);
   if (!STATES.some((s) => have.has(s))) await add(["needs-triage"]);
-  // the Reporters summary, kept once there is more than one report of this signature
-  const summary = ours(SUMMARY_MARK);
-  if (reporters.length > 1 || summary) {
+  // the Reporters summary, kept once there is more than one report of this signature; one only (the oldest)
+  let summaries = ours(SUMMARY_MARK).sort((a, b) => a.id - b.id);
+  if (reporters.length > 1 || summaries.length) {
     const text = `${SUMMARY_MARK}\n**Reporters** (kept by the reports workflow; for ordering the work only)\n| reporters | versions | systems |\n|---|---|---|\n| ${new Set(reporters.map((r) => r.login.toLowerCase())).size} | ${tally(reporters.map((r) => r.version))} | ${tally(reporters.map((r) => r.os))} |\n`;
-    if (!summary) { await gh.comment(n, text); say("reporters summary made"); }
-    else if (summary.body !== text) { await gh.editComment(summary.id, text); say("reporters summary updated"); }
+    if (!summaries.length) {
+      await gh.comment(n, text); say("reporters summary made");
+      summaries = (await gh.comments(n)).filter((cm) => isBot(cm.user) && cm.body.startsWith(SUMMARY_MARK)).sort((a, b) => a.id - b.id); // a concurrent run may have made one too
+    } else if (summaries[0].body !== text) { await gh.editComment(summaries[0].id, text); say("reporters summary updated"); }
+    for (const extra of summaries.slice(1)) { await gh.deleteComment(extra.id); say("extra reporters summary deleted"); }
   }
+  return did;
+}
+
+/** The sweep: every open issue whose body starts with the report marker, reconciled in number order. */
+export async function sweep(ctx: Ctx): Promise<string[]> {
+  const did: string[] = [];
+  for (const i of (await ctx.gh.openIssues()).filter((x) => isReport(x.body)).sort((a, b) => a.number - b.number)) did.push(...await reconcile(i.number, ctx));
   return did;
 }
 
@@ -212,6 +290,11 @@ export function vocabsFrom(head: R.Vocab, history: ((hex: string) => R.Vocab | n
     return old ? [head, old] : [head];
   };
 }
+/** The release tags of the checkout at `dir` (`v…` tags of the release format). */
+export function releaseTags(dir: string): Set<string> {
+  const r = Bun.spawnSync(["git", "-C", dir, "tag", "--list", "v*"], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
+  return new Set((r.exitCode === 0 ? r.stdout.toString() : "").split(/\r?\n/).filter((t) => R.VERSION_RE.test(t)));
+}
 
 if (import.meta.main) {
   const fail = (why: string): never => { console.error(`report-receive: ERROR — ${why}`); process.exit(2); };
@@ -227,20 +310,25 @@ if (import.meta.main) {
   try { head = R.parseVocab(readFileSync(vocabFile, "utf8")); } catch { fail("the vocabulary file could not be read"); }
   if (!R.usable(head!)) fail("the vocabulary file holds no usable vocabulary");
   const eventName = process.env.GITHUB_EVENT_NAME ?? "", eventPath = process.env.GITHUB_EVENT_PATH ?? "", repo = process.env.GITHUB_REPOSITORY ?? "", token = process.env.GITHUB_TOKEN ?? "";
-  if (eventName !== "issues" && eventName !== "issue_comment") { console.log("report-receive: OK — not an issues or issue_comment event: nothing to do"); process.exit(0); }
-  if (!eventPath || !repo || !token) fail("GITHUB_EVENT_PATH, GITHUB_REPOSITORY and GITHUB_TOKEN are needed");
+  const swept = eventName === "workflow_dispatch" || eventName === "schedule";
+  if (!swept && eventName !== "issues" && eventName !== "issue_comment") { console.log("report-receive: OK — not an event this workflow handles: nothing to do"); process.exit(0); }
+  if (!repo || !token || (!swept && !eventPath)) fail("GITHUB_REPOSITORY, GITHUB_TOKEN and (for an issue event) GITHUB_EVENT_PATH are needed");
   let n = NaN;
-  try { n = Number(JSON.parse(readFileSync(eventPath, "utf8"))?.issue?.number); } catch { fail("the event file could not be read"); }
-  if (!Number.isSafeInteger(n) || n <= 0) fail("the event names no issue");
+  if (!swept) {
+    try { n = Number(JSON.parse(readFileSync(eventPath, "utf8"))?.issue?.number); } catch { fail("the event file could not be read"); }
+    if (!Number.isSafeInteger(n) || n <= 0) fail("the event names no issue");
+  }
   const dir = resolve(import.meta.dir, "..");
   let history: ((hex: string) => R.Vocab | null) | null = null;
   if (withHistory) {
     const L = await import("../server/layout"), entries = L.programList(dir).filter((e) => e.tag === "program");
     history = (hex) => vocabAt(dir, hex, (rel) => !!L.covered(rel, entries));
   }
+  const tags = releaseTags(dir);
+  const ctx: Ctx = { gh: restGh(process.env.GITHUB_API_URL || "https://api.github.com", repo, token), vocabs: vocabsFrom(head!, history), isTag: (v) => tags.has(v) };
   try {
-    const did = await reconcile(n, restGh(process.env.GITHUB_API_URL || "https://api.github.com", repo, token), vocabsFrom(head!, history));
+    const did = swept ? await sweep(ctx) : await reconcile(n, ctx);
     for (const l of did) console.log(`report-receive: ${l}`);
-    console.log(`report-receive: OK — #${n}`);
+    console.log(`report-receive: OK — ${swept ? `sweep, ${did.length} line(s)` : `#${n}`}`);
   } catch (e) { fail(String((e as Error)?.message ?? e).slice(0, 300)); }
 }

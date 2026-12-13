@@ -1,6 +1,6 @@
 name: reports
 # D123 (f): the receiving side of the problem reports APAD installs open as issues. Runs this repository's own code at
-# its default branch (issues and issue_comment events always do), never code or text from the issue: the job's `if:`
+# its default branch (issues, issue_comment, schedule and workflow_dispatch runs all do), never code or text from the issue: the job's `if:`
 # only skips issues without the report marker, and tools/report-receive.ts takes the issue number from the event file
 # and reads the issue through the API. No issue or comment text is placed in a run line. Token: issues write (labels,
 # comments, close, reopen), contents read; no secrets. Never pull_request_target.
@@ -8,9 +8,13 @@ name: reports
 # its history so --history can check a report of an older release against that release's own vocabulary).
 on:
   issues:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, closed]
   issue_comment:
     types: [created]
+  # the sweep: every open report reconciled again (repairs a dropped or failed run; writes nothing when all agree)
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
 permissions:
   contents: read
   issues: write
@@ -22,6 +26,7 @@ env:
 jobs:
   receive:
     if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event_name == 'issues' && contains(github.event.issue.body, '<!-- apad-report v1 -->')) ||
       (github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(github.event.comment.body, '<!-- apad-report-plus v1 '))
     runs-on: ubuntu-24.04
