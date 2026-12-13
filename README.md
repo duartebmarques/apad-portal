@@ -4,6 +4,8 @@ APAD is an agentic development portal fueled by Claude Code: all your projects' 
 
 Pick a project folder on this computer and work with Claude Code in it from your browser, looking exactly as Claude Code does in its own window. You start APAD by double-click and never need a terminal.
 
+The playbook is the shared rule set APAD gives every project it creates. It brings ready-made agent roles (architect, backend, frontend, docs, reviewer, qa, ux, product and release, with a coordinator that runs them in stages), which APAD installs as agent types in each project, and rules kept short on purpose: every session loads one core file of about 9 KB and reads the others only when a task calls for them.
+
 <!-- Picture: the portal with a session open goes here (a later task). -->
 
 ## What you need
