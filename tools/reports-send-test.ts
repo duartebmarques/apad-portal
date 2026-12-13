@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { FaultJournal, fromClient, places, reportVocab, type FaultRecord } from "../server/faults";
 import { installRelease, originRepo, Reporter, unmodified, type Deps, type Facts } from "../server/reports";
 import { validate, validateComment, type Vocab } from "../server/report-schema";
-import { folderFiles, pack } from "../server/release";
+import { folderFiles, pack, releaseManifest } from "../server/release";
 import { githubStandIn } from "./github-standin";
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR, MANIFEST_NAME } from "../server/layout";
@@ -58,6 +58,11 @@ function makeInstall(dir: string, publish = true): string {
   if (publish) gh.publish(TAG, "notes", [{ name: `apad-${TAG}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: new TextEncoder().encode(`${createHash("sha256").update(pkg).digest("hex")}  apad-${TAG}.apadpkg\n`) }]);
   return dir;
 }
+/** a fault of its own signature for each call (a function of server/main.ts no other case uses) */
+const USED = new Set(["api", "newProject", "githubLogin", "startError", "ensureNewRoot", "serveStatic", "integrationView", "recheck", "runCapture", "scanMachine", "greenProblem", "body", "integrateApi", "openSync", "tokenOk", "originOk", "hostOk", "serveView", "loadToken", "headerToken"]);
+const FREE = [...new Set([...readFileSync(join(APAD_DIR, "server", "main.ts"), "utf8").matchAll(/function ([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))].filter((f) => !USED.has(f) && V.words.has(f));
+let freeAt = 0;
+const uniq = (o: Partial<FaultRecord> = {}) => rec({ frames: [fr(FREE[freeAt++])], message: "failed", errorClass: "TypeError", ...o });
 let n = 0;
 function reporter(o: { recs?: FaultRecord[]; facts?: Partial<Facts>; deps?: Partial<Deps>; clock?: { t: number }; dir?: string } = {}) {
   const dir = o.dir ?? join(base, `r${n++}`), clock = o.clock ?? { t: T0 };
@@ -70,6 +75,8 @@ function reporter(o: { recs?: FaultRecord[]; facts?: Partial<Facts>; deps?: Part
 }
 /** a file as committed at HEAD (the vocabulary of a development checkout is HEAD's: a file not committed yet names no frame) */
 const headHas = (rel: string) => Bun.spawnSync(["git", "-C", APAD_DIR, "cat-file", "-e", `HEAD:${rel}`], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+/** the user's Send: with the hash of the text the preview showed (C3) */
+const us = (r: Reporter, sig: string) => { const p = r.preview(sig); return { user: true, ...(p.ok ? { hash: p.preview.hash } : {}) }; };
 const reqs = (from: number) => gh.seen.slice(from).filter((s) => s.host === "api");
 const posts = (from: number) => reqs(from).filter((s) => s.method === "POST");
 const tokenElsewhere = () => gh.seen.some((s) => (s.path + (s.search ?? "") + (s.body ?? "")).includes(TOKEN)) || gh.seen.some((s) => s.auth !== null && s.auth !== `Bearer ${TOKEN}`);
@@ -77,7 +84,7 @@ const tokenElsewhere = () => gh.seen.some((s) => (s.path + (s.search ?? "") + (s
 try {
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
-    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], { user: true }); await r.tick({ outbox: true });
+    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], us(r, sigs[0])); await r.tick({ outbox: true });
     const off = !s.ok && s.status === 409 && pv.ok && reqs(at).length === 0;
     r.setMode("auto"); await r.tick({ outbox: true }); await r.tick();
     const auto0 = reqs(at).filter((x) => x.path !== "/user").length === 0 && !r.firstSendConfirmed;
@@ -88,7 +95,7 @@ try {
   let issueSig = "";
   { // the first send: search, create; the preview's text is what GitHub got
     const { r, sigs } = reporter(), at = gh.seen.length; r.setMode("ask");
-    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], { user: true });
+    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], us(r, sigs[0]));
     const iss = gh.issues.find((i) => i.body.includes(sigs[0]));
     const list: any = await r.list();
     issueSig = sigs[0];
@@ -98,14 +105,14 @@ try {
         && list.rows[0].state === "sent" && list.rows[0].issue?.n === iss.number && list.sent[0]?.what === "issue" && r.firstSendConfirmed && list.signin.kind === "settings" && list.signin.login === "test-owner",
       JSON.stringify({ s, iss: iss?.number, reqs: reqs(at).map((x) => `${x.method} ${x.path}`), rows: list.rows, sent: list.sent }));
     check("the token went only into the Authorization header (never a path, query or body), and no answer of the page's API holds it", !tokenElsewhere() && !JSON.stringify(list).includes(TOKEN) && !JSON.stringify(pv).includes(TOKEN), "");
-    const again = await r.send(sigs[0], { user: true });
+    const again = await r.send(sigs[0], us(r, sigs[0]));
     check("the same install does not send the same signature again", !again.ok && posts(at).length === 1, JSON.stringify(again));
   }
   { // a second install: the search finds the issue → one comment; again → none; from a newer version → one more
     const clock = { t: T0 }, a = reporter({ clock, facts: { version: V_OLD } }); a.r.setMode("ask");
-    const at = gh.seen.length, s1 = await a.r.send(issueSig, { user: true }), s2 = await a.r.send(issueSig, { user: true });
+    const at = gh.seen.length, s1 = await a.r.send(issueSig, us(a.r, issueSig)), s2 = await a.r.send(issueSig, us(a.r, issueSig));
     const iss = gh.issues.find((i) => i.body.includes(issueSig))!, c1 = iss.comments.length;
-    a.facts.version = V_NEW; const s3 = await a.r.send(issueSig, { user: true });
+    a.facts.version = V_NEW; const s3 = await a.r.send(issueSig, us(a.r, issueSig));
     check("a second install: the search finds the issue → one comment (version, system, count only; valid); no second comment from the same version; one more from a newer version",
       s1.ok && s1.state === "commented" && !s2.ok && c1 === 1 && validateComment(iss.comments[0].body).ok && s3.ok && iss.comments.length === 2 && posts(at).filter((x) => /\/issues$/.test(x.path)).length === 0,
       JSON.stringify({ s1, s2, s3, comments: iss.comments.map((c) => c.body) }));
@@ -113,7 +120,7 @@ try {
   { // caps: 3 new issues a day; the 4th queued and sent the next day (outbox)
     const recs = [0, 1, 2, 3].map((i) => rec({ frames: [`${join(APAD_DIR, "server", "sessions.ts")}:ended`], message: `failed ${"x".repeat(i)}`, errorClass: ["TypeError", "RangeError", "SyntaxError", "ReferenceError"][i] }));
     const { r, sigs, clock } = reporter({ recs }); r.setMode("ask");
-    const out: any[] = []; for (const s of sigs) out.push(await r.send(s, { user: true }));
+    const out: any[] = []; for (const s of sigs) out.push(await r.send(s, us(r, s)));
     const q = existsSync(join(r.outbox, `${sigs[3]}.json`)), rowQ = ((await r.list()) as any).rows.find((x: any) => x.sig === sigs[3])?.state;
     clock.t += D; const at = gh.seen.length; await r.tick({ outbox: true });
     const sentNext = !existsSync(join(r.outbox, `${sigs[3]}.json`)) && gh.issues.some((i) => i.body.includes(sigs[3])) && posts(at).length === 1;
@@ -124,14 +131,14 @@ try {
     const CLASSES = ["TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "AbortError", "KeyError", "ValueError", "IndexError", "NameError"];
     const recs = CLASSES.map((c) => rec({ message: "failed", errorClass: c }));
     const { r, sigs } = reporter({ recs }); r.setMode("ask");
-    const at = gh.seen.length, s = await r.send(sigs[0], { user: true }), l: any = await r.list();
+    const at = gh.seen.length, s = await r.send(sigs[0], us(r, sigs[0])), l: any = await r.list();
     check("storm breaker: more than 10 new signatures within an hour pause sending (refused with its reason, no request; pausedUntil in the list)", new Set(sigs).size === 12 && !s.ok && /paused/i.test(s.error) && reqs(at).filter((x) => x.path !== "/user").length === 0 && !!l.pausedUntil && l.rows.every((x: any) => !x.canSend), JSON.stringify({ s, p: l.pausedUntil }));
   }
   { // a sign-in GitHub refuses (fine-grained token): the link path; the issue found later by search
     const { r, sigs, clock } = reporter({ recs: [rec({ frames: [fr("newProject")], message: "cannot read", errorClass: "RangeError" })] }); r.setMode("ask");
     gh.fail("POST", /\/repos\/[^/]+\/[^/]+\/issues$/, 403, { message: "Resource not accessible by personal access token" });
-    const s1 = await r.send(sigs[0], { user: true }), row1 = ((await r.list()) as any).rows[0], pv = r.preview(sigs[0]);
-    const s2 = await r.send(sigs[0], { user: true });
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), row1 = ((await r.list()) as any).rows[0], pv = r.preview(sigs[0]);
+    const s2 = await r.send(sigs[0], us(r, sigs[0]));
     const u = s2.ok && s2.open ? new URL(s2.open) : null;
     const filled = !!u && u.origin === "https://github.com" && u.pathname === `/${REPO}/issues/new` && pv.ok && u.searchParams.get("body") === pv.preview.body && u.searchParams.get("title") === pv.preview.title;
     gh.issue(REPO, pv.ok ? pv.preview.title : "", pv.ok ? pv.preview.body : ""); // the user submits it in the browser
@@ -143,7 +150,7 @@ try {
   }
   { // no sign-in at all, the issue exists: the link opens it
     const { r, sigs } = reporter({ deps: { settingsToken: () => "", apadDir: makeInstall(join(base, "install-a")) } }); r.setMode("ask");
-    const at = gh.seen.length, s = await r.send(sigs[0], { user: true }), iss = gh.issues.find((i) => i.body.includes(sigs[0]));
+    const at = gh.seen.length, s = await r.send(sigs[0], us(r, sigs[0])), iss = gh.issues.find((i) => i.body.includes(sigs[0]));
     const l: any = await r.list();
     check("no sign-in, an open issue with the signature exists → Send opens that issue (add a thumbs-up there), nothing is posted; signin kind none",
       s.ok && s.open === iss?.html_url && /thumbs-up/.test(s.text) && l.signin.kind === "none" && posts(at).length === 0 && reqs(at).every((x) => x.auth === null), JSON.stringify({ s, l: l.signin }));
@@ -151,13 +158,13 @@ try {
   { // offline → outbox → retried; a rate-limit answer → back-off 1 h
     const { r, sigs, clock } = reporter({ recs: [rec({ frames: [fr("githubLogin")], message: "cannot open", errorClass: "SyntaxError" })] }); r.setMode("ask");
     gh.fail("GET", /^\/search\/issues$/, 500, { message: "Server Error" });
-    const s1 = await r.send(sigs[0], { user: true }), q1 = existsSync(join(r.outbox, `${sigs[0]}.json`));
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), q1 = existsSync(join(r.outbox, `${sigs[0]}.json`));
     await r.tick({ outbox: true });
     const sent = gh.issues.some((i) => i.body.includes(sigs[0])) && !existsSync(join(r.outbox, `${sigs[0]}.json`));
     check("GitHub not answering → queued in the outbox (row queued); the outbox round sends it", !s1.ok && s1.state === "queued" && q1 && sent, JSON.stringify({ s1, q1, sent }));
     const b = reporter({ recs: [rec({ frames: [fr("startError")], message: "cannot write", errorClass: "SyntaxError" })], clock }); b.r.setMode("ask");
     gh.fail("POST", /\/issues$/, 403, { message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again." });
-    const s2 = await b.r.send(b.sigs[0], { user: true }), at = gh.seen.length, s3 = await b.r.send(b.sigs[0], { user: true });
+    const s2 = await b.r.send(b.sigs[0], us(b.r, b.sigs[0])), at = gh.seen.length, s3 = await b.r.send(b.sigs[0], us(b.r, b.sigs[0]));
     clock.t += H + 1000; await b.r.tick({ outbox: true });
     check("a rate-limit answer (403 secondary limit) → back off 1 h: queued, nothing asked within the hour, sent by the outbox after it",
       !s2.ok && s2.state === "queued" && !s3.ok && /wait/i.test(s3.error) && reqs(at).length > 0 && gh.issues.some((i) => i.body.includes(b.sigs[0])), JSON.stringify({ s2, s3 }));
@@ -165,13 +172,13 @@ try {
   { // closed issues: not APAD's → suppressed; released → a regression comment from a newer version only
     const a = reporter({ recs: [rec({ frames: [fr("ensureNewRoot")], message: "cannot find", errorClass: "RangeError" })] }); a.r.setMode("ask");
     const pv = a.r.preview(a.sigs[0]); if (pv.ok) gh.issue(REPO, pv.preview.title, pv.preview.body, { state: "closed", labels: ["not-apad"] });
-    const at = gh.seen.length, s = await a.r.send(a.sigs[0], { user: true }), row = ((await a.r.list()) as any).rows[0];
+    const at = gh.seen.length, s = await a.r.send(a.sigs[0], us(a.r, a.sigs[0])), row = ((await a.r.list()) as any).rows[0];
     check("closed as not APAD's → suppressed here (row: not APAD's, decided by its developer), nothing posted", s.ok && s.state === "suppressed" && row.state === "suppressed" && posts(at).length === 0, JSON.stringify({ s, row: row.state }));
     const b = reporter({ recs: [rec({ frames: [fr("serveStatic")], message: "cannot parse", errorClass: "RangeError" })], facts: { version: V_OLD } }); b.r.setMode("ask");
     const pb = b.r.preview(b.sigs[0]);
     const iss = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body, { state: "closed", labels: ["released"], comments: [{ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" }, { body: "Released in v2026.12.30-ddddddd.", author_association: "NONE", html_url: "y" }] }) : null;
-    const old = await b.r.send(b.sigs[0], { user: true });
-    b.facts.version = V_NEW; const nw = await b.r.send(b.sigs[0], { user: true }), last = iss?.comments[iss.comments.length - 1]?.body ?? "";
+    const old = await b.r.send(b.sigs[0], us(b.r, b.sigs[0]));
+    b.facts.version = V_NEW; const nw = await b.r.send(b.sigs[0], us(b.r, b.sigs[0])), last = iss?.comments[iss.comments.length - 1]?.body ?? "";
     const vc = validateComment(last);
     check("closed and released: from a version older than the release → fix on its way, nothing posted; from a newer one → one regression comment (valid, seen again after the fix); a release comment by a non-member is ignored",
       old.ok && old.state === "fix-coming" && nw.ok && nw.state === "commented" && vc.ok && vc.fields.regression === true && iss?.comments.length === 3, JSON.stringify({ old, nw, last }));
@@ -181,27 +188,27 @@ try {
     const { r, sigs, facts } = reporter({ recs: [sec] }); void facts;
     r.setMode("auto"); (r as any).s.firstSendConfirmed = true;
     const at = gh.seen.length; await r.tick(); const auto = posts(at).length;
-    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], { user: true }), adv = gh.advisories.find((x) => x.description.includes(sigs[0]));
+    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], us(r, sigs[0])), adv = gh.advisories.find((x) => x.description.includes(sigs[0]));
     check("a fault at a security-relevant site: never sent automatically; on Send it goes only as a private vulnerability report with the same checked title and body, never a public issue",
       auto === 0 && pv.ok && pv.preview.private && s.ok && s.state === "private" && !!adv && adv.summary === (pv.ok ? pv.preview.title : "") && !gh.issues.some((i) => i.body.includes(sigs[0])), JSON.stringify({ auto, s, adv: !!adv }));
   }
   { // a body that fails the check is never sent; the leak gate holds one back
     const t = reporter({ recs: [rec({ frames: [fr("integrationView")], message: "cannot close", errorClass: "TypeError" })], deps: { tamper: (b) => b + "| extra | /home/someone/secret-project |\n" } }); t.r.setMode("ask");
-    const at = gh.seen.length, s = await t.r.send(t.sigs[0], { user: true }), row = ((await t.r.list()) as any).rows[0];
+    const at = gh.seen.length, s = await t.r.send(t.sigs[0], us(t.r, t.sigs[0])), row = ((await t.r.list()) as any).rows[0];
     check("privacy: a body that fails the validator (one extra row) is never sent: no request at all, the row says held by the privacy check", !s.ok && s.state === "privacy" && row.state === "privacy" && reqs(at).filter((x) => x.path !== "/user").length === 0, JSON.stringify({ s, row: row.state }));
     const l = reporter({ recs: [rec({ frames: [fr("recheck")], message: "cannot stat", errorClass: "TypeError" })], deps: { secrets: () => [TOKEN, "server/main.ts:recheck"] } }); l.r.setMode("ask");
-    const at2 = gh.seen.length, s2 = await l.r.send(l.sigs[0], { user: true });
+    const at2 = gh.seen.length, s2 = await l.r.send(l.sigs[0], us(l.r, l.sigs[0]));
     check("privacy: a body holding one of this computer's secret values (the leak check's content rules) is held, no request", !s2.ok && s2.state === "privacy" && reqs(at2).filter((x) => x.path !== "/user").length === 0, JSON.stringify(s2));
     const nv = reporter({ recs: [rec({ frames: [fr("runCapture")], message: "cannot sync", errorClass: "TypeError" })], deps: { vocab: () => null } }); nv.r.setMode("ask");
-    const at3 = gh.seen.length, s3 = await nv.r.send(nv.sigs[0], { user: true });
+    const at3 = gh.seen.length, s3 = await nv.r.send(nv.sigs[0], us(nv.r, nv.sigs[0]));
     check("no vocabulary → no report is built, nothing sent", !s3.ok && /vocabulary/.test(s3.error) && reqs(at3).filter((x) => x.path !== "/user").length === 0, JSON.stringify(s3));
   }
   { // the user's choices
     const recs = [rec({ frames: [fr("scanMachine")], message: "cannot move", errorClass: "TypeError" }), rec({ frames: [fr("greenProblem")], message: "cannot copy", errorClass: "TypeError" }), rec({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
     const { r, sigs } = reporter({ recs }); r.setMode("ask");
     const d1 = r.dismiss(sigs[0], "one"), d2 = r.dismiss(sigs[2], "kind"), bad = [r.dismiss("v1-zz", "one"), r.dismiss(sigs[1], "all"), r.setMode("sometimes")];
-    const at = gh.seen.length, s1 = await r.send(sigs[0], { user: true }), s2 = await r.send(sigs[2], { user: true }), rows = ((await r.list()) as any).rows, asked = reqs(at).filter((x) => x.path !== "/user").length;
-    gh.fail("GET", /^\/search\/issues$/, 500); await r.send(sigs[1], { user: true }); const q = existsSync(join(r.outbox, `${sigs[1]}.json`));
+    const at = gh.seen.length, s1 = await r.send(sigs[0], us(r, sigs[0])), s2 = await r.send(sigs[2], us(r, sigs[2])), rows = ((await r.list()) as any).rows, asked = reqs(at).filter((x) => x.path !== "/user").length;
+    gh.fail("GET", /^\/search\/issues$/, 500); await r.send(sigs[1], us(r, sigs[1])); const q = existsSync(join(r.outbox, `${sigs[1]}.json`));
     r.setMode("off"); const emptied = !existsSync(r.outbox);
     check("Not this one and Never this kind: those rows say not sent and Send is refused without a report request (only the sign-in's login is asked, to show it); bad values are refused naming the field; Stop reporting (off) empties the queue",
       d1.ok && d2.ok && bad.every((x) => !x.ok) && !s1.ok && !s2.ok && asked === 0 && rows.filter((x: any) => x.state === "dismissed").length === 2 && q && emptied,
@@ -215,27 +222,27 @@ try {
     rmSync(join(inst, "server", "b.ts"));
     // an intact install: its first Send fetches the release's manifest (package + checksum), then sends
     const ok1 = reporter({ dir: join(base, "inst-ok"), recs: [rec({ frames: [fr("body")], message: "cannot bind", errorClass: "TypeError" })], deps: { apadDir: inst } }); ok1.r.setMode("ask");
-    const l0: any = await ok1.r.list(), s0 = await ok1.r.send(ok1.sigs[0], { user: true });
+    const l0: any = await ok1.r.list(), s0 = await ok1.r.send(ok1.sigs[0], us(ok1.r, ok1.sigs[0]));
     const fetched = gh.seen.some((x) => x.path.endsWith(`/releases/tags/${TAG}`));
     // the program file AND its own manifest changed together: the published manifest still tells
     writeFileSync(join(inst, "server", "a.ts"), "export const a = 3;\n");
     const m0 = JSON.parse(readFileSync(join(inst, MANIFEST_NAME), "utf8")); m0.files["server/a.ts"].sha256 = createHash("sha256").update(readFileSync(join(inst, "server", "a.ts"))).digest("hex"); writeFileSync(join(inst, MANIFEST_NAME), JSON.stringify(m0));
     const m = reporter({ dir: join(base, "inst-state"), deps: { apadDir: inst } }); m.r.setMode("ask");
-    const at = gh.seen.length, s = await m.r.send(m.sigs[0], { user: true }), l: any = await m.r.list();
+    const at = gh.seen.length, s = await m.r.send(m.sigs[0], us(m.r, m.sigs[0])), l: any = await m.r.list();
     check("only unmodified installs report, judged by the published release's manifest: equal → sent after fetching it once; a changed file or an unlisted program file → modified; an install whose file AND own manifest were both changed is refused, no report request",
-      l0.eligible === true && s0.ok && fetched && intact === null && changed === "modified" && extra === "modified" && !s.ok && /differ from the release/.test(s.error) && l.eligible === false && l.notEligible?.reason === "modified"
+      l0.eligible === null && s0.ok && fetched && intact === null && changed === "modified" && extra === "modified" && !s.ok && /differ from the release/.test(s.error) && l.eligible === false && l.notEligible?.reason === "modified"
         && reqs(at).filter((x) => x.path !== "/user" && !x.path.includes("/releases/")).length === 0,
       JSON.stringify({ l0: l0.eligible, s0, fetched, intact, changed, extra, s, l: l.notEligible }));
     // the release's manifest cannot be had (not published here): held, reason no-manifest, nothing sent
     const un = makeInstall(join(base, "install-unpub"), false); writeFileSync(join(un, MANIFEST_NAME), readFileSync(join(un, MANIFEST_NAME), "utf8").replace(COMMIT, "abcdef0123456789abcdef0123456789abcdef01"));
     const h = reporter({ dir: join(base, "inst-held"), deps: { apadDir: un } }); h.r.setMode("ask");
-    const at2 = gh.seen.length, hs = await h.r.send(h.sigs[0], { user: true }), hl: any = await h.r.list(), row = hl.rows[0];
+    const at2 = gh.seen.length, hs = await h.r.send(h.sigs[0], us(h.r, h.sigs[0])), hl: any = await h.r.list(), row = hl.rows[0];
     const plain = join(base, "plain"); mkdirSync(plain, { recursive: true });
     check("the published manifest cannot be fetched → the report is held (state held, reason no-manifest), nothing is sent; a copy without a program list → no-manifest",
       !hs.ok && hs.state === "held" && row.state === "held" && row.reason === "no-manifest" && posts(at2).length === 0 && installRelease(plain) === null, JSON.stringify({ hs, row }));
     gh.setLogin("someone-else");
     const dv = reporter({ recs: [rec({ frames: [fr("integrateApi")], message: "cannot list", errorClass: "TypeError" })] }); gh.setLogin("someone-else"); dv.r.setMode("ask");
-    const s2 = await dv.r.send(dv.sigs[0], { user: true });
+    const s2 = await dv.r.send(dv.sigs[0], us(dv.r, dv.sigs[0]));
     check("a development checkout reports only when its sign-in owns APAD's repository (another login → refused, nothing posted)", !s2.ok && /owns APAD's repository/.test(s2.error), JSON.stringify(s2));
     gh.setLogin("test-owner");
   }
@@ -243,9 +250,40 @@ try {
     const { r, sigs } = reporter({ recs: [rec({ frames: [fr("openSync")], message: "cannot kill", errorClass: "TypeError" })] }); r.setMode("ask");
     (r as any).login = { tok: createHash("sha256").update(TOKEN).digest("hex"), login: "test-owner", at: T0 }; // known before the switch-off
     const keep = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API;
-    const at = gh.seen.length, s = await r.send(sigs[0], { user: true });
+    const at = gh.seen.length, s = await r.send(sigs[0], us(r, sigs[0]));
     process.env.APAD_TEST_GITHUB_API = keep;
     check("APAD_NO_FETCH (a test run without a stand-in): no request is made; the report is queued", !s.ok && s.state === "queued" && gh.seen.length === at, JSON.stringify(s));
+  }
+  { // C1 + C2: the outbox remembers who chose a send; a mode switch wins over a send under way
+    const { r, sigs } = reporter({ recs: [uniq(), uniq()] }); r.setMode("auto");
+    (r as any).s.firstSendConfirmed = true;
+    gh.fail("GET", /^\/search\/issues$/, 500, { message: "down" }, 2);
+    await r.send(sigs[0], { user: false }); await r.send(sigs[1], us(r, sigs[1]));
+    const q0 = readdirSync(r.outbox).sort();
+    r.setMode("ask"); const q1 = readdirSync(r.outbox).sort();
+    const at = gh.seen.length; await r.tick({ outbox: true });
+    const sentUser = gh.issues.some((i) => i.body.includes(sigs[1])), sentAuto = gh.issues.some((i) => i.body.includes(sigs[0]));
+    check("C1: an outbox entry keeps who chose it: switching from auto to ask removes the automatic mode's entry (never posted), the user's own Send stays and is sent by the outbox in ask mode",
+      q0.length === 2 && q1.join() === `${sigs[1]}.json` && sentUser && !sentAuto && reqs(at).length > 0, JSON.stringify({ q0, q1, sentUser, sentAuto }));
+    const inst = makeInstall(join(base, "install-c2"));
+    let rr: Reporter | null = null;
+    const c2 = reporter({ recs: [uniq()], deps: { apadDir: inst, releaseManifest: async (repo, tag, a) => { rr!.setMode("off"); return releaseManifest(repo, tag, a); } } }); rr = c2.r; c2.r.setMode("ask");
+    const at2 = gh.seen.length, s2 = await c2.r.send(c2.sigs[0], us(c2.r, c2.sigs[0]));
+    check("C2: Stop reporting while a send waits on GitHub: the send stops there (no search, no issue) and leaves nothing in the outbox",
+      !s2.ok && reqs(at2).filter((x) => !x.path.includes("/releases/")).length === 0 && !existsSync(c2.r.outbox) && c2.r.mode === "off", JSON.stringify({ s2, reqs: reqs(at2).map((x) => x.path) }));
+  }
+  { // C3: the user's Send must name the text it was shown
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const at = gh.seen.length, none = await r.send(sigs[0], { user: true }), wrong = await r.send(sigs[0], { user: true, hash: "0".repeat(64) }), bad = await r.send(sigs[0], { user: true, hash: "x" as any });
+    const conf0 = r.firstSendConfirmed, asked = reqs(at).length, ok = await r.send(sigs[0], us(r, sigs[0]));
+    check("C3: a Send without the preview's hash, or with another text's hash, is refused (409, state changed), sends nothing and does not count as the first confirmation; a malformed hash is 400; the shown text's hash sends",
+      !none.ok && none.state === "changed" && none.status === 409 && !wrong.ok && wrong.state === "changed" && !bad.ok && bad.status === 400 && !conf0 && asked === 0 && ok.ok && r.firstSendConfirmed,
+      JSON.stringify({ none, wrong, bad, conf0, asked, ok }));
+  }
+  { // C4: nothing asked of GitHub before the first confirmation, not even who is signed in
+    const { r } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const at = gh.seen.length, l: any = await r.list(); await r.tick({ outbox: true });
+    check("C4: before the first confirmed send nothing is asked of GitHub (no GET /user): eligibility shows as not yet checked (null), no login shown", gh.seen.length === at && l.eligible === null && l.signin.login === undefined && l.signin.kind === "settings", JSON.stringify({ n: gh.seen.length - at, e: l.eligible, s: l.signin }));
   }
   { // F1: the fault folder is read safely
     const usage = join(base, "usage-f1"), dir = join(usage, "s1.faults"), elsewhere = join(base, "elsewhere"); mkdirSync(dir, { recursive: true }); mkdirSync(elsewhere, { recursive: true });
@@ -357,10 +395,10 @@ setInterval(() => {}, 1000);
     const bad = [await call("POST", "/api/reports/mode", { mode: "loud" }), await call("GET", "/api/reports/preview?sig=nope"), await call("POST", "/api/reports/send", { sig: "x" }), await call("POST", "/api/reports/send", { sig, path: "carrier-pigeon" }), await call("POST", "/api/reports/dismiss", { sig, scope: "all" }), await call("POST", "/api/reports/mode", "x")];
     check("server: malformed input to each reports route is refused with 400 and a message naming the field", bad.every((x) => x.status === 400 && typeof x.j?.error === "string"), JSON.stringify(bad));
     const m = await call("POST", "/api/reports/mode", { mode: "ask" }), l1 = await call("GET", "/api/reports"), pv = await call("GET", `/api/reports/preview?sig=${sig}`);
-    const s = await call("POST", "/api/reports/send", { sig }), iss = gh.issues.find((i) => i.repo === repo && i.body.includes(sig)), l2 = await call("GET", "/api/reports");
-    check("server: opt in (ask), the sign-in is the settings' token with its login, the preview is the exact text, Send creates the issue with it and the row and the Sent list say so; no answer holds the token",
-      m.j?.mode === "ask" && l1.j.signin.kind === "settings" && l1.j.signin.login === repo.split("/")[0] && l1.j.eligible === true && pv.status === 200 && pv.j.repo === repo && pv.j.path === "api"
-        && s.status === 200 && s.j.state === "sent" && iss?.body === pv.j.body && iss?.title === pv.j.title && l2.j.rows.find((x: any) => x.sig === sig)?.issue?.n === iss?.number && l2.j.sent[0]?.n === iss?.number && l2.j.firstSendConfirmed === true
+    const s = await call("POST", "/api/reports/send", { sig, hash: pv.j?.hash }), iss = gh.issues.find((i) => i.repo === repo && i.body.includes(sig)), l2 = await call("GET", "/api/reports");
+    check("server: opt in (ask): the sign-in is the settings' token, its login and eligibility not asked of GitHub before the first confirmed send; the preview is the exact text, Send creates the issue with it and the row and the Sent list say so; no answer holds the token",
+      m.j?.mode === "ask" && l1.j.signin.kind === "settings" && l1.j.signin.login === undefined && l1.j.eligible === null && pv.status === 200 && pv.j.repo === repo && pv.j.path === "api"
+        && s.status === 200 && s.j.state === "sent" && iss?.body === pv.j.body && iss?.title === pv.j.title && l2.j.rows.find((x: any) => x.sig === sig)?.issue?.n === iss?.number && l2.j.sent[0]?.n === iss?.number && l2.j.firstSendConfirmed === true && l2.j.signin.login === repo.split("/")[0] && l2.j.eligible === true
         && ![l1, pv, s, l2].some((x) => JSON.stringify(x.j).includes(TOKEN)) && !tokenElsewhere(),
       JSON.stringify({ m: m.j, l1: l1.j?.signin, pv: pv.j, s: s.j }));
     // S8: a session's fault folder

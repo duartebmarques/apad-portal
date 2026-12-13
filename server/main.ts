@@ -1207,7 +1207,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/reports/send" && req.method === "POST") {
     const b = await body(req);
     if (b?.path !== undefined && b.path !== "link") return json({ error: "path: only link may be chosen" }, 400);
-    const r = await reporter.send(b?.sig, { user: true, ...(b?.path === "link" ? { prefer: "link" as const } : {}) });
+    const r = await reporter.send(b?.sig, { user: true, hash: b?.hash, ...(b?.path === "link" ? { prefer: "link" as const } : {}) }); // C3: the hash of the text the preview showed
     return r.ok ? json({ state: r.state, text: r.text, ...(r.open ? { open: r.open } : {}) }) : json({ error: r.error, ...(r.state ? { state: r.state } : {}) }, r.status);
   }
   if (p === "/api/reports/dismiss" && req.method === "POST") { const b = await body(req); const r = reporter.dismiss(b?.sig, b?.scope); return r.ok ? json({ state: r.state }) : json({ error: r.error }, r.status); }
