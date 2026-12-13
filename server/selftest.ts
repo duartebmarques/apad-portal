@@ -32,7 +32,7 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "agents", "python", "hud", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
@@ -453,10 +453,35 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
+}
+
+// ================= the reattach nudge reaches a program busy when the signals land =================
+async function nudgePhase() {
+  if (WINS) { log("skip: nudge phase on Windows (ConPTY tells a program of a new size only when it reads its input raw: KNOWN_ISSUES)"); return; }
+  // a program busy 300 ms at a time that writes one line per size change it sees; three reattaches at the same size
+  // must each give one: with the size put back after 80 ms most are missed (3 of 10 seen), after 1 s none
+  const busy = join(tmp, "busy-tui.ts");
+  writeFileSync(busy, `process.stdout.on("resize", () => process.stdout.write("RESIZED " + process.stdout.columns + "\\n"));\nprocess.stdout.write("BUSY READY\\n");\nsetInterval(() => { const t = Date.now(); while (Date.now() - t < 300) {} }, 10);\n`);
+  const s = await startServer(cfgFile("nudge.md", `"${process.execPath}" "${busy}"`), join(tmp, "state-nudge"));
+  try {
+    const A = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+    const sess = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: A, body: JSON.stringify({ path: proj, cols: 100, rows: 30 }) })).json() as any).session;
+    if (sess?.pid) spawnedPids.push(sess.pid);
+    const url = `ws://${s.host}/ws/${sess?.id}?token=${encodeURIComponent(s.token)}`;
+    const v0 = new Viewer(url); await v0.ready(); const up = await v0.see("BUSY READY", 15000); await v0.close();
+    const got: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const v = new Viewer(url); await v.ready(); await until(() => v.text.length > 0, 2000);
+      const n = (v.text.match(/RESIZED/g) ?? []).length; v.resize(100, 30); // the same size: the server nudges
+      const r = await v.see(new RegExp(`(RESIZED[\\s\\S]*){${n + 1}}`), 4000); got.push(r.ok ? "redrew" : r.seen.slice(0, 160)); await v.close();
+    }
+    check("reattach nudge: a program busy 300 ms at a time sees the size change on each of 3 reattaches", up.ok && got.every((g) => g === "redrew"), JSON.stringify({ up: up.ok ? "ok" : up.seen, got }));
+    if (sess?.id) await fetch(`${s.base}/api/sessions/${sess.id}`, { method: "DELETE", headers: A });
+  } finally { await stopServer(s); }
 }
 
 // ================= phase 3 (M2/M3): wrapper, usage capture/push, persistence, resume, labels, git info =================
