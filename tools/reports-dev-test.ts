@@ -128,22 +128,23 @@ try {
     const i5 = gh.issue(REPO, r5.title, r5.body, { state: "closed", labels: ["apad-report", "fixed-unreleased"], comments: [{ body: `<!-- apad-fixed v1 sig=${r5.sig} commit=${FIX} -->\nFixed by ${FIX}.\n`, author_association: "NONE", html_url: "x" }] });
     const i6 = gh.issue(REPO, r6.title, r6.body, { state: "closed", labels: ["apad-report", "fixed-unreleased"], comments: [{ body: `<!-- apad-fixed v1 sig=${r6.sig} commit=${LOCAL} -->\nFixed by ${LOCAL}.\n`, author_association: "OWNER", html_url: "x" }] });
     const old = await D.fixedForRelease(C0, false, a), now = await D.fixedForRelease(FIX, false, a), sup = await D.suppressedSince("", a), supLater = await D.suppressedSince("2999-01-01T00:00:00Z", a);
-    const fixes = now.ok ? now.v.fixed.map((f) => f.sig) : [], lines = D.machineLines(fixes, sup.ok ? sup.v : []);
-    const notes = compose({ tag: "v2026.12.20-1234567", notes: "APAD gets better.\n\n### After updating\nNothing to do.", machine: lines }), back = reportLines(notes);
+    const fixes = now.ok ? now.v.fixed.map((f) => f.sig) : [], lines = D.machineLines(now.ok ? now.v.fixed : [], sup.ok ? sup.v : []);
+    const notes = compose({ tag: "v2026.12.20-1234567", notes: "APAD gets better.\n\n### After updating\nNothing to do.", machine: lines }), back = reportLines(notes, "v2026.12.20-1234567");
     check("release lines: a fixed-unreleased report whose maintainer's fixed comment names a commit in the release is listed (one released before its fix is not); a fixed comment by another account, or a fix not in the release, leaves the report out and says why; not-apad reports closed since the last release are suppressed (none closed after a later date); the lines sit below the page-only marker and read back exactly; What is new never shows them",
       old.ok && old.v.fixed.length === 0 && now.ok && fixes.join() === r1.sig && now.v.skipped.some((x) => x.startsWith(`apad-test#${i5.number}: no fixed comment`)) && now.v.skipped.some((x) => x.startsWith(`apad-test#${i6.number}: its fix`))
         && sup.ok && sup.v.join() === r2.sig && supLater.ok && supLater.v.length === 0 && lines[0] === `Fixes reports: ${r1.sig}` && lines[1] === `Suppressed reports: ${r2.sig}`
-        && notes.indexOf("Fixes reports:") > notes.indexOf("<!-- apad:page-only -->") && back.fixes.join() === r1.sig && back.suppressed.join() === r2.sig && !plain(notes).includes("reports:") && !plain(`x\n${lines.join("\n")}\n`).includes("reports:"),
+        && notes.indexOf("Fixes reports:") > notes.indexOf("<!-- apad:page-only -->") && JSON.stringify(back.fixes) === JSON.stringify([{ sig: r1.sig, in: "v2026.12.20-1234567" }]) && back.suppressed.join() === r2.sig && !plain(notes).includes("reports:") && !plain(`x\n${lines.join("\n")}\n`).includes("reports:"),
       JSON.stringify({ old, now, sup, lines }));
     gh.setCommenter("test-owner", "OWNER");
     const pre = await D.markReleased(now.ok ? now.v.fixed : [], "v2026.12.20-1234567", true, a);
     const again = await D.fixedForRelease(FIX, false, a), againPre = await D.fixedForRelease(FIX, true, a);
+    const relisted = D.machineLines(again.ok ? again.v.fixed : [], []), relistedBack = reportLines(relisted.join("\n"), "v2026.12.21-7654321");
     const reg = await D.markReleased(again.ok ? again.v.fixed : [], "v2026.12.21-7654321", false, a), after = await D.fixedForRelease(FIX, false, a);
     const rc = i1.comments.map((x) => x.body.trim()).filter((x) => x.startsWith("Released in"));
-    check("after publishing: \"Released in <tag> (pre-release)\" and the released label (fixed-unreleased removed last); a later pre-release lists it no more, the next regular release lists it again and says \"Released in <tag>\"; after that no release lists it",
-      pre.failed.length === 0 && again.ok && again.v.fixed.map((f) => f.sig).join() === r1.sig && againPre.ok && againPre.v.fixed.length === 0 && reg.failed.length === 0 && after.ok && after.v.fixed.length === 0
+    check("after publishing: \"Released in <tag> (pre-release)\" and the released label (fixed-unreleased removed last); a later pre-release lists it no more, the next regular release lists it again naming the pre-release that first held the fix (`v1-…@<tag>`, read back as that first release) and says \"Released in <tag>\"; after that no release lists it",
+      pre.failed.length === 0 && again.ok && again.v.fixed.map((f) => f.sig).join() === r1.sig && relisted[0] === `Fixes reports: ${r1.sig}@v2026.12.20-1234567` && JSON.stringify(relistedBack.fixes) === JSON.stringify([{ sig: r1.sig, in: "v2026.12.20-1234567" }]) && againPre.ok && againPre.v.fixed.length === 0 && reg.failed.length === 0 && after.ok && after.v.fixed.length === 0
         && rc.join("|") === "Released in v2026.12.20-1234567 (pre-release)|Released in v2026.12.21-7654321" && i1.labels.includes("released") && !i1.labels.includes("fixed-unreleased") && !tokenElsewhere(),
-      JSON.stringify({ pre, again, againPre, reg, rc, labels: i1.labels }));
+      JSON.stringify({ pre, again, againPre, relisted, reg, rc, labels: i1.labels }));
   }
   { // the install's update check reads the lines of the newest release
     const dir = join(base, "install"); mkdirSync(dir, { recursive: true });
@@ -152,7 +153,7 @@ try {
     gh.publish("v2026.12.20-1234567", compose({ tag: "v2026.12.20-1234567", notes: `APAD gets better.\n\nFixes reports: ${forged} (said in the notes, not a machine line)\n\n### After updating\nNothing to do.`, machine: [`Fixes reports: ${r1.sig}`, `Suppressed reports: ${r2.sig}`] }), []);
     const c = await releaseCheck(dir, { gh: null });
     check("update check: the newest release's machine lines give the fixed and suppressed signatures (a line in the notes' own text that is not exactly a machine line is ignored); the notes shown keep none of them",
-      c.state === "available" && c.fixes?.join() === r1.sig && c.suppressed?.join() === r2.sig && !c.notes?.includes(r1.sig) && !c.fixes?.includes(forged), JSON.stringify(c));
+      c.state === "available" && JSON.stringify(c.fixes) === JSON.stringify([{ sig: r1.sig, in: "v2026.12.20-1234567" }]) && c.suppressed?.join() === r2.sig && !c.notes?.includes(r1.sig), JSON.stringify(c));
   }
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
 finally { gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }

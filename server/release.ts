@@ -172,7 +172,7 @@ function refused(status: number, headers: Headers, a: Auth | null, repo: string)
 }
 
 export interface Asset { name: string; size: number; url: string }
-export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null; fixes: string[]; suppressed: string[] }
+export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null; fixes: Fix[]; suppressed: string[] }
 /** `v2026.01.02-abc1234` → version "2026-01-02 abc1234" (the manifest's own form), its date and short commit. */
 export function parseTag(tag: string): { version: string; date: string; sha7: string } {
   const m = tag.match(/^v(\d{4})\.(\d{2})\.(\d{2})-([0-9a-f]{7,40})$/);
@@ -183,17 +183,22 @@ export const tagFor = (committed: string, commit: string) => `v${committed.slice
 /** The line the release tool (tools/release-notes.ts) puts between a release's notes and the download hint, which is
  *  for the Releases page only. */
 export const PAGE_ONLY = "<!-- apad:page-only -->";
-/** D123 h: the machine lines `./apad release` adds below PAGE_ONLY: the report signatures this release fixes, and those
- *  its developer closed as not APAD's (or not reproducible) since the last release. */
+/** D123 h: the machine lines `./apad release` adds below PAGE_ONLY: the report signatures this release fixes (a
+ *  signature whose fix was first published in an earlier release, a pre-release, carries that release: `v1-…@<tag>`;
+ *  plain = first in this release), and those its developer closed as not APAD's (or not reproducible) since the last
+ *  release. */
 export const FIXES_LINE = "Fixes reports:", SUPPRESSED_LINE = "Suppressed reports:";
-const MACHINE_RE = /^(Fixes reports|Suppressed reports):((?: v1-[0-9a-f]{12})+)\s*$/;
-/** The signatures of a release's notes' machine lines (exact lines only; anything else in the notes is ignored). */
-export function reportLines(body: unknown): { fixes: string[]; suppressed: string[] } {
-  const out = { fixes: [] as string[], suppressed: [] as string[] };
+const TAG = "v\\d{4}\\.\\d{2}\\.\\d{2}-[0-9a-f]{7}";
+const MACHINE_RE = new RegExp(`^(?:Fixes reports:((?: v1-[0-9a-f]{12}(?:@${TAG})?)+)|Suppressed reports:((?: v1-[0-9a-f]{12})+))\\s*$`);
+export interface Fix { sig: string; /** the first release that held the fix */ in: string }
+/** The signatures of a release's notes' machine lines (exact lines only; anything else in the notes is ignored);
+ *  `tag` = the release itself (a fix listed plainly was first released in it). */
+export function reportLines(body: unknown, tag: string): { fixes: Fix[]; suppressed: string[] } {
+  const out = { fixes: [] as Fix[], suppressed: [] as string[] };
   for (const l of String(body ?? "").replace(/\r\n?/g, "\n").split("\n")) {
     const m = l.match(MACHINE_RE); if (!m) continue;
-    const to = m[1] === "Fixes reports" ? out.fixes : out.suppressed;
-    for (const s of m[2].trim().split(" ")) if (to.length < 2000 && !to.includes(s)) to.push(s);
+    if (m[1]) for (const t of m[1].trim().split(" ")) { const [sig, first] = t.split("@"); if (out.fixes.length < 2000 && !out.fixes.some((x) => x.sig === sig)) out.fixes.push({ sig, in: first ?? tag }); }
+    else for (const sig of m[2].trim().split(" ")) if (out.suppressed.length < 2000 && !out.suppressed.includes(sig)) out.suppressed.push(sig);
   }
   return out;
 }
@@ -228,7 +233,7 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   if (!tag) return { ok: false, error: "GitHub's answer names no release. Try again later. Nothing was changed." };
   const assets: Asset[] = (Array.isArray(j.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
   const pkgs = assets.filter((x) => x.name.endsWith(PKG_EXT));
-  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body) } };
+  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body, tag) } };
 }
 
 /** D123 Q7: the program manifest of the published release `tag` of `repo`, as the update core trusts a release: its
@@ -309,7 +314,7 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
 /** D90: said wherever a pre-release is offered. */
 export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
-export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: string[]; suppressed?: string[] }
+export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
 const authOf = (o: Opts) => auth(o.token ?? "", o.gh === undefined ? (Bun.which("gh") ? [Bun.which("gh")!] : null) : o.gh);
 

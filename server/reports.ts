@@ -124,10 +124,11 @@ interface StateFile {
   /** what a development copy's eligibility check learned, with the sign-in it was checked against ("none", or kind:login,
    *  never the token) and when; used while that sign-in is the one here, dropped when it changes */
   verdict?: { v: NotEligible | null; who: string; at: number };
-  /** SPEC D123 h: signatures a newer release lists as fixed (its notes' `Fixes reports:` line, read by the update
-   *  check), with that release's tag and the version this install ran when it learnt it; true only while it still runs
-   *  that version (after updating past the fix a repeat is the regression path) */
-  fixed: Record<string, { tag: string; from: string }>;
+  /** SPEC D123 h: signatures a release the update check saw lists as fixed (its notes' `Fixes reports:` line): the
+   *  release that listed it (`tag`, the one to update to) and the first release that held the fix (`first`; a regular
+   *  release re-lists a fix first published in a pre-release). Judged against the running version each time: the row
+   *  is "fixed" only while this version is older than `first` (report-rules listed "ahead"). */
+  fixed: Record<string, { tag: string; first: string }>;
 }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
@@ -187,7 +188,7 @@ export class Reporter {
     return { ...e, mode: MODES.includes(j.mode) ? j.mode : "off", firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
       done: obj(j.done), sent: Array.isArray(j.sent) ? j.sent : [], issues: obj(j.issues), held: obj(j.held), opened: obj(j.opened), manifestFailAt: Number(j.manifestFailAt) || 0,
       cannotFile: (Array.isArray(j.cannotFile) ? j.cannotFile : []).filter((x: any) => typeof x?.repo === "string" && typeof x?.who === "string" && typeof x?.at === "number"),
-      fixed: Object.fromEntries(Object.entries(obj(j.fixed)).filter(([k, x]: [string, any]) => SIG.test(k) && VERSION_RE.test(String(x?.tag)) && VERSION_RE.test(String(x?.from))).map(([k, x]: [string, any]) => [k, { tag: x.tag, from: x.from }])),
+      fixed: Object.fromEntries(Object.entries(obj(j.fixed)).filter(([k, x]: [string, any]) => SIG.test(k) && VERSION_RE.test(String(x?.tag)) && VERSION_RE.test(String(x?.first))).map(([k, x]: [string, any]) => [k, { tag: x.tag, first: x.first }])),
       day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true,
       ...(j.verdict && typeof j.verdict.who === "string" && typeof j.verdict.at === "number" && (j.verdict.v === null || Object.hasOwn(NOT_ELIGIBLE, j.verdict.v)) ? { verdict: { v: j.verdict.v, who: j.verdict.who, at: j.verdict.at } } : {}) };
   }
@@ -348,13 +349,13 @@ export class Reporter {
   /** Everything the table needs about one signature, with time applied here (fresh = searched within a day). */
   private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
     const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig], now = this.now(), a = this.signIn();
-    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.fixedIn(sig) ? "fixed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
-    const known: Rules.Known = !iss ? "none" : iss.state === "open" ? "open" : iss.releasedIn && this.newerThan(iss.releasedIn) ? "closed-released" : "closed";
+    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
+    const known: Rules.Known = !iss ? "none" : iss.state === "open" ? "open" : iss.releasedIn && this.holds(iss.releasedIn) ? "closed-released" : "closed"; // this version holds the fix: a repeat is a regression
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
       did: last ? last.what : "nothing", own: done.some((d) => d.what === "issue"), newer: !!last && this.newerThan(last.version),
-      pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none" };
+      pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none", listed: this.listed(sig) };
   }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
   private stateFrom(r: FaultRow, f: Rules.SigFacts): RowState { const st = Rules.rowState(f); return st === "waiting" ? r.state : st; }
@@ -400,24 +401,35 @@ export class Reporter {
       ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };
   }
-  /** The release that fixes `sig`, as a newer release's notes said while this install runs the version it ran then; "" = none. */
-  private fixedIn(sig: string): string { const x = this.s.fixed[sig]; return x && x.from === this.d.facts().version ? x.tag : ""; }
+  /** Does this version hold a fix first released in `first` (that release, or a later day)? */
+  private holds(first: string): boolean { return this.d.facts().version === first || this.newerThan(first); }
+  /** What the release notes the update check saw say of `sig` for this version (report-rules Listed). */
+  private listed(sig: string): Rules.Listed { const x = this.s.fixed[sig]; return !x || !VERSION_RE.test(this.d.facts().version) ? "no" : this.holds(x.first) ? "held" : "ahead"; }
+  /** The release to update to for a fix this version does not hold yet; "" = none. */
+  private fixedIn(sig: string): string { return this.listed(sig) === "ahead" ? this.s.fixed[sig].tag : ""; }
   /** SPEC D123 h: what the update check (D68, D118) found in the newest release's notes, with no request of its own:
-   *  `Suppressed reports:` signatures are never sent again (decided by APAD's developer); `Fixes reports:` signatures of
-   *  a release newer than this install (state available) show "Fixed in <tag>" and offer no Send on this version.
-   *  Returns whether a signature of this install's list is among the fixes (the update offer says so). */
+   *  `Suppressed reports:` signatures are never sent again (decided by APAD's developer); each `Fixes reports:`
+   *  signature is kept with the release that listed it and the first release that held its fix: while this version is
+   *  older than that first release the row shows "Fixed in <tag>" and offers no Send; a version that holds the fix
+   *  sends as before (a repeat is the regression path). Returns whether a fault of this install's list is fixed in a
+   *  release it does not run yet (the update offer says so). */
   learnRelease(c: { state?: string; tag?: string; fixes?: unknown; suppressed?: unknown }): boolean {
     const v = this.d.facts().version, sigs = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string" && SIG.test(y)).slice(0, 2000) : []);
-    if (!VERSION_RE.test(v)) return false; // a development checkout is updated by git, not by releases
+    if (!VERSION_RE.test(v) || c.state === "error" || typeof c.tag !== "string" || !VERSION_RE.test(c.tag)) return false; // a development checkout is updated by git, not by releases
     let changed = false;
-    for (const [k, x] of Object.entries(this.s.fixed)) if (x.from !== v) { delete this.s.fixed[k]; changed = true; } // learnt on another version
     for (const sig of sigs(c.suppressed)) if (!this.s.suppressed.includes(sig)) { this.s.suppressed.push(sig); this.unqueue(sig); changed = true; }
     if (this.s.suppressed.length > 4000) { this.s.suppressed = this.s.suppressed.slice(-4000); changed = true; }
-    const fixes = c.state === "available" && typeof c.tag === "string" && VERSION_RE.test(c.tag) ? sigs(c.fixes) : [];
-    for (const sig of fixes) if (this.s.fixed[sig]?.tag !== c.tag || this.s.fixed[sig]?.from !== v) { this.s.fixed[sig] = { tag: c.tag!, from: v }; this.unqueue(sig); changed = true; }
+    const fixes = (Array.isArray(c.fixes) ? c.fixes : []).slice(0, 2000).flatMap((x: any) => (SIG.test(String(x?.sig)) && VERSION_RE.test(String(x?.in)) ? [{ sig: String(x.sig), first: String(x.in) }] : []));
+    for (const x of fixes) {
+      const had = this.s.fixed[x.sig];
+      if (had && had.tag >= c.tag && had.first === x.first) continue; // known from this release or a later one
+      this.s.fixed[x.sig] = { tag: c.tag, first: x.first }; changed = true;
+      if (!this.holds(x.first)) this.unqueue(x.sig);
+    }
+    const keys = Object.keys(this.s.fixed); if (keys.length > 4000) { for (const k of keys.slice(0, keys.length - 4000)) delete this.s.fixed[k]; changed = true; }
     if (changed) this.save();
     const mine = new Set(this.d.journal.rows(this.now()).map((r) => r.sig));
-    return fixes.some((s) => mine.has(s) && !this.s.suppressed.includes(s));
+    return fixes.some((x) => mine.has(x.sig) && !this.s.suppressed.includes(x.sig) && !this.holds(x.first));
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
 
@@ -490,11 +502,18 @@ export class Reporter {
     return { ok: true, issue: { repo, n: i.number, url: i.html_url, state: i.state === "closed" ? "closed" : "open", labels: (i.labels ?? []).map((l: any) => String(l?.name ?? l)).filter(Boolean), at: this.now() } };
   }
   /** The release a closed issue's fix came in, from the release comment of the repository's owner or members. */
+  /** The first release of the issue's latest fix: the first "Released in <tag>" (a pre-release too) after the newest
+   *  fixed marker, both by the repository's owner, a member or a collaborator; a later regular release that lists the
+   *  same fix again does not move it, so a version holding the fix is newer than or equal to this tag. */
   private async releasedIn(iss: Issue, a: Auth | null): Promise<string> {
     const r = await api("GET", `/repos/${iss.repo}/issues/${iss.n}/comments?per_page=100`, a);
     if (!r.ok || r.status !== 200 || !Array.isArray(r.json)) return "";
     let tag = "";
-    for (const c of r.json) if (["OWNER", "MEMBER", "COLLABORATOR"].includes(c?.author_association)) { const m = String(c?.body ?? "").match(/^Released in (v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7})\b/m); if (m) tag = m[1]; }
+    for (const c of r.json) if (["OWNER", "MEMBER", "COLLABORATOR"].includes(c?.author_association)) {
+      const body = String(c?.body ?? "");
+      if (body.startsWith("<!-- apad-fixed v1 ")) { tag = ""; continue; } // a new fix: its own first release counts
+      const m = body.match(/^Released in (v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7})\b/m); if (m && !tag) tag = m[1];
+    }
     return tag;
   }
   /** Is this install's version newer than the release `tag` (a later commit day; `dev` never is)? */

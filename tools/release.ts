@@ -165,7 +165,7 @@ else {
   else { reportFixes = fx.v.fixed; reportSuppressed = sp.v; for (const k of fx.v.skipped) console.error(`release${dry ? " (dry run)" : ""}: report left out: ${k}`); }
   if (reportsNot) console.error(`release${dry ? " (dry run)" : ""}: the problem reports could not be looked up: ${reportsNot}`);
 }
-const machine = Reports.machineLines(reportFixes.map((f) => f.sig), reportSuppressed);
+const machine = Reports.machineLines(reportFixes, reportSuppressed);
 const notesText = compose({ tag, first: pre ? PRE_LINE : undefined, notes: notesBody, machine }), notesPath = join(out, "NOTES.md");
 writeFileSync(notesPath, notesText);
 const notes = ["--notes-file", notesPath];

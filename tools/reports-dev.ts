@@ -260,7 +260,9 @@ export async function close(ref: string | undefined, sha: string | undefined): P
 }
 
 // ---------------- the release (tools/release.ts) ----------------
-export interface Fixed { repo: string; c: Component; n: number; sig: string; commit: string; labels: string[] }
+export interface Fixed { repo: string; c: Component; n: number; sig: string; commit: string; labels: string[]; /** the earlier release (a pre-release) the fix first came out in; absent = this one */ first?: string }
+/** The first release of the latest fix: the first maintainer "Released in <tag>" after the newest fixed marker. */
+const firstRelease = (cs: GhComment[]) => { let t = ""; for (const c of cs) if (MAINTAINER.includes(c.assoc)) { if (c.body.startsWith(FIXED_MARK)) { t = ""; continue; } const m = c.body.match(RELEASED_RE); if (m && !t) t = m[1]; } return t; };
 /** The newest maintainer comment of a form: its match. */
 const lastBy = (cs: GhComment[], re: RegExp) => { let m: RegExpMatchArray | null = null; for (const c of cs) if (MAINTAINER.includes(c.assoc)) { const x = c.body.match(re); if (x) m = x; } return m; };
 /** Is `commit` in the release made of APAD's commit `head` (APAD's own history, or the playbook at its pointer there)? */
@@ -288,7 +290,8 @@ export async function fixedForRelease(head: string, pre: boolean, a: Auth | null
       const fm = lastBy(cs.v, FIXED_RE);
       if (!fm || fm[1] !== s.sig) { skipped.push(`${short(repo)}#${is.n}: no fixed comment naming its commit`); continue; }
       if (!inRelease(c, fm[2], head)) { skipped.push(`${short(repo)}#${is.n}: its fix ${fm[2].slice(0, 12)} is not in this release`); continue; }
-      fixed.push({ repo, c, n: is.n, sig: s.sig!, commit: fm[2], labels: is.labels });
+      const first = is.labels.includes("fixed-unreleased") ? "" : firstRelease(cs.v); // re-listed: name the pre-release that held it first
+      fixed.push({ repo, c, n: is.n, sig: s.sig!, commit: fm[2], labels: is.labels, ...(first ? { first } : {}) });
     }
   }
   return { ok: true, v: { fixed, skipped } };
@@ -315,8 +318,9 @@ export async function suppressedSince(since: string, a: Auth | null, rp = repos(
   return { ok: true, v: out.sort() };
 }
 /** The release notes' machine lines (below the page-only marker; server/release.ts reportLines reads them). */
-export function machineLines(fixes: string[], suppressed: string[]): string[] {
-  return [...(fixes.length ? [`Fixes reports: ${[...new Set(fixes)].sort().join(" ")}`] : []), ...(suppressed.length ? [`Suppressed reports: ${[...new Set(suppressed)].sort().join(" ")}`] : [])];
+export function machineLines(fixes: { sig: string; first?: string }[], suppressed: string[]): string[] {
+  const fx = [...new Set(fixes.map((f) => (f.first ? `${f.sig}@${f.first}` : f.sig)))].sort();
+  return [...(fx.length ? [`Fixes reports: ${fx.join(" ")}`] : []), ...(suppressed.length ? [`Suppressed reports: ${[...new Set(suppressed)].sort().join(" ")}`] : [])];
 }
 /** After publishing: "Released in <tag>" (or "… (pre-release)") on each fixed report, the `released` label, and
  *  `fixed-unreleased` (what makes a rerun take the issue again) removed last. */

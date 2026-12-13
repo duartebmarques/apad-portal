@@ -5,10 +5,14 @@
 // from here and nowhere else. tools/reports-send-test.ts enumerates every combination of the facts and checks the
 // invariants (what is posted is what was shown, no link path without the user, no stuck state, …).
 
-/** Why a row cannot be sent now, in the order checked; "none" = it can. "fixed": a release newer than this version
- *  lists the signature as fixed (its notes' `Fixes reports:` line, read by the update check): nothing is sent from this
- *  version; after updating past it the fact is gone, and a repeat is the regression path (known closed-released). */
+/** Why a row cannot be sent now, in the order checked; "none" = it can. "fixed" is never given by the caller: it is
+ *  the table's own answer for `listed: "ahead"` (after suppressed and dismissed, before the others). */
 export type Block = "none" | "suppressed" | "dismissed" | "fixed" | "privacy" | "waiting" | "paused";
+/** A release the update check sees lists the signature as fixed (its notes' `Fixes reports:` line): "no"; "ahead" =
+ *  the first release that held the fix is newer than this version (nothing is sent from this version: Update);
+ *  "held" = this version already holds the fix (it changes nothing here: a repeat is the regression path once the
+ *  issue is known closed and released in an older version). */
+export type Listed = "no" | "ahead" | "held";
 /** The issue of the signature as known here: none, open, closed (its fix not in a release older than this
  *  version), closed-released (closed, its fix released in a version older than this one: a regression). */
 export type Known = "none" | "open" | "closed" | "closed-released";
@@ -34,7 +38,12 @@ export interface SigFacts {
   newer: boolean;
   /** a link handed over and not yet found submitted, or an outbox entry */
   pending: "none" | "opened" | "queued";
+  /** D123 h: what the newest release's notes say of the signature */
+  listed: Listed;
 }
+/** The facts as the table judges them: a fix listed ahead of this version blocks the row as "fixed" (the user's
+ *  dismissal and a developer's suppression come first); a fix this version holds changes nothing. */
+const eff = (f: SigFacts): SigFacts => (f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed" && f.block !== "fixed" ? { ...f, block: "fixed" } : f);
 export type Asker = "user" | "outbox-user" | "auto" | "outbox-auto";
 export type Path = "api" | "link";
 export type Kind = "report" | "comment" | "regression";
@@ -78,14 +87,16 @@ const showOf = (a: Act): Show => (a.do === "post" ? (a.kind === "private" ? "rep
 const trusted = (f: SigFacts): SigFacts => (f.fresh ? f : { ...f, known: "none" });
 
 /** The preview: what a Send with this path preference would hand over, with what is known here. */
-export function previewOf(f: SigFacts, prefer: "link" | null): { path: Path; show: Show } {
+export function previewOf(f0: SigFacts, prefer: "link" | null): { path: Path; show: Show } {
+  const f = eff(f0);
   const path = pathOf(f, prefer);
   if (f.block !== "none" && f.block !== "paused") return { path, show: "none" }; // (paused: the text stays shown; Send waits)
   return { path, show: showOf(outcome(trusted(f), path)) };
 }
 
 /** The row's state. */
-export function rowState(f: SigFacts): RowState {
+export function rowState(f0: SigFacts): RowState {
+  const f = eff(f0);
   switch (f.block) {
     case "suppressed": return "suppressed"; case "dismissed": return "dismissed"; case "fixed": return "fixed"; case "privacy": return "privacy"; case "waiting": return "waiting";
     default: break;
@@ -102,7 +113,7 @@ export function rowState(f: SigFacts): RowState {
 }
 /** May the automatic round send this row? Only a ready one, with a usable sign-in (the round never takes the link
  *  path), never a security fault. */
-export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && f.signin === "usable" && !f.security && f.block === "none" && rowState(f) === "ready";
+export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && f.signin === "usable" && !f.security && eff(f).block === "none" && rowState(f) === "ready";
 /** Does this step of the user's Send confirm (the first confirmation)? Only one that posts, opens a form or an issue
  *  the user was shown, or queues it to go later; never a refusal, a hold or nothing. */
 export const confirms = (a: Act) => a.do === "post" || a.do === "open-form" || a.do === "open-issue" || a.do === "queue";
@@ -116,7 +127,8 @@ export function canSend(f: SigFacts, prefer: "link" | null = null): boolean {
 /** One step of a Send by `asker`. `searched`: the issue facts come from this Send's own search (or none was needed).
  *  `shown`: for the user's click, what the preview showed (the caller checked the click's hash against it). Before
  *  the first confirmation only such a click with something shown goes on; it confirms when its step does (confirms). */
-export function sendStep(f: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean, shown: Show | null = null): Act {
+export function sendStep(f0: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean, shown: Show | null = null): Act {
+  const f = eff(f0);
   if (f.mode === "off") return { do: "refuse", why: "off" };
   if (!user(asker) && f.mode !== "auto") return { do: "refuse", why: "off" };
   if (!f.confirmed && !(asker === "user" && shown !== null && shown !== "none")) return { do: "refuse", why: "unconfirmed" };
