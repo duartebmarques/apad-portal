@@ -184,7 +184,7 @@ try {
 
 // ---- the capture points of a real server (SPEC D123 S3): test switches APAD_TEST_FAULT and a stand-in Claude Code ----
 async function serverPart() {
-  const S = join(base, "srv"), home = join(S, "home"), st = join(S, "state"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), crashNow = join(S, "crash-now");
+  const S = join(base, "srv"), home = join(S, "home"), st = join(S, "state"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), crashNow = join(S, "crash-now"), sayNow = join(S, "say-now");
   for (const d of [home, st, join(root, "quick-proj"), join(root, "named-proj"), join(root, "crash-proj"), join(root, "closed-proj")]) mkdirSync(d, { recursive: true });
   // the stand-in: answers the probe; in quick-proj it stops at once while APAD's options are on its command line and runs
   // without them; in crash-proj it runs until told, then ends with an error code; elsewhere it runs until closed
@@ -195,7 +195,8 @@ if (a[0] === "auth") { console.log('{"loggedIn":true,"authMethod":"claude.ai"}')
 if (here === "quick-proj" && a.includes("--settings")) { console.log("refusing an option"); process.exit(3); }
 if (here === "named-proj" && a.includes("--settings")) { console.log("error: unknown option '--settings'"); process.exit(3); }
 console.log("stand-in Claude Code running");
-setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync(${JSON.stringify(crashNow)})) process.exit(7); }, 100);
+setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync(${JSON.stringify(crashNow)})) process.exit(7);
+  if (here === "closed-proj" && require("node:fs").existsSync(${JSON.stringify(sayNow)})) { require("node:fs").rmSync(${JSON.stringify(sayNow)}, { force: true }); console.log("echoedqword"); } }, 100);
 `);
   require("node:fs").writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
   const env = (fault: string): Record<string, string> => {
@@ -297,7 +298,7 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   await Bun.sleep(200);
   const v1 = ((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id)?.viewers;
   const w2 = await connect(); for (let i = 0; i < 50 && !w2.text().includes("replayed"); i++) await Bun.sleep(100);
-  w2.ws.send(new TextEncoder().encode("echoedqword\r"));
+  require("node:fs").writeFileSync(sayNow, ""); // the stand-in prints a line (ConPTY echoes no input to a program that does not read it)
   const c2 = await within(w2.closed, 5000);
   const w3 = await connect(); for (let i = 0; i < 50 && !w3.text().includes("replayed"); i++) await Bun.sleep(100);
   const replay = w3.text(); w3.ws.close();

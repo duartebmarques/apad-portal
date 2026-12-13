@@ -1,6 +1,6 @@
-[report] apad exception: ENOENT in server/projects.ts:list (v1-68cfd991514a)
+[report] apad exception: ENOENT in server/projects.ts:list (v1-093ad1a86b9b)
 <!-- apad-report v1 -->
-<!-- apad-sig: v1-68cfd991514a -->
+<!-- apad-sig: v1-093ad1a86b9b -->
 **APAD problem report** (sent by APAD with the user's consent)
 | field | value |
 |---|---|
@@ -14,7 +14,7 @@
 | claudeCode | 2.1.325 |
 | errorClass | ENOENT |
 | frames | `server/projects.ts:list` `server/main.ts:api` `<other>` |
-| message | `ENOENT: no such file or directory, … …` |
+| message | `…: no such file or directory, scandir …` |
 | count | 2-5 |
 | sessions | 2-5 |
 | firstSeen | 1-7 |
