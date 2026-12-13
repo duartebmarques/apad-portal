@@ -249,6 +249,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   config show | set <key> <value…>               redacted view / set one non-secret key (the Settings helper uses these)
   playbook status | repoint [--dry-run] | mark <run> | bump | fetch
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
+  reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha>   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
   vendor-runtime                                 copy this system's Bun into runtime/ (the server keeps both systems' by itself)
@@ -292,6 +293,7 @@ export async function main(argv: string[]): Promise<number> {
     case "integrate": return sub("server/integration.ts", a);
     case "playbook": return sub("server/playbook-cli.ts", a);
     case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)
+    case "reports": return testSub("tools/reports-cli.ts", a, true); // D123 g problem reports on GitHub (developer command)
     case "agents": return sub("server/agents-cli.ts", a); // D104 the playbook's roles as agent types (developer command)
     case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(quietNetArgv(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a]), { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
     case "uicheck": return testSub("tools/ui-check.ts", a);

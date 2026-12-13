@@ -20,7 +20,7 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "receive", "suggest", "workflows", "agents", "python", "hud", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "agents", "python", "hud", "native", "integrate", "sweep"];
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
@@ -435,7 +435,7 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -1923,6 +1923,7 @@ function faultsPhase() { return suitePhase("faults", "faults-test.ts"); }
 function reportsPhase() { return suitePhase("reports", "report-test.ts"); }
 function receivePhase() { return suitePhase("receive", "report-receive-test.ts"); }
 function sendingPhase() { return suitePhase("sending", "reports-send-test.ts"); }
+function reportsDevPhase() { return suitePhase("reports-dev", "reports-dev-test.ts"); }
 
 // ================= D108 the playbook's own local changes: tools/suggest-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================
 async function suggestPhase() {

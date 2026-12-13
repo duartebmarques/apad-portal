@@ -2259,7 +2259,7 @@
       $("nav-update").textContent = `version ${v} is available`;
       const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
       if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
-      actionTopnote(`Version ${esc(v)} of APAD is available.`, [{ label: "Download and check", run: async () => {
+      actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download and check", run: async () => {
         topnote("Downloading and checking the new version…");
         try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), restart); }
         catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); }

@@ -29,6 +29,7 @@ import { CHANGELOG, compose, newestSection, notesOfFile, notesProblems } from ".
 import { zip } from "./zip";
 import { quietNetSelf } from "../server/os";
 import { headSources, vocabText } from "../server/report-schema";
+import * as Reports from "./reports-dev";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
@@ -151,14 +152,29 @@ const zipHash = createHash("sha256").update(zipped).digest("hex");
 writeFileSync(pkgPath, pkg); writeFileSync(zipPath, zipped); writeFileSync(sumsPath, `${hash}  ${pkgName}\n${zipHash}  ${zipName}\n`);
 rmSync(chk, { recursive: true, force: true });
 
-const notesText = compose({ tag, first: pre ? PRE_LINE : undefined, notes: notesBody }), notesPath = join(out, "NOTES.md");
+// ---- D123 h: the problem reports this release fixes (closed fixed-unreleased, the fix commit in HEAD's history or in the
+// playbook at HEAD's pointer) and those closed as not APAD's since the last regular release: machine lines in the notes ----
+let reportFixes: Reports.Fixed[] = [], reportSuppressed: string[] = [], reportsNot = "";
+if (process.env.APAD_NO_FETCH && !process.env.APAD_TEST_GITHUB_API) console.error(`release${dry ? " (dry run)" : ""}: the problem reports were not looked up (APAD_NO_FETCH: GitHub is not asked)`);
+else {
+  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "", gh0 = Bun.which("gh");
+  const ra = envTok ? { token: envTok, from: "settings" as const } : auth("", gh0 ? [gh0] : null);
+  const fx = await Reports.fixedForRelease(commit, pre, ra), since = await Reports.lastReleaseAt(repo, ra);
+  const sp = since.ok ? await Reports.suppressedSince(since.v, ra) : since;
+  if (!fx.ok) reportsNot = fx.error; else if (!sp.ok) reportsNot = sp.error;
+  else { reportFixes = fx.v.fixed; reportSuppressed = sp.v; for (const k of fx.v.skipped) console.error(`release${dry ? " (dry run)" : ""}: report left out: ${k}`); }
+  if (reportsNot) console.error(`release${dry ? " (dry run)" : ""}: the problem reports could not be looked up: ${reportsNot}`);
+}
+const machine = Reports.machineLines(reportFixes.map((f) => f.sig), reportSuppressed);
+const notesText = compose({ tag, first: pre ? PRE_LINE : undefined, notes: notesBody, machine }), notesPath = join(out, "NOTES.md");
 writeFileSync(notesPath, notesText);
 const notes = ["--notes-file", notesPath];
 const argv = ["release", "create", tag, pkgPath, zipPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, ...(pre ? ["--prerelease"] : [])];
-const summary = { ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, zip: zipPath, zipSha256: zipHash, sums: sumsPath, notes: notesPath, notesFrom: notesFrom || null, gh: argv };
+const summary: Record<string, unknown> = { reports: { fixes: reportFixes.map((f) => `${f.repo}#${f.n} ${f.sig}`), suppressed: reportSuppressed }, ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, zip: zipPath, zipSha256: zipHash, sums: sumsPath, notes: notesPath, notesFrom: notesFrom || null, gh: argv };
 if (dry) {
   console.error(`release (dry run): would publish ${tag}${pre ? " as a pre-release" : ""} of ${repo} at ${commit.slice(0, 7)} — ${summary.files} files, ${(pkg.length / 1024).toFixed(0)} KB, sha256 ${hash}`);
   console.error(`release (dry run): the notes it would publish (${notesFrom || "no notes section: the pre-release line only"}):\n${notesText.replace(/^/gm, "  | ")}`);
+  for (const f of reportFixes) console.error(`release (dry run): would mark ${f.repo}#${f.n} (${f.sig}) "Released in ${tag}${pre ? " (pre-release)" : ""}" and label it released`);
   console.error(`release (dry run): would run: gh ${argv.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}`);
   console.log(JSON.stringify(summary)); process.exit(0);
 }
@@ -170,7 +186,15 @@ if (dry) {
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
 }
 if (notCompared && !pre) die(notCompared); // a pre-release needs no comparison: without one it keeps its one line
+if (reportsNot) die(`the problem reports could not be looked up, so the release would not tell installs which of them it fixes: ${reportsNot}`);
 const gh = Bun.which("gh"); if (!gh) die("the GitHub CLI (gh) is not installed");
 const r = Bun.spawnSync([gh, ...argv], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
 if (r.exitCode !== 0) die(`gh release create failed (exit ${r.exitCode}); the package stays in ${out}`);
+if (reportFixes.length) { // D123 h: each fixed report says where its fix came out (installs read that comment for the regression check)
+  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "";
+  const m = await Reports.markReleased(reportFixes, tag, pre, envTok ? { token: envTok, from: "settings" } : auth("", [gh]));
+  for (const l of m.lines) console.error(`release: ${l}`);
+  for (const l of m.failed) console.error(`release: WARNING — not marked released: ${l} (the release is published; mark it by hand: a "Released in ${tag}${pre ? " (pre-release)" : ""}" comment and the released label)`);
+  summary.reportsMarked = m.failed.length === 0;
+}
 console.log(JSON.stringify(summary));

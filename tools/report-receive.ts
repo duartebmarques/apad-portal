@@ -143,12 +143,12 @@ export function judge(title: string, body: string, vocabs: Vocabs): R.Checked<R.
   }
   return { ok: false, error: first ?? "there is no report vocabulary to check it against" };
 }
-const isBot = (u: User | null) => !!u && u.login === BOT && u.type === "Bot";
+export const isBot = (u: User | null) => !!u && u.login === BOT && u.type === "Bot";
 interface Reporter { login: string; version: string; os: string }
 /** The newest of these versions that is a release tag of this checkout (tags start with their date), else null. */
 export const newest = (vs: string[], isTag: (v: string) => boolean) => vs.filter((v) => R.VERSION_RE.test(v) && isTag(v)).sort().pop() ?? null;
 const tally = (xs: string[]) => [...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([x, k]) => (k > 1 ? `${x} ×${k}` : x)).join(", ");
-const DUP_RE = /^<!-- apad-dup v1 issue=(\d+) login=(\S+) version=(\S+) os=(\S+) sig=(v1-[0-9a-f]{12}) -->/;
+export const DUP_RE = /^<!-- apad-dup v1 issue=(\d+) login=(\S+) version=(\S+) os=(\S+) sig=(v1-[0-9a-f]{12}) -->/;
 
 /** What a run works with: GitHub, the vocabularies, the release tags of this checkout. */
 export interface Ctx { gh: Gh; vocabs: Vocabs; isTag: (version: string) => boolean; known?: Set<string> }

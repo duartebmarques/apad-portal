@@ -90,7 +90,7 @@ const tokenElsewhere = () => gh.seen.some((s) => [TOKEN, TOKEN2].some((t) => (s.
 
 try {
   { // the rules table (server/report-rules.ts): every combination of the facts, the invariants (pure, about 2 s)
-    const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "privacy", "waiting", "paused"], security: [false, true],
+    const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "fixed", "privacy", "waiting", "paused"], security: [false, true],
       signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released"], fresh: [false, true],
       did: ["nothing", "issue", "comment", "regression", "private"], own: [false, true], newer: [false, true], pending: ["none", "opened", "queued"] } as const;
     const keys = Object.keys(V) as (keyof typeof V)[], all: SigFacts[] = [];
@@ -113,13 +113,24 @@ try {
       return { a: { do: "loop" } as any, f, steps };
     };
     const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x).slice(0, 400)); };
-    const FINAL = new Set(["sent", "commented", "private", "suppressed", "privacy", "waiting"]); // (dismissed: the user's Undo leaves it)
+    const FINAL = new Set(["sent", "commented", "private", "suppressed", "fixed", "privacy", "waiting"]); // (fixed: until this install updates past the fix) // (dismissed: the user's Undo leaves it)
     let sends = 0; const t0 = performance.now();
     for (const f of all) {
       const st = rowState(f);
       if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
       if (roundSends(f) && f.signin !== "usable") fail("the round sends only with a usable sign-in", f);
       if (f.eligible === "no" && canSend(f)) fail("no Send offered where the last check said not eligible", f);
+      // D123 h: a signature a newer release lists as fixed offers no Send on this version, shows nothing, is never sent
+      // by the round; after updating past the fix (the fact gone, the issue known closed and released in an older
+      // version) a repeat is the regression comment
+      if (f.block === "fixed") {
+        if (rowState(f) !== "fixed" || canSend(f) || canSend(f, "link") || previewOf(f, null).show !== "none" || previewOf(f, "link").show !== "none" || roundSends(f)) fail("a fixed row offers no Send on this version", f);
+        if (!f.security && f.mode !== "off" && f.signin === "usable" && f.eligible === "yes" && !f.backoff && f.pending === "none") {
+          const up: SigFacts = { ...f, block: "none", known: "closed-released", fresh: true, newer: f.did !== "nothing" };
+          const r = run(up, "user", null, "closed-released", previewOf(up, null).show);
+          if (!(r.a.do === "post" && r.a.kind === "regression")) fail("after updating past the fix a repeat is the regression path", { f: up, a: r.a });
+        }
+      }
       // U4: Send is offered only when a user Send would post, open or queue (for some answer of the search), and then it does
       { const cs = canSend(f), reach = TRUTH.some((tr) => { const x = run(f, "user", null, tr, previewOf(f, null).show).a; return ["post", "open-form", "open-issue", "queue"].includes(x.do); });
         if (cs && !reach) fail("Send offered only when it would do something", f); if (!cs && reach && f.mode !== "off") fail("Send offered whenever it would do something", f); }
@@ -143,6 +154,7 @@ try {
           if (a.do === "post" && (f.mode === "off" || (!f.confirmed && asker !== "user") || f.backoff || f.block !== "none" || f.eligible === "no" || f.eligible === "held"
               || (f.security && (asker === "auto" || asker === "outbox-auto")) || ((asker === "auto" || asker === "outbox-auto") && f.mode !== "auto"))) fail("nothing posts while off, unconfirmed, backing off, blocked, not eligible, or security without the user", { f, asker, prefer, truth });
           if (a.do === "loop") fail("every Send ends", { f, asker, prefer, truth });
+          if (f.block === "fixed" && ["post", "open-form", "open-issue", "queue", "search", "verify"].includes(a.do)) fail("a fixed row offers no Send on this version", { f, asker, prefer, truth, a });
           if (a.do === "post" && a.kind === "comment" && r.f.own) fail("no comment on the issue this install opened", { f, asker, truth });
           if (asker === "user" && f.mode !== "off" && a.do === "refuse" && a.why === "unconfirmed" && shownNow !== "none") fail("a user Send with a text shown is not refused as unconfirmed", { f, prefer, truth });
           // U1: a refused, held or empty-handed Send never confirms; a Send whose preview shows nothing never confirms
@@ -163,7 +175,7 @@ try {
         }
       }
     }
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path"];
     check(`the rules table: ${all.length} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
       Object.keys(bad).length === 0 && all.length > 500000, JSON.stringify(bad));
   }
@@ -267,6 +279,26 @@ try {
     const vc = validateComment(last);
     check("closed and released: from a version older than the release → fix on its way, nothing posted; from a newer one → one regression comment (valid, seen again after the fix); a release comment by a non-member is ignored",
       old.ok && old.state === "fix-coming" && nw.ok && nw.state === "commented" && vc.ok && vc.fields.regression === true && iss?.comments.length === 3, JSON.stringify({ old, nw, last }));
+  }
+  { // D123 h: the fix reaching the reporter — the update check's release notes list the signature as fixed or suppressed
+    const V_FIX = "v2026.12.10-ccccccc", a = reporter({ recs: [uniq(), uniq()], facts: { version: V_OLD } }); a.r.setMode("ask"); (a.r as any).s.firstSendConfirmed = true;
+    const [fx, sp] = a.sigs;
+    mkdirSync(a.r.outbox, { recursive: true }); writeFileSync(join(a.r.outbox, `${fx}.json`), JSON.stringify({ sig: fx, at: T0, by: "user" }));
+    const cur = a.r.learnRelease({ state: "current", tag: V_FIX, fixes: [sp] }); // this version is the release: no fact
+    const said = a.r.learnRelease({ state: "available", tag: V_FIX, fixes: [fx, "v1-000000000000", "not a signature"], suppressed: [sp] });
+    const at = gh.seen.length, l: any = await a.r.list(), row = l.rows.find((x: any) => x.sig === fx), rsp = l.rows.find((x: any) => x.sig === sp);
+    const pv = a.r.preview(fx), s = await a.r.send(fx, us(a.r, fx)), undo = await a.r.dismiss(sp, "one", true), auto = await a.r.send(fx, { user: false });
+    const d = reporter({ recs: [uniq()], facts: { version: "dev" } }), dev = d.r.learnRelease({ state: "available", tag: V_FIX, fixes: [d.sigs[0]] }), drow = ((await d.r.list()) as any).rows[0];
+    check("a newer release's notes list a signature as fixed: the row says fixed with that release (fixedIn), offers no Send, previews nothing, a Send (the user's or not) sends nothing and asks GitHub nothing about the report (only who is signed in), its outbox entry goes; one listed as suppressed is not APAD's and cannot be undone; the release this install runs, or a development copy, marks nothing fixed",
+      cur === false && said === true && row?.state === "fixed" && row?.fixedIn === V_FIX && row?.canSend === false && pv.ok && pv.preview.show === "none" && !s.ok && s.state === "fixed" && !auto.ok
+        && rsp?.state === "suppressed" && rsp?.canSend === false && !undo.ok && undo.status === 409 && reqs(at).filter((x) => x.path !== "/user").length === 0 && !existsSync(join(a.r.outbox, `${fx}.json`)) && dev === false && drow?.state === "ready",
+      JSON.stringify({ cur, said, row, rsp: rsp?.state, pv: pv.ok && pv.preview.show, s, undo, dev, drow: drow?.state }));
+    // updated past the fix: the fact is gone; the fault again on this newer version finds its issue closed and released → the regression comment
+    a.facts.version = V_NEW;
+    const pa = a.r.preview(fx), iss = pa.ok ? gh.issue(REPO, pa.preview.title, pa.preview.body, { state: "closed", labels: ["released"], comments: [{ body: `Released in ${V_FIX}`, author_association: "OWNER", html_url: "x" }] }) : null;
+    const l2: any = await a.r.list(), row2 = l2.rows.find((x: any) => x.sig === fx), s2 = await usAgain(a.r, fx), vc = validateComment(iss?.comments[iss.comments.length - 1]?.body ?? "");
+    check("after updating past the fix the row is no longer fixed (ready), and a Send finds the issue closed and released in an older version: one regression comment",
+      row2?.state === "ready" && !row2?.fixedIn && s2.ok && s2.state === "commented" && vc.ok && vc.fields.regression === true && iss?.comments.length === 2, JSON.stringify({ row2, s2 }));
   }
   { // security sites: only a private report, never automatically
     const sec = rec({ frames: [`${join(APAD_DIR, "server", "main.ts")}:tokenOk`], message: "cannot read", errorClass: "TypeError" });

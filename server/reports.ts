@@ -81,6 +81,7 @@ const SAY = {
   needsUser: "This one opens on GitHub, which needs you there: choose Send on it.",
   refusedSignin: "GitHub did not accept this GitHub sign-in. Use Open on GitHub instead, or enter another sign-in.",
   refusedComment: "GitHub refused the comment on that issue. Nothing was sent.",
+  fixed: "A newer version of APAD fixes this problem: update APAD to get the fix. Nothing was sent.",
 } as const;
 
 export interface Facts { version: string; prerelease: boolean; os: string; arch: string; bun: string; claudeCode: string }
@@ -123,6 +124,10 @@ interface StateFile {
   /** what a development copy's eligibility check learned, with the sign-in it was checked against ("none", or kind:login,
    *  never the token) and when; used while that sign-in is the one here, dropped when it changes */
   verdict?: { v: NotEligible | null; who: string; at: number };
+  /** SPEC D123 h: signatures a newer release lists as fixed (its notes' `Fixes reports:` line, read by the update
+   *  check), with that release's tag and the version this install ran when it learnt it; true only while it still runs
+   *  that version (after updating past the fix a repeat is the regression path) */
+  fixed: Record<string, { tag: string; from: string }>;
 }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
@@ -137,7 +142,7 @@ export interface SendOpts { user: boolean; hash?: string; prefer?: "link"; outbo
 const MANIFEST_RETRY_MS = 6 * 3600_000, CANNOT_FILE_MS = 86400_000, REFRESH_MS = 86400_000;
 export const textHash = (title: string, body: string) => createHash("sha256").update(`${title}\n${body}`).digest("hex");
 
-const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], manifestFailAt: 0, day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false });
+const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], manifestFailAt: 0, day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false, fixed: {} });
 const SUPPRESS = ["not-apad", "cannot-reproduce", "invalid-report"];
 const SIG = /^v1-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -182,6 +187,7 @@ export class Reporter {
     return { ...e, mode: MODES.includes(j.mode) ? j.mode : "off", firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
       done: obj(j.done), sent: Array.isArray(j.sent) ? j.sent : [], issues: obj(j.issues), held: obj(j.held), opened: obj(j.opened), manifestFailAt: Number(j.manifestFailAt) || 0,
       cannotFile: (Array.isArray(j.cannotFile) ? j.cannotFile : []).filter((x: any) => typeof x?.repo === "string" && typeof x?.who === "string" && typeof x?.at === "number"),
+      fixed: Object.fromEntries(Object.entries(obj(j.fixed)).filter(([k, x]: [string, any]) => SIG.test(k) && VERSION_RE.test(String(x?.tag)) && VERSION_RE.test(String(x?.from))).map(([k, x]: [string, any]) => [k, { tag: x.tag, from: x.from }])),
       day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true,
       ...(j.verdict && typeof j.verdict.who === "string" && typeof j.verdict.at === "number" && (j.verdict.v === null || Object.hasOwn(NOT_ELIGIBLE, j.verdict.v)) ? { verdict: { v: j.verdict.v, who: j.verdict.who, at: j.verdict.at } } : {}) };
   }
@@ -342,7 +348,7 @@ export class Reporter {
   /** Everything the table needs about one signature, with time applied here (fresh = searched within a day). */
   private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
     const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig], now = this.now(), a = this.signIn();
-    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
+    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.fixedIn(sig) ? "fixed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
     const known: Rules.Known = !iss ? "none" : iss.state === "open" ? "open" : iss.releasedIn && this.newerThan(iss.releasedIn) ? "closed-released" : "closed";
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
@@ -387,12 +393,31 @@ export class Reporter {
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
       return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
-        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: f.security, ...(this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
+        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
       ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };
+  }
+  /** The release that fixes `sig`, as a newer release's notes said while this install runs the version it ran then; "" = none. */
+  private fixedIn(sig: string): string { const x = this.s.fixed[sig]; return x && x.from === this.d.facts().version ? x.tag : ""; }
+  /** SPEC D123 h: what the update check (D68, D118) found in the newest release's notes, with no request of its own:
+   *  `Suppressed reports:` signatures are never sent again (decided by APAD's developer); `Fixes reports:` signatures of
+   *  a release newer than this install (state available) show "Fixed in <tag>" and offer no Send on this version.
+   *  Returns whether a signature of this install's list is among the fixes (the update offer says so). */
+  learnRelease(c: { state?: string; tag?: string; fixes?: unknown; suppressed?: unknown }): boolean {
+    const v = this.d.facts().version, sigs = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string" && SIG.test(y)).slice(0, 2000) : []);
+    if (!VERSION_RE.test(v)) return false; // a development checkout is updated by git, not by releases
+    let changed = false;
+    for (const [k, x] of Object.entries(this.s.fixed)) if (x.from !== v) { delete this.s.fixed[k]; changed = true; } // learnt on another version
+    for (const sig of sigs(c.suppressed)) if (!this.s.suppressed.includes(sig)) { this.s.suppressed.push(sig); this.unqueue(sig); changed = true; }
+    if (this.s.suppressed.length > 4000) { this.s.suppressed = this.s.suppressed.slice(-4000); changed = true; }
+    const fixes = c.state === "available" && typeof c.tag === "string" && VERSION_RE.test(c.tag) ? sigs(c.fixes) : [];
+    for (const sig of fixes) if (this.s.fixed[sig]?.tag !== c.tag || this.s.fixed[sig]?.from !== v) { this.s.fixed[sig] = { tag: c.tag!, from: v }; this.unqueue(sig); changed = true; }
+    if (changed) this.save();
+    const mine = new Set(this.d.journal.rows(this.now()).map((r) => r.sig));
+    return fixes.some((s) => mine.has(s) && !this.s.suppressed.includes(s));
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
 
@@ -493,7 +518,7 @@ export class Reporter {
    *  it waits in): called there, after the text was checked; never for a refusal, a hold or nothing. */
   private confirmNow() { if (this.cur.typed && !this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); } }
   private refusal(why: Rules.Why, state?: RowState): SendResult {
-    const text: Record<Rules.Why, string> = { off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, privacy: SAY.privacy, notReady: SAY.notReady,
+    const text: Record<Rules.Why, string> = { off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, fixed: SAY.fixed, privacy: SAY.privacy, notReady: SAY.notReady,
       paused: SAY.paused, security: "A security-relevant problem is sent only after you choose Send.", notEligible: "", needsUser: SAY.needsUser };
     return { ok: false, status: 409, error: why === "notEligible" ? "" : text[why], ...(state ? { state } : {}) };
   }
@@ -526,7 +551,7 @@ export class Reporter {
         switch (act.do) {
           case "refuse": {
             // U2: an outbox entry goes only for a final refusal; a pause, a hold or a cap keep it
-            if (o.outbox && ["off", "dismissed", "suppressed", "privacy", "notEligible", "needsUser", "security"].includes(act.why)) this.unqueue(sig);
+            if (o.outbox && ["off", "dismissed", "suppressed", "fixed", "privacy", "notEligible", "needsUser", "security"].includes(act.why)) this.unqueue(sig);
             if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
             return this.refusal(act.why, act.state);
           }

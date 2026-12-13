@@ -80,6 +80,8 @@ APAD is an agentic development portal fueled by Claude Code: all your projects' 
 
 **Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *First start* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
 
-/** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint. */
-export const compose = (o: { tag: string; first?: string; notes?: string }) =>
-  [o.first, o.notes?.trim(), downloadHint(o.tag)].filter((x) => x).join("\n\n") + "\n";
+/** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint, then (D123 h)
+ *  the machine lines of the problem reports it fixes or suppresses, below the page-only marker (What is new drops them;
+ *  an install's update check reads them: server/release.ts reportLines). */
+export const compose = (o: { tag: string; first?: string; notes?: string; machine?: string[] }) =>
+  [o.first, o.notes?.trim(), downloadHint(o.tag), o.machine?.length ? o.machine.join("\n") : ""].filter((x) => x).join("\n\n") + "\n";

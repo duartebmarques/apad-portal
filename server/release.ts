@@ -172,7 +172,7 @@ function refused(status: number, headers: Headers, a: Auth | null, repo: string)
 }
 
 export interface Asset { name: string; size: number; url: string }
-export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null }
+export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null; fixes: string[]; suppressed: string[] }
 /** `v2026.01.02-abc1234` → version "2026-01-02 abc1234" (the manifest's own form), its date and short commit. */
 export function parseTag(tag: string): { version: string; date: string; sha7: string } {
   const m = tag.match(/^v(\d{4})\.(\d{2})\.(\d{2})-([0-9a-f]{7,40})$/);
@@ -183,13 +183,27 @@ export const tagFor = (committed: string, commit: string) => `v${committed.slice
 /** The line the release tool (tools/release-notes.ts) puts between a release's notes and the download hint, which is
  *  for the Releases page only. */
 export const PAGE_ONLY = "<!-- apad:page-only -->";
+/** D123 h: the machine lines `./apad release` adds below PAGE_ONLY: the report signatures this release fixes, and those
+ *  its developer closed as not APAD's (or not reproducible) since the last release. */
+export const FIXES_LINE = "Fixes reports:", SUPPRESSED_LINE = "Suppressed reports:";
+const MACHINE_RE = /^(Fixes reports|Suppressed reports):((?: v1-[0-9a-f]{12})+)\s*$/;
+/** The signatures of a release's notes' machine lines (exact lines only; anything else in the notes is ignored). */
+export function reportLines(body: unknown): { fixes: string[]; suppressed: string[] } {
+  const out = { fixes: [] as string[], suppressed: [] as string[] };
+  for (const l of String(body ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    const m = l.match(MACHINE_RE); if (!m) continue;
+    const to = m[1] === "Fixes reports" ? out.fixes : out.suppressed;
+    for (const s of m[2].trim().split(" ")) if (to.length < 2000 && !to.includes(s)) to.push(s);
+  }
+  return out;
+}
 /** What What is new shows of a release's notes (plain text, never HTML): the part above PAGE_ONLY, Markdown headings
  *  and bold as plain words, a first line that only names the release (its title, or the one line an older release
  *  tool wrote) dropped. Nothing left → one sentence that the release has no notes, with its Releases page. */
 export function plain(s: unknown, repo = ""): string {
   let t = String(s ?? "").replace(/\r\n?/g, "\n");
   const cut = t.indexOf(PAGE_ONLY); if (cut >= 0) t = t.slice(0, cut);
-  const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
+  const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").filter((l) => !MACHINE_RE.test(l)).map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
   while (lines.length && !lines[0].trim()) lines.shift();
   if (lines.length && /^APAD \d{4}-\d{2}-\d{2} [0-9a-f]{7,40}( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
   const out = lines.join("\n").slice(0, 4000).trim();
@@ -214,7 +228,7 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   if (!tag) return { ok: false, error: "GitHub's answer names no release. Try again later. Nothing was changed." };
   const assets: Asset[] = (Array.isArray(j.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
   const pkgs = assets.filter((x) => x.name.endsWith(PKG_EXT));
-  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null } };
+  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body) } };
 }
 
 /** D123 Q7: the program manifest of the published release `tag` of `repo`, as the update core trusts a release: its
@@ -295,7 +309,7 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
 /** D90: said wherever a pre-release is offered. */
 export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
-export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; tag?: string; pre?: boolean }
+export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: string[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
 const authOf = (o: Opts) => auth(o.token ?? "", o.gh === undefined ? (Bun.which("gh") ? [Bun.which("gh")!] : null) : o.gh);
 
@@ -308,7 +322,7 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
   const r = l.release, c = compare(i, r);
   const text = c === "current" ? `APAD is up to date (version ${i.version ?? r.version}).`
     : c === "older" ? `This APAD (version ${i.version}) is newer than the latest release (${r.version}).` : `Version ${r.version} is available.${r.pre ? PRE_NOTE : ""}`;
-  return { state: c, text, version: r.version, notes: r.notes, tag: r.tag, pre: r.pre || undefined, release: r, auth: a };
+  return { state: c, text, version: r.version, notes: r.notes, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
 }
 
 /** The portal opening (D118): a kept answer is reused only when it was taken after this server started (`since`) and
@@ -325,7 +339,7 @@ export function isPrerelease(dir = APAD_DIR): boolean {
 export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
   if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
-  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre };
+  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
   if (c.state === "error") { rmSync(f, { force: true }); return result; }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;

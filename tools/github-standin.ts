@@ -9,7 +9,7 @@ export interface StandInRepo { id: number; name: string; owner: { login: string 
 export interface StandInPull { number: number; html_url: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
 export interface Seen { host: "api" | "objects"; path: string; auth: string | null; method?: string; search?: string; body?: string }
 /** D123: an issue of the stand-in (search, create, comments), and a private vulnerability report */
-export interface StandInIssue { repo: string; number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; html_url: string; comments: { body: string; author_association: string; html_url: string }[] }
+export interface StandInIssue { repo: string; number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; html_url: string; comments: { body: string; author_association: string; html_url: string; login?: string; type?: string }[]; user?: string; closed_at?: string | null; state_reason?: string }
 
 export function githubStandIn() {
   const seen: Seen[] = [], blobs = new Map<string, Uint8Array>(), chunked = new Set<string>();
@@ -18,6 +18,8 @@ export function githubStandIn() {
   const pulls: StandInPull[] = []; const issues: StandInIssue[] = [], advisories: any[] = [];
   /** D123: answers forced for matching requests (method + path), each used `times` times */
   const fails: { method: string; re: RegExp; status: number; json: any; times: number }[] = [];
+  /** D123 g: who the next comments are made as (the developer tools post as a maintainer) */
+  let commenter = { login: "someone", assoc: "NONE" };
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
@@ -39,6 +41,25 @@ export function githubStandIn() {
       return j({ total_count: items.length, incomplete_results: false, items });
     }
     let ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues$/);
+    if (ri && req.method === "GET") { // D123 g: the issues of a repository by state, labels (all of them) and since (closed after it, here)
+      const repo = `${ri[1]}/${ri[2]}`, st = u.searchParams.get("state") ?? "open", want = (u.searchParams.get("labels") ?? "").split(",").filter(Boolean), since = u.searchParams.get("since") ?? "", page = Number(u.searchParams.get("page") ?? "1"), per = Number(u.searchParams.get("per_page") ?? "30");
+      const all = issues.filter((i) => i.repo === repo && (st === "all" || i.state === st) && want.every((l) => i.labels.includes(l)) && (!since || !i.closed_at || i.closed_at >= since));
+      return j(all.slice((page - 1) * per, page * per).map(issueJson));
+    }
+    ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/);
+    if (ri && (req.method === "GET" || req.method === "PATCH")) {
+      const i = issues.find((x) => x.repo === `${ri![1]}/${ri![2]}` && x.number === Number(ri![3])); if (!i) return j({ message: "Not Found" }, 404);
+      if (req.method === "PATCH") { let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b); if (b.state === "closed" || b.state === "open") { i.state = b.state; i.closed_at = b.state === "closed" ? new Date().toISOString() : null; i.state_reason = b.state_reason; } }
+      return j(issueJson(i));
+    }
+    ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/labels(?:\/([^/]+))?$/);
+    if (ri && (req.method === "POST" || req.method === "DELETE")) {
+      const i = issues.find((x) => x.repo === `${ri![1]}/${ri![2]}` && x.number === Number(ri![3])); if (!i) return j({ message: "Not Found" }, 404);
+      if (req.method === "POST") { let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b); for (const l of b.labels ?? []) if (!i.labels.includes(String(l))) i.labels.push(String(l)); }
+      else { const name = decodeURIComponent(ri[4] ?? ""); if (!i.labels.includes(name)) return j({ message: "Label does not exist" }, 404); i.labels = i.labels.filter((l) => l !== name); }
+      return j(i.labels.map((name) => ({ name })));
+    }
+    ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues$/);
     if (ri && req.method === "POST") {
       let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b);
       const repo = `${ri[1]}/${ri[2]}`, n = issues.filter((i) => i.repo === repo).length + 1;
@@ -48,9 +69,9 @@ export function githubStandIn() {
     ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/);
     if (ri) {
       const i = issues.find((x) => x.repo === `${ri![1]}/${ri![2]}` && x.number === Number(ri![3])); if (!i) return j({ message: "Not Found" }, 404);
-      if (req.method === "GET") return j(i.comments.map((c) => ({ body: c.body, author_association: c.author_association, html_url: c.html_url })));
+      if (req.method === "GET") return j(i.comments.map((c, k) => ({ id: k + 1, body: c.body, author_association: c.author_association, html_url: c.html_url, user: { login: c.login ?? "someone", type: c.type ?? "User" } })));
       let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b);
-      const c = { body: String(b.body ?? ""), author_association: "NONE", html_url: `${i.html_url}#issuecomment-${i.comments.length + 1}` };
+      const c = { body: String(b.body ?? ""), author_association: commenter.assoc, login: commenter.login, html_url: `${i.html_url}#issuecomment-${i.comments.length + 1}` };
       i.comments.push(c); return j({ id: i.comments.length, html_url: c.html_url }, 201);
     }
     ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/security-advisories\/reports$/);
@@ -112,6 +133,7 @@ export function githubStandIn() {
     return j({ message: "Not Found" }, 404);
   } });
   const url = `http://127.0.0.1:${api.port}`;
+  function issueJson(i: StandInIssue) { return { number: i.number, title: i.title, body: i.body, state: i.state, html_url: i.html_url, labels: i.labels.map((name) => ({ name })), user: { login: i.user ?? "someone", type: "User" }, closed_at: i.closed_at ?? null, state_reason: i.state_reason ?? null }; }
   return {
     url, seen, repos, bodies, pulls, issues, advisories,
     /** D123: the next `times` requests of `method` to a path matching `re` get this answer */
@@ -122,6 +144,8 @@ export function githubStandIn() {
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
+    /** D123 g: the account (and its association with the repository) the next comments are made as */
+    setCommenter(login: string, assoc: string) { commenter = { login, assoc }; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */
     setLogin(x: string) { login = x; },
     repo(owner: string, name: string, o: Partial<StandInRepo> = {}) { const r: StandInRepo = { id: ++nextId, name, owner: { login: owner }, private: true, description: "", ...o }; repos.set(`${owner}/${name}`.toLowerCase(), r); return r; },

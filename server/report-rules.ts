@@ -5,8 +5,10 @@
 // from here and nowhere else. tools/reports-send-test.ts enumerates every combination of the facts and checks the
 // invariants (what is posted is what was shown, no link path without the user, no stuck state, …).
 
-/** Why a row cannot be sent now, in the order checked; "none" = it can. */
-export type Block = "none" | "suppressed" | "dismissed" | "privacy" | "waiting" | "paused";
+/** Why a row cannot be sent now, in the order checked; "none" = it can. "fixed": a release newer than this version
+ *  lists the signature as fixed (its notes' `Fixes reports:` line, read by the update check): nothing is sent from this
+ *  version; after updating past it the fact is gone, and a repeat is the regression path (known closed-released). */
+export type Block = "none" | "suppressed" | "dismissed" | "fixed" | "privacy" | "waiting" | "paused";
 /** The issue of the signature as known here: none, open, closed (its fix not in a release older than this
  *  version), closed-released (closed, its fix released in a version older than this one: a regression). */
 export type Known = "none" | "open" | "closed" | "closed-released";
@@ -39,8 +41,8 @@ export type Kind = "report" | "comment" | "regression";
 /** What the preview shows: the text a Send would post or put in GitHub's form, or "existing" (an open issue to
  *  open, no text), or "none" (nothing would be sent). */
 export type Show = Kind | "existing" | "none";
-export type RowState = "waiting" | "ready" | "held" | "privacy" | "signin" | "opened" | "queued" | "sent" | "commented" | "private" | "fix-coming" | "suppressed" | "dismissed";
-export type Why = "off" | "unconfirmed" | "dismissed" | "suppressed" | "privacy" | "notReady" | "paused" | "security" | "notEligible" | "needsUser";
+export type RowState = "waiting" | "ready" | "held" | "privacy" | "signin" | "opened" | "queued" | "sent" | "commented" | "private" | "fix-coming" | "fixed" | "suppressed" | "dismissed";
+export type Why = "off" | "unconfirmed" | "dismissed" | "suppressed" | "fixed" | "privacy" | "notReady" | "paused" | "security" | "notEligible" | "needsUser";
 export type Act =
   | { do: "refuse"; why: Why; state?: RowState }
   | { do: "hold" } | { do: "verify" } | { do: "queue" } | { do: "search" }
@@ -85,7 +87,7 @@ export function previewOf(f: SigFacts, prefer: "link" | null): { path: Path; sho
 /** The row's state. */
 export function rowState(f: SigFacts): RowState {
   switch (f.block) {
-    case "suppressed": return "suppressed"; case "dismissed": return "dismissed"; case "privacy": return "privacy"; case "waiting": return "waiting";
+    case "suppressed": return "suppressed"; case "dismissed": return "dismissed"; case "fixed": return "fixed"; case "privacy": return "privacy"; case "waiting": return "waiting";
     default: break;
   }
   if (f.did === "private") return "private";

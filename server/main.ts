@@ -1264,7 +1264,9 @@ async function api(req: Request, url: URL): Promise<Response> {
       if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, core: updateCore.status(), text: "Checking for updates is switched off (test run)." });
       if (!R.installed().repo) return json({ checkout: false, core: updateCore.status(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
-      return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre }, text: c.text });
+      // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
+      const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
+      return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], 30000);
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
