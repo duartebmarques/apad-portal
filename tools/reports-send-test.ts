@@ -113,7 +113,7 @@ try {
       return { a: { do: "loop" } as any, f, steps };
     };
     const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x).slice(0, 400)); };
-    const FINAL = new Set(["sent", "commented", "private", "suppressed", "dismissed", "privacy", "waiting"]);
+    const FINAL = new Set(["sent", "commented", "private", "suppressed", "privacy", "waiting"]); // (dismissed: the user's Undo leaves it)
     let sends = 0; const t0 = performance.now();
     for (const f of all) {
       const st = rowState(f);
@@ -125,14 +125,14 @@ try {
         if (cs && !reach) fail("Send offered only when it would do something", f); if (!cs && reach && f.mode !== "off") fail("Send offered whenever it would do something", f); }
       if (!FINAL.has(st) && f.eligible !== "no") { // a modified install is final until its program is (the page says so once)
         const later: SigFacts = { ...f, block: f.block === "paused" ? "none" : f.block, fresh: false, backoff: false, signin: f.signin === "refused" ? "usable" : f.signin, eligible: f.eligible === "held" ? "unchecked" : f.eligible, pending: "none" };
-        let moves = rowState(later) !== st;
+        let moves = rowState(later) !== st || (f.block === "dismissed" && rowState({ ...f, block: "none" }) !== st); // time, or the user's Undo
         for (const g of [f, later]) { // a user Send now, or after time has passed
           const on = { ...g, mode: g.mode === "off" ? "ask" as const : g.mode };
           for (const tr of TRUTH) { const r = run(on, "user", null, tr, previewOf(on, null).show); if (!["refuse", "loop", "hold", "changed"].includes(r.a.do)) moves = true; }
         }
         if (!moves) fail("no stuck state (time or a user Send leaves every state that is not final)", { f, st });
         // a state that waits (not ready, not final) ends by time alone: no click needed to look again
-        if (st !== "ready" && rowState(later) === st) fail("a waiting state ends by time alone", { f, st });
+        if (st !== "ready" && st !== "dismissed" && rowState(later) === st) fail("a waiting state ends by time alone", { f, st });
       }
       for (const prefer of PREFS) {
         const shownNow = previewOf(f, prefer).show;
@@ -291,7 +291,7 @@ try {
   { // the user's choices
     const recs = [rec({ frames: [fr("scanMachine")], message: "cannot move", errorClass: "TypeError" }), rec({ frames: [fr("greenProblem")], message: "cannot copy", errorClass: "TypeError" }), rec({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
     const { r, sigs } = reporter({ recs }); r.setMode("ask");
-    const d1 = r.dismiss(sigs[0], "one"), d2 = r.dismiss(sigs[2], "kind"), bad = [r.dismiss("v1-zz", "one"), r.dismiss(sigs[1], "all"), r.setMode("sometimes")];
+    const d1 = await r.dismiss(sigs[0], "one"), d2 = await r.dismiss(sigs[2], "kind"), bad = [await r.dismiss("v1-zz", "one"), await r.dismiss(sigs[1], "all"), await r.dismiss(sigs[1], "one", "yes"), r.setMode("sometimes")];
     const at = gh.seen.length, s1 = await r.send(sigs[0], us(r, sigs[0])), s2 = await r.send(sigs[2], us(r, sigs[2])), rows = ((await r.list()) as any).rows, asked = reqs(at).filter((x) => x.path !== "/user").length;
     gh.fail("GET", /^\/search\/issues$/, 500); await r.send(sigs[1], us(r, sigs[1])); const q = existsSync(join(r.outbox, `${sigs[1]}.json`));
     r.setMode("off"); const emptied = !existsSync(r.outbox);
@@ -585,7 +585,7 @@ try {
   }
   { // U1, U2, U4, U6 on the real sender
     // U1: a Send on a row that cannot go (dismissed: the preview shows nothing) is refused and does not confirm
-    const u1 = reporter({ recs: [uniq()] }); u1.r.setMode("auto"); u1.r.dismiss(u1.sigs[0], "one");
+    const u1 = reporter({ recs: [uniq()] }); u1.r.setMode("auto"); await u1.r.dismiss(u1.sigs[0], "one");
     const p1 = u1.r.preview(u1.sigs[0]), r1 = await u1.r.send(u1.sigs[0], { user: true, ...(p1.ok ? { hash: p1.preview.hash } : {}) });
     check("U1: a Send on a dismissed row (nothing shown) is refused and never counts as the first confirmation", !r1.ok && !u1.r.firstSendConfirmed, JSON.stringify({ r1, c: u1.r.firstSendConfirmed }));
     // U2: the user's queued Send survives a storm pause in the outbox
@@ -612,6 +612,21 @@ try {
     check("a development copy refused as not the owner: the verdict is kept for that sign-in (no Send offered, the reason shown, a second click refused without asking GitHub); another sign-in is checked again (Send offered)",
       !s1.ok && /owns APAD's repository/.test(s1.error) && l1.rows[0].canSend === false && l1.eligible === false && l1.notEligible?.reason === "dev-not-owner" && !s2.ok && quiet && !r.firstSendConfirmed
         && l2.rows[0].canSend === true && l2.eligible === null, JSON.stringify({ s1, c1: l1.rows[0].canSend, e1: l1.notEligible, s2, quiet, c2: l2.rows[0].canSend, e2: l2.eligible }));
+  }
+  { // Undo of "Not this one" / "Never this kind"
+    const recs = [uniq(), uniq({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
+    const { r, sigs } = reporter({ recs }); r.setMode("ask");
+    await r.dismiss(sigs[0], "one"); await r.dismiss(sigs[1], "kind");
+    const l1: any = await r.list(), by = (l: any, x: string) => l.rows.find((y: any) => y.sig === x);
+    const at = gh.seen.length, u1 = await r.dismiss(sigs[0], "one", true), u2 = await r.dismiss(sigs[1], "kind", true), quiet = gh.seen.length === at;
+    const l2: any = await r.list();
+    // a suppression decided by the developer is not the user's to undo
+    const p0 = r.preview(sigs[0]); if (p0.ok) gh.issue(REPO, p0.preview.title, p0.preview.body, { state: "closed", labels: ["not-apad"] });
+    await r.send(sigs[0], us(r, sigs[0])); const u3 = await r.dismiss(sigs[0], "one", true);
+    check("Undo: the row says which choice dismissed it (dismissedBy one or kind); undoing it returns the row to what its facts say (ready, Send offered) and sends nothing; a suppression decided by APAD's developer cannot be undone (409, state suppressed)",
+      by(l1, sigs[0]).state === "dismissed" && by(l1, sigs[0]).dismissedBy === "one" && by(l1, sigs[1]).dismissedBy === "kind" && u1.ok && u1.state === "ready" && u2.ok && u2.state === "ready" && quiet
+        && by(l2, sigs[0]).state === "ready" && by(l2, sigs[0]).canSend === true && by(l2, sigs[0]).dismissedBy === undefined && by(l2, sigs[1]).state === "ready"
+        && !u3.ok && u3.status === 409 && (u3 as any).state === "suppressed", JSON.stringify({ l1: [by(l1, sigs[0])?.dismissedBy, by(l1, sigs[1])?.dismissedBy], u1, u2, quiet, u3 }));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });

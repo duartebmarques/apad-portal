@@ -126,7 +126,7 @@ interface StateFile {
 }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
-  state: RowState; stateText: string; why: string; reason?: "no-manifest"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
+  state: RowState; stateText: string; why: string; reason?: "no-manifest"; dismissedBy?: "one" | "kind"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
 }
 export interface Preview { repo: string; title: string; body: string; hash: string; path: "api" | "link"; show: import("./report-rules").Show; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number } }
 type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" };
@@ -329,6 +329,8 @@ export class Reporter {
   }
 
   // ---------------- the facts of a signature (server/report-rules.ts decides on them) ----------------
+  /** Which of the user's choices keeps a row from being sent: "kind" (never this kind) before "one" (not this one). */
+  private dismissedBy(r: { sig: string; component: string; kind: string }): "one" | "kind" | null { return this.s.dismissedKinds.includes(`${r.component}|${r.kind}`) ? "kind" : this.s.dismissed.includes(r.sig) ? "one" : null; }
   private dismissedRow(r: { sig: string; component: string; kind: string }) { return this.s.dismissed.includes(r.sig) || this.s.dismissedKinds.includes(`${r.component}|${r.kind}`); }
   /** Eligibility as the table knows it (no request: `eligible()` asks nothing before the first confirmation). */
   private async eligibleFact(): Promise<Rules.SigFacts["eligible"]> {
@@ -385,7 +387,7 @@ export class Reporter {
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
       return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
-        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: f.security };
+        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: f.security, ...(this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
@@ -404,10 +406,21 @@ export class Reporter {
     this.save(); return { ok: true, mode: this.s.mode };
   }
   /** POST /api/reports/dismiss: "one" = never this signature; "kind" = never this component's kind. */
-  dismiss(sig: unknown, scope: unknown): { ok: true; state: RowState } | { ok: false; status: number; error: string } {
+  /** `undo`: the user takes their "Not this one" / "Never this kind" back; the row then shows what the table says for
+   *  its facts, and nothing is sent by the undo. A suppression decided by APAD's developer is not the user's to undo. */
+  async dismiss(sig: unknown, scope: unknown, undo?: unknown): Promise<{ ok: true; state: RowState } | { ok: false; status: number; error: string; state?: RowState }> {
     if (typeof sig !== "string" || !SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
     if (scope !== "one" && scope !== "kind") return { ok: false, status: 400, error: "scope must be one or kind" };
+    if (undo !== undefined && typeof undo !== "boolean") return { ok: false, status: 400, error: "undo must be true or false" };
     const e = this.d.journal.entry(sig); if (!e) return { ok: false, status: 404, error: SAY.unknown };
+    if (undo) {
+      if (this.s.suppressed.includes(sig)) return { ok: false, status: 409, error: "APAD's developer decided this is not APAD's problem; that cannot be undone here.", state: "suppressed" };
+      if (scope === "one") this.s.dismissed = this.s.dismissed.filter((x) => x !== sig);
+      else { const k = `${e.component}|${e.kind}`; this.s.dismissedKinds = this.s.dismissedKinds.filter((x) => x !== k); }
+      this.save();
+      const row = this.faultRow(sig)!;
+      return { ok: true, state: this.stateFrom(row, this.factsOf(row, await this.eligibleFact())) };
+    }
     if (scope === "one") { if (!this.s.dismissed.includes(sig)) this.s.dismissed.push(sig); }
     else { const k = `${e.component}|${e.kind}`; if (!this.s.dismissedKinds.includes(k)) this.s.dismissedKinds.push(k); }
     rmSync(join(this.outbox, `${sig}.json`), { force: true });

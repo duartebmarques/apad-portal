@@ -1210,7 +1210,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = await reporter.send(b?.sig, { user: true, hash: b?.hash, ...(b?.path === "link" ? { prefer: "link" as const } : {}) }); // C3: the hash of the text the preview showed
     return r.ok ? json({ state: r.state, text: r.text, ...(r.open ? { open: r.open } : {}) }) : json({ error: r.error, ...(r.state ? { state: r.state } : {}) }, r.status);
   }
-  if (p === "/api/reports/dismiss" && req.method === "POST") { const b = await body(req); const r = reporter.dismiss(b?.sig, b?.scope); return r.ok ? json({ state: r.state }) : json({ error: r.error }, r.status); }
+  if (p === "/api/reports/dismiss" && req.method === "POST") { const b = await body(req); const r = await reporter.dismiss(b?.sig, b?.scope, b?.undo); return r.ok ? json({ state: r.state }) : json({ error: r.error, ...(r.state ? { state: r.state } : {}) }, r.status); }
   if (p === "/api/health" && req.method === "GET") {
     if (TEST_FAULT === "api") testFaultThrow();
     const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || 20000);
