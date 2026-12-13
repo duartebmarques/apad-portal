@@ -8,7 +8,7 @@
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
 //            never shows them.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -62,6 +62,7 @@ async function cli(args: string[], env: Record<string, string> = {}) {
 const writes = (from: number) => gh.seen.slice(from).filter((s) => s.host === "api" && s.method !== "GET");
 const tokenElsewhere = () => gh.seen.some((s) => (s.path + (s.search ?? "") + (s.body ?? "")).includes(TOKEN)) || gh.seen.some((s) => s.auth !== null && s.auth !== `Bearer ${TOKEN}`);
 const W = { GH_TOKEN: TOKEN };
+const procs: { kill: (s?: any) => void; exitCode: number | null }[] = [];
 
 try {
   const HOSTILE = "$(touch PWNED)`id`${{ secrets.X }}";
@@ -159,8 +160,48 @@ try {
     check("update check: the newest release's machine lines give the fixed and suppressed signatures (a line in the notes' own text that is not exactly a machine line is ignored); the notes shown keep none of them",
       c.state === "available" && JSON.stringify(c.fixes) === JSON.stringify([{ sig: r1.sig, in: "v2026.12.20-1234567" }]) && c.suppressed?.join() === r2.sig && !c.notes?.includes(r1.sig), JSON.stringify(c));
   }
+  await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+
+/** End to end: an install's own server (a copy of this program, no .git) whose update check sees a newer release
+ *  with the machine lines shows the row fixed through GET /api/reports. */
+async function serverPart() {
+  const { makeCopy } = await import("../server/copy"), { installed, tagFor } = await import("../server/release"), { FaultJournal } = await import("../server/faults");
+  const S = join(base, "srv"), A = join(S, "APAD"), st = join(S, "state"), home = join(S, "home"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts");
+  for (const d of [st, home, join(home, "gh-not-signed-in"), join(S, "projects")]) mkdirSync(d, { recursive: true });
+  const made = makeCopy(A, {}); if (!made.ok) { check("server: an install copy of this program is made", false, made.error); return; }
+  writeFileSync(join(A, "server", "report-vocab.txt"), fresh.text); // what ./apad release adds to a package
+  const me = installed(A), mine = tagFor(me.committed, me.commit), NEWER = "v2099.01.01-abcdef1";
+  if (!me.repo) { check("server: the install copy names its repository", false, JSON.stringify(me)); return; }
+  // two faults ready to send: one fixed first in the newer release, one first fixed in the version this install runs
+  const j = new FaultJournal(st, places(A, join(A, "agentic-pipeline-playbook")), V), rec = (fn: string, cls: string) => ({ v: 1 as const, source: "server" as const, kind: "exception" as const, errorClass: cls, errno: "", message: "x is not a function", frames: [`${join(A, "server", "main.ts")}:${fn}`], where: "", time: Date.now() });
+  const sigs = [rec("api", "TypeError"), rec("api", "RangeError")].map((r) => { j.add(r, "run-a", Date.now() - 3 * 3600_000); j.add(r, "run-b", Date.now() - 2 * 3600_000); return j.add(r, "run-b", Date.now() - 3600_000); }); j.flush();
+  gh.publish(NEWER, compose({ tag: NEWER, notes: "APAD gets better.\n\n### After updating\nNothing to do.", machine: [`Fixes reports: ${sigs[0]} ${sigs[1]}@${mine}`] }), []);
+  writeFileSync(fake, `if (process.argv.includes("--version")) console.log("2.1.325 (Claude Code)"); else if (process.argv[2] === "auth") console.log('{"loggedIn":true}'); else console.log("Usage: claude");\n`);
+  writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(S, "projects")}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
+  const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_NO_FETCH: "1", APAD_TEST_GH: "none", HOME: home, USERPROFILE: home, GH_CONFIG_DIR: join(home, "gh-not-signed-in"),
+    APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
+  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_REPORT_REPOS", "APAD_TEST_REPORT_VOCAB", "APAD_TEST_REPORT_GIT"]) delete env[k];
+  const p = Bun.spawn([process.execPath, join(A, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
+  procs.push(p);
+  let log = ""; const dec = new TextDecoder(); for (const x of [p.stdout, p.stderr]) void (async () => { for await (const c of x as any) log = (log + dec.decode(c)).slice(-4000); })();
+  for (let i = 0; i < 300 && !existsSync(join(st, "url")) && p.exitCode === null; i++) await Bun.sleep(100);
+  if (!existsSync(join(st, "url"))) { check("server: the install's server started", false, log.slice(-800)); return; }
+  const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
+  const call = async (path: string) => { const r = await fetch(b + path, { headers: { authorization: "Bearer " + tok, origin: b }, signal: AbortSignal.timeout(20_000) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
+  try {
+    const before = await call("/api/reports"), up = await call("/api/update"), after = await call("/api/reports");
+    const row = (l: any, sig: string) => l?.j?.rows?.find((x: any) => x.sig === sig);
+    check("end to end: an install's update check sees a newer release whose notes list one of its faults as fixed there → GET /api/reports shows that row fixed with the release (fixedIn) and no Send, the update answer says it fixes a problem APAD reported; a fault listed as first fixed in the version this install runs stays as it was",
+      row(before, sigs[0])?.state === "ready" && up.status === 200 && up.j?.release?.state === "available" && up.j?.release?.tag === NEWER && up.j?.release?.fixesReported === true && /It fixes a problem APAD reported\./.test(up.j?.text ?? "")
+        && row(after, sigs[0])?.state === "fixed" && row(after, sigs[0])?.fixedIn === NEWER && row(after, sigs[0])?.canSend === false && row(after, sigs[1])?.state === row(before, sigs[1])?.state && !row(after, sigs[1])?.fixedIn,
+      JSON.stringify({ before: before.j?.rows?.map((x: any) => x.state), up: up.j, after: after.j?.rows?.map((x: any) => [x.state, x.fixedIn]), log: log.slice(-300) }));
+  } finally {
+    await fetch(b + "/api/stop", { method: "POST", headers: { authorization: "Bearer " + tok, origin: b } }).catch(() => null);
+    for (let i = 0; i < 100 && p.exitCode === null; i++) await Bun.sleep(100);
+  }
+}
 
 const failed = results.filter((r) => !r).length;
 console.log(`reports-dev: ${results.length - failed}/${results.length} passed`);
