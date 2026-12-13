@@ -52,14 +52,21 @@ export function runtimeState(dir = APAD_DIR) {
 }
 export const ready = (dir = APAD_DIR) => { const s = runtimeState(dir); return s.linux.present && s.windows.present; };
 
+/** Temporary files a placement is still writing: a process that ends meanwhile (stopped mid-copy) removes them on its
+ *  way out, so runtime/ never keeps a `<name>.new-<pid>` (the next start's sweep is the fallback after a kill). */
+const pending = new Set<string>();
+process.on("exit", () => { for (const t of pending) try { rmSync(t, { force: true }); } catch {} });
 /** Put `src` into runtime/<name> without ever leaving a half file there; a file in use (Windows) is moved aside first. */
 async function place(dir: string, src: string | Uint8Array, name: string, part: Part = "") {
   const r = runtimeDir(dir, part), dst = join(r, name), tmp = join(r, `${name}.new-${process.pid}`);
   mkdirSync(r, { recursive: true });
-  await Bun.write(tmp, typeof src === "string" ? Bun.file(src) : src);
-  if (name === "bun") { try { chmodSync(tmp, 0o755); } catch {} }
-  try { renameSync(tmp, dst); }
-  catch { const old = join(r, `${name}.old-${Date.now()}`); renameSync(dst, old); renameSync(tmp, dst); try { rmSync(old, { force: true }); } catch {} }
+  pending.add(tmp);
+  try {
+    await Bun.write(tmp, typeof src === "string" ? Bun.file(src) : src);
+    if (name === "bun") { try { chmodSync(tmp, 0o755); } catch {} }
+    try { renameSync(tmp, dst); }
+    catch { const old = join(r, `${name}.old-${Date.now()}`); renameSync(dst, old); renameSync(tmp, dst); try { rmSync(old, { force: true }); } catch {} }
+  } finally { pending.delete(tmp); if (existsSync(tmp)) try { rmSync(tmp, { force: true }); } catch {} }
 }
 /** Remove a runtime file; one that a running program holds (Windows) is moved aside and swept later. */
 function drop(p: string) {
