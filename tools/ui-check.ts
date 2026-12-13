@@ -561,7 +561,7 @@ try {
   await stopServer(srv);
   await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
   const down = await p1.ev(`document.getElementById('banner').innerText`);
-  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('#sessions .dot.live')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(63, 185, 80)')`, 6000);
+  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('#sessions .dot.live')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(163, 230, 53)')`, 6000);
   check("server down: no green live dots in the rail", offDots);
   check("restart: while down the terminal is dimmed and says so", /connection lost/.test(down ?? ""), String(down));
   srv = await startServer();

@@ -208,7 +208,7 @@ export async function gui(kind: GuiKind, title: string, text: string, stateDir?:
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   let page = join(stateDir ?? tmpdir(), "launch-message.html");
   try { checkWrite(page, "message page"); mkdirSync(stateDir ?? tmpdir(), { recursive: true }); writeFileSync(page, "x"); } catch { page = join(tmpdir(), "apad-launch-message.html"); }
-  try { writeFileSync(page, `<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:16px system-ui;max-width:42em;margin:3em auto;padding:0 1em"><h1>${esc(title)}</h1><p>${esc(text).replace(/\n/g, "<br>")}</p></body>\n`); } catch {}
+  try { writeFileSync(page, `<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:16px system-ui;max-width:42em;margin:3em auto;padding:0 1em;background:#070b12;color:#eef2f7;color-scheme:dark"><h1>${esc(title)}</h1><p>${esc(text).replace(/\n/g, "<br>")}</p></body>\n`); } catch {}
   await openUrl(page);
   return true;
 }

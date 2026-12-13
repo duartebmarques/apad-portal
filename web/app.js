@@ -54,7 +54,7 @@
     fontSize: matchMedia("(max-width: 720px)").matches ? 12 : 14,
     scrollback: 10000,
     theme: {
-      background: "#0d1117", foreground: "#d6dde6", cursor: "#d6dde6", cursorAccent: "#0d1117",
+      background: "#070b12", foreground: "#d6dde6", cursor: "#d6dde6", cursorAccent: "#070b12", // D3a: the page's background; content colours unchanged
       selectionBackground: "#3b4a63",
       black: "#1c2128", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff",
       magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
