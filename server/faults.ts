@@ -16,10 +16,10 @@
 //  threshold a fault counts as repeated (ready to send) at 3 occurrences in at least 2 sessions or server runs within
 //            7 days; a crash at 2; an agent's report once 2 distinct sessions made it.
 // Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { APAD_DIR, checkWrite, covered, kind as folderKind, programList, where as whereOf } from "./layout";
-import { replaceFile } from "./os";
+import { readSmallFile, replaceFile } from "./os";
 import { framesOf } from "./fault-frames";
 export { framesOf };
 import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, mapWhere, placesAt, relTo, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
@@ -373,22 +373,32 @@ export function fromOutput(text: string, kind: Kind): FaultRecord | null {
 
 /** S8: a session's fault folder (`<usage dir>/<id>.faults`, PLAYBOOK_FAULT_DIR of the session): each record file read
  *  once and deleted; a hook's, a playbook tool's or an agent's record is kept (`keep`), any other source or a malformed
- *  one is dropped and counted (`bad`). Record files are `<ms>-<pid>.json`, written as `.<name>.tmp` and renamed. A file that
- *  cannot be deleted yet (Windows: still held) is read again only after it is gone from `seen`. */
+ *  one is dropped and counted (`bad`). Record files are `<ms>-<pid>.json`, written as `.<name>.tmp` and renamed.
+ *  The folder must be a real folder directly in the usage folder (a link, or a folder elsewhere, is not read); an entry
+ *  is read only when it is a regular file of at most RECORD_MAX bytes (os.ts readSmallFile: no link followed, no FIFO
+ *  or device waited on); only an accepted record or a regular file is deleted, anything else is left and counted once.
+ *  A file that cannot be deleted yet (Windows: still held) is read again only after it is gone from `seen`. */
 const SESSION_SOURCES = new Set<Source>(["hook", "playbook", "agent"]);
 export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, bad: () => void, seen = new Set<string>(), now = Date.now()): number {
+  try {
+    if (!lstatSync(dir).isDirectory()) return 0; // lstat: a link to a folder is not a directory here
+    if (realpathSync.native(dir) !== join(realpathSync.native(dirname(dir)), basename(dir))) return 0;
+  } catch { return 0; }
   let names: string[]; try { names = readdirSync(dir); } catch { return 0; }
   let n = 0;
   for (const name of names) {
     const f = join(dir, name);
+    let st: ReturnType<typeof lstatSync>; try { st = lstatSync(f); } catch { continue; }
     // a writer's temporary file is a dot-file (`.<name>.tmp`, the playbook's contract and the hooks'): never read;
-    // one older than a minute (its writer died) is removed. Any other name than `<ms>-<pid>.json` is left alone.
-    if (name.startsWith(".")) { if (name.endsWith(".tmp")) try { if (now - statSync(f).mtimeMs > 60_000) rmSync(f, { force: true }); } catch {} continue; }
+    // a regular one older than a minute (its writer died) is removed. Any other name than `<ms>-<pid>.json` is left alone.
+    if (name.startsWith(".")) { if (name.endsWith(".tmp") && st.isFile() && now - st.mtimeMs > 60_000) try { rmSync(f, { force: true }); } catch {} continue; }
     if (!/^\d+-\d+\.json$/.test(name)) continue;
-    if (seen.has(f)) { try { rmSync(f, { force: true }); seen.delete(f); } catch {} continue; }
-    let text = ""; try { const st = statSync(f); text = st.size > RECORD_MAX ? "x".repeat(RECORD_MAX + 1) : readFileSync(f, "utf8"); } catch { continue; }
+    if (seen.has(f)) { if (st.isFile()) try { rmSync(f, { force: true }); seen.delete(f); } catch {} continue; }
+    if (!st.isFile()) { seen.add(f); bad(); continue; } // a link, FIFO, device or folder: left alone, counted once
+    const r = readSmallFile(f, RECORD_MAX);
+    if ("not" in r && r.not === "gone") continue;
     try { rmSync(f, { force: true }); } catch { seen.add(f); }
-    const rec = parseRecord(text);
+    const rec = "text" in r ? parseRecord(r.text) : null;
     if (rec && SESSION_SOURCES.has(rec.source)) { keep(rec); n++; } else bad();
   }
   return n;

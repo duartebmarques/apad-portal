@@ -1,7 +1,7 @@
 // Per-OS layer (R11): everything that differs between Linux and Windows lives here, behind one small API.
 // Callers never branch on the platform themselves for these concerns.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
@@ -97,6 +97,24 @@ export function replaceFile(tmp: string, dst: string): void {
     try { renameSync(tmp, dst); return; }
     catch (e) { const c = (e as any)?.code; if (!WIN || i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
   }
+}
+
+/** D123 S8: the text of a small regular file, or why not: never follows a link, never waits on a FIFO or a device
+ *  (POSIX: O_NOFOLLOW | O_NONBLOCK; Windows has neither, and fstat refuses what is not a regular file), reads at most
+ *  `max` + 1 bytes. "big" = larger than `max`; "other" = not a regular file (left where it is); "gone" = cannot open. */
+export function readSmallFile(path: string, max: number): { text: string } | { not: "big" | "other" | "gone" } {
+  let fd: number;
+  try { fd = openSync(path, WIN ? "r" : fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); }
+  catch (e) { return { not: (e as any)?.code === "ELOOP" ? "other" : "gone" }; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { not: "other" };
+    if (st.size > max) return { not: "big" };
+    const buf = Buffer.alloc(max + 1); let n = 0, r = 0;
+    while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r;
+    return n > max ? { not: "big" } : { text: buf.subarray(0, n).toString("utf8") };
+  } catch { return { not: "gone" }; }
+  finally { try { closeSync(fd); } catch {} }
 }
 
 /** One rename that never overwrites (D60 migration): refuses when `dst` exists; on Windows a file held open by

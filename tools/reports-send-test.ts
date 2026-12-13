@@ -10,7 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -246,6 +246,27 @@ try {
     const at = gh.seen.length, s = await r.send(sigs[0], { user: true });
     process.env.APAD_TEST_GITHUB_API = keep;
     check("APAD_NO_FETCH (a test run without a stand-in): no request is made; the report is queued", !s.ok && s.state === "queued" && gh.seen.length === at, JSON.stringify(s));
+  }
+  { // F1: the fault folder is read safely
+    const usage = join(base, "usage-f1"), dir = join(usage, "s1.faults"), elsewhere = join(base, "elsewhere"); mkdirSync(dir, { recursive: true }); mkdirSync(elsewhere, { recursive: true });
+    const good = JSON.stringify({ v: 1, source: "hook", kind: "hook", errorClass: "TypeError", errno: "", message: "x", frames: [], where: "", time: Date.now() });
+    writeFileSync(join(dir, "1-1.json"), good); writeFileSync(join(dir, "1-2.json"), "x".repeat(9000));
+    let fifo = "skipped (Windows)", dev = "skipped (Windows)";
+    if (!WIN) {
+      Bun.spawnSync(["mkfifo", join(dir, "1-3.json")]); fifo = existsSync(join(dir, "1-3.json")) ? "made" : "not made";
+      symlinkSync("/dev/zero", join(dir, "1-4.json")); dev = "made";
+    }
+    let kept = 0, bad = 0; const t0 = Date.now();
+    const { collectFaultDir } = await import("../server/faults");
+    collectFaultDir(dir, () => kept++, () => bad++);
+    const fast = Date.now() - t0 < 3000, left = readdirSync(dir).sort();
+    // a fault folder replaced by a link to another folder: nothing read or deleted there
+    writeFileSync(join(elsewhere, "2-1.json"), good);
+    const linked = join(usage, "s2.faults"); try { symlinkSync(elsewhere, linked, "junction"); } catch {}
+    let kept2 = 0; collectFaultDir(linked, () => kept2++, () => {});
+    check(`F1: the collector reads a regular record, drops an oversized one, never waits on a FIFO (${fifo}) nor reads a link to a device (${dev}) and leaves them where they are; a fault folder that is a link is not read, nothing in its target deleted`,
+      kept === 1 && fast && !left.includes("1-1.json") && !left.includes("1-2.json") && (WIN || (left.includes("1-3.json") && left.includes("1-4.json") && bad === 3)) && kept2 === 0 && existsSync(join(elsewhere, "2-1.json")),
+      JSON.stringify({ kept, bad, fast, left, kept2 }));
   }
   { // S8: the collector reads the playbook's record contract exactly (bin/report-defect, a bin/ tool's crash handler)
     const dir = join(base, "fd"); mkdirSync(dir, { recursive: true });
