@@ -1018,6 +1018,9 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   check("portable token dialog: explains (one year, plan, anyone holding the copy, revocation), runs setup-token as a visible task, then points to the paste field", explained === true && tokSession,
     JSON.stringify({ explained, tokSession, current: await p1.ev(`document.getElementById('current').textContent.slice(0, 120)`), note: await p1.ev(`document.getElementById('topnote').textContent.slice(0, 160)`) }));
 
+  // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
+  await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
+
   // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the
   // password field, the Stop confirmation names the computer and this system's start item)
   await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);

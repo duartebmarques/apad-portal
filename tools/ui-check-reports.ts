@@ -1,0 +1,196 @@
+// D123 S5 + S10 for ./apad uicheck: the Problem reports page and the page's own errors, driven in the browser as a user
+// does, against a real server whose GitHub is the local stand-in (tools/github-standin.ts; APAD_NO_FETCH is set, so
+// nothing reaches the real one). The server's journal is seeded with faults of each kind (ready, security, waiting for
+// a repeat, not APAD's) before it starts.
+//  privacy: nothing reaches GitHub while reports are off, nor after Ask me each time until the user chose Send on a
+//           shown text; the page asks /api/reports/send only from a shown preview's Send.
+//  text:    the preview is word for word what the stand-in GitHub receives (an issue, and a private report);
+//           a text that changed after it was shown (409 changed) is shown again with a note, and sent only after a
+//           second Send.
+//  page:    the consent text word for word with its three choices; Not now / Turn on; Escape closes a preview and
+//           not the menu; Not this one; Stop reporting asks, then turns them off.
+//  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
+//           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import type { launchBrowser, Page } from "./ui-shot";
+import { githubStandIn } from "./github-standin";
+import { FaultJournal, places, reportVocab, type FaultRecord } from "../server/faults";
+import { originRepo } from "../server/reports";
+
+type Check = (name: string, ok: boolean, detail?: string) => void;
+export const CONSENT = "When APAD or its playbook keeps failing in the same way, APAD can tell its developer by opening a public GitHub issue under your GitHub name. A report holds only the APAD version, your kind of system, the kind of error and the place in APAD's program it came from: never your files, folder names, user or computer name, projects, sessions or secrets. Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.";
+
+// in the page before its scripts: every call to /api/* (method, path, body of /api/faults), window.open recorded and
+// never opened, and a switch that changes the hash of the next preview (the text "shown" then differs from the server's)
+const INIT = `(() => {
+  const f = window.fetch; window.__calls = []; window.__opened = [];
+  window.open = (u) => { window.__opened.push(String(u)); return null; };
+  window.fetch = async (u, o) => {
+    const path = String(u).split('?')[0]; if (path.startsWith('/api/')) window.__calls.push({ m: (o && o.method) || 'GET', p: path, b: path === '/api/faults' && o ? o.body : undefined });
+    const r = await f(u, o);
+    if (path === '/api/reports/preview' && window.__tamperOnce && r.ok) { window.__tamperOnce = false; const j = await r.clone().json(); j.hash = '0'.repeat(64); return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }
+    return r;
+  };
+})();`;
+
+export async function reportsPageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; apadDir: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
+  const { b, check, shot } = o, APAD_DIR = o.apadDir, S = join(o.tmp, "reports"), home = join(S, "home"), st = join(S, "state"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts");
+  for (const d of [home, st, join(root, "p1")]) mkdirSync(d, { recursive: true });
+  const repo = originRepo(APAD_DIR, APAD_DIR);
+  if (!repo) { check("problem reports page: this checkout's origin names its GitHub repository (a development checkout sends only for the owner of its origin)", false, "no GitHub origin"); return; }
+  const v = reportVocab(APAD_DIR, st);
+  if (!v) { check("problem reports page: this checkout has a report vocabulary", false, "none"); return; }
+  const gh = githubStandIn(); gh.setLogin(repo.split("/")[0]);
+  const TOKEN = ["fake", "reports", "page", "token", "0123456789abcdef"].join("-");
+  writeFileSync(fake, `const a = process.argv.slice(2);
+if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
+if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
+setInterval(() => {}, 1000);
+`);
+  writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- token: ${TOKEN}\n`);
+  // the journal the server finds: a fault ready to send, one at a security site, one seen once, one of this computer
+  const H = 3600_000, t = Date.now(), fr = (fn: string) => `${join(APAD_DIR, "server", "main.ts")}:${fn}`;
+  const rec = (x: Partial<FaultRecord>): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "x is not a function", frames: [fr("api")], where: "", time: t, ...x });
+  const j = new FaultJournal(st, places(), v), three = (r: FaultRecord) => { j.add(r, "run-a", t - 3 * H); j.add(r, "run-b", t - 2 * H); return j.add(r, "run-b", t - H); };
+  const sigReady = three(rec({})), sigSec = three(rec({ errorClass: "RangeError", message: "bad token", frames: [fr("tokenOk")] }));
+  const sigWait = j.add(rec({ errorClass: "SyntaxError", message: "unexpected end", frames: [fr("newProject")] }), "run-a", t - H), sigEnv = three(rec({ errno: "ENOSPC", message: "no space left", frames: [fr("serveStatic")] }));
+  j.flush();
+  const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GH: "none", APAD_TEST_GITHUB_API: gh.url, HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1",
+    APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" };
+  if (!existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) env.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
+  for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
+  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
+  let log = ""; const dec = new TextDecoder(); for (const s of [proc.stdout, proc.stderr]) void (async () => { try { for await (const c of s as any) log = (log + dec.decode(c)).slice(-3000); } catch {} })();
+  const pages: Page[] = [];
+  let base = "", tok = "";
+  const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : JSON.stringify(body) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
+  try {
+    for (let i = 0; i < 300 && !existsSync(join(st, "url")) && proc.exitCode === null; i++) await Bun.sleep(100);
+    if (!existsSync(join(st, "url"))) { check("problem reports page: the test server started", false, log.slice(-800)); return; }
+    base = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""); tok = readFileSync(join(st, "token"), "utf8").trim();
+    // the report names the Claude Code version once the server has looked at Claude Code: wait, so the text stays put
+    for (let i = 0; i < 100 && !(await call("GET", "/api/claude")).j?.version; i++) await Bun.sleep(100);
+    const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT); pages.push(p);
+    await p.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked')`, 10000);
+    const calls = async (path: string) => Number(await p.ev(`window.__calls.filter((c)=>c.p===${JSON.stringify(path)}).length`));
+    const rowSel = (sig: string, cls: string) => `#rep-list li[data-sig="${sig}"] .${cls}`;
+    const clickIn = (sel: string) => p.ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return false;e.click();return true})()`);
+    const ghCalls = () => gh.seen.filter((x) => x.host === "api").length;
+    await p.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`); await Bun.sleep(400);
+    await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=reports]').click();return 1})()`);
+    const listed = await p.waitFor(`document.querySelectorAll('#rep-list li.rep-row').length === 4`, 8000);
+
+    // ---- off: the consent card, rows to look at, nothing sendable, nothing to GitHub ----
+    const off = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, text: document.getElementById('rep-consent').textContent,
+      buttons: [...document.querySelectorAll('#rep-optin button')].map((b)=>b.textContent+(b.classList.contains('primary')?'*':'')), sends: document.querySelectorAll('#rep-list .rep-send, #rep-list .rep-pv-send').length,
+      shows: document.querySelectorAll('#rep-list .rep-show').length, on: !document.getElementById('rep-on').hidden, stop: !document.getElementById('rep-stop-row').hidden })`)));
+    await shot(p, "reports-optin");
+    await clickIn(rowSel(sigReady, "rep-show"));
+    const pvOff = await p.waitFor(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}')`, 5000);
+    const shownOff = String(await p.ev(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}').textContent`)), srvPv = (await call("GET", `/api/reports/preview?sig=${sigReady}`)).j;
+    const offButtons = Number(await p.ev(`document.querySelectorAll('#rep-list .rep-pv-send, #rep-list .rep-pv-alt').length`));
+    check("problem reports page, off (the default): the consent card shows the consent text word for word with Ask me each time (the default, first) · Send automatically · Not now; every row can be looked at, none can be sent; its text is the server's; nothing reached GitHub",
+      listed && off.card && off.text === CONSENT && off.buttons.join("|") === "Ask me each time*|Send automatically|Not now" && off.sends === 0 && off.shows === 4 && !off.on && !off.stop && pvOff && shownOff === srvPv?.body && offButtons === 0 && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
+      JSON.stringify({ listed, off, pvOff, same: shownOff === srvPv?.body, offButtons, gh: gh.seen.map((x) => x.path) }));
+    await clickIn(rowSel(sigReady, "rep-pv-close")); await Bun.sleep(200);
+    const closed = JSON.parse(String(await p.ev(`JSON.stringify({ pv: !!document.querySelector('#rep-list .rep-pv'), focus: document.activeElement && document.activeElement.className })`)));
+    check("problem reports page: Close hides the text again and puts the focus back on its row's button", !closed.pv && closed.focus === "rep-show", JSON.stringify(closed));
+    await p.ev(`(()=>{document.getElementById('rep-notnow').click();return 1})()`); await Bun.sleep(200);
+    const nn = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, line: !document.getElementById('rep-off').hidden, focus: document.activeElement && document.activeElement.id })`)));
+    await shot(p, "reports-off");
+    await p.ev(`(()=>{document.getElementById('rep-turnon').click();return 1})()`); await Bun.sleep(200);
+    const back = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, focus: document.activeElement && document.activeElement.id })`)));
+    check("problem reports page: Not now keeps them off and leaves the way to turn them on (focus on it); Turn on shows the choice again (focus on Ask me each time)",
+      !nn.card && nn.line && nn.focus === "rep-turnon" && back.card && back.focus === "rep-ask", JSON.stringify({ nn, back }));
+
+    // ---- Ask me each time: still nothing to GitHub; Send only on rows of APAD's that are ready ----
+    await p.ev(`(()=>{document.getElementById('rep-ask').click();return 1})()`);
+    const asked = await p.waitFor(`!document.getElementById('rep-on').hidden && document.getElementById('rep-mode-ask').checked && document.querySelector('${rowSel(sigReady, "rep-send")}')`, 5000);
+    const ask = JSON.parse(String(await p.ev(`JSON.stringify({ focus: document.activeElement && document.activeElement.id, signin: document.getElementById('rep-signin').textContent, elig: document.getElementById('rep-elig').textContent,
+      send: [...document.querySelectorAll('#rep-list li.rep-row')].filter((l)=>l.querySelector('.rep-send')).map((l)=>l.dataset.sig), sec: (document.querySelector('#rep-list li[data-sig="${sigSec}"] .rep-sec')||{}).textContent || '',
+      envDismiss: !!document.querySelector('${rowSel(sigEnv, "rep-one")}') })`)));
+    const mode = (await call("GET", "/api/reports")).j;
+    await shot(p, "reports-ask");
+    check("problem reports page: Ask me each time turns them on in ask mode (focus on its choice); the sign-in line names the saved token; eligibility is not checked yet; Send… on the ready rows of APAD only (not the one seen once, not this computer's); the security row says it goes privately; still nothing reached GitHub",
+      asked && mode?.mode === "ask" && ask.focus === "rep-mode-ask" && /token saved in Sign-in & secrets/.test(ask.signin) && /checked when the first report is sent/.test(ask.elig) && ask.send.length === 2 && ask.send.includes(sigReady) && ask.send.includes(sigSec)
+        && /privately/.test(ask.sec) && !ask.envDismiss && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
+      JSON.stringify({ asked, mode: mode?.mode, ask }));
+
+    // ---- Send… shows the text first; a text changed since it was shown is shown again; then Send sends exactly it ----
+    await p.ev(`window.__tamperOnce = true; 1`);
+    await clickIn(rowSel(sigReady, "rep-send"));
+    const pv1 = await p.waitFor(`document.querySelector('${rowSel(sigReady, "rep-pv-send")}') && document.activeElement && document.activeElement.classList.contains('rep-pv')`, 5000);
+    const before = { send: await calls("/api/reports/send"), gh: ghCalls() };
+    await shot(p, "reports-preview");
+    await clickIn(rowSel(sigReady, "rep-pv-send"));
+    const again = await p.waitFor(`/text changed since it was shown/.test((document.querySelector('${rowSel(sigReady, "rep-pv-msg")}')||{}).textContent||'') && document.querySelector('${rowSel(sigReady, "rep-pv-send")}')`, 8000);
+    const changed = { send: await calls("/api/reports/send"), issues: gh.issues.length, focus: String(await p.ev(`document.activeElement && document.activeElement.className`)) };
+    await shot(p, "reports-changed");
+    check("problem reports page: Send… only shows the text (nothing asked of /api/reports/send, nothing to GitHub); Send with a text that is no longer the one shown is refused (changed) and the new text is shown with a note, nothing sent",
+      pv1 && before.send === 0 && before.gh === 0 && again && changed.send === 1 && changed.issues === 0, JSON.stringify({ pv1, before, again, changed }));
+    const shownTitle = String(await p.ev(`document.querySelector('${rowSel(sigReady, "rep-pv-title")}').textContent`)), shownBody = String(await p.ev(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}').textContent`));
+    await clickIn(rowSel(sigReady, "rep-pv-send"));
+    const done = await p.waitFor(`/^sent/.test((document.querySelector('#rep-list li[data-sig="${sigReady}"] .rep-st')||{}).textContent||'') && document.querySelector('#rep-sent a.rep-sent-link')`, 10000);
+    const iss = gh.issues.find((i) => i.repo === repo && i.body.includes(sigReady));
+    const after = JSON.parse(String(await p.ev(`JSON.stringify({ link: (document.querySelector('#rep-list li[data-sig="${sigReady}"] a.rep-link')||{}).href || '', sent: (document.querySelector('#rep-sent a.rep-sent-link')||{}).textContent || '', note: (document.querySelector('#rep-list li[data-sig="${sigReady}"] .rep-note')||{}).textContent || '', opened: window.__opened.length })`)));
+    await shot(p, "reports-sent");
+    check("problem reports page: Send sends exactly the text shown: the stand-in GitHub's new issue has that title and body; the row says sent with the issue's link, the Sent list has it; no window opened; the token appears in no page answer",
+      done && !!iss && iss.title === shownTitle && iss.body === shownBody && after.link === iss.html_url && after.sent === `Report #${iss.number}` && after.opened === 0 && !String(await p.ev(`document.documentElement.outerHTML`)).includes(TOKEN),
+      JSON.stringify({ done, iss: iss && { title: iss.title, n: iss.number }, shownTitle, sameBody: iss?.body === shownBody, after }));
+
+    // ---- a security row: a private report with exactly the text shown ----
+    await clickIn(rowSel(sigSec, "rep-send"));
+    await p.waitFor(`document.querySelector('${rowSel(sigSec, "rep-pv-send")}')`, 5000);
+    const secTo = String(await p.ev(`document.querySelector('${rowSel(sigSec, "rep-pv-to")}').textContent`)), secBody = String(await p.ev(`document.querySelector('${rowSel(sigSec, "rep-pv-body")}').textContent`));
+    await clickIn(rowSel(sigSec, "rep-pv-send"));
+    const secDone = await p.waitFor(`/private report sent/.test((document.querySelector('#rep-list li[data-sig="${sigSec}"] .rep-st')||{}).textContent||'')`, 10000);
+    const adv = gh.advisories.find((a: any) => String(a.description).includes(sigSec));
+    check("problem reports page: the security row's text says it goes privately; Send files a private report whose text is the one shown (no public issue)",
+      /privately/.test(secTo) && secDone && !!adv && adv.description === secBody && !gh.issues.some((i) => i.body.includes(sigSec)), JSON.stringify({ secTo, secDone, adv: !!adv, same: adv?.description === secBody }));
+
+    // ---- Escape closes a preview, not the menu; Not this one ----
+    await clickIn(rowSel(sigWait, "rep-show"));
+    await p.waitFor(`document.activeElement && document.activeElement.classList.contains('rep-pv')`, 5000);
+    await p.key("Escape", { code: "Escape", vk: 27 }); await Bun.sleep(300);
+    const esc = JSON.parse(String(await p.ev(`JSON.stringify({ pv: !!document.querySelector('#rep-list .rep-pv'), menu: document.getElementById('menu').open, focus: document.activeElement && document.activeElement.className })`)));
+    await clickIn(rowSel(sigWait, "rep-one"));
+    const dismissed = await p.waitFor(`/not sent/.test((document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-st')||{}).textContent||'')`, 5000);
+    check("problem reports page: Escape in a preview closes it and keeps the menu open (focus back on its button); Not this one marks the row not sent",
+      !esc.pv && esc.menu && esc.focus === "rep-show" && dismissed, JSON.stringify({ esc, dismissed }));
+
+    // ---- S10: an error of the page's own code is listed; an extension's is never sent; at most 10 a minute ----
+    const f0 = await calls("/api/faults");
+    // the page's own code throws: a click whose handler (app.js) finds document.getElementById broken for a moment
+    await p.ev(`(()=>{const g=document.getElementById;document.getElementById=null;try{document.querySelector('#rep-notnow').click()}finally{document.getElementById=g}return 1})()`);
+    let client: any = null; for (let i = 0; i < 50 && !client; i++) { client = ((await call("GET", "/api/faults")).j?.faults ?? []).find((r: any) => r.kind === "client"); if (!client) await Bun.sleep(100); }
+    await p.ev(`(()=>{document.getElementById('rep-retry').click();return 1})()`);
+    const inList = await p.waitFor(`[...document.querySelectorAll('#rep-list li.rep-row .rep-t')].some((e)=>/an error in this page/.test(e.textContent))`, 5000);
+    const f1 = await calls("/api/faults");
+    const ext = `(()=>{const e=new Error('from an extension');e.stack='Error: from an extension\\n    at run (chrome-extension://abcdefgh/content.js:1:10)';window.dispatchEvent(new ErrorEvent('error',{error:e,message:e.message}));return 1})()`;
+    await p.ev(ext); await Bun.sleep(300);
+    const f2 = await calls("/api/faults");
+    await p.ev(`(()=>{for(let i=0;i<15;i++){const e=new TypeError("bad 'my private words' at https://example.invalid/x?secret=1");e.stack='TypeError: bad\\n    at go (' + location.origin + '/app.js:' + (100 + i) + ':5)';window.dispatchEvent(new ErrorEvent('error',{error:e,message:e.message}))}return 1})()`); await Bun.sleep(500);
+    const f3 = await calls("/api/faults"), bodies = JSON.parse(String(await p.ev(`JSON.stringify(window.__calls.filter((c)=>c.p==='/api/faults').map((c)=>c.b))`))) as string[];
+    const last = (() => { try { return JSON.parse(bodies[bodies.length - 1]); } catch { return null; } })();
+    check("page errors (S10): an error thrown by the page's own code goes to POST /api/faults and is listed (kind client, in web/app.js; a row in Problem reports); a stack from an extension is never sent; at most 10 leave the page in a minute; quoted text and a URL's query are never sent",
+      f1 - f0 >= 1 && !!client && String(client.topFrame).startsWith("web/app.js") && inList && f2 === f1 && f3 - f0 === 10 && !!last && !/private words|secret=/.test(bodies.join("")) && /'…'/.test(last.message) && /https:\/\/example\.invalid\/x\b/.test(last.message),
+      JSON.stringify({ f0, f1, f2, f3, client: client && { kind: client.kind, top: client.topFrame }, inList, last }));
+
+    // ---- Stop reporting: asked first, then off; the choice to turn them on again ----
+    await p.ev(`(()=>{document.getElementById('rep-stop').click();return 1})()`);
+    const asked2 = await p.waitFor(`document.getElementById('ask').open && /Stop reporting/.test(document.getElementById('ask-yes').textContent)`, 4000);
+    await shot(p, "reports-stop");
+    await p.ev(`(()=>{document.getElementById('ask-yes').click();return 1})()`);
+    const stopped = await p.waitFor(`!document.getElementById('rep-off').hidden && document.activeElement && document.activeElement.id === 'rep-turnon'`, 5000);
+    const m2 = (await call("GET", "/api/reports")).j;
+    check("problem reports page: Stop reporting asks first, then turns them off (nothing sendable, focus on Turn on)", asked2 && stopped && m2?.mode === "off" && m2.rows.every((x: any) => !x.canSend), JSON.stringify({ asked2, stopped, mode: m2?.mode }));
+  } catch (e) { check("problem reports page: the checks ran to the end", false, `${(e as Error).message} ${log.slice(-400)}`); }
+  finally {
+    for (const p of pages) await p.close().catch(() => {});
+    await call("POST", "/api/stop").catch(() => null);
+    for (let i = 0; i < 60 && proc.exitCode === null; i++) await Bun.sleep(100);
+    if (proc.exitCode === null) proc.kill("SIGKILL");
+    gh.stop();
+  }
+}
