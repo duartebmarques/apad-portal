@@ -28,6 +28,9 @@
 //    oldest; later ones from concurrent runs are deleted);
 //  - such a comment marked "seen again after the fix", made after the issue was closed with fixed-unreleased or
 //    released → labels regression and needs-triage only; reopening is the maintainers' triage decision.
+// Writes: in every step of several writes, the state that makes a run take that step again is removed last, so a run
+// that fails between two writes is finished by the next run of the issue or by the sweep (an open issue); only label
+// drift on a closed issue waits for that issue's next event.
 // Paging: issues, comments and labels are read 100 a page, at most 20 pages (2000). Past that, open reports beyond
 // the first 2000 are not seen as older duplicates nor swept, comments beyond an issue's first 2000 are not counted,
 // and a label beyond the first 2000 is created again (GitHub refuses it, which is ignored).
@@ -168,22 +171,25 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
   const drop = async (names: string[]) => { for (const x of names.filter((y) => have.has(y))) { await gh.removeLabel(n, x); have.delete(x); say(`label - ${x}`); } };
   for (const x of Object.keys(LABELS)) await make(x); // the fixed set exists for triage and release tools too
   const comments = await gh.comments(n), ours = (mark: string) => comments.filter((c) => isBot(c.user) && c.body.startsWith(mark));
-  // the reports merged into this one (the workflow's own merge comments; one per issue)
-  const merged = new Map<number, { id: number; r: Reporter; sig: string }>();
+  // the reports merged into this one (the workflow's own merge comments; a race may have made two for one issue:
+  // the reporter counts once, every record is handled)
+  const merged = new Map<number, { ids: number[]; r: Reporter; sig: string }>();
   for (const cm of ours("<!-- apad-dup v1 ")) {
-    const m = cm.body.match(DUP_RE); if (!m || merged.has(Number(m[1]))) continue;
-    if (LOGIN_RE.test(m[2]) && (m[3] === "dev" || R.VERSION_RE.test(m[3])) && (R.OSES as readonly string[]).includes(m[4])) merged.set(Number(m[1]), { id: cm.id, r: { login: m[2], version: m[3], os: m[4] }, sig: m[5] });
+    const m = cm.body.match(DUP_RE); if (!m) continue;
+    const had = merged.get(Number(m[1])); if (had) { had.ids.push(cm.id); continue; }
+    if (LOGIN_RE.test(m[2]) && (m[3] === "dev" || R.VERSION_RE.test(m[3])) && (R.OSES as readonly string[]).includes(m[4])) merged.set(Number(m[1]), { ids: [cm.id], r: { login: m[2], version: m[3], os: m[4] }, sig: m[5] });
   }
   /** Release the merged reports whose signature this issue no longer holds (all when `keep` is null), then reconcile
-   *  them in number order: the lowest becomes the main report, the others merge into it again. */
+   *  them in number order: the lowest becomes the main report, the others merge into it again. Writes in an order
+   *  whose every prefix a later run finishes: #m's own duplicate comments first, then #m reopened, and the record on
+   *  this issue (what makes a run release #m) last. */
   const release = async (keep: string | null) => {
     const out = [...merged].filter(([, x]) => x.sig !== keep).sort((a, b) => a[0] - b[0]);
     for (const [m, x] of out) {
-      await gh.editComment(x.id, `${UNDUP_MARK}\nNo longer followed here: #${m} is followed on its own again.\n`);
-      const dup = (await gh.comments(m)).find((c) => isBot(c.user) && c.body.startsWith(DUP_MARK));
-      if (dup) await gh.editComment(dup.id, `${UNMERGED_MARK}\nReopened: #${n} no longer holds this report.\n`);
+      for (const dup of (await gh.comments(m)).filter((c) => isBot(c.user) && c.body.startsWith(DUP_MARK))) await gh.editComment(dup.id, `${UNMERGED_MARK}\nReopened: #${n} no longer holds this report.\n`);
       const mi = await gh.issue(m);
-      if (mi && mi.state === "closed" && dup) await gh.setState(m, "open", "reopened");
+      if (mi && mi.state === "closed" && isBot(mi.closed_by) && !CLOSING.some((s) => mi.labels.includes(s))) await gh.setState(m, "open", "reopened");
+      for (const id of x.ids) await gh.editComment(id, `${UNDUP_MARK}\nNo longer followed here: #${m} is followed on its own again.\n`);
       say(`released #${m}`);
     }
     for (const [m] of out) did.push(...await reconcile(m, ctx, depth + 1));
@@ -193,8 +199,8 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
     say(`invalid: ${c.error}`);
     await add(["invalid-report"]);
     if (!ours(INVALID_MARK).length) { await gh.comment(n, `${INVALID_MARK}\n${INVALID_TEXT}\n`); say("invalid comment"); }
+    await release(null); // while this issue is still open, so the sweep finishes a release a failed run left half-done
     if (is.state === "open") { await gh.setState(n, "closed", "not_planned"); say("closed"); }
-    await release(null);
     return did;
   }
   const f = c.fields, sig = c.sig, closing = () => CLOSING.some((s) => have.has(s));
@@ -203,15 +209,18 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
     if (is.state === "open") { await gh.setState(n, "closed", "not_planned"); say("closed again: merged into another report"); }
     return did;
   }
-  if (have.has("invalid-report")) {
-    await drop(["invalid-report"]);
+  if (have.has("invalid-report")) { // reopened first, the label (what makes a run reopen) dropped last
     if (is.state === "closed" && isBot(is.closed_by) && !closing()) { await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: valid now"); }
+    await drop(["invalid-report"]);
   }
   // closed by someone who may not close reports (a stranger burying one): reopened, once per close
   if (is.state === "closed" && !closing() && !have.has("invalid-report") && !isBot(is.closed_by)) {
     const mark = `${REOPEN_MARK} closed_at=${String(is.closed_at).replace(/[^0-9TZ:.-]/g, "")} -->`;
-    if (!ours(mark).length && !(is.closed_by && await gh.canWrite(is.closed_by.login))) {
-      await gh.comment(n, `${mark}\n${REOPEN_TEXT}\n`); await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: closed by an account that does not triage reports");
+    // the comment records the decision for this close; a run that stopped after it finishes the reopening
+    const decided = ours(mark).length > 0;
+    if (decided || !(is.closed_by && await gh.canWrite(is.closed_by.login))) {
+      if (!decided) await gh.comment(n, `${mark}\n${REOPEN_TEXT}\n`);
+      await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: closed by an account that does not triage reports");
     }
   }
   await release(sig);
@@ -235,7 +244,8 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
       if (!(await gh.comments(older.number)).some((cm) => isBot(cm.user) && cm.body.startsWith(`<!-- apad-dup v1 issue=${n} `)))
         await gh.comment(older.number, `<!-- apad-dup v1 issue=${n} login=${login} version=${f.version} os=${f.os} sig=${sig} -->\nAnother reporter: ${f.version}, ${f.os} (#${n}, closed as a duplicate of this report).\n`);
       await add(["apad-report"]);
-      await gh.comment(n, `${DUP_MARK}\nDuplicate of #${older.number}, which has the same report signature (${sig}); it is followed there.\n`);
+      // another run (the sweep) may have merged it meanwhile: read again just before writing
+      if (!(await gh.comments(n)).some((cm) => isBot(cm.user) && cm.body.startsWith(DUP_MARK))) await gh.comment(n, `${DUP_MARK}\nDuplicate of #${older.number}, which has the same report signature (${sig}); it is followed there.\n`);
       await gh.setState(n, "closed", "not_planned");
       say(`duplicate of #${older.number}: merged there, closed`);
       did.push(...await reconcile(older.number, ctx, depth + 1));

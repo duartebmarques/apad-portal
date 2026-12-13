@@ -28,6 +28,7 @@ const person = (login: string) => ({ login, type: "User" });
 // ---- the stand-in: GitHub's issues API, kept in memory ----
 interface SIssue { number: number; title: string; body: string; state: "open" | "closed"; state_reason: string | null; user: any; labels: string[]; closed_at: string | null; closed_by: any; pull_request?: object }
 let issues = new Map<number, SIssue>(), comments = new Map<number, { id: number; body: string; user: any; created_at: string }[]>(), labels = new Map<string, string>();
+let calls = 0, failAt = 0; // failAt = N: the Nth request answers 500 (a run failing between two writes)
 let writes: string[] = [], auth = new Set<string>(), clock = Date.parse("2026-12-01T00:00:00Z"), nextComment = 1;
 const now = () => new Date((clock += 60000)).toISOString();
 const reset = () => { issues = new Map(); comments = new Map(); labels = new Map(); writes = []; auth = new Set(); };
@@ -38,6 +39,7 @@ const PERMS: Record<string, string> = { maint: "write", owner: "admin", reader: 
 const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   const u = new URL(req.url), p = u.pathname.replace(/^\/repos\/test-owner\/demo/, ""), page = Number(u.searchParams.get("page") ?? "1");
   auth.add(req.headers.get("authorization") ?? "-");
+  if (failAt && ++calls === failAt) return new Response(JSON.stringify({ message: "stand-in failure" }), { status: 500 });
   const j = (o: unknown, s = 200) => new Response(o === null ? null : JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
   const body: any = req.method === "GET" || req.method === "DELETE" ? null : await req.json();
   if (req.method !== "GET") writes.push(`${req.method} ${p} ${body ? JSON.stringify(body) : ""}`);
@@ -244,6 +246,38 @@ try {
     check("--history: a report whose words left the program since its release is refused by today's vocabulary and accepted by its release's; an unknown release commit falls back to today's only",
       rep.body.includes("`zebra frobnicated quietly`") && !without.ok && withH.ok && !X.judge(unknown.title, unknown.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep))).ok && X.vocabAt(g, "zzzzzzz", keep) === null,
       `${JSON.stringify(without)} ${JSON.stringify(withH).slice(0, 200)}`);
+  }
+  { // a run that fails between any two requests: the next run of the issue and the sweep finish it
+    const snap = () => JSON.stringify([...issues.values()].sort((x, y) => x.number - y.number).map((i) => [i.number, i.state, [...i.labels].sort(), (comments.get(i.number) ?? []).map((c) => c.body.replace(/closed_at=\S+/, "closed_at=T")).sort()]));
+    const r2 = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL), r3 = R.build(input({ os: "macos", arch: "arm64" }), V, PL), other = R.build(input({ errorClass: "RangeError" }), V, PL);
+    const scenarios: [string, () => Promise<number>][] = [
+      ["a main report blanked (two merged reports released)", async () => { open(1, REPORT.title, REPORT.body, person("mallory")); await run(1); open(2, r2.title, r2.body, person("bob")); await run(2); open(3, r3.title, r3.body, person("carol")); await run(3); issues.get(1)!.body = REPORT.body + "bye\n"; return 1; }],
+      ["a main report changing signature", async () => { open(1, REPORT.title, REPORT.body, person("mallory")); await run(1); open(2, r2.title, r2.body, person("bob")); await run(2); issues.get(1)!.title = other.title; issues.get(1)!.body = other.body; return 1; }],
+      ["an invalid report edited valid", async () => { open(1, REPORT.title, REPORT.body + "x\n"); await run(1); issues.get(1)!.body = REPORT.body; return 1; }],
+      ["a stranger's close", async () => { open(1, REPORT.title, REPORT.body); await run(1); close(1, person("mallory")); return 1; }],
+      ["a duplicate merged", async () => { open(1, REPORT.title, REPORT.body); await run(1); open(2, r2.title, r2.body, person("bob")); say(1, plus({ os: "linux" }), person("carol")); return 2; }],
+    ];
+    for (const [name, setup] of scenarios) {
+      reset(); const n0 = await setup(); await run(n0); const want = snap();
+      const bad: string[] = []; let N = 1;
+      for (; N < 400; N++) {
+        reset(); const n = await setup(); calls = 0; failAt = N; let failed = false; void failed;
+        try { await run(n); } catch { failed = true; }
+        failAt = 0;
+        if (calls < N) break; // the run made fewer requests: every one has failed once (a failure may be swallowed, as canWrite's is)
+        await run(n); await sweep();
+        const got = snap(); if (got !== want && bad.length < 2) bad.push(`after a failure at request ${N}: ${got}`);
+      }
+      check(`${name}: failing at each of its ${N - 1} requests, then the issue's next run and the sweep, ends as one clean run does`, !bad.length && N > 3, `want ${want} | ${bad.join(" | ")}`);
+    }
+    // two runs racing made two duplicate comments and two merge records: a release handles every one
+    reset(); open(1, REPORT.title, REPORT.body, person("mallory")); await run(1); open(2, r2.title, r2.body, person("bob")); await run(2);
+    say(2, botSaid(2).find((b) => b.startsWith(X.DUP_MARK))!, BOT); say(1, botSaid(1).find((b) => b.startsWith("<!-- apad-dup v1 issue=2 "))!, BOT);
+    const before = botSaid(1).filter((b) => b.startsWith(X.SUMMARY_MARK));
+    issues.get(1)!.body = REPORT.body + "bye\n"; await run(1);
+    check("a race left two duplicate comments and two merge records: the reporter counted once before, and a release changes every one",
+      before.length === 1 && before[0].includes("| 2 |") && issues.get(2)!.state === "open" && !botSaid(2).some((b) => b.startsWith(X.DUP_MARK)) && botSaid(2).filter((b) => b.startsWith(X.UNMERGED_MARK)).length === 2
+      && !botSaid(1).some((b) => b.startsWith("<!-- apad-dup v1 ")) && botSaid(1).filter((b) => b.startsWith(X.UNDUP_MARK)).length === 2, `${before.join("/")} | ${issues.get(2)!.state} | ${botSaid(1).map((b) => b.split("\n")[0]).join(",")} | ${botSaid(2).map((b) => b.split("\n")[0]).join(",")}`);
   }
   { // the workflow file itself
     const wf = readFileSync(join(APAD_DIR, ".github", "workflows", "reports.yml"), "utf8");
