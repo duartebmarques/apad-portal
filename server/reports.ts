@@ -404,7 +404,17 @@ export class Reporter {
   /** Does this version hold a fix first released in `first` (that release, or a later day)? */
   private holds(first: string): boolean { return this.d.facts().version === first || this.newerThan(first); }
   /** What the release notes the update check saw say of `sig` for this version (report-rules Listed). */
-  private listed(sig: string): Rules.Listed { const x = this.s.fixed[sig]; return !x || !VERSION_RE.test(this.d.facts().version) ? "no" : this.holds(x.first) ? "held" : "ahead"; }
+  private listed(sig: string): Rules.Listed { const x = this.s.fixed[sig]; return x ? this.judge(x.tag, x.first) : "no"; }
+  /** A fix listed by release `tag`, first held by release `first`, for the running version: the release this version
+   *  is (the one that lists it, or the first) holds it; a first release of a strictly later day is ahead; an earlier
+   *  day holds it; another commit of the same day: unknown (the order of two tags of one day is not decided). */
+  private judge(tag: string, first: string): Rules.Listed {
+    const v = this.d.facts().version;
+    if (!VERSION_RE.test(v) || !VERSION_RE.test(first)) return "no";
+    if (v === tag || v === first) return "held";
+    const vd = v.slice(1, 11), fd = first.slice(1, 11);
+    return fd > vd ? "ahead" : fd < vd ? "held" : "unknown";
+  }
   /** The release to update to for a fix this version does not hold yet; "" = none. */
   private fixedIn(sig: string): string { return this.listed(sig) === "ahead" ? this.s.fixed[sig].tag : ""; }
   /** SPEC D123 h: what the update check (D68, D118) found in the newest release's notes, with no request of its own:
@@ -424,12 +434,12 @@ export class Reporter {
       const had = this.s.fixed[x.sig];
       if (had && had.tag >= c.tag && had.first === x.first) continue; // known from this release or a later one
       this.s.fixed[x.sig] = { tag: c.tag, first: x.first }; changed = true;
-      if (!this.holds(x.first)) this.unqueue(x.sig);
+      if (this.judge(c.tag, x.first) === "ahead") this.unqueue(x.sig);
     }
     const keys = Object.keys(this.s.fixed); if (keys.length > 4000) { for (const k of keys.slice(0, keys.length - 4000)) delete this.s.fixed[k]; changed = true; }
     if (changed) this.save();
     const mine = new Set(this.d.journal.rows(this.now()).map((r) => r.sig));
-    return fixes.some((x) => mine.has(x.sig) && !this.s.suppressed.includes(x.sig) && !this.holds(x.first));
+    return fixes.some((x) => mine.has(x.sig) && !this.s.suppressed.includes(x.sig) && this.judge(c.tag!, x.first) === "ahead");
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
 

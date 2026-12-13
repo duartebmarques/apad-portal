@@ -9,10 +9,11 @@
  *  the table's own answer for `listed: "ahead"` (after suppressed and dismissed, before the others). */
 export type Block = "none" | "suppressed" | "dismissed" | "fixed" | "privacy" | "waiting" | "paused";
 /** A release the update check sees lists the signature as fixed (its notes' `Fixes reports:` line): "no"; "ahead" =
- *  the first release that held the fix is newer than this version (nothing is sent from this version: Update);
- *  "held" = this version already holds the fix (it changes nothing here: a repeat is the regression path once the
- *  issue is known closed and released in an older version). */
-export type Listed = "no" | "ahead" | "held";
+ *  the first release that held the fix is of a strictly later day than this version (nothing is sent from this
+ *  version: Update); "held" = this version holds the fix (it is that release, the release that lists it, or of a
+ *  later day); "unknown" = another commit of the same day (tags carry only the day, so their order is not decided).
+ *  "held" and "unknown" change nothing here: the row follows what the issue's own state says after a search. */
+export type Listed = "no" | "ahead" | "held" | "unknown";
 /** The issue of the signature as known here: none, open, closed (its fix not in a release older than this
  *  version), closed-released (closed, its fix released in a version older than this one: a regression). */
 export type Known = "none" | "open" | "closed" | "closed-released";

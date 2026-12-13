@@ -92,9 +92,9 @@ try {
   { // the rules table (server/report-rules.ts): every combination of the facts, the invariants (pure, about 2 s)
     const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "privacy", "waiting", "paused"], security: [false, true],
       signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released"], fresh: [false, true],
-      did: ["nothing", "issue", "comment", "regression", "private"], own: [false, true], newer: [false, true], pending: ["none", "opened", "queued"], listed: ["no", "ahead", "held"] } as const;
+      did: ["nothing", "issue", "comment", "regression", "private"], own: [false, true], newer: [false, true], pending: ["none", "opened", "queued"], listed: ["no", "ahead", "held", "unknown"] } as const;
     const keys = Object.keys(V) as (keyof typeof V)[];
-    /** every combination, one at a time (about 2 million: none is kept) */
+    /** every combination, one at a time (about 2.7 million: none is kept) */
     const each = (visit: (f: SigFacts) => void) => (function rec(i: number, f: any) { if (i === keys.length) { if ((f.did !== "private" || f.security) && (!f.own || f.did !== "nothing")) visit({ ...f }); return; } /* private only for a security fault; own = an issue opened before */ for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
     /** the table blocks the row as fixed: a fix listed ahead of this version, unless dismissed or suppressed */
     const fixedRow = (f: SigFacts) => f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed";
@@ -126,8 +126,8 @@ try {
       // D123 h: a fix listed ahead of this version (its first release is newer): no Send on this version, nothing shown,
       // never sent by the round; once this version holds the fix (updated past it, or the fix was first released in a
       // version not newer than this one) the listing changes nothing, and a repeat is the regression comment
-      if (f.listed === "held" && (rowState(f) !== rowState({ ...f, listed: "no" }) || canSend(f) !== canSend({ ...f, listed: "no" }) || previewOf(f, null).show !== previewOf({ ...f, listed: "no" }, null).show || roundSends(f) !== roundSends({ ...f, listed: "no" })))
-        fail("a fix this version already holds never blocks it", f);
+      if ((f.listed === "held" || f.listed === "unknown") && (rowState(f) !== rowState({ ...f, listed: "no" }) || canSend(f) !== canSend({ ...f, listed: "no" }) || previewOf(f, null).show !== previewOf({ ...f, listed: "no" }, null).show || roundSends(f) !== roundSends({ ...f, listed: "no" })))
+        fail("a fix this version holds, or one of the same day (order not decided), never blocks it", f);
       if (fixedRow(f)) {
         if (rowState(f) !== "fixed" || canSend(f) || canSend(f, "link") || previewOf(f, null).show !== "none" || previewOf(f, "link").show !== "none" || roundSends(f)) fail("a fixed row offers no Send on this version", f);
         if (!f.security && f.mode !== "off" && f.signin === "usable" && f.eligible === "yes" && !f.backoff && f.pending === "none") {
@@ -180,9 +180,9 @@ try {
         }
       }
     });
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version already holds never blocks it"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version holds, or one of the same day (order not decided), never blocks it"];
     check(`the rules table: ${combos} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
-      Object.keys(bad).length === 0 && combos > 1500000, JSON.stringify(bad));
+      Object.keys(bad).length === 0 && combos > 2500000, JSON.stringify(bad));
   }
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
@@ -291,6 +291,15 @@ try {
     mkdirSync(a.r.outbox, { recursive: true }); writeFileSync(join(a.r.outbox, `${fx}.json`), JSON.stringify({ sig: fx, at: T0, by: "user" }));
     // hd: the newer release V_FIX lists it again, as first released in V_OLD (a pre-release), the version this install runs
     const cur = a.r.learnRelease({ state: "available", tag: V_FIX, fixes: [fix(hd, V_OLD)] }); // a fix this version holds: no Update said
+    // the same day as the first release but another commit: order not decided → not blocked, no Update said; the
+    // release this install runs (state current, its own tag) lists a fix → held, never "Fixed in <its own tag>"
+    const sd = reporter({ recs: [uniq(), uniq()], facts: { version: "v2026.12.10-ddddddd" } }); sd.r.setMode("ask");
+    const sdSaid = sd.r.learnRelease({ state: "available", tag: "v2026.12.20-eeeeeee", fixes: [fix(sd.sigs[0], V_FIX)] });
+    const own = sd.r.learnRelease({ state: "current", tag: "v2026.12.10-ddddddd", fixes: [fix(sd.sigs[1], "v2026.12.10-ddddddd")] });
+    const sdl: any = await sd.r.list(), sd0 = sdl.rows.find((x: any) => x.sig === sd.sigs[0]), sd1 = sdl.rows.find((x: any) => x.sig === sd.sigs[1]);
+    check("a fix first released on the same day as this version by another commit (order not decided) neither blocks the row nor says Update; one listed by the release this install runs is held: \"Fixed in\" never names the running version",
+      sdSaid === false && own === false && sd0?.state === "ready" && sd0?.canSend === true && !sd0?.fixedIn && sd1?.state === "ready" && sd1?.canSend === true && !sd1?.fixedIn && !sdl.rows.some((x: any) => x.fixedIn === "v2026.12.10-ddddddd"),
+      JSON.stringify({ sdSaid, own, sd0, sd1 }));
     const said = a.r.learnRelease({ state: "available", tag: V_FIX, fixes: [fix(fx), fix("v1-000000000000"), fix("not a signature"), { sig: fx.replace(/.$/, "0"), in: "later" }], suppressed: [sp] });
     const at = gh.seen.length, l: any = await a.r.list(), row = l.rows.find((x: any) => x.sig === fx), rsp = l.rows.find((x: any) => x.sig === sp);
     const pv = a.r.preview(fx), s = await a.r.send(fx, us(a.r, fx)), undo = await a.r.dismiss(sp, "one", true), auto = await a.r.send(fx, { user: false });
