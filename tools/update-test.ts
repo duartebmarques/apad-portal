@@ -147,7 +147,12 @@ try {
   check("swap: a file the old manifest lists and the new one not is removed (kept for Undo); a new file is added", !existsSync(join(A, "README.md")) && existsSync(join(U, "previous", "README.md")) && existsSync(join(A, "docs", "added-by-b.txt")));
   check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
   check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
-  check("swap: the staging folder is gone, the portal reports the update once", !existsSync(join(U, "staging")) && (await api("/api/info")).j.update?.state === "done" && (await api("/api/update/core")).j.canUndo === true);
+  { // the journal says done only once the staged copy is set aside (tools/swap.ts); its delete may still run, briefly
+    const info = (await api("/api/info")).j, core = (await api("/api/update/core")).j, staged = existsSync(join(U, "staging"));
+    check("swap: the staging folder is gone, the portal reports the update once", !staged && !core.staged && info.update?.state === "done" && core.canUndo === true,
+      JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")).slice(-300));
+    check("swap: the set-aside staging copy is deleted", await until(() => !existsSync(join(U, "staging.done")), WIN ? 30000 : 10000), existsSync(join(U, "staging.done")) ? `${readdirSync(join(U, "staging.done")).length} entries left; swap.log: ${read(join(U, "swap.log")).slice(-300)}` : "");
+  }
   if (WIN) check("windows: the installed files carry no mark of the web", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(A, ...f.split("/")))));
   else check("linux: the launcher keeps its exec bit", (statSync(join(A, "apad")).mode & 0o111) !== 0);
   await api("/api/update/seen", "POST");

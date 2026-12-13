@@ -64,6 +64,7 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   if (out) return { ok: false, error: `In that folder ${out} is a link to a place outside it, so it is not part of that APAD's program. Nothing was changed.` };
   const own = readJson(join(src, MANIFEST_NAME)); // a plain copy or install carries its manifest: its hashes must match
   try {
+    rmSync(join(U, SW().SPENT), { recursive: true, force: true }); // an earlier update's staging copy whose delete was cut off
     rmSync(S, { recursive: true, force: true }); mkdirSync(S, { recursive: true, mode: 0o700 });
     for (const f of files) { const d = P(S, f); mkdirSync(dirname(d), { recursive: true }); writeFileSync(d, readFileSync(P(src, f))); clearMark(d); }
     const m = manifest(src, S, files);

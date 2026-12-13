@@ -33,6 +33,8 @@ export interface Journal {
 }
 export const upd = (apad: string) => join(apad, "PERSONAL", "update");
 const jfile = (apad: string) => join(upd(apad), "journal.json");
+/** the staging folder of an update that went in, set aside under the update folder to be deleted */
+export const SPENT = "staging.done";
 const P = (root: string, rel: string) => join(root, ...rel.split("/"));
 export function readJournal(apad: string): Journal | null { try { return JSON.parse(readFileSync(jfile(apad), "utf8")); } catch { return null; } }
 export function saveJournal(apad: string, j: Journal) {
@@ -196,8 +198,15 @@ export async function run(apad: string): Promise<number> {
     return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
   }
   if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
+  // the staged copy is gone before `done` is written: a portal that reads `done` never finds it still staged.
+  // staged.json first (the portal offers a staged version only while it exists), then one rename; the slow part,
+  // deleting the copy file by file (seconds on a loaded Windows), comes after `done` and races nothing.
+  rmSync(join(U, "staged.json"), { force: true });
+  const spent = join(U, SPENT);
+  try { rmSync(spent, { recursive: true, force: true }); renameSync(join(U, "staging"), spent); }
+  catch { try { rmSync(join(U, "staging"), { recursive: true, force: true }); } catch {} }
   j.state = "done"; j.seen = false; saveJournal(apad, j);
-  rmSync(join(U, "staging"), { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true });
+  try { rmSync(spent, { recursive: true, force: true }); } catch {} // a leftover goes at the next stage()
   return 0;
 }
 
