@@ -46,6 +46,16 @@ try {
   const rw = await tool(wr.d);
   check("offline: a write right — write-all, a flow-form scope, a job's block-form scope — is named, exit 1 (read rights only)",
     rw.code === 1 && /all\.yml:\d+: permissions write-all/.test(rw.out) && /flow\.yml:\d+: permissions issues: write/.test(rw.out) && /job\.yml:\d+: permissions pull-requests: write/.test(rw.out) && /FAIL — 3 problem/.test(rw.out), rw.out);
+  { // D123 (f): event data never in a run line; the reports workflow alone may write issues, nothing else
+    const ISSUES = `on:\n  issues:\n    types: [opened]\npermissions:\n  contents: read\n  issues: write\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n`;
+    const inj = repoWith("inject", {
+      "reports.yml": ISSUES + `      - run: echo "\${{ github.event.issue.title }}"\n      - name: block\n        run: |\n          ok=1\n          echo \${{github.event.comment.body}}\n      - env:\n          T: \${{ github.event.issue.title }}\n        run: printf '%s' "$T"\n`,
+      "other.yml": ISSUES.replace("contents: read", "contents: write") + `      - run: echo "\${{ github.head_ref }}"\n` });
+    const ri = await tool(inj.d);
+    check("offline: event data in a run line (one-line and block form, also github.head_ref) is named; through env: it passes; issues: write only in reports.yml, contents: write refused there too",
+      ri.code === 1 && /reports\.yml:11: event data in a run line/.test(ri.out) && /reports\.yml:15: event data/.test(ri.out) && !/reports\.yml:1[78]: event data/.test(ri.out) && !/reports\.yml:\d+: permissions issues/.test(ri.out)
+      && /other\.yml:\d+: permissions contents: write/.test(ri.out) && /other\.yml:\d+: permissions issues: write/.test(ri.out) && /other\.yml:11: event data/.test(ri.out) && /FAIL — 5 problem/.test(ri.out), ri.out);
+  }
   const r3 = await tool(join(APAD_DIR), {}, "--pins", join(APAD_DIR, "tools", "workflow-pins.txt"));
   check("offline: APAD's own workflows pass against tools/workflow-pins.txt", r3.code === 0, r3.out);
   const PBD = join(APAD_DIR, "agentic-pipeline-playbook");

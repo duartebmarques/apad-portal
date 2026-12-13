@@ -3,7 +3,7 @@
 // Offline (the selftest runs it): every `uses:` in DIR/.github/workflows/*.yml names an action and major listed in
 // tools/workflow-pins.txt; every `runs-on` is a pinned runner image (no `-latest`); every workflow has a top-level
 // `permissions:` key and no write right (`write-all`, `<scope>: write`) unless WRITE_OK names it; none uses
-// `pull_request_target`.
+// `pull_request_target`; no `run:` block holds event data (`${{ github.event.… }}`, `${{ github.head_ref }}`).
 // --online (never in a test run; honours APAD_NO_FETCH, APAD_TEST_GITHUB_API names a stand-in): asks GitHub for each
 // pinned action's latest release (a newer major is a problem) and for the latest run of each workflow on the current
 // branch (red, still running or carrying a warning annotation is a problem). --release (what `./apad release` runs):
@@ -34,8 +34,23 @@ else for (const [i, raw] of readFileSync(PINS, "utf8").split("\n").entries()) {
 const WF = join(DIR, ".github", "workflows");
 const files = existsSync(WF) ? readdirSync(WF).filter((f) => /\.ya?ml$/.test(f)).sort() : [];
 const IMAGE = /^(ubuntu-\d{2}\.\d{2}|windows-\d{4}|macos-\d{2})(-arm|-arm64|-large|-xlarge)?$/;
-/** The write scopes a workflow may hold, by file name, each with its reason (none needs one today). */
-const WRITE_OK: Record<string, string[]> = {};
+/** The write scopes a workflow may hold, by file name, each with its reason. */
+const WRITE_OK: Record<string, string[]> = {
+  "reports.yml": ["issues"], // D123 (f): labels, comments, closing and reopening problem reports
+};
+/** Lines of `run:` blocks that place event data (`${{ github.event.… }}`, `${{ github.head_ref }}`) into the
+ *  script: text an outsider writes (an issue's title or body, a branch name) would run as shell. Pass it through
+ *  `env:` or read the event file instead. */
+function eventInRun(lines: string[]): number[] {
+  const found: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(\s*)(?:-\s+)?run:(.*)$/); if (!m) continue;
+    const ind = m[1].length + (lines[i].slice(m[1].length).startsWith("-") ? 2 : 0), block = [i];
+    for (let j = i + 1; j < lines.length && (!lines[j].trim() || lines[j].match(/^\s*/)![0].length > ind); j++) block.push(j);
+    for (const k of block) if (/\$\{\{[^}]*\bgithub\.(event\b|head_ref\b)/.test(lines[k])) found.push(k);
+  }
+  return found;
+}
 /** Every write right a workflow's `permissions:` keys give (top level and per job): `write-all` (scope "*"), the flow form
  *  `{ contents: write }` and the block form. */
 function writeScopes(lines: string[]): { scope: string; i: number }[] {
@@ -61,6 +76,7 @@ for (const f of files) {
   const body = lines.join("\n"), at = (i: number) => `${f}:${i + 1}`;
   if (!/^permissions:/m.test(body)) say(`${f}: no top-level permissions: key (the token's rights must be stated)`);
   for (const w of writeScopes(lines)) if (!(WRITE_OK[f] ?? []).includes(w.scope)) say(`${at(w.i)}: permissions ${w.scope === "*" ? "write-all" : `${w.scope}: write`} — a workflow gets read rights only, unless this tool's WRITE_OK table names that scope for it`);
+  for (const i of eventInRun(text.split("\n"))) say(`${at(i)}: event data in a run line (\${{ github.event… }}): pass it through env: or read the event file`);
   if (/\bpull_request_target\b/.test(body)) say(`${f}: uses pull_request_target (runs code of a pull request with this repository's rights)`);
   if (/^on:\s*\[?[^\n]*\bpush\b/m.test(body) || /^on:\s*\n(?:\s+.*\n)*?\s{2}push:/m.test(body + "\n")) pushed.add(f);
   lines.forEach((l, i) => {

@@ -464,13 +464,14 @@ function batchRead(dir: string, revs: string[]): Map<string, string> {
 }
 /** The sources of a development checkout as committed at HEAD (never the working folder, so uncommitted text cannot
  *  enter): APAD's tracked files that `keep` takes (its install set), and the playbook at the commit HEAD points at,
- *  read from the playbook's own repository; playbook null = not here. */
-export function headSources(apadDir: string, keep: (rel: string) => boolean): VocabSources {
-  const tree = (gitOut(apadDir, ["ls-tree", "-r", "-z", "--full-tree", "HEAD"])?.toString() ?? "").split("\0").filter(Boolean)
+ *  read from the playbook's own repository; playbook null = not here. `rev`: another commit instead of HEAD (the
+ *  receiving workflow checks a report against the vocabulary of the release it names). */
+export function headSources(apadDir: string, keep: (rel: string) => boolean, rev = "HEAD"): VocabSources {
+  const tree = (gitOut(apadDir, ["ls-tree", "-r", "-z", "--full-tree", rev])?.toString() ?? "").split("\0").filter(Boolean)
     .map((l) => { const [meta, path] = l.split("\t"); const [mode, type] = meta.split(" "); return { mode, type, oid: meta.split(" ")[2], path }; });
   const files = tree.filter((t) => t.type === "blob" && keep(t.path)).map((t) => t.path).sort();
-  const texts = batchRead(apadDir, files.map((f) => `HEAD:${f}`));
-  const apad = { files, read: (rel: string) => texts.get(`HEAD:${rel}`) ?? null };
+  const texts = batchRead(apadDir, files.map((f) => `${rev}:${f}`));
+  const apad = { files, read: (rel: string) => texts.get(`${rev}:${rel}`) ?? null };
   const ptr = tree.find((t) => t.mode === "160000" && t.path === "agentic-pipeline-playbook")?.oid;
   const pbDir = join(apadDir, "agentic-pipeline-playbook");
   const list = ptr ? gitOut(pbDir, ["ls-tree", "-r", "-z", "--name-only", ptr]) : null;

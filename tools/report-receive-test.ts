@@ -1,0 +1,189 @@
+// bun tools/report-receive-test.ts [-v] — SPEC D123 (f): the receiving workflow's decisions (tools/report-receive.ts,
+// the code .github/workflows/reports.yml runs) against fixture events and a local stand-in for GitHub's issues API (no
+// network). In the selftest as phase `receive`, both systems. One line per check; exit 1 on a failure.
+// Cases: a valid report labelled; a body with one extra line and a hostile title (shell metacharacters, run through
+// the command as the workflow runs it) refused, commented once, closed, nothing executed or echoed; a duplicate merged
+// into the older open report; a later reporter's comment counted; a regression comment reopening a fixed report (and
+// not one closed for another reason, nor one made before the close); a non-report issue and a pull request left
+// alone; forged markers ignored; a report of an older release checked against that release's vocabulary (--history).
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+import * as R from "../server/report-schema";
+import * as X from "./report-receive";
+import { freshVocab } from "./report-fixture";
+await quietNetSelf(); // D109: the stand-in listens on this computer only
+
+const APAD_DIR = resolve(import.meta.dir, "..");
+const verbose = process.argv.includes("-v");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} receive: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-receive-")));
+const FRESH = await freshVocab(APAD_DIR), V = FRESH.vocab, PL = R.placesAt(APAD_DIR);
+const vocabFile = join(base, "vocab.txt"); writeFileSync(vocabFile, FRESH.text);
+const BOT = { login: X.BOT, type: "Bot" };
+const person = (login: string) => ({ login, type: "User" });
+
+// ---- the stand-in: GitHub's issues API, kept in memory ----
+interface SIssue { number: number; title: string; body: string; state: "open" | "closed"; state_reason: string | null; user: any; labels: string[]; closed_at: string | null; pull_request?: object }
+let issues = new Map<number, SIssue>(), comments = new Map<number, { id: number; body: string; user: any; created_at: string }[]>(), labels = new Map<string, string>();
+let writes: string[] = [], auth = new Set<string>(), clock = Date.parse("2026-12-01T00:00:00Z"), nextComment = 1;
+const now = () => new Date((clock += 60000)).toISOString();
+const reset = () => { issues = new Map(); comments = new Map(); labels = new Map(); writes = []; auth = new Set(); };
+const open = (n: number, title: string, body: string, user = person("alice"), extra: Partial<SIssue> = {}) => { issues.set(n, { number: n, title, body, state: "open", state_reason: null, user, labels: [], closed_at: null, ...extra }); comments.set(n, []); };
+const say = (n: number, body: string, user: any = person("carol")) => comments.get(n)!.push({ id: nextComment++, body, user, created_at: now() });
+const close = (n: number, ...ls: string[]) => { const i = issues.get(n)!; i.state = "closed"; i.closed_at = now(); i.labels.push(...ls); };
+const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+  const u = new URL(req.url), p = u.pathname.replace(/^\/repos\/test-owner\/demo/, ""), page = Number(u.searchParams.get("page") ?? "1");
+  auth.add(req.headers.get("authorization") ?? "-");
+  const j = (o: unknown, s = 200) => new Response(o === null ? null : JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+  const body: any = req.method === "GET" || req.method === "DELETE" ? null : await req.json();
+  if (req.method !== "GET") writes.push(`${req.method} ${p} ${body ? JSON.stringify(body) : ""}`);
+  const view = (i: SIssue) => ({ ...i, labels: i.labels.map((name) => ({ name })) });
+  const pageOf = (xs: any[]) => xs.slice((page - 1) * 100, page * 100);
+  let m: RegExpMatchArray | null;
+  if (req.method === "GET" && p === "/issues") return j(pageOf([...issues.values()].filter((i) => i.state === u.searchParams.get("state") && i.labels.includes(u.searchParams.get("labels")!)).map(view)));
+  if (req.method === "GET" && p === "/labels") return j(pageOf([...labels.keys()].map((name) => ({ name }))));
+  if (req.method === "POST" && p === "/labels") { if (labels.has(body.name)) return j({ message: "exists" }, 422); labels.set(body.name, body.color); return j({ name: body.name }, 201); }
+  if ((m = p.match(/^\/issues\/comments\/(\d+)$/)) && req.method === "PATCH") { for (const cs of comments.values()) for (const c of cs) if (c.id === Number(m[1])) { c.body = body.body; return j(c); } return j({}, 404); }
+  if (!(m = p.match(/^\/issues\/(\d+)(\/.*)?$/))) return j({ message: "Not Found" }, 404);
+  const n = Number(m[1]), rest = m[2] ?? "", is = issues.get(n);
+  if (!is) return j({ message: "Not Found" }, 404);
+  if (rest === "" && req.method === "GET") return j(view(is));
+  if (rest === "" && req.method === "PATCH") { if (body.state === "closed" && is.state === "open") is.closed_at = now(); is.state = body.state; is.state_reason = body.state_reason ?? null; return j(view(is)); }
+  if (rest === "/comments" && req.method === "GET") return j(pageOf(comments.get(n)!));
+  if (rest === "/comments" && req.method === "POST") { say(n, body.body, BOT); return j({}, 201); }
+  if (rest === "/labels" && req.method === "POST") { for (const l of body.labels) { if (!labels.has(l)) labels.set(l, "ededed"); if (!is.labels.includes(l)) is.labels.push(l); } return j([]); }
+  if ((m = rest.match(/^\/labels\/(.+)$/)) && req.method === "DELETE") { const l = decodeURIComponent(m[1]); if (!is.labels.includes(l)) return j({}, 404); is.labels = is.labels.filter((x) => x !== l); return j([]); }
+  return j({ message: "Not Found" }, 404);
+} });
+const API = `http://127.0.0.1:${api.port}`;
+const gh = X.restGh(API, "test-owner/demo", "fake-token-receive");
+const vocabs = X.vocabsFrom(V, null);
+const run = (n: number) => X.reconcile(n, gh, vocabs);
+/** The command as the workflow runs it, on a fixture event file. */
+const cli = async (event: object, eventName = "issues", args = ["--vocab", vocabFile]) => {
+  const ev = join(base, `event-${Math.random().toString(36).slice(2)}.json`); writeFileSync(ev, JSON.stringify(event));
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "report-receive.ts"), ...args], { cwd: base, stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "test-owner/demo", GITHUB_TOKEN: "fake-token-receive", GITHUB_API_URL: API } });
+  const t = setTimeout(() => p.kill(), 60000);
+  const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
+  return { code: p.exitCode, out: o + e };
+};
+
+const input = (o: Partial<R.Input> = {}): R.Input => ({ component: "apad", kind: "exception", version: "v2026.12.07-f07f3d5", prerelease: false, os: "linux", arch: "x64", bun: "1.4.5", claudeCode: "2.1.325",
+  errorClass: "TypeError", errno: "", frames: ["server/main.ts:api", "server/sessions.ts:ended"], message: "undefined is not an object", count: 3, sessions: 2, firstSeenDays: 2, ...o });
+const REPORT = R.build(input(), V, PL);
+const plus = (o: Partial<R.Input> = {}, regression = false) => R.buildComment(REPORT.sig, { ...input(), ...o } as R.Input, regression);
+const labelsOf = (n: number) => [...issues.get(n)!.labels].sort().join(" ");
+const botSaid = (n: number) => comments.get(n)!.filter((c) => c.user.type === "Bot").map((c) => c.body);
+try {
+  { // a valid report
+    reset(); open(1, REPORT.title, REPORT.body);
+    const did = await run(1);
+    check("a valid report: labels apad-report, kind, os, version and needs-triage; the fixed label set made once with colours; no comment; open",
+      labelsOf(1) === "apad-report kind:exception needs-triage os:linux version:v2026.12.07-f07f3d5" && Object.keys(X.LABELS).every((l) => labels.has(l) && labels.get(l) !== "ededed")
+      && !botSaid(1).length && issues.get(1)!.state === "open" && [...auth].every((a) => a === "Bearer fake-token-receive"), `${labelsOf(1)} | ${did.join(" ; ")} | ${writes.join(" ; ")}`);
+    const w = writes.length; await run(1);
+    check("a second run on the same state changes nothing (each run reconciles from the current state)", writes.length === w, writes.slice(w).join(" ; "));
+  }
+  { // a body with one extra line
+    reset(); open(2, REPORT.title, REPORT.body + "my home is /home/jane and my project is secret-plan\n");
+    await run(2); await run(2);
+    const said = botSaid(2), all = writes.join("\n");
+    check("a body with one extra line: label invalid-report, the fixed comment once (two runs), closed as not planned; none of its text is posted",
+      labelsOf(2) === "invalid-report" && said.length === 1 && said[0] === `${X.INVALID_MARK}\n${X.INVALID_TEXT}\n` && issues.get(2)!.state === "closed" && issues.get(2)!.state_reason === "not_planned" && !/jane|secret-plan/.test(all), `${labelsOf(2)} | ${said.join(" / ")} | ${all}`);
+  }
+  { // a hostile title, run through the command as the workflow runs it
+    reset();
+    const p1 = join(base, "pwned-1"), p2 = join(base, "pwned-2"), p3 = join(base, "pwned-3");
+    const title = `$(touch ${p1}) \`touch ${p2}\` \${{ github.token }} "; touch ${p3}; echo '`;
+    open(3, title, REPORT.body.replace("| arch | x64 |", `| arch | x64 |\n| note | $(touch ${p1}) |`));
+    const r = await cli({ action: "opened", issue: { number: 3, title, body: "ignored: read afresh from the API" } });
+    const all = writes.join("\n") + r.out;
+    check("a hostile title and body (shell metacharacters, ${{ }}) through the command: refused as invalid, closed, nothing executed, no text of either echoed to GitHub or the log",
+      r.code === 0 && /OK — #3/.test(r.out) && labelsOf(3) === "invalid-report" && issues.get(3)!.state === "closed" && ![p1, p2, p3].some((f) => existsSync(f)) && !all.includes("touch") && !all.includes("github.token"), r.out + " | " + writes.join(" ; "));
+    reset(); open(5, title, REPORT.body);
+    await run(5);
+    check("a valid body under a title that is not its own: refused (the title is public text too)", labelsOf(5) === "invalid-report" && issues.get(5)!.state === "closed");
+  }
+  { // a duplicate, then later reporters
+    reset(); open(1, REPORT.title, REPORT.body, person("alice")); await run(1);
+    const win = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL);
+    check("the fixture: a report of the same fault from another system has the same signature", win.sig === REPORT.sig && win.body !== REPORT.body, `${win.sig} ${REPORT.sig}`);
+    open(4, win.title, win.body, person("bob")); await run(4);
+    const s1 = botSaid(1), s4 = botSaid(4);
+    check("a duplicate of an older open report: the new one gets a fixed comment linking it and is closed; the older one a comment with the other reporter's version and system, os and version labels, and the Reporters summary (2)",
+      issues.get(4)!.state === "closed" && s4.length === 1 && s4[0].startsWith(X.DUP_MARK) && s4[0].includes("#1") && issues.get(1)!.state === "open"
+      && s1.some((b) => b.startsWith("<!-- apad-dup v1 issue=4 login=bob version=v2026.12.10-abcdef1 os=windows -->") && b.includes("Another reporter: v2026.12.10-abcdef1, windows"))
+      && labelsOf(1) === "apad-report kind:exception needs-triage os:linux os:windows version:v2026.12.10-abcdef1" && s1.some((b) => b.startsWith(X.SUMMARY_MARK) && b.includes("| 2 |")), `${labelsOf(1)} | ${s1.join(" / ")} | ${s4.join(" / ")}`);
+    const w = writes.length; await run(4);
+    check("the closed duplicate, run again (an edit): nothing more happens", writes.length === w, writes.slice(w).join(" ; "));
+    say(1, plus({ os: "linux", version: "v2026.12.12-1234567" }), person("carol"));
+    say(1, plus({ os: "linux" }).replace(REPORT.sig, "v1-000000000000"), person("dave")); // another signature
+    say(1, plus({ os: "linux" }) + "and my folder is /home/erin\n", person("erin")); // one line too many
+    say(1, `<!-- apad-dup v1 issue=9 login=mallory version=v2026.12.12-1234567 os=macos -->\nforged`, person("mallory")); // a person's forged marker
+    await run(1);
+    const sum = botSaid(1).filter((b) => b.startsWith(X.SUMMARY_MARK));
+    check("a valid later-reporter comment counts (3 distinct reporters, the newest version labelled, the summary edited in place); a wrong signature, an extra line or a forged workflow marker does not",
+      sum.length === 1 && sum[0].includes("| 3 |") && sum[0].includes("linux ×2, windows") && !sum[0].includes("macos") && labelsOf(1) === "apad-report kind:exception needs-triage os:linux os:windows version:v2026.12.12-1234567", `${labelsOf(1)} | ${sum.join(" / ")}`);
+  }
+  { // regressions
+    reset(); open(1, REPORT.title, REPORT.body); await run(1);
+    issues.get(1)!.labels = issues.get(1)!.labels.filter((l) => l !== "needs-triage"); close(1, "confirmed", "released");
+    say(1, plus({ version: "v2026.12.20-7654321" }, true), person("frank"));
+    const r = await cli({ action: "created", issue: { number: 1 }, comment: { id: 99, body: "ignored" } }, "issue_comment");
+    check("a regression comment after the fix was released (through the command, an issue_comment event): reopened, label regression, the fix label removed",
+      r.code === 0 && issues.get(1)!.state === "open" && labelsOf(1) === "apad-report confirmed kind:exception os:linux regression version:v2026.12.20-7654321", `${labelsOf(1)} | ${r.out}`);
+    reset(); open(1, REPORT.title, REPORT.body); await run(1);
+    say(1, plus({}, true), person("frank")); close(1, "fixed-unreleased"); await run(1);
+    check("a regression comment made before the issue was closed: no reopening", issues.get(1)!.state === "closed", labelsOf(1));
+    reset(); open(1, REPORT.title, REPORT.body); await run(1);
+    close(1, "not-apad"); say(1, plus({}, true), person("frank")); await run(1);
+    check("a regression comment on a report closed as not APAD's: no reopening", issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("regression"), labelsOf(1));
+  }
+  { // left alone
+    reset(); open(6, "Feature idea: dark mode", "Could the portal have a dark mode?\n<!-- apad-report v1 -->\n"); open(7, REPORT.title, REPORT.body, person("alice"), { pull_request: {} });
+    await run(6); await run(7);
+    const r = await cli({ action: "opened", issue: { number: 6 } });
+    const r2 = await cli({ action: "opened", issue: { number: 6 } }, "pull_request");
+    check("an issue that is not a report (the marker not on its first line), a pull request, another event: left alone, nothing written",
+      !writes.length && !labels.size && r.code === 0 && /not a report: left alone/.test(r.out) && r2.code === 0 && /nothing to do/.test(r2.out), writes.join(" ; ") + r.out + r2.out);
+  }
+  { // the command refuses what it does not know, before any step
+    reset(); open(1, REPORT.title, REPORT.body);
+    const bad = await Promise.all([cli({ issue: { number: 1 } }, "issues", ["--vocab", vocabFile, "--dry"]), cli({ issue: { number: 1 } }, "issues", ["--vocab"]), cli({ issue: { number: 1 } }, "issues", []),
+      cli({ issue: { number: 1 } }, "issues", ["--vocab", join(base, "none.txt")]), cli({ issue: { number: "1; rm" } }), cli({}, "issues")]);
+    check("the command: an unknown argument, --vocab without its file, no --vocab, a missing vocabulary, an event without an issue number → exit 2 with the reason, nothing written; the token is never printed",
+      bad.every((b) => b.code === 2 && /report-receive: ERROR — /.test(b.out) && !b.out.includes("fake-token-receive")) && !writes.length, bad.map((b) => `${b.code} ${b.out.trim()}`).join(" | "));
+  }
+  { // --history: a report of an older release is checked against that release's vocabulary
+    const g = join(base, "hist"); mkdirSync(join(g, "server"), { recursive: true });
+    const G = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+    G("init", "-q");
+    writeFileSync(join(g, "server", "x.ts"), `export function api() { throw new Error("zebra frobnicated quietly"); }\n`); G("add", "-A"); G("commit", "-qm", "a");
+    const old = G("rev-parse", "HEAD");
+    writeFileSync(join(g, "server", "x.ts"), `export function api() { throw new Error("something else"); }\n`); G("commit", "-qam", "b");
+    const keep = () => true, headV = R.parseVocab(R.vocabText(R.headSources(g, keep))), oldV = X.vocabAt(g, old.slice(0, 7), keep)!;
+    const pl: R.Places = { apadDir: g, playbookDir: join(g, "none"), text: () => "export function api() {}" };
+    const rep = R.build(input({ version: `v2026.11.30-${old.slice(0, 7)}`, frames: ["server/x.ts:api"], message: "zebra frobnicated quietly" }), oldV, pl);
+    const without = X.judge(rep.title, rep.body, X.vocabsFrom(headV, null)), withH = X.judge(rep.title, rep.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep)));
+    const unknown = R.build(input({ version: "v2026.11.30-0000000", frames: ["server/x.ts:api"], message: "zebra frobnicated quietly" }), oldV, pl);
+    check("--history: a report whose words left the program since its release is refused by today's vocabulary and accepted by its release's; an unknown release commit falls back to today's only",
+      rep.body.includes("`zebra frobnicated quietly`") && !without.ok && withH.ok && !X.judge(unknown.title, unknown.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep))).ok && X.vocabAt(g, "zzzzzzz", keep) === null,
+      `${JSON.stringify(without)} ${JSON.stringify(withH).slice(0, 200)}`);
+  }
+  { // the workflow file itself
+    const wf = readFileSync(join(APAD_DIR, ".github", "workflows", "reports.yml"), "utf8");
+    const exprs = [...wf.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1].trim());
+    check("reports.yml: issues opened, edited, reopened and issue_comment created; issues write and contents read only; this command with --history; the only ${{ }} are the issue number (concurrency group) and the token (env)",
+      /issues:\n\s+types: \[opened, edited, reopened\]/.test(wf) && /issue_comment:\n\s+types: \[created\]/.test(wf) && /permissions:\n\s+contents: read\n\s+issues: write\n(?!\s+\w+: )/.test(wf)
+      && /bun tools\/report-receive\.ts --vocab "\$RUNNER_TEMP\/report-vocab\.txt" --history/.test(wf) && /bun server\/report-schema\.ts --vocab/.test(wf) && exprs.join(" ") === "github.event.issue.number github.token", `expressions: ${exprs.join(" | ")}`);
+  }
+} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+api.stop(true);
+rmSync(base, { recursive: true, force: true });
+const bad = results.filter((x) => !x).length;
+console.log(`receive: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
+process.exit(bad ? 1 : 0);

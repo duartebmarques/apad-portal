@@ -1,0 +1,45 @@
+name: reports
+# D123 (f): the receiving side of the problem reports APAD installs open as issues. Runs this repository's own code at
+# its default branch (issues and issue_comment events always do), never code or text from the issue: the job's `if:`
+# only skips issues without the report marker, and tools/report-receive.ts takes the issue number from the event file
+# and reads the issue through the API. No issue or comment text is placed in a run line. Token: issues write (labels,
+# comments, close, reopen), contents read; no secrets. Never pull_request_target.
+# The vocabulary is made here from the checked-out default branch and the playbook it points at (public; fetched with
+# its history so --history can check a report of an older release against that release's own vocabulary).
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: reports-${{ github.event.issue.number }}
+  cancel-in-progress: false
+env:
+  BUN_VERSION: "1.4.5"
+jobs:
+  receive:
+    if: >-
+      (github.event_name == 'issues' && contains(github.event.issue.body, '<!-- apad-report v1 -->')) ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(github.event.comment.body, '<!-- apad-report-plus v1 '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public, full history)
+        run: git submodule update --init --quiet
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: report vocabulary of this branch
+        run: bun server/report-schema.ts --vocab > "$RUNNER_TEMP/report-vocab.txt"
+      - name: receive the report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun tools/report-receive.ts --vocab "$RUNNER_TEMP/report-vocab.txt" --history
