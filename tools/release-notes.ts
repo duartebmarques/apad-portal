@@ -76,7 +76,7 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
 
 /** Below the notes on the Releases page only (What is new drops it, server/release.ts `plain()`): which file to take. */
 export const downloadHint = (tag: string) => `${PAGE_ONLY}
-APAD is a local web portal for Claude Code: pick a project on this computer and work with Claude Code in it from your browser.
+APAD is an agentic development portal fueled by Claude Code: all your projects' sessions in one browser tab, a built-in playbook of agent roles and token-efficient rules, in one portable folder for Linux and Windows.
 
 **Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *First start* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
 

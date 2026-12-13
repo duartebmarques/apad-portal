@@ -1,6 +1,8 @@
 # APAD — Agentic Pipeline Assisted Development
 
-APAD is a local web portal for Claude Code. Pick a project folder on this computer and work with Claude Code in it from your browser, looking exactly as Claude Code does in its own window. You start it by double-click, on Linux or Windows, and you never need a terminal.
+APAD is an agentic development portal fueled by Claude Code: all your projects' sessions in one browser tab, a built-in playbook of agent roles and token-efficient rules, in one portable folder for Linux and Windows.
+
+Pick a project folder on this computer and work with Claude Code in it from your browser, looking exactly as Claude Code does in its own window. You start APAD by double-click and never need a terminal.
 
 <!-- Picture: the portal with a session open goes here (a later task). -->
 
