@@ -1705,102 +1705,151 @@
 
   // ---- D123 Problem reports (S5): the consent card, the mode, the faults kept on this computer with their state, the
   // exact text of a report, the Sent list. /api/reports/send is asked only from a shown preview's Send, with the hash of
-  // the text shown; a text that changed meanwhile is shown again and asked again ----
-  const REP_COMP = { apad: "APAD", playbook: "The playbook", host: "Claude Code" };
-  const REP_KIND = { exception: "an unexpected error", crash: "a crash", hook: "a hand-off from Claude Code that failed", "session-start": "Claude Code stopped at once with APAD's options",
-    client: "an error in this page", "tool-crash": "one of its tools crashed", update: "an update had to be put back", "agent-report": "a fault a session reported",
-    "session-end": "Claude Code ended on its own", "tool-usage": "one of its tools used the wrong way" };
+  // the text shown; a text that changed meanwhile is shown again and asked again. Rows speak plain words: no file or
+  // function names, no error codes (the preview stays the exact text) ----
+  const REP_KIND = { exception: "An error in APAD's program", crash: "APAD's program crashed", hook: "A hand-off from Claude Code to APAD failed", "session-start": "Claude Code stopped at once with APAD's options",
+    client: "An error in this page", "tool-crash": "A playbook tool crashed", update: "An update had to be put back", "agent-report": "A session reported a fault",
+    "session-end": "Claude Code ended on its own", "tool-usage": "A playbook tool was used the wrong way" };
+  // what this computer answered, in plain words (the codes of SPEC D123's list; anything else: a general sentence)
+  const REP_ERRNO = [[/ENOSPC|EDQUOT/, "your disk is full"], [/EACCES|EPERM|EROFS/, "APAD was not allowed to use a file"], [/ENOENT/, "a file or folder was missing"], [/EBUSY|ENOTEMPTY|EEXIST/, "a file was in use or in the way"],
+    [/ENOMEM/, "the computer ran out of memory"], [/EMFILE/, "too many files were open"], [/EADDRINUSE/, "a network port was already in use"], [/EIO/, "the disk could not be read or written"],
+    [/ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|EPIPE|Connection|Socket|UnableToConnect/, "the network could not be reached"], [/HTTP/, "GitHub refused the sign-in"], [/in time/, "something did not answer in time"]];
+  const repCause = (why) => { for (const [re, t] of REP_ERRNO) if (re.test(why || "")) return t; return /asked|chosen/.test(why || "") ? "it came from a folder or value that was chosen" : "something on this computer"; };
   const REP_DONE = ["sent", "commented", "private", "fixed", "fix-coming", "suppressed", "dismissed"];
-  let rep = null, repGen = 0, repCardOff = false, repPv = null, repNote = null, repBusy = false;
+  let rep = null, repGen = 0, repCardOff = false, repPv = null, repNote = null, repBusy = false, repStale = false;
   // a row the server says is not APAD's, or not sure whose: listed, never sendable from here
   const repNotOurs = (x) => ["claude-code", "environment", "misuse"].includes(x.state) || (x.state === "held" && x.reason !== "no-manifest");
-  const repTitle = (x) => `${REP_COMP[x.component] || x.component}: ${REP_KIND[x.kind] || x.kind}`;
+  const repTitle = (x) => REP_KIND[x.kind] || "An error in APAD's program";
+  // the part of APAD a row's top frame is in, in plain words (a small fixed map; no file or function names)
+  const REP_PLACE = [[/^web\//, "this page"], [/^server\/(reports|faults|report-)/, "problem reports"], [/^server\/(update|release|swap)|^tools\/swap/, "updates"], [/^server\/(github|notes)/, "the connection to GitHub"],
+    [/^server\/(playbook|integrate)/, "the playbook part"], [/^server\/(pty|session|hook|cutoff|statusline)/, "sessions"], [/^server\/(projects|newproject)/, "projects"], [/^server\/artifacts/, "artifact copies"],
+    [/^server\/(hud)/, "Claude HUD"], [/^server\/(config|secrets)/, "settings"], [/^server\//, "APAD's server"], [/^bin\//, "a playbook tool"]];
+  const repPlace = (x) => { for (const [re, t] of REP_PLACE) if (re.test(x.frame || "")) return t; return ""; };
   const repHttps = (u) => typeof u === "string" && /^https:\/\//.test(u);
+  const repIssue = (x, label) => x.issue && repHttps(x.issue.url) ? `<a class="rep-link" href="${esc(x.issue.url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+  const repWhen = (t) => artWhen(new Date(t));
+  // the row's badge (HTML): what the state means now, in agreement with the lines at the top (off, not eligible, paused)
+  function repBadge(x, r) {
+    const on = r.mode === "ask" || r.mode === "auto", n = x.issue && x.issue.n, open = ["waiting", "ready", "signin", "queued", "opened"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest");
+    if (open && !on) return ["", "seen on this computer — nothing is sent"];
+    if (open && r.eligible === false) return [" warn", "held: this copy does not send"];
+    if (open && x.state !== "waiting" && r.pausedUntil) return [" warn", `waiting until ${repWhen(r.pausedUntil)}`];
+    switch (x.state) {
+      case "sent": return [" ok", `Sent: ${repIssue(x, `issue #${n}`)} (public)`, true];
+      case "commented": return [" ok", `Comment on ${repIssue(x, `#${n}`)}`, true];
+      case "private": return [" ok", "Sent privately (security)"];
+      case "fix-coming": return [" ok", n ? `Fix on its way (${repIssue(x, `issue #${n}`)})` : "Fix on its way", true];
+      case "fixed": return [" ok", `Fixed in ${esc(x.fixedIn || "a newer version")} — <button type="button" class="rep-update">Update</button>`, true];
+      case "environment": return ["", "Not caused by APAD (this computer)"];
+      case "claude-code": return ["", "Not caused by APAD (Claude Code)"];
+      case "misuse": return ["", "Not caused by APAD (a tool used the wrong way)"];
+      case "suppressed": return ["", "Not caused by APAD (decided by its developer)"];
+      case "held": return x.reason === "no-manifest" ? [" warn", "held: this copy could not be checked yet"] : ["", "held: not sure it comes from APAD"];
+      case "privacy": return [" warn", "held by the privacy check"];
+      case "signin": return [" warn", "waiting for a GitHub sign-in"];
+      case "ready": return ["", "ready to send"];
+      case "waiting": return ["", "waiting for a repeat"];
+      default: return ["", esc(x.stateText || x.state)];
+    }
+  }
+  // one sentence under the title when the state needs one (never a code or a file name)
+  function repWhy(x) {
+    if (x.state === "environment") return `It came from this computer: ${repCause(x.why)}.`;
+    if (x.state === "claude-code") return "It came from Claude Code itself, so it is not sent.";
+    if (x.state === "misuse") return "A playbook tool was called the wrong way, so it is not sent.";
+    if (x.state === "held" && x.reason !== "no-manifest") return "APAD cannot tell whether it comes from its own program, so it is not sent.";
+    if (x.state === "signin") return "GitHub did not accept the sign-in for opening issues; Review and send offers to open it on GitHub instead.";
+    if (x.state === "fixed") return "Update APAD to get the fix.";
+    if (x.security) return "Private: it touches APAD's security, so only APAD's developer sees it.";
+    return "";
+  }
   async function loadReports(focus) {
     const gen = ++repGen;
+    if (!rep) { $("rep-list").replaceChildren(Object.assign(li("empty"), { textContent: "Loading…" })); $("rep-sent").replaceChildren(); }
     let r;
     try { r = await api("/api/reports"); } catch (e) {
       if (gen !== repGen || e.message === "unauthorized") return;
-      $("rep-err-text").textContent = `The list could not be loaded. ${artWhy(e)}`; $("rep-err").hidden = false; return;
+      $("rep-err-text").textContent = `The list could not be loaded: ${artWhy(e)}${rep ? " What is shown below is as it was last loaded." : ""}`; $("rep-err").hidden = false;
+      repStale = true; $("reports-sec").classList.toggle("rep-stale", !!rep); if (!rep) $("rep-list").replaceChildren(); return;
     }
     if (gen !== repGen) return;
-    rep = r; $("rep-err").hidden = true; renderReports(focus);
+    rep = r; repStale = false; $("reports-sec").classList.remove("rep-stale"); $("rep-err").hidden = true; renderReports(focus);
   }
   function renderReports(focus) {
     const r = rep; if (!r) return;
-    const on = r.mode === "ask" || r.mode === "auto";
-    $("rep-optin").hidden = on || repCardOff; $("rep-off").hidden = on || !repCardOff; $("rep-on").hidden = !on; $("rep-stop-row").hidden = !on;
+    const on = r.mode === "ask" || r.mode === "auto", s = r.signin || {};
+    $("rep-optin").hidden = on || repCardOff; $("rep-off").hidden = on || !repCardOff; $("rep-on").hidden = !on; $("rep-stop-end").hidden = !on;
     if (on) {
       $("rep-mode-ask").checked = r.mode === "ask"; $("rep-mode-auto").checked = r.mode === "auto";
       $("rep-state").textContent = r.mode === "ask" ? "Problem reports are on: you see each report, and it is sent only when you choose Send." : "Problem reports are on: APAD sends them by itself.";
       $("rep-first").hidden = r.mode !== "auto" || r.firstSendConfirmed;
-      const s = r.signin || {}, who = s.login ? ` (${s.login})` : "";
-      $("rep-signin").textContent = s.kind === "settings" ? `Reports are opened under the GitHub account of the token saved in Sign-in & secrets${who}.`
-        : s.kind === "cli" ? `Reports are opened under the GitHub account this computer is signed in with${who}.`
-        : "There is no GitHub sign-in here: each report opens on GitHub in your browser, already filled in, for you to submit there.";
-      const el = $("rep-elig");
-      if (r.eligible === false) { el.className = "m-warn"; el.textContent = (r.notEligible && r.notEligible.text) || "This APAD does not send reports."; el.hidden = false; }
-      else if (r.eligible == null) { el.className = "dim"; const u = r.unchecked || {};
-        el.textContent = u.text || (u.reason === "backoff" ? "Whether this APAD may send reports is checked when GitHub can be reached again; a report sent meanwhile waits."
-          : u.reason === "manifest" ? "Whether this APAD's program files match its published release is checked when the first report is sent."
-          : "Whether this APAD may send reports is checked when the first report is sent."); el.hidden = false; }
-      else el.hidden = true;
-      $("rep-paused").hidden = !r.pausedUntil;
-      if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${artWhen(new Date(r.pausedUntil))}: many different problems at once, or GitHub asked APAD to wait. Reports wait here until then.`;
+      $("rep-signin").textContent = s.kind === "settings" ? `Reports are posted under your GitHub account (${s.login || "the one saved in Sign-in & secrets"}).`
+        : s.kind === "cli" ? `Reports are posted under your GitHub account (${s.login || "the one this computer is signed in to GitHub with"}).`
+        : "Reports are posted under your GitHub account: there is no GitHub sign-in here, so each report opens on GitHub in your browser, already filled in, for you to post there.";
+      const u = r.unchecked || {};
+      $("rep-elig").hidden = r.eligible !== null && r.eligible !== undefined;
+      $("rep-elig").textContent = u.reason === "backoff" ? (u.text || "APAD checks that this is an unchanged copy when GitHub can be reached again; reports wait until then.") : "APAD checks that this is an unchanged copy before the first report is sent.";
+      const ne = r.eligible === false, why = (r.notEligible && r.notEligible.text) || "This APAD does not send reports.", upd = ne && ["modified", "no-manifest"].includes(r.notEligible && r.notEligible.reason);
+      $("rep-noteligible").hidden = !ne; $("rep-ne-text").textContent = ne ? `${why}${upd ? " Update APAD from the Update page to send reports." : ""}` : ""; $("rep-ne-update").hidden = !upd;
+      $("rep-paused").hidden = !r.pausedUntil || ne;
+      if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${repWhen(r.pausedUntil)}: many different problems appeared at once, or GitHub asked APAD to wait. It resumes by itself at that time; reports wait here until then.`;
     }
     const ul = $("rep-list"); ul.replaceChildren();
-    if (!r.rows.length) { const l = li("empty"); l.textContent = "No problems recorded on this computer."; ul.append(l); }
+    if (!r.rows.length) { const l = li("empty"); l.textContent = "No problems recorded on this computer. When APAD or its playbook fails, it is listed here."; ul.append(l); }
     for (const x of r.rows) {
       const l = li("rep-row"); l.dataset.sig = x.sig;
-      const send = on && x.canSend && !repNotOurs(x) && (r.mode === "ask" || !r.firstSendConfirmed || x.security || !r.signin || r.signin.kind === "none" || x.state === "signin" || x.state === "opened");
-      const dismiss = on && !repNotOurs(x) && !REP_DONE.includes(x.state);
-      const st = ["sent", "commented", "private", "fixed"].includes(x.state) ? " ok" : ["privacy", "signin"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest") ? " warn" : "";
-      const link = x.issue && repHttps(x.issue.url) ? ` <a class="rep-link" href="${esc(x.issue.url)}" target="_blank" rel="noopener noreferrer">#${esc(x.issue.n)}</a>` : "";
+      const send = on && x.canSend && r.eligible !== false && !repNotOurs(x) && (r.mode === "ask" || !r.firstSendConfirmed || x.security || !r.signin || r.signin.kind === "none" || x.state === "signin" || x.state === "opened");
+      const done = REP_DONE.includes(x.state), [cls, badge] = repBadge(x, r), why = on ? repWhy(x) : "";
       const open = repPv && repPv.sig === x.sig;
-      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span><span class="rep-st${st}">${esc(x.stateText)}${link}</span></div>`
-        + `<small>in ${esc(x.frame)} · ${esc(x.count)} ${x.count === 1 ? "time" : "times"} · last ${esc(artWhen(new Date(x.last)))}</small>`
-        + (x.why ? `<small>${esc(x.why[0].toUpperCase() + x.why.slice(1) + (/[.!?]$/.test(x.why) ? "" : "."))}</small>` : "")
-        + (x.security ? `<p class="rep-sec">This one touches APAD's security, so it goes privately to APAD's developer, never as a public issue.</p>` : "")
-        + `<div class="row"><button type="button" class="rep-show" aria-expanded="${open}">${open ? "Hide what would be sent" : "Show exactly what would be sent"}</button>`
-        + (send ? ` <button type="button" class="rep-send">Send…</button>` : "")
-        + (dismiss ? ` <button type="button" class="rep-one">Not this one</button> <button type="button" class="rep-kind">Never send this kind</button>` : "") + `</div>`;
+      const label = send ? "Review and send" : done && ["sent", "commented", "private", "fix-coming", "fixed"].includes(x.state) ? "Show what was sent" : "Show what a report would hold";
+      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span><span class="rep-st${cls}">${badge}</span></div>`
+        + `<small>${repPlace(x) ? `In ${esc(repPlace(x))} · s` : "S"}een ${esc(x.count)} ${x.count === 1 ? "time" : "times"} · last ${esc(repWhen(x.last))}</small>` + (why ? `<small class="rep-why">${esc(why)}</small>` : "")
+        + `<div class="row"><button type="button" class="${send ? "rep-send" : "rep-show"}" aria-expanded="${open}">${open ? "Hide" : label}</button></div>`;
       if (repNote && repNote.sig === x.sig) {
         const m = document.createElement("p"); m.className = repNote.err ? "rep-note err" : "rep-note"; m.setAttribute("role", "status"); m.textContent = repNote.text;
         if (repHttps(repNote.open)) { const a = document.createElement("a"); a.href = repNote.open; a.target = "_blank"; a.rel = "noopener noreferrer"; a.className = "rep-open"; a.textContent = "Open it on GitHub"; m.append(" ", a); }
         l.append(m);
       }
-      if (open) l.append(repPvBox(x));
+      if (open) l.append(repPvBox(x, on && !repNotOurs(x) && !done));
       ul.append(l);
     }
     const sl = $("rep-sent"); sl.replaceChildren();
     if (!r.sent.length) { const l = li("empty"); l.textContent = "Nothing sent from this computer yet."; sl.append(l); }
-    for (const s of r.sent) {
-      const l = li("rep-sent"), what = s.what === "private" ? "Private report (security)" : s.what === "comment" ? `Comment on #${s.n}` : `Report #${s.n}`;
-      l.innerHTML = `${repHttps(s.url) ? `<a class="rep-sent-link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(what)}</a>` : esc(what)}<small>${esc(artWhen(s.date))}</small>`;
+    for (const t of r.sent) {
+      const l = li("rep-sent"), what = t.what === "private" ? "Private report (security)" : t.what === "comment" ? `Comment on #${t.n}` : `Issue #${t.n} (public)`;
+      l.innerHTML = `${repHttps(t.url) ? `<a class="rep-sent-link" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(what)}</a>` : esc(what)}<small>${esc(artWhen(t.date))}</small>`;
       sl.append(l);
     }
-    if (focus) { const row = ul.querySelector(`li[data-sig="${focus.sig}"]`), t = row && (row.querySelector(focus.sel) || row.querySelector(".rep-show")); if (t) t.focus(); else if (focus.el) focus.el.focus(); }
+    $("rep-sent-h").textContent = r.sent.length ? `Sent from this computer (${r.sent.length})` : "Sent from this computer";
+    if (focus) { const row = ul.querySelector(`li[data-sig="${focus.sig}"]`), t = row && (row.querySelector(focus.sel) || row.querySelector(".rep-show, .rep-send")); if (t) t.focus(); else if (focus.el) focus.el.focus(); }
   }
-  // the exact text, read-only: what goes where, the title and the body as the server will hand them over
-  function repPvBox(x) {
+  // the exact text, read-only and whole: where it goes, then the title and the body as the server will hand them over;
+  // the actions in one group, the primary one last
+  function repPvBox(x, dismissable) {
     const p = repPv, d = p.data, box = document.createElement("div"); box.className = "rep-pv"; box.tabIndex = -1; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Exactly what would be sent");
+    // the variant follows the server's `show`: report, comment, regression, existing (an open issue: no text), none
+    const ex = d && d.show === "existing" && d.existing && Number.isInteger(d.existing.n) && repHttps(d.existing.url) ? d.existing : null, nothing = d && !ex && (d.show === "none" || d.show === "existing" || (!d.title && !d.body));
     if (d) {
-      const c = d.comment && Number.isInteger(d.comment.n) ? d.comment : null, ex = d.existing && Number.isInteger(d.existing.n) ? d.existing : null, to = ex ? "" : d.private ? `Goes privately to APAD's developer as a security report on GitHub (${d.repo}); it is not public.`
-        : c && c.regression ? `Added as a comment to issue #${c.n} in ${d.repo}, under your GitHub name, saying the problem is back in this version after its fix. Anyone can read it.`
-        : c ? `Added as a comment to the report that is already open on GitHub: issue #${c.n} in ${d.repo}, under your GitHub name. Anyone can read it.`
-        : `Opens a public issue on GitHub in ${d.repo}, under your GitHub name. Anyone can read it.`;
-      const how = d.path !== "link" ? "" : d.private ? "Open on GitHub opens GitHub's private report form; copy this text and paste it there."
-        : ex ? `This problem is already reported as issue #${ex.n} in ${d.repo}: Open on GitHub shows that issue, where you can add a thumbs-up. Nothing is sent from here.`
+      const c = (d.show === "comment" || d.show === "regression") && d.comment && Number.isInteger(d.comment.n) ? { ...d.comment, regression: d.show === "regression" } : null;
+      const to = ex ? `Someone already reported this (issue #${ex.n}). Nothing is sent from your computer. Open the issue and add a thumbs-up to say you have it too.`
+        : nothing ? (x.issue ? `Nothing more is sent for this problem now; its report is issue #${x.issue.n} on GitHub.` : "Nothing would be sent for this problem now.")
+        : d.private ? "Private: only APAD's developer sees this. It goes to GitHub as a private security report, never as a public issue."
+        : c && c.regression ? `Added as a public comment on issue #${c.n}, under your GitHub account, saying the problem is back in this version after its fix.`
+        : c ? `Added as a public comment on issue #${c.n}, which already reports this problem, under your GitHub account.`
+        : "Opens a public issue on GitHub under your GitHub account. Anyone can read it.";
+      const how = ex || nothing || d.path !== "link" ? "" : d.private ? "Open on GitHub opens GitHub's private report form; copy this text and paste it there."
         : "Open on GitHub opens the GitHub page with this text filled in; check it there and choose Submit.";
-      // a known issue on the link path: nothing is sent and nothing filled in, so there is no text to show
-      box.innerHTML = `${to ? `<p class="rep-pv-to">${esc(to)}</p>` : ""}${how ? `<p class="${ex ? "rep-pv-to" : "dim"}">${esc(how)}</p>` : ""}${ex ? "" : `<p class="rep-pv-l">Title</p><pre class="rep-pv-title" tabindex="0"></pre><p class="rep-pv-l">Text</p><pre class="rep-pv-body" tabindex="0"></pre>`}`;
-      if (!ex) { box.querySelector(".rep-pv-title").textContent = d.title; box.querySelector(".rep-pv-body").textContent = d.body; }
+      box.innerHTML = `<p class="rep-pv-to${d.private && !ex ? " private" : ""}">${esc(to)}</p>${how ? `<p class="dim">${esc(how)}</p>` : ""}`
+        + (ex || nothing ? "" : `<p class="rep-pv-whole">This is the complete message. Nothing else is sent. <button type="button" class="rep-pv-copy">Copy the text</button></p><p class="rep-pv-l">Title</p><pre class="rep-pv-title" tabindex="0"></pre><p class="rep-pv-l">Text</p><pre class="rep-pv-body" tabindex="0"></pre>`);
+      if (!ex && !nothing) { box.querySelector(".rep-pv-title").textContent = d.title; box.querySelector(".rep-pv-body").textContent = d.body; }
     }
     const m = document.createElement("p"); m.className = p.err ? "rep-pv-msg err" : "rep-pv-msg"; m.setAttribute("role", "status"); m.textContent = p.msg || ""; box.append(m);
-    const sendable = !!d && p.send, row = document.createElement("div"); row.className = "row end";
-    row.innerHTML = `<button type="button" class="rep-pv-close">Close</button>${d && !d.existing ? ` <button type="button" class="rep-pv-copy">Copy the text</button>` : ""}`
-      + (sendable && d.path === "api" && !p.link ? ` <button type="button" class="rep-pv-alt">Open on GitHub instead</button>` : "")
-      + (sendable ? ` <button type="button" class="primary rep-pv-send">${d.path === "link" ? "Open on GitHub" : "Send"}</button>` : "");
+    const sendable = !!d && p.send && !ex && !nothing, row = document.createElement("div"); row.className = "row end";
+    row.innerHTML = `<button type="button" class="rep-pv-close">Close</button>`
+      + (dismissable ? ` <button type="button" class="rep-one">Don't send this one</button> <button type="button" class="rep-kind">Never send this kind of problem</button>` : "")
+      + (sendable && d.path === "api" && !p.link && !d.private ? ` <button type="button" class="rep-pv-alt">Open on GitHub instead</button>` : "")
+      + (sendable ? ` <button type="button" class="primary rep-pv-send">${d.path === "link" ? "Open on GitHub" : "Send"}</button>` : "")
+      + (ex ? ` <a class="rep-pv-issue" href="${esc(ex.url)}" target="_blank" rel="noopener noreferrer">Open issue #${esc(ex.n)} on GitHub</a>` : "");
     for (const b of row.querySelectorAll("button")) b.disabled = repBusy && !b.classList.contains("rep-pv-close");
     box.append(row);
     return box;
@@ -1820,11 +1869,11 @@
     try {
       const r = await api("/api/reports/send", { method: "POST", body: JSON.stringify({ sig, ...(p.data.hash ? { hash: p.data.hash } : {}), ...(viaLink ? { path: "link" } : {}) }) });
       if (repHttps(r.open)) window.open(r.open, "_blank", "noopener,noreferrer");
-      repPv = null; repNote = { sig, text: r.text, open: r.open };
+      repPv = null; repNote = { sig, text: r.state === "fix-coming" && !r.open ? "This problem is already fixed: the fix is on its way in a coming version of APAD. Nothing was sent." : r.text, open: r.open };
     } catch (e) {
       if (e.message === "unauthorized") { repBusy = false; return; }
       if (e.status === 409 && e.body && e.body.state === "changed") {
-        // the text is no longer the one shown: show the new one and ask again
+        // the text is no longer the one shown (the problem happened again, an issue was found or is gone): show it again
         try { p.data = await api(repPvUrl(sig, p.link)); p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
         catch (e2) { p.data = null; p.msg = artWhy(e2); p.err = true; }
       } else { p.msg = artWhy(e); p.err = true; }
@@ -1833,8 +1882,8 @@
     await loadReports({ sig, sel: repPv ? ".rep-pv" : ".rep-show" });
   }
   async function repDismiss(x, scope) {
-    if (scope === "kind" && !(await ask(`Never send reports of this kind (${repTitle(x)})? They stay listed here, marked as not sent.`, "Never send this kind"))) return;
-    try { await api("/api/reports/dismiss", { method: "POST", body: JSON.stringify({ sig: x.sig, scope }) }); if (repPv && repPv.sig === x.sig) repPv = null; repNote = { sig: x.sig, text: scope === "kind" ? "Reports of this kind are never sent." : "This one is never sent." }; }
+    if (scope === "kind" && !(await ask(`Never send reports of this kind of problem ("${repTitle(x)}")? They stay listed here, marked as not sent.`, "Never send this kind of problem"))) return;
+    try { await api("/api/reports/dismiss", { method: "POST", body: JSON.stringify({ sig: x.sig, scope }) }); if (repPv && repPv.sig === x.sig) repPv = null; repNote = { sig: x.sig, text: scope === "kind" ? "Reports of this kind of problem are never sent." : "This one is never sent." }; }
     catch (e) { if (e.message === "unauthorized") return; repNote = { sig: x.sig, text: artWhy(e), err: true }; }
     await loadReports({ sig: x.sig, sel: ".rep-show" });
   }
@@ -1842,30 +1891,32 @@
     $("rep-msg").textContent = ""; $("rep-msg").className = "dim";
     try { await api("/api/reports/mode", { method: "POST", body: JSON.stringify({ mode }) }); }
     catch (e) { if (e.message === "unauthorized") return; $("rep-msg").textContent = artWhy(e); $("rep-msg").className = "err"; }
-    if (mode === "off") repCardOff = true;
+    if (mode === "off") { repCardOff = true; repPv = null; }
     await loadReports({ el: focusEl ? focusEl() : null });
   }
   $("rep-list").addEventListener("click", (e) => {
     const b = e.target.closest("button"), l = b && b.closest("li.rep-row"); if (!l || !rep) return;
     const x = rep.rows.find((y) => y.sig === l.dataset.sig); if (!x) return;
     const open = repPv && repPv.sig === x.sig;
-    if (b.classList.contains("rep-show")) { if (open) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show" }); } else repPreview(x.sig, !!l.querySelector(".rep-send")); }
-    else if (b.classList.contains("rep-send")) { if (open && repPv.data) { repPv.send = true; renderReports({ sig: x.sig, sel: ".rep-pv-send" }); } else repPreview(x.sig, true); }
+    if (b.classList.contains("rep-show") || b.classList.contains("rep-send")) { if (open) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show, .rep-send" }); } else repPreview(x.sig, b.classList.contains("rep-send")); }
+    else if (b.classList.contains("rep-update")) menuGo("update");
     else if (b.classList.contains("rep-one")) repDismiss(x, "one");
     else if (b.classList.contains("rep-kind")) repDismiss(x, "kind");
-    else if (b.classList.contains("rep-pv-close")) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show" }); }
+    else if (b.classList.contains("rep-pv-close")) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show, .rep-send" }); }
     else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) { const d = repPv.data; navigator.clipboard.writeText(`${d.title}\n\n${d.body}`).then(() => { if (repPv) { repPv.msg = "Copied."; repPv.err = false; renderReports({ sig: x.sig, sel: ".rep-pv-copy" }); } }, () => {}); }
     else if (b.classList.contains("rep-pv-send")) repSend(x.sig);
     else if (b.classList.contains("rep-pv-alt")) repPreview(x.sig, true, true);
   });
   // Escape closes an open preview (and only that), as it would close a dialog
-  $("rep-list").addEventListener("keydown", (e) => { if (e.key === "Escape" && repPv && e.target.closest(".rep-pv")) { e.preventDefault(); e.stopPropagation(); const sig = repPv.sig; repPv = null; renderReports({ sig, sel: ".rep-show" }); } });
+  $("rep-list").addEventListener("keydown", (e) => { if (e.key === "Escape" && repPv && e.target.closest(".rep-pv")) { e.preventDefault(); e.stopPropagation(); const sig = repPv.sig; repPv = null; renderReports({ sig, sel: ".rep-show, .rep-send" }); } });
   $("rep-ask").onclick = () => repMode("ask", () => $("rep-mode-ask"));
   $("rep-auto").onclick = () => repMode("auto", () => $("rep-mode-auto"));
   $("rep-notnow").onclick = () => { repCardOff = true; renderReports({ el: $("rep-turnon") }); };
   $("rep-turnon").onclick = () => { repCardOff = false; renderReports({ el: $("rep-ask") }); };
   for (const id of ["rep-mode-ask", "rep-mode-auto"]) $(id).onchange = (e) => { if (e.target.checked) repMode(e.target.value, () => $(id)); };
-  $("rep-stop").onclick = async () => { if (await ask("Stop problem reports? Nothing more is sent, and reports waiting to be sent are removed. The list here stays.", "Stop reporting", true)) repMode("off", () => $("rep-turnon")); else $("rep-stop").focus(); };
+  const repStop = async (btn) => { if (await ask("Stop problem reports? Nothing more is sent, and reports waiting to be sent are removed. The list here stays.", "Stop reporting", true)) repMode("off", () => $("rep-turnon")); else btn.focus(); };
+  $("rep-stop").onclick = () => repStop($("rep-stop")); $("rep-stop-2").onclick = () => repStop($("rep-stop-2"));
+  $("rep-ne-update").onclick = () => menuGo("update");
   $("rep-retry").onclick = () => loadReports();
   // the view's message area: one sentence, optionally the Sign-in & secrets button
   const artSay = (text, err = false, signin = false) => { const m = $("artview-msg"); m.className = err ? "av-msg err" : "av-msg"; $("artview-msg-text").textContent = text; $("artview-msg-act").hidden = !signin; m.hidden = !text; };

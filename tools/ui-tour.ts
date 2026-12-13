@@ -193,49 +193,63 @@ async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => P
   } finally { await p.ev(unfake); await p.ev(closeAll); await ghToken(TOUR_GH_TOKEN); } // a failed shot never leaves the later shots without the saved token
 }
 // D123 Problem reports: each state of the page, staged from the answers the server gives (a tour never reaches GitHub;
-// a real send is the uicheck's): off with the choice to turn them on, Not now, ask mode with rows of each kind, the
-// exact text before it is sent (with and without a GitHub sign-in), a send opened on GitHub, the Sent list, the
-// automatic mode before its first send, an APAD that does not send, a pause, the list failing to load, Stop reporting
+// a real send is the uicheck's). Loading comes first (the page has not loaded the list yet in this tour).
 async function reportsTour(p: Page) {
-  const H = 3600_000, now = Date.now(), REPO = "sample-owner/apad-portal", iss = (n: number) => `https://github.com/${REPO}/issues/${n}`;
+  const H = 3600_000, now = Date.now(), REPO = "sample-owner/apad-portal", iss = (n: number) => `https://github.com/${REPO}/issues/${n}`, HASH = "0".repeat(64);
   const row = (o: any) => ({ component: "apad", kind: "exception", count: 3, first: now - 30 * H, last: now - 2 * H, why: "it came from APAD's own program", canSend: false, security: false, ...o });
-  const rows = (o: { sent?: boolean; can?: boolean } = {}) => [
+  const rows = (o: { sent?: boolean; can?: boolean; more?: boolean } = {}) => [
     row({ sig: "v1-0123456789ab", frame: "server/main.ts:api", count: 4, state: o.sent ? "sent" : "ready", stateText: o.sent ? "sent" : "ready to send", canSend: !o.sent && o.can !== false, ...(o.sent ? { issue: { n: 12, url: iss(12) } } : {}) }),
     row({ sig: "v1-1111111111aa", frame: "server/main.ts:tokenOk", kind: "crash", state: "ready", stateText: "ready to send", canSend: o.can !== false, security: true }),
     row({ sig: "v1-2222222222bb", component: "playbook", kind: "tool-crash", frame: "bin/lock:main", count: 1, state: "waiting", stateText: "waiting for a repeat", why: "a playbook tool crashed" }),
     row({ sig: "v1-3333333333cc", frame: "server/projects.ts:scan", state: "environment", stateText: "not APAD's: this computer", why: "this computer answered ENOSPC" }),
     row({ sig: "v1-4444444444dd", kind: "client", frame: "web/app.js:renderReports", count: 2, state: "commented", stateText: "commented", issue: { n: 7, url: iss(7) } }),
+    ...(o.more ? [
+      row({ sig: "v1-5555555555ee", frame: "server/github.ts:api", state: "signin", stateText: "waiting for a GitHub sign-in", canSend: o.can !== false }),
+      row({ sig: "v1-6666666666ff", kind: "hook", frame: "server/hookfault.ts:run", state: "fix-coming", stateText: "fix on its way", issue: { n: 9, url: iss(9) } }),
+      row({ sig: "v1-777777777701", kind: "update", frame: "server/update.ts:apply", state: "fixed", stateText: "fixed in a newer version: Update", fixedIn: "v2026.12.20-9f8e7d6", issue: { n: 5, url: iss(5) } }),
+      row({ sig: "v1-888888888802", kind: "session-end", frame: "-", state: "claude-code", stateText: "not APAD's: Claude Code", why: "Claude Code ended on its own" }),
+      row({ sig: "v1-999999999903", kind: "agent-report", component: "playbook", frame: "bin/report-defect:main", state: "held", stateText: "held: not sure it is APAD's", why: "an agent reported it in one session so far" }),
+      row({ sig: "v1-aaaaaaaaaa04", kind: "client", frame: "web/app.js:loadReports", count: 27, state: "dismissed", stateText: "not sent: you chose not to" }),
+      row({ sig: "v1-bbbbbbbbbb05", frame: "server/artifacts.ts:record", state: "privacy", stateText: "held by the privacy check" }),
+    ] : []),
   ];
   const sent = (all: boolean) => [...(all ? [{ sig: "v1-0123456789ab", what: "issue", n: 12, url: iss(12), date: new Date(now - 5 * 60_000).toISOString() }] : []), { sig: "v1-4444444444dd", what: "comment", n: 7, url: iss(7) + "#issuecomment-1", date: new Date(now - 3 * 86400_000).toISOString() }];
-  const base = { mode: "ask", firstSendConfirmed: false, signin: { kind: "settings" }, eligible: null, rows: rows(), sent: sent(false) };
+  const base = { mode: "ask", firstSendConfirmed: false, signin: { kind: "settings" }, eligible: null, unchecked: { reason: "unconfirmed" }, rows: rows(), sent: sent(false) };
   const body = ["<!-- apad-report v1 -->", "<!-- apad-sig: v1-0123456789ab -->", "**APAD problem report** (sent by APAD with the user's consent)", "| field | value |", "|---|---|", "| component | apad |", "| kind | exception |", "| version | v2026.12.13-1a2b3c4 |",
     "| prerelease | no |", "| os | linux |", "| arch | x64 |", "| bun | 1.3.4 |", "| claudeCode | 2.1.328 |", "| errorClass | TypeError |", "| frames | `server/main.ts:api` |", "| message | x is not a function |", "| count | 4 |", "| sessions | 2 |"].join("\n");
-  const preview = (path: string, priv = false) => ({ repo: REPO, title: "[report] apad exception: TypeError in server/main.ts:api (v1-0123456789ab)", body, hash: "0".repeat(64), path, private: priv, ...(path === "link" ? { linkUrl: `https://github.com/${REPO}/issues/new` } : {}) });
+  const preview = (path: string, priv = false) => ({ repo: REPO, title: "[report] apad exception: TypeError in server/main.ts:api (v1-0123456789ab)", body, hash: HASH, path, show: "report", private: priv, ...(path === "link" ? { linkUrl: `https://github.com/${REPO}/issues/new` } : {}) });
   // the fake: the list, the preview and a send answered from window.__rep; everything else reaches the tour's server
-  const fake = (state: any, pv: any = preview("api"), fail = false) => p.ev(`(()=>{window.__rep=${J(state)};window.__repPv=${J(pv)};window.open=()=>null;const f=window.__realFetch||window.fetch;window.__realFetch=f;
+  const fake = (state: any, pv: any = preview("api"), mode = "ok") => p.ev(`(()=>{window.__rep=${J(state)};window.__repPv=${J(pv)};window.__repMode=${J(mode)};window.open=()=>null;const f=window.__realFetch||window.fetch;window.__realFetch=f;
     const ok=(j)=>new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}});
-    window.fetch=(u,o)=>{const q=String(u).split('?')[0];if(!q.startsWith('/api/reports'))return f(u,o);if(${fail})return Promise.reject(new TypeError('Failed to fetch'));
+    window.fetch=(u,o)=>{const q=String(u).split('?')[0];if(!q.startsWith('/api/reports'))return f(u,o);
+      if(window.__repMode==='fail')return Promise.reject(new TypeError('Failed to fetch'));if(window.__repMode==='hang')return new Promise(()=>{});
       if(q==='/api/reports')return Promise.resolve(ok(window.__rep));if(q==='/api/reports/preview')return Promise.resolve(ok(window.__repPv));
       if(q==='/api/reports/send')return Promise.resolve(ok({state:'opened',text:'Opened on GitHub, filled in: check it there and choose Submit.',open:'https://github.com/${REPO}/issues/new'}));
       if(q==='/api/reports/mode'){window.__rep.mode=JSON.parse(o.body).mode;return Promise.resolve(ok({mode:window.__rep.mode}))}
       return Promise.resolve(ok({state:'dismissed'}))};return 1})()`);
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
-  const at = (state: any, then = "", pv?: any, fail = false) => async (pg: Page) => { await fake(state, pv, fail); await menuAt("reports")(pg); await pg.waitFor(fail ? `!document.getElementById('rep-err').hidden` : `document.querySelectorAll('#rep-list li').length > 0`, 5000); if (then) { await pg.ev(`(()=>{${then};return 1})()`); await Bun.sleep(700); } };
+  const at = (state: any, then = "", pv?: any) => async (pg: Page) => { await fake(state, pv); await menuAt("reports")(pg); await pg.waitFor(`document.querySelectorAll('#rep-list li').length > 0 && !/Loading/.test(document.getElementById('rep-list').textContent)`, 5000); if (then) { await pg.ev(`(()=>{${then};return 1})()`); await Bun.sleep(700); } };
   const click = (sig: string, cls: string) => `document.querySelector('#rep-list li[data-sig="${sig}"] .${cls}').click()`;
+  const later = (js: string, ms = 300) => `setTimeout(()=>{${js}},${ms})`;
   try {
-    await shoot(p, "menu-reports-optin", "APAD menu → Problem reports, off (the default), with problems recorded: the consent text and its three choices; each problem can already be looked at, nothing can be sent", at({ ...base, mode: "off" }), PAGES);
+    await shoot(p, "menu-reports-loading", "APAD menu → Problem reports while the list is loading (the server's answer held)", async (pg) => { await fake(base, undefined, "hang"); await menuAt("reports")(pg); }, PAGES);
+    await shoot(p, "menu-reports-empty", "Problem reports on first use: off, the choice to turn them on, nothing recorded and nothing sent yet", at({ ...base, mode: "off", rows: [], sent: [] }), PAGES);
+    await shoot(p, "menu-reports-optin", "off (the default), with problems recorded: the consent in labelled groups and its three choices; each problem can be looked at, nothing is sent", at({ ...base, mode: "off" }), PAGES);
     await shoot(p, "menu-reports-off", "the same after Not now: off, with the way to turn them on again", at({ ...base, mode: "off" }, "document.getElementById('rep-notnow').click()"), PAGES);
-    await shoot(p, "menu-reports-ask", "Problem reports on, Ask me each time, nothing sent yet: the sign-in line, rows of each kind (ready, a security one, waiting for a repeat, not APAD's, one commented on)", at(base), PAGES);
-    await shoot(p, "menu-reports-preview", "a ready row's Send…: exactly what would be sent (title and text), with Send, Open on GitHub instead, Copy the text and Close", at(base, click("v1-0123456789ab", "rep-send")), PAGES);
-    await shoot(p, "menu-reports-preview-security", "the security row's Show exactly what would be sent: it goes as a private report", at(base, click("v1-1111111111aa", "rep-send"), preview("api", true)), PAGES);
-    await shoot(p, "menu-reports-preview-link", "with no GitHub sign-in: the text, and Open on GitHub (the GitHub page filled in, submitted there)", at({ ...base, signin: { kind: "none" } }, click("v1-0123456789ab", "rep-send"), preview("link")), PAGES);
-    await shoot(p, "menu-reports-preview-existing", "with no GitHub sign-in, a problem already reported as an open issue: no text, the issue named, Open on GitHub to add a thumbs-up there", at({ ...base, signin: { kind: "none" } }, click("v1-0123456789ab", "rep-send"), { repo: REPO, title: "", body: "", path: "link", linkUrl: iss(12), private: false, existing: { n: 12, url: iss(12) } }), PAGES);
-    await shoot(p, "menu-reports-opened", "after Open on GitHub: the row says it was opened there, with the link again", at({ ...base, signin: { kind: "none" } }, `${click("v1-0123456789ab", "rep-send")};setTimeout(()=>document.querySelector('#rep-list .rep-pv-send').click(),300)`, preview("link")), PAGES);
-    await shoot(p, "menu-reports-sent", "after the first report was sent: its row links its issue, the Sent list has it and an earlier comment", at({ ...base, firstSendConfirmed: true, signin: { kind: "settings", login: "sample-user" }, eligible: true, rows: rows({ sent: true }), sent: sent(true) }), PAGES);
+    await shoot(p, "menu-reports-ask", "on, Ask me each time, nothing sent yet: the account line, rows of each kind (ready, a security one, waiting for a repeat, not caused by APAD, one commented on)", at(base), PAGES);
+    await shoot(p, "menu-reports-many", "on, with many problems of every state (waiting for a GitHub sign-in, fix on its way, fixed in a newer version, not caused by APAD, not sure, not sent, held by the privacy check)", at({ ...base, firstSendConfirmed: true, eligible: true, rows: rows({ more: true }), sent: sent(true) }), PAGES);
+    await shoot(p, "menu-reports-preview", "a ready row's Review and send: the complete message (title and text), Close, Don't send this one, Never send this kind of problem, Open on GitHub instead and Send last", at(base, click("v1-0123456789ab", "rep-send")), PAGES);
+    await shoot(p, "menu-reports-preview-security", "the security row's Review and send: private, only APAD's developer sees it", at(base, click("v1-1111111111aa", "rep-send"), preview("api", true)), PAGES);
+    await shoot(p, "menu-reports-preview-link", "with no GitHub sign-in: the complete message, and Open on GitHub (the GitHub page filled in, submitted there)", at({ ...base, signin: { kind: "none" } }, click("v1-0123456789ab", "rep-send"), preview("link")), PAGES);
+    await shoot(p, "menu-reports-preview-existing", "with no GitHub sign-in, a problem someone already reported in an open issue: no text, nothing sent, Open issue #12 on GitHub for a thumbs-up", at({ ...base, signin: { kind: "none" } }, click("v1-0123456789ab", "rep-send"), { repo: REPO, title: "", body: "", hash: HASH, path: "link", show: "existing", linkUrl: iss(12), private: false, existing: { n: 12, url: iss(12), seenAt: now } }), PAGES);
+    await shoot(p, "menu-reports-opened", "after Open on GitHub: the row says it was opened there, with the link again", at({ ...base, signin: { kind: "none" } }, `${click("v1-0123456789ab", "rep-send")};${later("document.querySelector('#rep-list .rep-pv-send').click()")}`, preview("link")), PAGES);
+    await shoot(p, "menu-reports-sent", "after the first report was sent: its row says Sent: issue #12 (public) with Show what was sent; the Sent list sits above the problems", at({ ...base, firstSendConfirmed: true, signin: { kind: "settings", login: "sample-user" }, eligible: true, rows: rows({ sent: true }), sent: sent(true) }), PAGES);
     await shoot(p, "menu-reports-auto-first", "Send automatically chosen, nothing sent yet: the first report is still shown and asked", at({ ...base, mode: "auto", signin: { kind: "cli" } }), PAGES);
-    await shoot(p, "menu-reports-noteligible", "an APAD whose program files differ from the release: it says so and sends nothing", at({ ...base, firstSendConfirmed: true, eligible: false, notEligible: { reason: "modified", text: "This APAD's program files differ from the release, so it does not send reports." }, rows: rows({ can: false }) }), PAGES);
-    await shoot(p, "menu-reports-paused", "sending paused (many different problems within an hour)", at({ ...base, firstSendConfirmed: true, eligible: true, pausedUntil: now + 20 * H, rows: rows({ can: false }) }), PAGES);
-    await shoot(p, "menu-reports-error", "the list when APAD does not answer while it loads: the reason and Try again", at(base, "", undefined, true), PAGES);
+    await shoot(p, "menu-reports-signin", "GitHub did not accept the sign-in for opening issues: the row waits for a GitHub sign-in and offers to open it on GitHub", at({ ...base, firstSendConfirmed: true, eligible: true, rows: [rows({ more: true })[5], ...rows().slice(2)] }), PAGES);
+    await shoot(p, "menu-reports-fix", "a problem whose fix is on its way, and one fixed in a newer version (with Update)", at({ ...base, firstSendConfirmed: true, eligible: true, rows: [rows({ more: true })[6], rows({ more: true })[7], ...rows().slice(2, 4)] }), PAGES);
+    await shoot(p, "menu-reports-noteligible", "an APAD whose program files differ from the release: the line says so and how to change it (the Update page); rows say held", at({ ...base, firstSendConfirmed: true, eligible: false, notEligible: { reason: "modified", text: "This APAD's program files differ from the release, so it does not send reports." }, rows: rows({ can: false }) }), PAGES);
+    await shoot(p, "menu-reports-paused", "sending paused: it resumes by itself at the time shown; rows say waiting until then", at({ ...base, firstSendConfirmed: true, eligible: true, pausedUntil: now + 20 * H, rows: rows({ can: false }) }), PAGES);
+    await shoot(p, "menu-reports-error", "the list fails to load after it was shown: the notice at the top, the list dimmed as last loaded, Try again", at(base, "window.__repMode='fail';document.getElementById('rep-retry').click()"), PAGES);
     await shoot(p, "confirm-reports-stop", "Problem reports → Stop reporting: the confirmation", at(base, "document.getElementById('rep-stop').click()"));
   } finally { await p.ev(unfake); await p.ev(closeAll); }
 }
@@ -243,7 +257,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) }); // a saved key, for its Remove confirmation
   await shoot(p, "menu-checking", "APAD menu in the first seconds after opening: the health check is still running", async (pg) => { await pg.ev(closeAll); await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);document.getElementById('health-recheck').click();document.getElementById('apad-menu').click();setTimeout(()=>{window.fetch=f},500);return 1})()`); await Bun.sleep(300); }); // the check held for 6 s, so its running state is what the shot shows
   await shoot(p, "menu-open", "APAD menu opened from the sidebar, the health check done (a phone shows the list of sections first)", async (pg) => { await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, (z) => (z === "phone" ? "#menu .m-nav" : PAGES));
-  const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["artifacts", "Artifacts (no copies yet)"], ["reports", "Problem reports (off, nothing recorded yet: the choice to turn them on)"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
+  const pages: [string, string][] = [["health", "Health"], ["update", "Update"], ["computer", "This computer"], ["copy", "Share APAD (a clean copy without your data)"], ["playbook", "Playbook"], ["artifacts", "Artifacts (no copies yet)"], ["settings", "Settings"], ["signin", "Sign-in & secrets"]];
   for (const [pg, what] of pages) {
     await shoot(p, `menu-${pg}`, `APAD menu → ${what}`, menuAt(pg), PAGES);
     if (await p.ev(`!!document.querySelector('#menu .m-page[data-page=${J(pg)}] details')`)) await shoot(p, `menu-${pg}-advanced`, `APAD menu → ${what}, with "Advanced" and every "Show …" part opened`, menuAt(pg, true), PAGES);
