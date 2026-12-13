@@ -433,9 +433,9 @@ try {
     await r.send(sigs[0], us(r, sigs[0])); // found at send time: 409 changed, now known here
     const pa = r.preview(sigs[0]), pl = r.preview(sigs[0], "link"), at = gh.seen.length;
     const s1 = await r.send(sigs[0], { user: true, prefer: "link" }), row = ((await r.list()) as any).rows[0];
-    check("S1: with an open issue known here the link path sends nothing: its preview prefills no text and needs no hash, Send answers the issue's address, nothing is posted or recorded as sent; the API path's preview is the comment",
+    check("S1: with an open issue known here the link path sends nothing: its preview prefills no text and needs no hash, Send answers the issue's address once an unauthenticated search confirms it open, nothing is posted or recorded as sent; the API path's preview is the comment",
       !!iss && pa.ok && !!pa.preview.comment && pl.ok && pl.preview.path === "link" && pl.preview.existing?.n === iss.number && !pl.preview.hash && pl.preview.body === "" && pl.preview.linkUrl === iss.html_url
-        && s1.ok && s1.open === iss.html_url && gh.seen.length === at && !((r as any).s.done[sigs[0]]) && row.state === "ready", JSON.stringify({ pl: pl.ok && pl.preview, s1, row: row.state }));
+        && s1.ok && s1.open === iss.html_url && reqs(at).every((x) => x.method === "GET" && x.path === "/search/issues" && x.auth === null) && posts(at).length === 0 && !((r as any).s.done[sigs[0]]) && row.state === "ready", JSON.stringify({ pl: pl.ok && pl.preview, s1, row: row.state }));
   }
   { // S2: the search contradicts the issue known here: the cache is corrected first, the page shows the new text
     const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
@@ -452,6 +452,40 @@ try {
     const at = gh.seen.length, l: any = await r.list(), s1 = await r.send(sigs[0], { ...us(r, sigs[0]), prefer: "link" });
     check("S3: during a back-off with no login known yet, a development copy is not checked yet (eligible null, the reason given), and a Send is held, not refused; nothing is asked of GitHub",
       l.eligible === null && l.unchecked?.reason === "backoff" && !s1.ok && s1.state === "held" && !/owns|sign-in that/.test(s1.error) && gh.seen.length === at, JSON.stringify({ e: l.eligible, u: l.unchecked, s1 }));
+  }
+  { // T1: the link path never trusts a cached issue for ever
+    const { r, sigs, clock } = reporter({ recs: [uniq(), uniq()] }); r.setMode("ask");
+    const mk = (i: number) => { const p0 = r.preview(sigs[i]); return p0.ok ? gh.issue(REPO, p0.preview.title, p0.preview.body) : null; };
+    const i0 = mk(0)!, i1 = mk(1)!;
+    await r.send(sigs[0], us(r, sigs[0])); await r.send(sigs[1], us(r, sigs[1])); // both known here as open now
+    i0.state = "closed"; gh.issues.splice(gh.issues.indexOf(i1), 1); // one closed, one deleted on GitHub
+    const pl0 = r.preview(sigs[0], "link"), s0 = await r.send(sigs[0], { user: true, prefer: "link" }), pf0 = r.preview(sigs[0], "link");
+    const s0b = await r.send(sigs[0], pf0.ok ? { user: true, prefer: "link", hash: pf0.preview.hash } : { user: true, prefer: "link" });
+    const s1 = await r.send(sigs[1], { user: true, prefer: "link" }), known1 = !!(r as any).s.issues[sigs[1]], pf1 = r.preview(sigs[1], "link");
+    check("T1: an issue known here as open that GitHub has closed or deleted: the link Send searches, corrects what is known, answers changed; the next preview is the full report for the form, and its Send opens the form",
+      pl0.ok && !!pl0.preview.existing && !s0.ok && s0.state === "changed" && pf0.ok && !pf0.preview.existing && !!pf0.preview.hash && s0b.ok && s0b.state === "opened" && !!s0b.open?.includes("/issues/new?")
+        && !s1.ok && s1.state === "changed" && !known1 && pf1.ok && !pf1.preview.existing, JSON.stringify({ s0, s0b: s0b.ok && s0b.state, s1, known1 }));
+    // during a back-off: the issue as last seen, nothing asked; an entry not confirmed for a day is not shown as existing
+    const b = reporter({ recs: [uniq()], clock }); b.r.setMode("ask");
+    const pb = b.r.preview(b.sigs[0]); const ib = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body) : null;
+    await b.r.send(b.sigs[0], us(b.r, b.sigs[0])); (b.r as any).s.backoffUntil = clock.t + H;
+    const at = gh.seen.length, sb = await b.r.send(b.sigs[0], { user: true, prefer: "link" }), quiet = gh.seen.length === at;
+    clock.t += D + 1000; (b.r as any).s.backoffUntil = 0; const old = b.r.preview(b.sigs[0], "link");
+    check("T1: during a back-off the link Send answers the issue as last seen here (it says so) and asks nothing; an issue not confirmed for a day is not shown as existing in the preview",
+      !!ib && sb.ok && sb.open === ib.html_url && /last seen/.test(sb.text) && quiet && old.ok && !old.preview.existing && !!old.preview.hash, JSON.stringify({ sb, quiet, old: old.ok && old.preview.existing }));
+  }
+  { // a closed issue known here is looked at again after a day (never stuck as "fix on its way")
+    const { r, sigs, clock } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const p0 = r.preview(sigs[0]); if (p0.ok) gh.issue(REPO, p0.preview.title, p0.preview.body, { state: "closed" });
+    const s0 = await r.send(sigs[0], us(r, sigs[0])), st0 = ((await r.list()) as any).rows[0].state;
+    clock.t += D + 1000; const st1 = ((await r.list()) as any).rows[0].state;
+    check("the cache: a closed issue known here shows fix on its way, and is looked at again after a day (the row is ready again)", s0.ok && s0.state === "fix-coming" && st0 === "fix-coming" && st1 === "ready", JSON.stringify({ s0, st0, st1 }));
+  }
+  { // T2: why eligibility is not checked yet
+    const d = reporter({ recs: [uniq()] }); const off: any = await d.r.list(); d.r.setMode("ask"); const unc: any = await d.r.list();
+    const inst = reporter({ recs: [uniq()], deps: { apadDir: makeInstall(join(base, "install-t2")) } }); inst.r.setMode("ask"); const man: any = await inst.r.list();
+    check("T2: not checked yet says why: off, unconfirmed (checked at the first Send), manifest (the release's program files checked at the first Send)",
+      off.eligible === null && off.unchecked?.reason === "off" && unc.unchecked?.reason === "unconfirmed" && !!unc.unchecked?.text && man.eligible === null && man.unchecked?.reason === "manifest", JSON.stringify({ off: off.unchecked, unc: unc.unchecked, man: man.unchecked }));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });

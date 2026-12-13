@@ -51,6 +51,14 @@ export const NOT_ELIGIBLE = {
   "dev-no-signin": "This development copy sends reports only with a GitHub sign-in that owns APAD's repository.",
 } as const;
 export type NotEligible = keyof typeof NOT_ELIGIBLE;
+/** T2: why eligibility is not checked yet, and the page's words where it does not already say it (off: the page shows
+ *  reporting is off). */
+export const UNCHECKED = {
+  off: "",
+  unconfirmed: "Whether this APAD may send is checked at your first Send.",
+  manifest: "This APAD's program files are checked against its published release at the first Send.",
+  backoff: "Whether this APAD may send is checked when GitHub can be reached again.",
+} as const;
 /** Words of a refused send (the answer's `error`). */
 const SAY = {
   off: "Problem reports are off. Nothing was sent.",
@@ -117,7 +125,7 @@ export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
   state: RowState; stateText: string; why: string; reason?: "no-manifest"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
 }
-export interface Preview { repo: string; title: string; body: string; hash?: string; path: "api" | "link"; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string } }
+export interface Preview { repo: string; title: string; body: string; hash?: string; path: "api" | "link"; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number } }
 type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" };
 /** Who chose a send: the user's own Send (after seeing its text) or the automatic mode. An outbox entry keeps it. */
 type By = "user" | "auto";
@@ -208,20 +216,22 @@ export class Reporter {
     return this.s.cannotFile.some((x) => x.repo === repo && x.who === who);
   }
   private elig: { at: number; v: NotEligible | null } | null = null;
+  /** T2: why eligibility is not checked yet (set with each "unchecked" answer) */
+  private uncheckedWhy: keyof typeof UNCHECKED = "unconfirmed";
   /** Q7, without asking GitHub. A development checkout: its sign-in's login must own APAD's repository (asked only
    *  while reporting is on). An install: its files against the published release's manifest when that was fetched for
    *  this release (kept in faults/release-manifest.json); not fetched yet = "unchecked" (send checks it first). */
   async eligible(): Promise<NotEligible | "unchecked" | null> {
     if (folderKind(this.d.apadDir) === "dev") {
       // C4: nothing is asked of GitHub while off or before the first confirmed send: not yet checked
-      if (this.s.mode === "off" || !this.s.firstSendConfirmed) return "unchecked";
+      if (this.s.mode === "off" || !this.s.firstSendConfirmed) { this.uncheckedWhy = this.s.mode === "off" ? "off" : "unconfirmed"; return "unchecked"; }
       const a = this.signIn(); if (!a) return "dev-no-signin";
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
-      if (!l && this.s.backoffUntil > this.now()) return "unchecked"; // S3: not asked during a back-off: checked when GitHub can be reached again
+      if (!l && this.s.backoffUntil > this.now()) { this.uncheckedWhy = "backoff"; return "unchecked"; } // S3: not asked during a back-off: checked when GitHub can be reached again
       return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
     }
     const rel = installRelease(this.d.apadDir); if (!rel) return "no-manifest";
-    const pub = this.published(); if (!pub || pub.tag !== rel.tag) return "unchecked";
+    const pub = this.published(); if (!pub || pub.tag !== rel.tag) { this.uncheckedWhy = "manifest"; return "unchecked"; }
     if (this.elig && this.now() - this.elig.at < 10 * 60_000) return this.elig.v;
     this.elig = { at: this.now(), v: unmodified(this.d.apadDir, pub.files) };
     return this.elig.v;
@@ -314,6 +324,8 @@ export class Reporter {
   }
   /** An open issue of this signature known here (S1). */
   private knownOpen(sig: string): Issue | null { const i = this.s.issues[sig]; return i?.state === "open" ? i : null; }
+  /** T1: an issue known here and confirmed by a search within the last day */
+  private fresh(i: Issue | null): Issue | null { return i && this.now() - i.at < REFRESH_MS ? i : null; }
   /** GET /api/reports/preview: exactly what the sender would hand over (no request is made): the report, or the comment
    *  on its known issue (R5); `hash` covers that text. */
   preview(sig: string, prefer?: unknown): { ok: true; preview: Preview } | { ok: false; status: number; error: string } {
@@ -323,8 +335,8 @@ export class Reporter {
     if (!r.ok) return { ok: false, status: r.why === "unknown" ? 404 : 409, error: SAY[r.why] };
     const path = this.pathFor(r.repo, prefer as "link" | undefined);
     // S1: the link path with an open issue known here sends nothing: the page opens that issue (a thumbs-up there)
-    const known = this.knownOpen(sig);
-    if (path === "link" && !r.security && known) return { ok: true, preview: { repo: r.repo, title: "", body: "", path, private: false, linkUrl: known.url, existing: { n: known.n, url: known.url } } };
+    const known = this.fresh(this.knownOpen(sig)); // T1: not confirmed for a day: the form with the full report instead
+    if (path === "link" && !r.security && known) return { ok: true, preview: { repo: r.repo, title: "", body: "", path, private: false, linkUrl: known.url, existing: { n: known.n, url: known.url, seenAt: known.at } } };
     const t = path === "api" && !r.security ? this.shown(sig, r) : r;
     return { ok: true, preview: { repo: r.repo, title: t.title, body: t.body, hash: textHash(t.title, t.body), path, private: r.security, ...("comment" in t && t.comment ? { comment: t.comment } : {}),
       ...(path === "link" ? { linkUrl: this.linkUrl(r.repo, r.title, r.body, r.security) } : {}) } };
@@ -338,7 +350,8 @@ export class Reporter {
     if (this.dismissedRow(r)) return "dismissed";
     if (this.s.held[sig]) return "privacy";
     if (last?.what === "private") return "private";
-    if (iss?.state === "closed" && !last?.what.startsWith("regression")) return "fix-coming";
+    // a closed issue known here is looked at again after a day (reopened, released, …): ready again, never stuck
+    if (iss?.state === "closed" && !last?.what.startsWith("regression")) return r.state === "ready" && this.now() - iss.at >= REFRESH_MS ? "ready" : "fix-coming";
     // L3: repeated on a newer version than it was sent from: ready again (its issue is looked at again, at most once a
     // day), so a closed and released fix gets its regression comment, also from the install that opened the issue
     const again = !!last && r.state === "ready" && this.newerThan(last.version) && this.now() - (iss?.at ?? 0) >= REFRESH_MS;
@@ -363,7 +376,7 @@ export class Reporter {
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: this.isSecurity(r.sig) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
-      eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" && this.s.backoffUntil > now ? { unchecked: { reason: "backoff", text: SAY.laterCheck } } : {}), ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
+      eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}), ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
@@ -472,8 +485,25 @@ export class Reporter {
     const path = this.pathFor(rep.repo, o.prefer);
     if (path === "link" && !typed) { this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.needsUser, state: "signin" }; } // R2: never without the user
     // S1: the link path with an open issue known here: nothing is sent and no text prefilled; the page opens the issue
-    const known = path === "link" && !rep.security ? this.knownOpen(sig) : null;
-    if (known) { this.save(); return { ok: true, state, open: known.url, text: `Already reported as #${known.n}: you can add a thumbs-up there.` }; }
+    // T1: the user's Send on the link path searches first (not during a back-off: then the issue as last seen here);
+    // the result corrects what is known here, and only an issue the search finds open is opened instead of the form
+    let searched = false;
+    // C4: before the first confirmed send nothing is asked: the text shown (the report) must match first
+    if (typed && !this.s.firstSendConfirmed && !this.asShown(rep)) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
+    if (path === "link" && !rep.security && typed) {
+      if (backoff) {
+        const k = this.knownOpen(sig);
+        if (k) { this.save(); return { ok: true, state, open: k.url, text: `As last seen, this was already reported as #${k.n}: you can add a thumbs-up there.` }; }
+      } else {
+        const found = await this.search(rep.repo, sig, null); // unauthenticated (allowed: 10 a minute)
+        if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
+        if (found.ok) {
+          searched = true;
+          if (found.issue) this.s.issues[sig] = found.issue; else delete this.s.issues[sig];
+          if (found.issue?.state === "open") { this.save(); return { ok: true, state, open: found.issue.url, text: `Already reported as #${found.issue.n}: you can add a thumbs-up there.` }; }
+        } else if (!found.ok && found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS;
+      }
+    }
     // C3/R4/R5: the user's Send (or their queued entry) names the text it was shown; built again here, it must be the same
     const expect = path === "api" && !rep.security ? this.shown(sig, rep) : rep;
     if (o.user && !this.asShown(expect)) { if (o.outbox) this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
@@ -489,7 +519,7 @@ export class Reporter {
     if (notE) { this.save(); return { ok: false, status: 409, error: NOT_ELIGIBLE[notE] }; }
     if (this.s.manifestHeld) { this.s.manifestHeld = false; this.save(); }
     try {
-      if (path === "link") return await this.sendLink(sig, rep, by, backoff);
+      if (path === "link") return await this.sendLink(sig, rep, by, backoff || searched || typed);
       const a = this.signIn()!;
       return rep.security ? await this.sendPrivate(sig, rep, a, by) : await this.sendApi(sig, rep, a, by);
     } finally { this.save(); }
