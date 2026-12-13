@@ -148,6 +148,7 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
 const APAD_OPTION = /(^|[^\w-])--(settings|remote-control|session-id|allowedTools|allowed-tools|disallowedTools|disallowed-tools|append-system-prompt(-file)?)(?![\w-])/;
 /** D123 G5: a line that reports an error (not a usage listing that merely names the options). */
 const ERROR_LINE = /\b(error|unknown|unrecogni[sz]ed|invalid|unexpected|not (?:supported|allowed|recogni[sz]ed))\b/i;
+const NUDGE_MS = 1000; // the longest a reattach nudge keeps the terminal one column narrower
 /** R12: a session that ends within this time of its start (not closed by the user) stopped right away. */
 const QUICK_MS = WIN ? 8000 : 4000; // ConPTY + a cold start are slower on Windows
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
@@ -284,8 +285,11 @@ export class Session {
   get running() { return this.meta.state === "live"; }
 
   private tokTail = "";
+  /** a reattach nudge waiting to put the size back (resize below) */
+  private nudgeBack: (() => void) | null = null;
   private output(data: Uint8Array, cap: number) {
     const copy = data.slice(); // callback buffer may be reused
+    if (this.nudgeBack) setTimeout(() => this.nudgeBack?.(), 0); // the program answered the narrower size
     if (this.meta.taskId === "setup-token" && !this.meta.tokenShown) { // E2E-21: only "a token was printed", never the token
       this.tokTail = (this.tokTail + new TextDecoder().decode(copy).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")).slice(-64);
       if (this.tokTail.includes("sk-ant-oat")) { this.meta.tokenShown = true; this.tokTail = ""; }
@@ -422,10 +426,14 @@ export class Session {
       // every viewer learns the PTY size; one sized differently shows a "fit here" hint (QA-08)
       const msg = JSON.stringify({ type: "size", cols, rows });
       for (const o of this.viewers) this.sendTo(o, msg);
-    } else if (nudge) {
-      // Reattach at an unchanged size: force a SIGWINCH pair so the TUI repaints over the replay.
+    } else if (nudge && !this.nudgeBack) {
+      // Reattach at an unchanged size: force a SIGWINCH pair so the TUI repaints over the replay. The size goes back
+      // once the program has answered the narrower one (its first output since) or after NUDGE_MS: a program busy
+      // when both signals land reads the same size twice and never redraws (a fixed 80 ms lost 7 of 10 nudges to a
+      // program busy 300 ms at a time).
       this.proc?.terminal?.resize(Math.max(2, cols - 1), rows);
-      setTimeout(() => { if (this.running) this.proc?.terminal?.resize(this.cols, this.rows); }, 80);
+      const t = setTimeout(() => this.nudgeBack?.(), NUDGE_MS);
+      this.nudgeBack = () => { clearTimeout(t); this.nudgeBack = null; if (this.running) this.proc?.terminal?.resize(this.cols, this.rows); };
     }
   }
 
