@@ -116,6 +116,8 @@ export function githubStandIn() {
     url, seen, repos, bodies, pulls, issues, advisories,
     /** D123: the next `times` requests of `method` to a path matching `re` get this answer */
     fail(method: string, re: RegExp, status: number, json: any = { message: "refused" }, times = 1) { fails.push({ method, re, status, json, times }); },
+    /** D123: forget the forced answers not yet used */
+    clearFails() { fails.length = 0; },
     /** D123: an issue made by someone else (the link path's user, another reporter); returns it */
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },

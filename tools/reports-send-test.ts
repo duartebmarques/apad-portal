@@ -77,6 +77,9 @@ function reporter(o: { recs?: FaultRecord[]; facts?: Partial<Facts>; deps?: Part
 }
 /** a file as committed at HEAD (the vocabulary of a development checkout is HEAD's: a file not committed yet names no frame) */
 const headHas = (rel: string) => Bun.spawnSync(["git", "-C", APAD_DIR, "cat-file", "-e", `HEAD:${rel}`], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+/** the user's Send of what the page shows now; when the text changed under it (R5: an issue found at send time) the
+ *  page shows the new text and the user sends again */
+const usAgain = async (r: Reporter, sig: string) => { const x = await r.send(sig, us(r, sig)); return !x.ok && x.state === "changed" ? r.send(sig, us(r, sig)) : x; };
 /** the user's Send: with the hash of the text the preview showed (C3) */
 const us = (r: Reporter, sig: string) => { const p = r.preview(sig); return { user: true, ...(p.ok ? { hash: p.preview.hash } : {}) }; };
 const reqs = (from: number) => gh.seen.slice(from).filter((s) => s.host === "api");
@@ -113,7 +116,7 @@ try {
   }
   { // a second install: the search finds the issue → one comment; again → none; from a newer version → one more
     const clock = { t: T0 }, a = reporter({ clock, facts: { version: V_OLD } }); a.r.setMode("ask");
-    const at = gh.seen.length, s1 = await a.r.send(issueSig, us(a.r, issueSig)), s2 = await a.r.send(issueSig, us(a.r, issueSig));
+    const at = gh.seen.length, s1 = await usAgain(a.r, issueSig), s2 = await a.r.send(issueSig, us(a.r, issueSig));
     const iss = gh.issues.find((i) => i.body.includes(issueSig))!, c1 = iss.comments.length;
     a.facts.version = V_NEW; clock.t += D; const s3 = await a.r.send(issueSig, us(a.r, issueSig)); // its issue is looked at again at most once a day
     check("a second install: the search finds the issue → one comment (version, system, count only; valid); no second comment from the same version; one more from a newer version",
@@ -125,7 +128,7 @@ try {
     const { r, sigs, clock } = reporter({ recs }); r.setMode("ask");
     const out: any[] = []; for (const s of sigs) out.push(await r.send(s, us(r, s)));
     const q = existsSync(join(r.outbox, `${sigs[3]}.json`)), rowQ = ((await r.list()) as any).rows.find((x: any) => x.sig === sigs[3])?.state;
-    clock.t += D; const at = gh.seen.length; await r.tick({ outbox: true });
+    clock.t += 12 * H + 60_000; const at = gh.seen.length; await r.tick({ outbox: true }); // the next UTC day, the report's text unchanged
     const sentNext = !existsSync(join(r.outbox, `${sigs[3]}.json`)) && gh.issues.some((i) => i.body.includes(sigs[3])) && posts(at).length === 1;
     check("at most 3 new issues a day: the 4th is queued (row: queued) and the outbox sends it the next day",
       out.slice(0, 3).every((x) => x.ok) && !out[3].ok && out[3].state === "queued" && q && rowQ === "queued" && sentNext, JSON.stringify({ out, q, rowQ, sentNext }));
@@ -181,7 +184,7 @@ try {
     const pb = b.r.preview(b.sigs[0]);
     const iss = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body, { state: "closed", labels: ["released"], comments: [{ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" }, { body: "Released in v2026.12.30-ddddddd.", author_association: "NONE", html_url: "y" }] }) : null;
     const old = await b.r.send(b.sigs[0], us(b.r, b.sigs[0]));
-    b.facts.version = V_NEW; const nw = await b.r.send(b.sigs[0], us(b.r, b.sigs[0])), last = iss?.comments[iss.comments.length - 1]?.body ?? "";
+    b.facts.version = V_NEW; const nw = await usAgain(b.r, b.sigs[0]), last = iss?.comments[iss.comments.length - 1]?.body ?? "";
     const vc = validateComment(last);
     check("closed and released: from a version older than the release → fix on its way, nothing posted; from a newer one → one regression comment (valid, seen again after the fix); a release comment by a non-member is ignored",
       old.ok && old.state === "fix-coming" && nw.ok && nw.state === "commented" && vc.ok && vc.fields.regression === true && iss?.comments.length === 3, JSON.stringify({ old, nw, last }));
@@ -304,7 +307,7 @@ try {
     const { r, sigs, clock } = reporter({ recs: [uniq(), uniq(), uniq(), uniq()], deps: { settingsToken: () => tok, secrets: () => [TOKEN, TOKEN2] } }); r.setMode("ask");
     const p0 = r.preview(sigs[0]); if (p0.ok) gh.issue(REPO, p0.preview.title, p0.preview.body); // someone else's issue
     gh.fail("POST", /\/issues\/\d+\/comments$/, 403, { message: "Issue is locked" });
-    const c = await r.send(sigs[0], us(r, sigs[0])), afterComment = r.preview(sigs[1]);
+    const c = await usAgain(r, sigs[0]), afterComment = r.preview(sigs[1]);
     gh.fail("POST", /\/repos\/[^/]+\/[^/]+\/issues$/, 403, { message: "Resource not accessible by personal access token" });
     const s1 = await r.send(sigs[1], us(r, sigs[1])), marked = r.preview(sigs[2]);
     tok = TOKEN2; gh.setLogin("other-login"); (r as any).login = null;
@@ -321,7 +324,7 @@ try {
     const s1 = await a.r.send(a.sigs[0], us(a.r, a.sigs[0])), iss = gh.issues.find((i) => i.body.includes(a.sigs[0]))!;
     iss.state = "closed"; iss.labels = ["released"]; iss.comments.push({ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" });
     a.facts.version = V_NEW; const st0 = ((await a.r.list()) as any).rows[0].state;
-    clock.t += D + 1000; const st1 = ((await a.r.list()) as any).rows[0].state, s2 = await a.r.send(a.sigs[0], us(a.r, a.sigs[0]));
+    clock.t += D + 1000; const st1 = ((await a.r.list()) as any).rows[0].state, s2 = await usAgain(a.r, a.sigs[0]);
     const last = iss.comments[iss.comments.length - 1]?.body ?? "";
     check("L3: the install that opened the issue: the fault seen again on a newer version makes the row ready again after a day, and Send finds the issue closed and released → one regression comment",
       s1.ok && st0 === "sent" && st1 === "ready" && s2.ok && validateComment(last).ok && last.includes("seen again after the fix"), JSON.stringify({ s1, st0, st1, s2 }));
@@ -371,6 +374,58 @@ try {
     const pv = r.preview(sigs[0]); if (pv.ok) gh.issue(REPO, "[report] forged", pv.preview.body, { state: "closed", labels: ["invalid-report"] });
     const s = await r.send(sigs[0], us(r, sigs[0]));
     check("L8: an issue carrying the marker but labelled invalid-report is ignored: the report is created, not suppressed", s.ok && s.state === "sent" && !((r as any).s.suppressed as string[]).includes(sigs[0]), JSON.stringify(s));
+  }
+  { // R1: a Send on the link path under a back-off: opens the form, queues nothing, asks GitHub nothing
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask"); await r.send(sigs[0], { user: true }); // (refused: no hash)
+    (r as any).s.firstSendConfirmed = true; await (r as any).loginOf(r.signIn()); (r as any).s.backoffUntil = T0 + H;
+    const at = gh.seen.length, s1 = await r.send(sigs[0], { ...us(r, sigs[0]), prefer: "link" }); await r.tick({ outbox: true });
+    check("R1: under a back-off a Send that takes the link path opens GitHub's form at once, nothing is queued, nothing is asked of GitHub (the outbox never files it through the API)",
+      s1.ok && !!s1.open && s1.open.startsWith(`https://github.com/${REPO}/issues/new?`) && !existsSync(join(r.outbox, `${sigs[0]}.json`)) && gh.seen.length === at, JSON.stringify({ s1, n: gh.seen.length - at }));
+  }
+  { // R2 + R3: a refused repository: never the link path without the user; the mark survives a restart, needs a known login
+    const clock = { t: T0 }, a = reporter({ recs: [uniq()], clock, facts: { version: V_OLD } }); a.r.setMode("auto");
+    const s0 = await a.r.send(a.sigs[0], us(a.r, a.sigs[0])); // sent from the older version
+    await (a.r as any).loginOf(a.r.signIn());
+    a.facts.version = V_NEW; clock.t += D + 1000;
+    (a.r as any).s.cannotFile = [{ repo: REPO, who: "settings:test-owner", at: clock.t }]; (a.r as any).save();
+    const st = ((await a.r.list()) as any).rows[0].state, at = gh.seen.length; await a.r.tick(); const asked = reqs(at).filter((x) => x.path !== "/user").length;
+    // the user's own Send queued earlier (by the API path), retried by the outbox once the repository refuses: no link without the user
+    const q = reporter({ recs: [uniq()], clock }); q.r.setMode("ask");
+    gh.fail("GET", /^\/search\/issues$/, 500, { message: "down" }); const qs = await q.r.send(q.sigs[0], us(q.r, q.sigs[0]));
+    await (q.r as any).loginOf(q.r.signIn()); (q.r as any).s.cannotFile = [{ repo: REPO, who: "settings:test-owner", at: clock.t }];
+    const atq = gh.seen.length; const qr = await q.r.send(q.sigs[0], { user: true, outbox: true, hash: (us(q.r, q.sigs[0]) as any).hash });
+    check("R2: a signature ready again while the repository refuses this sign-in shows waiting for a GitHub sign-in, and the automatic round neither opens a link nor asks GitHub; a queued Send retried by the outbox does not take the link path either",
+      s0.ok && st === "signin" && Object.keys((a.r as any).s.opened).length === 0 && asked === 0
+        && !qs.ok && qs.state === "queued" && !qr.ok && qr.state === "signin" && !(q.r as any).s.opened[q.sigs[0]] && gh.seen.length === atq, JSON.stringify({ s0, st, qs, qr, asked }));
+    // a restart: the mark is read back and applies once the login is known again (the list asks it after the first confirmation)
+    const again = new Reporter({ ...(a.r as any).d });
+    const before = again.preview(a.sigs[0]); await again.list(); const after = again.preview(a.sigs[0]);
+    // an unknown login (GitHub does not say who is signed in) never stores a mark
+    const u = reporter({ recs: [uniq()], deps: { apadDir: makeInstall(join(base, "install-r3")) } }); u.r.setMode("ask");
+    gh.fail("GET", /^\/user$/, 500, { message: "down" }, 5); gh.fail("POST", /\/repos\/[^/]+\/[^/]+\/issues$/, 403, { message: "Resource not accessible by personal access token" });
+    const us1 = await u.r.send(u.sigs[0], us(u.r, u.sigs[0])), stored = ((u.r as any).s.cannotFile as any[]).length; gh.clearFails();
+    check("R3: the cannot-file mark is matched only with a known login: after a restart it applies again once the login is asked (not before), and a refusal while the login is unknown stores no mark",
+      before.ok && before.preview.path === "api" && after.ok && after.preview.path === "link" && !us1.ok && us1.state === "signin" && stored === 0, JSON.stringify({ b: before.ok && before.preview.path, a: after.ok && after.preview.path, us1, stored }));
+  }
+  { // R4: a queued Send whose text changed meanwhile is not sent; the row is ready again for the user to look
+    const { r, sigs, clock } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    gh.fail("GET", /^\/search\/issues$/, 500, { message: "down" });
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), queued = existsSync(join(r.outbox, `${sigs[0]}.json`));
+    clock.t += 2 * D; const at = gh.seen.length; await r.tick({ outbox: true }); // a day bucket later: another text
+    const st = ((await r.list()) as any).rows[0].state;
+    check("R4: a Send queued while GitHub was down and whose text then changed is dropped by the outbox without posting; the row is ready again",
+      !s1.ok && s1.state === "queued" && queued && posts(at).length === 0 && !existsSync(join(r.outbox, `${sigs[0]}.json`)) && st === "ready", JSON.stringify({ s1, queued, st }));
+  }
+  { // R5: an open issue known here: the preview is the comment that will be posted
+    const a = reporter({ recs: [uniq()] }); a.r.setMode("ask"); await a.r.send(a.sigs[0], us(a.r, a.sigs[0])); // opens the issue
+    const b = reporter({ recs: [uniq()] }); void b;
+    const c = reporter({ recs: [rec({ ...a.j.entry(a.sigs[0]) as any, frames: (a.j.entry(a.sigs[0]) as any).frames })] }); c.r.setMode("ask");
+    const sig = c.sigs[0], p1 = c.r.preview(sig), at = gh.seen.length, s1 = await c.r.send(sig, us(c.r, sig)), noPost = posts(at).length === 0;
+    const p2 = c.r.preview(sig), at2 = gh.seen.length, s2 = await c.r.send(sig, p2.ok ? { user: true, hash: p2.preview.hash } : { user: true });
+    const posted = gh.seen.slice(at2).find((x) => x.method === "POST")?.body ?? "";
+    check("R5: an issue found only at send time: nothing is posted, 409 changed; the next preview is the comment on #n (its text, its hash), and exactly that text is posted",
+      sig === a.sigs[0] && p1.ok && !p1.preview.comment && !s1.ok && s1.state === "changed" && noPost && p2.ok && !!p2.preview.comment && p2.preview.title.startsWith("Comment on #") && s2.ok && s2.state === "commented" && JSON.parse(posted || "{}").body === (p2.ok ? p2.preview.body : "?"),
+      JSON.stringify({ s1, s2, p2: p2.ok && p2.preview.title }));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });
