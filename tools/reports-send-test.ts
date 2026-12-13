@@ -119,6 +119,7 @@ try {
       const st = rowState(f);
       if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
       if (roundSends(f) && f.signin !== "usable") fail("the round sends only with a usable sign-in", f);
+      if (f.eligible === "no" && canSend(f)) fail("no Send offered where the last check said not eligible", f);
       // U4: Send is offered only when a user Send would post, open or queue (for some answer of the search), and then it does
       { const cs = canSend(f), reach = TRUTH.some((tr) => { const x = run(f, "user", null, tr, previewOf(f, null).show).a; return ["post", "open-form", "open-issue", "queue"].includes(x.do); });
         if (cs && !reach) fail("Send offered only when it would do something", f); if (!cs && reach && f.mode !== "off") fail("Send offered whenever it would do something", f); }
@@ -162,7 +163,7 @@ try {
         }
       }
     }
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
     check(`the rules table: ${all.length} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
       Object.keys(bad).length === 0 && all.length > 500000, JSON.stringify(bad));
   }
@@ -600,6 +601,17 @@ try {
     const u6 = reporter({ recs: [uniq()], deps: { settingsToken: () => "", apadDir: makeInstall(join(base, "install-u6")) } }); u6.r.setMode("auto"); (u6.r as any).s.firstSendConfirmed = true;
     const at = gh.seen.length; await u6.r.tick({ outbox: true });
     check("U6: automatic mode without a usable sign-in: the round asks GitHub nothing (it never takes the link path, so it does no work first)", gh.seen.length === at, String(gh.seen.length - at));
+  }
+  { // a development copy's eligibility verdict is kept for its sign-in (not offered again on every click)
+    let tok = TOKEN;
+    const { r, sigs } = reporter({ recs: [uniq()], deps: { settingsToken: () => tok, secrets: () => [TOKEN, TOKEN2] } }); gh.setLogin("someone-else"); r.setMode("ask");
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), at = gh.seen.length, l1: any = await r.list();
+    const s2 = await r.send(sigs[0], us(r, sigs[0])), quiet = gh.seen.length === at;
+    tok = TOKEN2; const l2: any = await r.list(); // another sign-in: its login not known yet, so checked again at the next click
+    gh.setLogin("test-owner");
+    check("a development copy refused as not the owner: the verdict is kept for that sign-in (no Send offered, the reason shown, a second click refused without asking GitHub); another sign-in is checked again (Send offered)",
+      !s1.ok && /owns APAD's repository/.test(s1.error) && l1.rows[0].canSend === false && l1.eligible === false && l1.notEligible?.reason === "dev-not-owner" && !s2.ok && quiet && !r.firstSendConfirmed
+        && l2.rows[0].canSend === true && l2.eligible === null, JSON.stringify({ s1, c1: l1.rows[0].canSend, e1: l1.notEligible, s2, quiet, c2: l2.rows[0].canSend, e2: l2.eligible }));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });

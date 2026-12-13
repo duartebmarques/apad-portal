@@ -120,6 +120,9 @@ interface StateFile {
   day: { date: string; issues: number; comments: number }; backoffUntil: number;
   /** Q7: the published manifest of this release could not be fetched at the last send: ready rows are held */
   manifestHeld: boolean;
+  /** what a development copy's eligibility check learned, with the sign-in it was checked against ("none", or kind:login,
+   *  never the token) and when; used while that sign-in is the one here, dropped when it changes */
+  verdict?: { v: NotEligible | null; who: string; at: number };
 }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
@@ -179,7 +182,8 @@ export class Reporter {
     return { ...e, mode: MODES.includes(j.mode) ? j.mode : "off", firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
       done: obj(j.done), sent: Array.isArray(j.sent) ? j.sent : [], issues: obj(j.issues), held: obj(j.held), opened: obj(j.opened), manifestFailAt: Number(j.manifestFailAt) || 0,
       cannotFile: (Array.isArray(j.cannotFile) ? j.cannotFile : []).filter((x: any) => typeof x?.repo === "string" && typeof x?.who === "string" && typeof x?.at === "number"),
-      day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true };
+      day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true,
+      ...(j.verdict && typeof j.verdict.who === "string" && typeof j.verdict.at === "number" && (j.verdict.v === null || Object.hasOwn(NOT_ELIGIBLE, j.verdict.v)) ? { verdict: { v: j.verdict.v, who: j.verdict.who, at: j.verdict.at } } : {}) };
   }
   private save() {
     mkdirSync(join(this.d.state, "faults"), { recursive: true, mode: 0o700 });
@@ -224,7 +228,13 @@ export class Reporter {
   async eligible(): Promise<NotEligible | "unchecked" | null> {
     if (folderKind(this.d.apadDir) === "dev") {
       // C4: nothing is asked of GitHub while off or before the first confirmed send: not yet checked
-      if (this.s.mode === "off" || !this.s.firstSendConfirmed) { this.uncheckedWhy = this.s.mode === "off" ? "off" : "unconfirmed"; return "unchecked"; }
+      if (this.s.mode === "off") { this.uncheckedWhy = "off"; return "unchecked"; }
+      if (!this.s.firstSendConfirmed) { // C4: nothing asked; what an earlier click learned holds while its sign-in is the one here
+        const w = this.whoNow(), vd = this.s.verdict;
+        if (vd && w !== null && vd.who !== w) { delete this.s.verdict; this.save(); } // the sign-in changed: checked again at the next click
+        else if (vd && w !== null && vd.who === w) return vd.v;
+        this.uncheckedWhy = "unconfirmed"; return "unchecked";
+      }
       const a = this.signIn(); if (!a) return "dev-no-signin";
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
       if (!l && this.s.backoffUntil > this.now()) { this.uncheckedWhy = "backoff"; return "unchecked"; } // S3: not asked during a back-off: checked when GitHub can be reached again
@@ -236,6 +246,10 @@ export class Reporter {
     this.elig = { at: this.now(), v: unmodified(this.d.apadDir, pub.files) };
     return this.elig.v;
   }
+  /** The sign-in here as the verdict names it: "none", kind:login, or null while its login is not known in this run. */
+  private whoNow(): string | null { const a = this.signIn(); return !a ? "none" : this.signKey(a); }
+  /** Keep what a development copy's check learned, with the sign-in it was checked against (when that is known). */
+  private learnt(v: NotEligible | null): NotEligible | null { const w = this.whoNow(); if (w !== null) { this.s.verdict = { v, who: w, at: this.now() }; this.save(); } return v; }
   private get pubFile() { return join(this.d.state, "faults", "release-manifest.json"); }
   private published(): { tag: string; files: Record<string, string> } | null {
     try { const j = JSON.parse(readFileSync(this.pubFile, "utf8")); return typeof j?.tag === "string" && j.files && typeof j.files === "object" ? j : null; } catch { return null; }
@@ -247,9 +261,10 @@ export class Reporter {
     const e = await this.eligible();
     if (e !== "unchecked") return e;
     if (folderKind(this.d.apadDir) === "dev") { // the user's click (with a text shown) lets the login be asked now
-      const a = this.signIn(); if (!a) return "dev-no-signin";
+      const a = this.signIn(); if (!a) return this.learnt("dev-no-signin");
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
-      return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
+      if (!l) return "dev-no-signin"; // GitHub did not say who is signed in: nothing learnt, asked again at the next click
+      return this.learnt(owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner");
     }
     const rel = installRelease(this.d.apadDir)!, repo = rel.repo || this.repoFor("apad");
     if (this.now() - this.s.manifestFailAt < MANIFEST_RETRY_MS) return "no-manifest"; // L5: not asked again for 6 h
