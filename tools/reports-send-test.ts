@@ -441,16 +441,26 @@ try {
     let fifo = "skipped (Windows)", dev = "skipped (Windows)";
     if (!WIN) {
       Bun.spawnSync(["mkfifo", join(dir, "1-3.json")]); fifo = existsSync(join(dir, "1-3.json")) ? "made" : "not made";
-      symlinkSync("/dev/zero", join(dir, "1-4.json")); dev = "made";
+      // a device that ends at once (/dev/null): a collector without the fix reads it harmlessly and deletes the link,
+      // which the check sees; never an endless device such as /dev/zero (an unbounded read would eat the memory)
+      symlinkSync("/dev/null", join(dir, "1-4.json")); dev = "made";
     }
-    let kept = 0, bad = 0; const t0 = Date.now();
-    const { collectFaultDir } = await import("../server/faults");
-    collectFaultDir(dir, () => kept++, () => bad++);
-    const fast = Date.now() - t0 < 3000, left = readdirSync(dir).sort();
     // a fault folder replaced by a link to another folder: nothing read or deleted there
     writeFileSync(join(elsewhere, "2-1.json"), good);
     const linked = join(usage, "s2.faults"); try { symlinkSync(elsewhere, linked, "junction"); } catch {}
-    let kept2 = 0; collectFaultDir(linked, () => kept2++, () => {});
+    // the collector runs in a child with a time limit, so a collector that waits on the FIFO fails this check by the
+    // limit instead of hanging the suite
+    const child = join(base, "f1-child.ts");
+    writeFileSync(child, `import { collectFaultDir } from ${JSON.stringify(join(APAD_DIR, "server", "faults.ts"))};
+let kept = 0, bad = 0, kept2 = 0; const t0 = Date.now();
+collectFaultDir(${JSON.stringify(dir)}, () => kept++, () => bad++);
+const ms = Date.now() - t0;
+collectFaultDir(${JSON.stringify(linked)}, () => kept2++, () => {});
+console.log(JSON.stringify({ kept, bad, kept2, ms }));
+`);
+    const cr = Bun.spawnSync([process.execPath, child], { stdout: "pipe", stderr: "pipe", timeout: 20_000, env: { ...process.env, APAD_TEST: "1" } });
+    let out: any = {}; try { out = JSON.parse(cr.stdout.toString().trim().split("\n").pop() ?? "{}"); } catch {}
+    const kept = out.kept ?? -1, bad = out.bad ?? -1, kept2 = out.kept2 ?? -1, fast = typeof out.ms === "number" && out.ms < 3000, left = readdirSync(dir).sort();
     check(`F1: the collector reads a regular record, drops an oversized one, never waits on a FIFO (${fifo}) nor reads a link to a device (${dev}) and leaves them where they are; a fault folder that is a link is not read, nothing in its target deleted`,
       kept === 1 && fast && !left.includes("1-1.json") && !left.includes("1-2.json") && (WIN || (left.includes("1-3.json") && left.includes("1-4.json") && bad === 3)) && kept2 === 0 && existsSync(join(elsewhere, "2-1.json")),
       JSON.stringify({ kept, bad, fast, left, kept2 }));
