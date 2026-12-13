@@ -1923,16 +1923,21 @@
     else if (b.classList.contains("rep-one")) repDismiss(x, "one");
     else if (b.classList.contains("rep-kind")) repDismiss(x, "kind");
     else if (b.classList.contains("rep-pv-close")) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show, .rep-send" }); }
-    else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) repCopy(repPv, x.sig);
+    else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) repCopy(repPv, x.sig, b);
     else if (b.classList.contains("rep-pv-send")) repSend(x.sig);
     else if (b.classList.contains("rep-pv-alt")) repPreview(x.sig, true, true);
   });
   // Copy the text: the clipboard where the browser offers it (not on plain http from another device), else the
   // browser's copy command; said either way, as the terminal's Copy does
-  async function repCopy(p, sig) {
+  // The fallback's helper field sits inside the preview: the menu is a modal dialog, so anything outside it is inert
+  // and could neither take the focus nor hold the selection.
+  async function repCopy(p, sig, btn) {
     const d = p.data, t = `${d.title}\n\n${d.body}`; let ok = false;
     try { await navigator.clipboard.writeText(t); ok = true; } catch {
-      try { const a = document.createElement("textarea"); a.value = t; a.setAttribute("readonly", ""); a.style.position = "fixed"; a.style.opacity = "0"; document.body.append(a); a.select(); ok = document.execCommand("copy"); a.remove(); } catch {}
+      const box = btn && btn.closest(".rep-pv");
+      if (box) try { const a = document.createElement("textarea"); a.className = "rep-copy-helper"; a.value = t; a.setAttribute("readonly", ""); a.setAttribute("aria-hidden", "true"); a.tabIndex = -1;
+        a.style.cssText = "position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;"; box.append(a); a.focus(); a.select();
+        ok = document.activeElement === a && a.selectionStart === 0 && a.selectionEnd === t.length && document.execCommand("copy"); a.remove(); } catch {}
     }
     if (repPv !== p) return;
     p.msg = ok ? "Copied." : "This browser did not allow copying: use its own Copy"; p.err = !ok; renderReports({ sig, sel: ".rep-pv-copy" });
