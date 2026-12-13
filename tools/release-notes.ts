@@ -78,7 +78,7 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
 export const downloadHint = (tag: string) => `${PAGE_ONLY}
 APAD is a local web portal for Claude Code: pick a project on this computer and work with Claude Code in it from your browser.
 
-**Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *Getting APAD onto a computer* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
+**Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *First start* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
 
 /** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint. */
 export const compose = (o: { tag: string; first?: string; notes?: string }) =>
