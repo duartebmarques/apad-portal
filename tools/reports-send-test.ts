@@ -805,6 +805,7 @@ console.log(JSON.stringify({ kept, bad, kept2, ms }));
     const j = new FaultJournal(join(base, "fdj"), PL, V); let bad = 0; const kept: FaultRecord[] = [];
     const { collectFaultDir } = await import("../server/faults");
     const n = collectFaultDir(dir, (r) => { kept.push(r); j.add(r, "ses-1"); }, () => bad++), refusedWhere = j.bad;
+    j.flush(); // saved now: a save left for the exit would make base/fdj again after the test removed base
     const left = readdirSync(dir).sort(), rows = j.rows();
     const tool = rows.find((r) => r.kind === "tool-crash"), host = rows.find((r) => r.defect === "host-bug");
     const leaked = JSON.stringify(rows).match(/someone|secret|Projects|client/gi);
@@ -824,6 +825,9 @@ console.log(JSON.stringify({ kept, bad, kept2, ms }));
   await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
 finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+// once more at exit: server/faults.ts saves every journal still unsaved in its own exit handler (registered at
+// import, so it runs first), and such a save makes its folder below base again
+process.on("exit", () => { try { rmSync(base, { recursive: true, force: true }); } catch {} });
 
 // ---- a real server: the page's API, the session's fault folder (S8), POST /api/faults (S10) ----
 async function serverPart() {

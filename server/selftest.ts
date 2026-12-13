@@ -1222,7 +1222,7 @@ async function m6() {
   const Hd = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: Hd })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
-  const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("ARGV:"); await v.close(); return { argv: argvFromText(v.text), cwd: v.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/CWD:(\S+)/)?.[1] }; }; // ConPTY may end the line with ESC[K
+  const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), cwd: v.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/CWD:(\S+)/)?.[1], seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
   await until(() => false, 50);
   let info: any = {}; await until(() => false, 0);
   for (let i = 0; i < 600 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
@@ -1230,10 +1230,12 @@ async function m6() {
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
   const sa = await argvOf(sy.j.session.id);
+  if (!sa.argv.length) check("sync session: its command line was seen", false, sa.seen); // the checks below then fail on their own, by name
+  const a0 = sa.argv[0] ?? "";
   const ai = sa.argv.indexOf("--allowedTools"), tools = userArgv(sa.argv).slice(ai + 1);
-  const digest = sa.argv[0].match(/Digest: (\S+)/)?.[1] ?? "";
-  const runId = sa.argv[0].match(/run ([0-9a-f]{8})/)?.[1] ?? "";
-  const doneFile = sa.argv[0].match(/create the file (\S+) \(Write tool\)/)?.[1] ?? "";
+  const digest = a0.match(/Digest: (\S+)/)?.[1] ?? "";
+  const runId = a0.match(/run ([0-9a-f]{8})/)?.[1] ?? "";
+  const doneFile = a0.match(/create the file (\S+) \(Write tool\)/)?.[1] ?? "";
   const RP = (p: string) => (WINS ? "//" + p.replace(/^([A-Za-z]):/, (_m, d) => d.toLowerCase()).replace(/\\/g, "/") : "/" + p); // Claude Code rule paths
   const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push|rebase @\{u\}|rebase --continue|rebase --abort|stash push \*|stash pop|checkout -- \*|restore \*)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
     && tools.includes(`Read(${RP(r6)}/**)`) && tools.includes(`Edit(${RP(pb)}/**)`) && tools.includes("Bash(python3 bin/playbook-lint *)") && !tools.some((t) => /Bash\(git \*\)|Edit\(\/\/\*\*\)|Bash\(\*\)/.test(t));
