@@ -15,6 +15,4 @@
 - [todo] Public pictures: a healthy sample state for the tour (no warning, no test path, no stand-in text) and two pictures on the front page — a newcomer sees the product before installing.
 - [todo] Screen wording from the product pass: the empty home offers one clear first action; "roots" and "RC" said in plain words — first-run clarity.
 - [todo] Usage strip: show the time into the window that Claude Code now prints ("1h 45m of 5h") — pace at a glance.
-- [todo] Playbook: a pre-tool check that refuses a wait loop on `pgrep -f`, a stray-process lister for each stopping point, builder profiles that cite the wait rules — a rule broken twice gets a guard.
-- [todo] Playbook copies that sessions load live refuse commits (a development-clone mark), or the playbook's main branch takes pull requests only — the maintainer decides which.
-- [todo] The Windows test computer's base state without what slows test runs (the stock state kept beside it), each step timed against the selftest — shorter Windows rounds.
+- [rejected] The playbook's main branch takes pull requests only — the maintainer's own sessions publish directly; pull requests are how other people's suggestions arrive. Still open as an idea: a development-clone mark so that a copy sessions load live refuses commits.
