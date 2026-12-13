@@ -35,7 +35,8 @@ for (const s of [proc.stdout, proc.stderr]) void (async () => { for await (const
 let dead = false; void proc.exited.then(() => { dead = true; });
 for (let i = 0; i < 150 && !existsSync(join(st, "url")) && !dead; i++) await Bun.sleep(100);
 const findings: string[] = [];
-const done = (code: number): never => { try { proc.kill(); } catch {} try { rmSync(base, { recursive: true, force: true }); } catch {} process.exit(code); };
+// the sync runs the sweep opened (one per body sent to /api/playbook/sync) keep their temp folders while pending: they go first
+const done = (code: number): never => { try { proc.kill(); } catch {} try { require("../server/playbook").removePendingRunDirs(base); } catch {} try { rmSync(base, { recursive: true, force: true }); } catch {} process.exit(code); };
 if (!existsSync(join(st, "url"))) { console.log(`api-sweep: FAIL — the server did not start: ${log.slice(-600)}`); done(1); }
 const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
 const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };

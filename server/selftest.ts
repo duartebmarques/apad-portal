@@ -6,6 +6,18 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { quietNetSelf } from "./os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
+// The system temp folder of the run is a folder of its own, given to every program it starts (TMPDIR, TEMP, TMP): at
+// the end it must be empty — a test that leaves a temp folder or file behind is named — and other programs' temp
+// files never count. Set before this process starts: Bun.spawn without an env does not pass on later process.env changes.
+if (!process.env.APAD_SELFTEST_TMP) {
+  const runTmp = mkdtempSync(join(tmpdir(), "apad-t-"));
+  const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => p.kill(sig));
+  const code = await p.exited;
+  rmSync(runTmp, { recursive: true, force: true });
+  process.exit(code);
+}
+const RUN_TMP = process.env.APAD_SELFTEST_TMP;
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself unless a check asks for it
@@ -732,13 +744,15 @@ for await (const line of console) {
     // two turn ends within one timestamp tick (FAT/exFAT keep 2 s mtimes): the second is still seen
     const { UsageStore } = await import("./usage.ts");
     const { utimesSync } = await import("node:fs");
-    const us = new UsageStore(mkdtempSync(join(tmpdir(), "apad-done-")), () => "subscription");
+    const doneDir = mkdtempSync(join(tmpdir(), "apad-done-")), us = new UsageStore(doneDir, () => "subscription");
+    try {
     const mark = us.doneFile("t"), tick = new Date(Math.floor(Date.now() / 2000) * 2000 + 60000), t0 = Date.now() + 1000;
     mkdirSync(join(mark, ".."), { recursive: true });
     writeFileSync(mark, `${t0}\n`); utimesSync(mark, tick, tick); const p1 = us.pollDone("t"), p1b = us.pollDone("t");
     writeFileSync(mark, `${t0 + 700}\n`); utimesSync(mark, tick, tick); const p2 = us.pollDone("t");
     check("done sound: a second turn end with the same file time (coarse FAT/exFAT timestamps) is still pushed once (D111)",
       p1 === t0 && p1b === null && p2 === t0 + 700, JSON.stringify([p1, p1b, p2, t0]));
+    } finally { rmSync(doneDir, { recursive: true, force: true }); }
   }
 
   // modes
@@ -825,6 +839,7 @@ for await (const line of console) {
       same && JSON.stringify(names) === JSON.stringify(["my_shot.png", "pasted.png", "report.pdf", "pasted_nul"]) && dirs.size === 4 && got.every((g) => !g.startsWith(APAD_DIR) && /apad-paste/.test(g))
       && JSON.stringify(statuses) === "[400,404]", JSON.stringify({ got, statuses }));
     for (const g of got) try { rmSync(dirname(g), { recursive: true, force: true }); } catch {}
+    for (const g of got) try { require("node:fs").rmdirSync(dirname(dirname(g))); } catch {} // the paste folder itself, once empty
   }
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 
@@ -3214,6 +3229,10 @@ check("selftest-leaves-folder-intact: nothing in this APAD folder was added, rem
 check("cleanup: no spawned process left", spawnedPids.every((p) => !alive(p)) && serverPids.every((p) => !alive(p)));
 try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
 rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: true, force: true });
+{ // only APAD's own names count: other programs a test starts (the real Claude Code) keep theirs; all go with the folder
+  const left = (() => { try { return readdirSync(RUN_TMP).filter((n) => /^apad-/i.test(n)); } catch { return []; } })();
+  const what = (n: string) => { if (!/^apad-sync-/.test(n)) return n; try { const d = readdirSync(join(RUN_TMP, n)).find((f) => f.endsWith(".md")); return `${n} (${d ? readFileSync(join(RUN_TMP, n, d), "utf8").split("\n").filter((l) => /^(Playbook|## )/.test(l)).join("; ").slice(0, 300) : "empty"})`; } catch { return n; } };
+  check("cleanup: no apad-* folder or file of this run left in its system temp folder (every test removes its own, also on failure)", left.length === 0, left.slice(0, 20).map(what).join(", ") + (left.length > 20 ? ` … ${left.length} in all` : "")); }
 
 const failed = results.filter((r) => !r.ok);
 const secs = ((performance.now() - t0) / 1000).toFixed(1);
