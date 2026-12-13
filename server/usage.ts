@@ -203,6 +203,7 @@ export class UsageStore {
     rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true });
     rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
     rmSync(join(this.dir, `${id}.cutoff`), { recursive: true, force: true }); // D121: the cutoff notes given
+    rmSync(join(this.dir, `${id}.faults`), { recursive: true, force: true }); // D123 S8: the session's fault folder
   }
 
   /** D111: the turn-end mark of a session (written by server/donehook.ts). */

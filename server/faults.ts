@@ -16,10 +16,12 @@
 //  threshold a fault counts as repeated (ready to send) at 3 occurrences in at least 2 sessions or server runs within
 //            7 days; a crash at 2; an agent's report once 2 distinct sessions made it.
 // Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APAD_DIR, checkWrite, covered, kind as folderKind, programList, where as whereOf } from "./layout";
 import { replaceFile } from "./os";
+import { framesOf } from "./fault-frames";
+export { framesOf };
 import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, mapWhere, placesAt, relTo, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
 
 export const RECORD_MAX = 8192;
@@ -67,23 +69,6 @@ export function parseRecord(input: string | unknown): FaultRecord | null {
   return r;
 }
 
-const ENGINE = /^(native|node:|bun:|internal[:/]|\[native code\]|<anonymous>$|$)/;
-/** `<file>:<function>` frames of a stack text (V8/JavaScriptCore `at fn (file:l:c)` / `at file:l:c`, Python
- *  `File "file", line n, in fn`); the engine's own frames are left out. */
-export function framesOf(stack: string): string[] {
-  const out: string[] = [];
-  for (const l of String(stack ?? "").split(/\r?\n/)) {
-    let file = "", fn = "";
-    const js = l.match(/^\s*at (?:async )?(?:(.+?) \()?(.+?)(?::\d+)?(?::\d+)\)?\s*$/);
-    const py = l.match(/^\s*File "(.+)", line \d+, in (\S+)\s*$/);
-    if (js) { file = js[2]; fn = js[1] ?? ""; } else if (py) { file = py[1]; fn = py[2]; } else continue;
-    fn = fn.replace(/^(new |async )/, "").replace(/ \[as \w+\]$/, "").split(".").pop() ?? "";
-    if (ENGINE.test(file)) continue;
-    out.push(`${file}:${fn || "<anonymous>"}`);
-    if (out.length >= 32) break;
-  }
-  return out;
-}
 /** A frame string back into file and function (the function is after the last colon: a Windows path has one too). */
 export function splitFrame(f: string): { file: string; fn: string } {
   const i = f.lastIndexOf(":");
@@ -188,6 +173,14 @@ export function attribute(f: Facts): { who: Who; why: string } {
   return { who: "uncertain", why: "APAD cannot tell where it came from" };
 }
 
+/** An agent's `where` for its component (the playbook checks only its shape): apad or host → a file of APAD's own
+ *  program (its code files); playbook → a rule id the playbook has, or a file of the playbook folder. Else null. */
+export function whereFor(component: "apad" | "playbook" | "host", where: string, v: Vocab, pl: Places): string | null {
+  const w = mapWhere(where, v, pl); if (w === null) return null;
+  const own = new Set(v.sections.get("files") ?? []), pb = new Set(v.sections.get("playbook-places") ?? []);
+  if (component === "playbook") return v.rules.has(w) || pb.has(w) ? w : null;
+  return own.has(w) ? w : null;
+}
 // The journal keeps only the allow-listed fields (server/report-schema.ts), so its signature is the report's.
 const componentOf = (r: FaultRecord): "apad" | "playbook" | "host" => r.component ?? (r.source === "playbook" ? "playbook" : "apad");
 
@@ -289,7 +282,7 @@ export class FaultJournal {
       for (const k of Object.keys(this.j.entries)) if (this.j.entries[k].noVocab) delete this.j.entries[k];
     }
     let where = "";
-    if (rec.kind === "agent-report") { const w = noVocab ? null : mapWhere(rec.where, this.v, this.pl); if (w === null) { this.dropped(); return ""; } where = w; }
+    if (rec.kind === "agent-report") { const w = noVocab ? null : whereFor(rec.component!, rec.where, this.v, this.pl); if (w === null) { this.dropped(); return ""; } where = w; }
     const errno = !rec.errno ? "" : ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "other";
     const frames = rec.frames.slice(0, 8).map((f) => mapFrame(f, this.v, this.pl));
     const topFrame = rec.kind === "agent-report" ? "-" : frames[0] ?? "-";
@@ -376,4 +369,43 @@ export function fromOutput(text: string, kind: Kind): FaultRecord | null {
   const frames = framesOf(t);
   if (!m && !frames.length) return null;
   return plainFault(kind, (m?.[2] ?? "").slice(0, 2000), m?.[1] ?? "Unknown", { frames });
+}
+
+/** S8: a session's fault folder (`<usage dir>/<id>.faults`, PLAYBOOK_FAULT_DIR of the session): each record file read
+ *  once and deleted; a hook's, a playbook tool's or an agent's record is kept (`keep`), any other source or a malformed
+ *  one is dropped and counted (`bad`). Record files are `<ms>-<pid>.json`, written as `.<name>.tmp` and renamed. A file that
+ *  cannot be deleted yet (Windows: still held) is read again only after it is gone from `seen`. */
+const SESSION_SOURCES = new Set<Source>(["hook", "playbook", "agent"]);
+export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, bad: () => void, seen = new Set<string>(), now = Date.now()): number {
+  let names: string[]; try { names = readdirSync(dir); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    const f = join(dir, name);
+    // a writer's temporary file is a dot-file (`.<name>.tmp`, the playbook's contract and the hooks'): never read;
+    // one older than a minute (its writer died) is removed. Any other name than `<ms>-<pid>.json` is left alone.
+    if (name.startsWith(".")) { if (name.endsWith(".tmp")) try { if (now - statSync(f).mtimeMs > 60_000) rmSync(f, { force: true }); } catch {} continue; }
+    if (!/^\d+-\d+\.json$/.test(name)) continue;
+    if (seen.has(f)) { try { rmSync(f, { force: true }); seen.delete(f); } catch {} continue; }
+    let text = ""; try { const st = statSync(f); text = st.size > RECORD_MAX ? "x".repeat(RECORD_MAX + 1) : readFileSync(f, "utf8"); } catch { continue; }
+    try { rmSync(f, { force: true }); } catch { seen.add(f); }
+    const rec = parseRecord(text);
+    if (rec && SESSION_SOURCES.has(rec.source)) { keep(rec); n++; } else bad();
+  }
+  return n;
+}
+/** S10 (G8): a portal error the page reports (`POST /api/faults`): only frames on the portal's own origin are kept,
+ *  each as the APAD program file it serves (`web/…`); a stack with none of them (an extension, another page) gives no
+ *  record (null). The message goes the way of every other fault (the journal keeps only its cleaned template). */
+export function fromClient(b: { name?: string; message: string; stack?: string }, origin: string, apadDir = APAD_DIR, time = Date.now()): FaultRecord | null {
+  const own: string[] = [];
+  for (const f of framesOf(b.stack ?? "")) {
+    const { file, fn } = splitFrame(f);
+    if (!origin || !file.startsWith(origin + "/")) continue;
+    let path = ""; try { path = decodeURIComponent(new URL(file).pathname); } catch { continue; }
+    if (!/^\/[A-Za-z0-9_./-]+$/.test(path) || path.split("/").some((x) => x === "..")) continue;
+    own.push(`${join(apadDir, "web", ...(path === "/" ? ["index.html"] : path.slice(1).split("/")))}:${fn}`);
+  }
+  if (!own.length) return null;
+  const cls = typeof b.name === "string" && /^[A-Za-z]{1,60}$/.test(b.name) ? b.name : "Unknown";
+  return { v: 1, source: "client", kind: "client", errorClass: cls, errno: "", message: String(b.message).split("\n")[0].slice(0, 2000), frames: own.slice(0, 32), where: "", time };
 }

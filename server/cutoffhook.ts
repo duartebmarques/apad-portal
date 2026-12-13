@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { cutoffNote } from "./cutoff";
+import { hookFault, hookTestFault } from "./hookfault";
 
 const EVENTS = ["PostToolUse", "UserPromptSubmit"];
 const say = (event: string, text: string): never => {
@@ -13,16 +14,15 @@ const say = (event: string, text: string): never => {
   process.exit(0);
 };
 
-let event = "";
+const [id = "", event = ""] = process.argv.slice(2);
+// the same folder as the status-line wrapper, the done hook and the artifact hook
+const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
+const usageDir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
 try {
-  const [id = "", ev = ""] = process.argv.slice(2);
-  event = ev;
   try { await new Response(Bun.stdin.stream()).arrayBuffer(); } catch {} // the hook's JSON: not needed, read so the writer never blocks
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say(event, "");
-  // the same folder as the status-line wrapper, the done hook and the artifact hook
-  const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
-  const usageDir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
+  hookTestFault();
   let account: unknown = null;
   try { account = JSON.parse(readFileSync(join(dirname(usageDir), "usage-account.json"), "utf8")); } catch { say(event, ""); }
   say(event, cutoffNote(account, usageDir, id));
-} catch { say(event, ""); }
+} catch (e) { hookFault(usageDir, id, e); say(event, ""); } // D123 G3: recorded, silent as before

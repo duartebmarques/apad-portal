@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, resolve } from "node:path";
 import { readHook } from "./artifacts";
 import { testSwitch } from "./testswitch";
+import { hookFault, hookTestFault } from "./hookfault";
 
 const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || 20_000;
 const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Artifacts), with its link to your private GitHub repository.";
@@ -19,15 +20,17 @@ const say = (text: string): never => {
 };
 const textOf = (f: string): string | null => { try { const j = JSON.parse(readFileSync(f, "utf8")); return typeof j?.text === "string" ? j.text : null; } catch { return null; } };
 
+// the same folder as the status-line wrapper and the done hook
+const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
+const usageDir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
+const id = process.argv[2] ?? "";
 try {
-  const id = process.argv[2] ?? "";
   let raw = ""; try { raw = await new Response(Bun.stdin.stream()).text(); } catch {}
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say("");
+  hookTestFault();
   let h: unknown = null; try { h = JSON.parse(raw); } catch {}
   if (!readHook(h)) say("");
-  // the same folder as the status-line wrapper and the done hook
-  const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
-  const dir = join(process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage"), `${id}.artifacts`);
+  const dir = join(usageDir, `${id}.artifacts`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const base = join(dir, `${Date.now()}-${process.pid}`), tmp = `${base}.tmp`;
   try { writeFileSync(tmp, raw, { mode: 0o600 }); renameSync(tmp, `${base}.req.json`); } catch { rmSync(tmp, { force: true }); say(""); }
@@ -40,4 +43,4 @@ try {
   const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
   rmSync(`${base}.ack.json`, { force: true });
   say(ack || STILL);
-} catch { say(""); }
+} catch (e) { hookFault(usageDir, id, e); say(""); } // D123 G3: recorded, and the tool call never fails

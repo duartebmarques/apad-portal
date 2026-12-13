@@ -7,13 +7,18 @@
 export type Mode = "ok" | "none" | "401" | "403" | "rate" | "429" | "500" | "422";
 export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string; permissions?: { push: boolean } }
 export interface StandInPull { number: number; html_url: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
-export interface Seen { host: "api" | "objects"; path: string; auth: string | null }
+export interface Seen { host: "api" | "objects"; path: string; auth: string | null; method?: string; search?: string; body?: string }
+/** D123: an issue of the stand-in (search, create, comments), and a private vulnerability report */
+export interface StandInIssue { repo: string; number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; html_url: string; comments: { body: string; author_association: string; html_url: string }[] }
 
 export function githubStandIn() {
   const seen: Seen[] = [], blobs = new Map<string, Uint8Array>(), chunked = new Set<string>();
   let release: any = null, mode: Mode = "ok"; const all: any[] = []; // every release published since the last reset (D90: the list)
   const repos = new Map<string, StandInRepo>(), bodies: any[] = []; let login = "test-owner", nextId = 5000;
-  const pulls: StandInPull[] = []; let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
+  const pulls: StandInPull[] = []; const issues: StandInIssue[] = [], advisories: any[] = [];
+  /** D123: answers forced for matching requests (method + path), each used `times` times */
+  const fails: { method: string; re: RegExp; status: number; json: any; times: number }[] = [];
+  let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
@@ -22,8 +27,38 @@ export function githubStandIn() {
     return b ? new Response(b) : new Response("Not Found", { status: 404 });
   } });
   const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-    const u = new URL(req.url); seen.push({ host: "api", path: u.pathname, auth: req.headers.get("authorization") });
+    const u = new URL(req.url), raw = req.method === "GET" || req.method === "HEAD" ? "" : await req.clone().text();
+    seen.push({ host: "api", path: u.pathname, auth: req.headers.get("authorization"), method: req.method, search: u.search, body: raw });
     const j = (o: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", ...headers } });
+    const fi = fails.findIndex((f) => f.method === req.method && f.re.test(u.pathname));
+    if (fi >= 0) { const f = fails[fi]; if (--f.times <= 0) fails.splice(fi, 1); return j(f.json, f.status); }
+    // D123: issue search (the signature marker in the body), issues, their comments, private vulnerability reports
+    if (u.pathname === "/search/issues" && req.method === "GET") {
+      const q = u.searchParams.get("q") ?? "", repo = q.match(/repo:(\S+)/)?.[1] ?? "", phrase = q.match(/"([^"]+)"/)?.[1] ?? "";
+      const items = issues.filter((i) => i.repo.toLowerCase() === repo.toLowerCase() && (!phrase || i.body.includes(phrase))).map((i) => ({ number: i.number, html_url: i.html_url, state: i.state, body: i.body, title: i.title, labels: i.labels.map((name) => ({ name })) }));
+      return j({ total_count: items.length, incomplete_results: false, items });
+    }
+    let ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues$/);
+    if (ri && req.method === "POST") {
+      let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b);
+      const repo = `${ri[1]}/${ri[2]}`, n = issues.filter((i) => i.repo === repo).length + 1;
+      const i: StandInIssue = { repo, number: n, title: String(b.title ?? ""), body: String(b.body ?? ""), state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [] };
+      issues.push(i); return j({ number: n, html_url: i.html_url, state: "open" }, 201);
+    }
+    ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/);
+    if (ri) {
+      const i = issues.find((x) => x.repo === `${ri![1]}/${ri![2]}` && x.number === Number(ri![3])); if (!i) return j({ message: "Not Found" }, 404);
+      if (req.method === "GET") return j(i.comments.map((c) => ({ body: c.body, author_association: c.author_association, html_url: c.html_url })));
+      let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b);
+      const c = { body: String(b.body ?? ""), author_association: "NONE", html_url: `${i.html_url}#issuecomment-${i.comments.length + 1}` };
+      i.comments.push(c); return j({ id: i.comments.length, html_url: c.html_url }, 201);
+    }
+    ri = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/security-advisories\/reports$/);
+    if (ri && req.method === "POST") {
+      let b: any = {}; try { b = JSON.parse(raw); } catch {} bodies.push(b);
+      const id = `GHSA-test-${advisories.length + 1}`, a = { repo: `${ri[1]}/${ri[2]}`, ghsa_id: id, summary: String(b.summary ?? ""), description: String(b.description ?? ""), html_url: `https://github.com/${ri[1]}/${ri[2]}/security/advisories/${id}` };
+      advisories.push(a); return j({ ghsa_id: id, html_url: a.html_url, state: "triage" }, 201);
+    }
     if (mode === "401") return j({ message: "Bad credentials" }, 401);
     if (mode === "403") return j({ message: "Resource not accessible" }, 403, { "x-ratelimit-remaining": "4999" });
     if (mode === "rate") return j({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1800) });
@@ -76,7 +111,11 @@ export function githubStandIn() {
   } });
   const url = `http://127.0.0.1:${api.port}`;
   return {
-    url, seen, repos, bodies, pulls,
+    url, seen, repos, bodies, pulls, issues, advisories,
+    /** D123: the next `times` requests of `method` to a path matching `re` get this answer */
+    fail(method: string, re: RegExp, status: number, json: any = { message: "refused" }, times = 1) { fails.push({ method, re, status, json, times }); },
+    /** D123: an issue made by someone else (the link path's user, another reporter); returns it */
+    issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */

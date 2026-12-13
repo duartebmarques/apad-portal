@@ -180,7 +180,7 @@ export function covered(rel: string, entries: Entry[]): Entry | undefined {
   return entries.find((e) => (e.dir ? r === low(e.path) || r.startsWith(low(e.path) + "/") : r === low(e.path)));
 }
 
-function walk(root: string, rel: string, out: string[]) {
+export function walk(root: string, rel: string, out: string[]) {
   const p = join(root, ...rel.split("/"));
   let st; try { st = statSync(p); } catch { return; }
   if (!st.isDirectory()) { out.push(rel); return; }

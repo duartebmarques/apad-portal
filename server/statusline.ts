@@ -9,17 +9,22 @@
 // no status line configured; empty output would reserve a blank row instead.
 import { renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { hookFault, hookTestFault } from "./hookfault";
 
 const [id = "", b64 = "-"] = process.argv.slice(2);
-const input = new Uint8Array(await new Response(Bun.stdin.stream()).arrayBuffer());
-if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
-  // APAD sets APAD_USAGE_DIR; without it: the state folder of this APAD (D60: PERSONAL/state, or an old folder's
-  // root state/ until it moves) — kept inline, the wrapper runs on every status-line tick
-  const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
-  const dir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
-  const f = join(dir, `${id}.json`), t = `${f}.${process.pid}.tmp`;
-  try { writeFileSync(t, input); renameSync(t, f); } catch { try { rmSync(t, { force: true }); } catch {} }
-}
+// APAD sets APAD_USAGE_DIR; without it: the state folder of this APAD (D60: PERSONAL/state, or an old folder's
+// root state/ until it moves) — kept inline, the wrapper runs on every status-line tick
+const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
+const dir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
+let input = new Uint8Array(0);
+try {
+  input = new Uint8Array(await new Response(Bun.stdin.stream()).arrayBuffer());
+  if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
+    hookTestFault();
+    const f = join(dir, `${id}.json`), t = `${f}.${process.pid}.tmp`;
+    try { writeFileSync(t, input); renameSync(t, f); } catch { try { rmSync(t, { force: true }); } catch {} } // a full disk, no access: this computer's
+  }
+} catch (e) { hookFault(dir, id, e); } // D123 G3: recorded; the user's own status line still runs below
 const orig = b64 && b64 !== "-" ? Buffer.from(b64, "base64url").toString("utf8") : "";
 if (!orig) { process.stdout.write("\x1b[0m"); process.exit(0); }
 

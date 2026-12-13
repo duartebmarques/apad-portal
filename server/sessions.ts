@@ -260,6 +260,11 @@ export class Session {
    *  login present → they use that, and the token stays out of their environment). */
   private envFor(cfg: Config): Record<string, string> {
     const env: Record<string, string> = { ...childEnv(cfg, this.meta.path), APAD_USAGE_DIR: this.mgr.usageDir };
+    // D123 S8: the session's fault folder (hook crashes, playbook tool crashes, an agent's defect report); collected by
+    // the server's poll, removed with the session's other usage files; PLAYBOOK_FAULT_PRODUCT=apad lets the playbook's
+    // report-defect take `--component apad`
+    const faultDir = join(this.mgr.usageDir, `${this.id}.faults`);
+    try { mkdirSync(faultDir, { recursive: true, mode: 0o700 }); env.PLAYBOOK_FAULT_DIR = faultDir; env.PLAYBOOK_FAULT_PRODUCT = "apad"; } catch { delete env.PLAYBOOK_FAULT_DIR; delete env.PLAYBOOK_FAULT_PRODUCT; }
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];

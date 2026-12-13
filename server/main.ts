@@ -31,7 +31,8 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { testSwitch } from "./testswitch";
-import { FaultJournal, fromError, fromInput, fromOutput, logFault, noteFault, plainFault, RunMark, setFaultSink } from "./faults";
+import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
+import { Reporter } from "./reports";
 import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
@@ -388,6 +389,30 @@ setInterval(() => artifacts.poll(usage.dir), Number(process.env.APAD_ARTIFACT_PO
 setTimeout(() => void artifacts.retry(), 5000).unref?.();
 
 const PLAYBOOK = playbookDir(); // env APAD_PLAYBOOK_DIR: tests only
+// ---- D123 problem reports, the sending half (server/reports.ts): off until the user opts in in the portal ----
+const reporter = new Reporter({
+  state: STATE, apadDir: APAD_DIR, playbookDir: PLAYBOOK, journal: faults, places: faultPlaces(APAD_DIR, PLAYBOOK),
+  vocab: () => reportVocab(APAD_DIR, STATE), settingsToken: githubToken, secrets: logSecrets,
+  // test runs: APAD_TEST_GH names a stand-in GitHub CLI ("none" = no GitHub CLI), never the computer's own sign-in
+  ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}),
+  facts: () => {
+    const R = require("./release") as typeof import("./release"), i = R.installed(APAD_DIR), v = claudeProbe?.version?.match(/\d+\.\d+\.\d+/)?.[0];
+    return { version: kind(APAD_DIR) === "dev" ? "dev" : R.tagFor(i.committed, i.commit), prerelease: kind(APAD_DIR) !== "dev" && R.isPrerelease(APAD_DIR),
+      os: WIN ? "windows" : process.platform === "darwin" ? "macos" : "linux", arch: process.arch, bun: Bun.version, claudeCode: v ?? "unknown" };
+  },
+});
+let reportKick: ReturnType<typeof setTimeout> | null = null;
+/** A fault was kept: an automatic round soon (coalesced), so a ready one goes out in automatic mode. */
+const kickReports = () => { if (reporter.mode === "auto" && !reportKick) { reportKick = setTimeout(() => { reportKick = null; void reporter.tick(); }, 2000); (reportKick as any).unref?.(); } };
+setInterval(() => void reporter.tick(), Number(process.env.APAD_REPORT_TICK_MS) || 60_000).unref?.();
+// the outbox: at start and every 15 minutes while it is not empty
+setTimeout(() => void reporter.tick({ outbox: true }), 5000).unref?.();
+setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: true }); }, 15 * 60_000).unref?.();
+// S8: each session's fault folder (PLAYBOOK_FAULT_DIR), read with the artifact poll's tick
+const faultSeen = new Set<string>();
+setInterval(() => { for (const id of sessions.sessions.keys()) if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }, Number(process.env.APAD_ARTIFACT_POLL_MS) || 500);
+// S10 (G8): at most 10 portal errors a minute are taken
+const clientFaults: number[] = [];
 const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
@@ -1160,6 +1185,29 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/faults" && req.method === "GET") return json({ faults: faults.rows(), dropped: faults.bad, pausedUntil: faults.pausedUntil() || null }); // D123: the local journal (nothing is sent)
+  if (p === "/api/faults" && req.method === "POST") { // D123 S10 (G8): an error of the page itself
+    const b = await body(req);
+    if (!b || typeof b.message !== "string" || b.message.length > 2000) return json({ error: "body: {message (text, at most 2000 characters), stack?, name?} is required" }, 400);
+    if (b.stack !== undefined && (typeof b.stack !== "string" || b.stack.length > 16000)) return json({ error: "stack must be text of at most 16000 characters" }, 400);
+    if (b.name !== undefined && (typeof b.name !== "string" || b.name.length > 100)) return json({ error: "name must be text of at most 100 characters" }, 400);
+    const now = Date.now(); while (clientFaults.length && now - clientFaults[0] > 60_000) clientFaults.shift();
+    if (clientFaults.length >= 10) return json({ error: "too many page errors this minute; this one was not kept" }, 429);
+    clientFaults.push(now);
+    const rec = fromClient(b, portalOrigin);
+    if (!rec) return json({ ok: true, kept: false }); // no frame of the portal's own (an extension, another page)
+    noteFault(rec); kickReports(); return json({ ok: true, kept: true }, 202);
+  }
+  // D123 problem reports (server/reports.ts): the page's Problem reports
+  if (p === "/api/reports" && req.method === "GET") return json(await reporter.list());
+  if (p === "/api/reports/mode" && req.method === "POST") { const b = await body(req); const r = reporter.setMode(b?.mode); if (r.ok && r.mode !== "off") kickReports(); return r.ok ? json(r) : json({ error: r.error }, 400); }
+  if (p === "/api/reports/preview" && req.method === "GET") { const r = reporter.preview(url.searchParams.get("sig") ?? ""); return r.ok ? json(r.preview) : json({ error: r.error }, r.status); }
+  if (p === "/api/reports/send" && req.method === "POST") {
+    const b = await body(req);
+    if (b?.path !== undefined && b.path !== "link") return json({ error: "path: only link may be chosen" }, 400);
+    const r = await reporter.send(b?.sig, { user: true, ...(b?.path === "link" ? { prefer: "link" as const } : {}) });
+    return r.ok ? json({ state: r.state, text: r.text, ...(r.open ? { open: r.open } : {}) }) : json({ error: r.error, ...(r.state ? { state: r.state } : {}) }, r.status);
+  }
+  if (p === "/api/reports/dismiss" && req.method === "POST") { const b = await body(req); const r = reporter.dismiss(b?.sig, b?.scope); return r.ok ? json({ state: r.state }) : json({ error: r.error }, r.status); }
   if (p === "/api/health" && req.method === "GET") {
     if (TEST_FAULT === "api") testFaultThrow();
     const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || 20000);

@@ -288,6 +288,12 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
  *  page at once, not only on the Update page; a failed check is not kept. The last answer is kept in
  *  PERSONAL/update/release-check.json. */
 export const KEEP_MS = 3600e3;
+/** D123: is this install a pre-release (D90)? Known from the kept check that found this very version (state current,
+ *  pre); not known = no. */
+export function isPrerelease(dir = APAD_DIR): boolean {
+  const last = readJson(join(dir, "PERSONAL", "update", "release-check.json"));
+  return last?.commit === installed(dir).commit && last?.result?.state === "current" && last?.result?.pre === true;
+}
 export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
   if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };

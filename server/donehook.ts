@@ -4,14 +4,18 @@
 // current time (atomic; errors ignored), prints nothing and exits 0, so Claude Code carries on as without it.
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { hookFault, hookTestFault } from "./hookfault";
 
 const id = process.argv[2] ?? "";
-try { await new Response(Bun.stdin.stream()).arrayBuffer(); } catch {} // the hook's JSON: not needed, read so the writer never blocks
-if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
-  // the same folder as the status-line wrapper (server/statusline.ts)
-  const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
-  const dir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
-  const f = join(dir, `${id}.done`), t = `${f}.${process.pid}.tmp`;
-  try { writeFileSync(t, String(Date.now())); renameSync(t, f); } catch { try { rmSync(t, { force: true }); } catch {} }
-}
+// the same folder as the status-line wrapper (server/statusline.ts)
+const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
+const dir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
+try {
+  try { await new Response(Bun.stdin.stream()).arrayBuffer(); } catch {} // the hook's JSON: not needed, read so the writer never blocks
+  if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
+    hookTestFault();
+    const f = join(dir, `${id}.done`), t = `${f}.${process.pid}.tmp`;
+    try { writeFileSync(t, String(Date.now())); renameSync(t, f); } catch { try { rmSync(t, { force: true }); } catch {} } // a full disk, no access: this computer's
+  }
+} catch (e) { hookFault(dir, id, e); } // D123 G3: recorded; Claude Code carries on as without it
 process.exit(0);
