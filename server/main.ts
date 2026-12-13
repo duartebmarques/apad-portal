@@ -31,7 +31,7 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { testSwitch } from "./testswitch";
-import { FaultJournal, fromError, fromOutput, noteFault, plainFault, RunMark, setFaultSink } from "./faults";
+import { FaultJournal, fromError, fromInput, fromOutput, logFault, noteFault, plainFault, RunMark, setFaultSink } from "./faults";
 import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
@@ -219,7 +219,8 @@ function crashed(e: unknown) {
 process.on("uncaughtException", crashed);
 process.on("unhandledRejection", crashed);
 /** D123 test switch APAD_TEST_FAULT (test runs only): api = the health route throws; uncaught = an error nobody catches
- *  half a second after the start; health = the health program crashes (server/doctor.ts). */
+ *  half a second after the start; health = the health program crashes (server/doctor.ts); viewer = a session's first
+ *  attach, then its first live send to a viewer, throw (server/sessions.ts). */
 const TEST_FAULT = testSwitch("APAD_TEST_FAULT");
 function testFaultThrow(): never { throw new TypeError("test fault switch: forced exception"); }
 // QE-08: after a move, point this machine's start/menu entries at the new location quietly
@@ -1424,7 +1425,7 @@ const serveOptions = {
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
       portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
       try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
-        noteFault(fromError(e, "exception")); // D123 G1
+        noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
         const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
         console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500); }
     }
@@ -1443,7 +1444,11 @@ const serveOptions = {
       }
       const s = sessions.sessions.get(ws.data.sessionId);
       if (s) s.attach(ws); else ws.close(4404, "no such session"); // never leave a silent socket open
-    } catch (e) { wsFault(e, ws.data.sessionId); } },
+    } catch (e) { // a socket half set up is unregistered and closed: the portal reconnects and gets a whole replay
+      wsFault(e, ws.data.sessionId);
+      try { if (ws.data.kind === "events") eventSockets.delete(ws); else sessions.sessions.get(ws.data.sessionId)?.detach(ws); } catch {}
+      try { ws.close(1011, "could not attach"); } catch {}
+    } },
     message(ws, msg) { try {
       if (ws.data.kind === "events") return;
       const s = sessions.sessions.get(ws.data.sessionId);
@@ -1459,7 +1464,7 @@ const serveOptions = {
     } catch (e) { wsFault(e, ws.data.sessionId); } },
   },
 } as Parameters<typeof Bun.serve<ViewerData>>[0];
-function wsFault(e: unknown, id: string) { noteFault(fromError(e, "exception"), sessions.sessions.has(id) ? id : undefined); console.error("websocket handler failed:", (e as Error)?.message ?? e); }
+function wsFault(e: unknown, id: string) { const rec = fromError(e, "exception"); noteFault(rec, sessions.sessions.has(id) ? id : undefined); logFault("websocket handler failed", rec); }
 try {
   if (process.env.APAD_FAIL_START) fail("test: forced start failure (APAD_FAIL_START)");
   server = Bun.serve<ViewerData>(serveOptions);
@@ -1480,7 +1485,8 @@ const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
 writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
 { // D123 G2: the last server run here ended without a clean stop or a recorded crash; G10: an update put back for APAD's own cause
   const prev = runMark.start(); if (prev) noteFault(plainFault("crash", "the APAD server ended unexpectedly"), prev);
-  try { const l = updateCore.status().last; if (l?.state === "rolledback" && l.cause === "apad" && faults.once(`update ${l.at}`)) noteFault(plainFault("update", l.error ?? "the update was put back")); } catch {}
+  // G10: put back for APAD's own reason, or for an error code (the attribution decides: this computer's, or not known)
+  try { const l = updateCore.status().last; if (l?.state === "rolledback" && (l.cause === "apad" || l.cause === "errno") && faults.once(`update ${l.at}`)) noteFault(plainFault("update", l.error ?? "the update was put back", "Unknown", { errno: l.errno ?? "" })); } catch {}
   if (TEST_FAULT === "uncaught") setTimeout(testFaultThrow, 500);
 }
 for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}

@@ -1,0 +1,23 @@
+{
+ "apadDir": "/home/jane/APAD",
+ "playbookDir": "/home/jane/APAD/agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": false,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "count": 3,
+  "sessions": 2,
+  "firstSeenDays": 1,
+  "component": "apad",
+  "kind": "exception",
+  "arch": "x64",
+  "os": "linux",
+  "errorClass": "TypeError",
+  "errno": "",
+  "frames": [
+   "/home/jane/APAD/server/main.ts:api"
+  ],
+  "message": "session for \"Mark Project\" (client secret) failed|~user/notes"
+ }
+}

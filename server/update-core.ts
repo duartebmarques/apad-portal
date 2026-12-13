@@ -107,7 +107,7 @@ export function status(dir = APAD_DIR) {
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
     version, source, staged: staged && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
-    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null } : null,
+    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     busy: !!j && ["swapping", "placed", "undoing"].includes(j.state),
   };

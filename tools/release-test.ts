@@ -17,7 +17,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
-import { sourcesAt, vocabText } from "../server/report-schema";
+import { headSources, vocabText } from "../server/report-schema";
 import { FIXTURE_PLAYBOOK } from "./report-fixture";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -48,7 +48,7 @@ const gh = githubStandIn();
 process.env.APAD_TEST_GITHUB_API = gh.url;
 const R = await import("../server/release");
 const { makeCopy } = await import("../server/copy");
-const { programFiles } = await import("../server/layout");
+const { covered, programFiles, programList } = await import("../server/layout");
 const core = await import("../server/update-core");
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-release-test-")));
 const TOKEN = `fake-release-token-${randomBytes(12).toString("hex")}`;
@@ -286,7 +286,7 @@ try {
       && u2.ok && u2.manifest.repo === "test-owner/APAD" && u2.manifest.commit === head && sumLine === `${dr.j.sha256}  apad-${dr.j.tag}.apadpkg` && !existsSync(ghArgv), JSON.stringify({ dr: dr.j, err: dr.err.slice(-300), extra: set.filter((f) => !want.includes(f)), missing: want.filter((f) => !set.includes(f)) }));
   { // D123: the report vocabulary is generated into the package (never tracked), listed in its manifest; without the playbook the release is refused
     const vocab = (() => { try { return read(join(base, "dry-unpacked", "server", "report-vocab.txt")); } catch { return ""; } })();
-    const fresh = vocabText(sourcesAt(T, programFiles(T, "install"))), tracked = g(T, "ls-files", "--", "server/report-vocab.txt").out;
+    const fresh = vocabText(headSources(T, (rel) => !!covered(rel, programList(T).filter((e) => e.tag === "program")))), tracked = g(T, "ls-files", "--", "server/report-vocab.txt").out;
     const mf = u2.ok ? u2.manifest.files["server/report-vocab.txt"] : undefined;
     const P = join(T, "agentic-pipeline-playbook"), aside = join(base, "playbook-aside");
     renameSync(P, aside); mkdirSync(P); // as a checkout without its submodule: an empty folder, the tree still clean

@@ -2,7 +2,10 @@
 // anything; sending is server/reports.ts (S6), the report format server/report-schema.ts.
 //  record    one JSON object per fault (`<time>-<pid>.json` in a fault folder, or handed in by the server itself):
 //            {"v":1,"source","kind","errorClass","errno","message","frames":["<file>:<function>",…],"where","time"} plus,
-//            for an agent's report, "component" and "defect", and "inApad" (an EACCES/EPERM path inside the APAD folder).
+//            for an agent's report, "component" and "defect"; "inApad" (the error's path is inside the APAD folder),
+//            "input" (G1: it came from the request's own input), "evidence" (G5: the first exit named an APAD option).
+//            `where` is kept only for an agent's report, mapped to APAD's or the playbook's file or a rule id when it is
+//            added (a record whose `where` cannot be mapped is refused); never as given.
 //            parseRecord() checks it once where it enters; a malformed one or one over 8 KB is dropped and counted.
 //  journal   <state>/faults/journal.json (0600, written whole by tmp + rename): one entry per signature with its last
 //            occurrences (time + the session or server run it came from), the attribution and why, the storm breaker.
@@ -15,9 +18,9 @@
 // Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { APAD_DIR, checkWrite, kind as folderKind, programFiles, where as whereOf } from "./layout";
+import { APAD_DIR, checkWrite, covered, kind as folderKind, programList, where as whereOf } from "./layout";
 import { replaceFile } from "./os";
-import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, placesAt, relTo, signature, sourcesAt, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
+import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, mapWhere, placesAt, relTo, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
 
 export const RECORD_MAX = 8192;
 export const WINDOW_MS = 7 * 86400_000;
@@ -39,7 +42,7 @@ export type Source = typeof SOURCES[number];
 export type Kind = typeof KINDS[number];
 export interface FaultRecord {
   v: 1; source: Source; kind: Kind; errorClass: string; errno: string; message: string; frames: string[]; where: string; time: number;
-  component?: "apad" | "playbook" | "host"; defect?: typeof DEFECTS[number]; inApad?: boolean;
+  component?: "apad" | "playbook" | "host"; defect?: typeof DEFECTS[number]; inApad?: boolean; input?: boolean; evidence?: boolean;
 }
 
 /** One record as it enters (a file's text or the server's own object): null = malformed (the caller counts it). */
@@ -54,9 +57,9 @@ export function parseRecord(input: string | unknown): FaultRecord | null {
   if (!source || !kind || errorClass === null || errno === null || message === null || where === null) return null;
   if (!Array.isArray(j.frames ?? []) || (j.frames ?? []).length > 32 || (j.frames ?? []).some((f: unknown) => s(f, 600) === null)) return null;
   if (typeof j.time !== "number" || !Number.isFinite(j.time) || j.time <= 0) return null;
-  if (j.inApad !== undefined && typeof j.inApad !== "boolean") return null;
+  for (const k of ["inApad", "input", "evidence"]) if (j[k] !== undefined && typeof j[k] !== "boolean") return null;
   const r: FaultRecord = { v: 1, source, kind, errorClass, errno, message, frames: [...(j.frames ?? [])], where, time: j.time };
-  if (j.inApad !== undefined) r.inApad = j.inApad;
+  for (const k of ["inApad", "input", "evidence"] as const) if (j[k] !== undefined) r[k] = j[k];
   if (kind === "agent-report") {
     if (source !== "agent" || !["apad", "playbook", "host"].includes(j.component) || !DEFECTS.includes(j.defect) || !where) return null;
     r.component = j.component; r.defect = j.defect;
@@ -88,13 +91,29 @@ export function splitFrame(f: string): { file: string; fn: string } {
 }
 
 /** A record of an error the server caught itself. */
-export function fromError(e: unknown, kind: Kind, o: { source?: Source; message?: string; time?: number } = {}): FaultRecord {
+export function fromError(e: unknown, kind: Kind, o: { source?: Source; message?: string; time?: number; input?: boolean } = {}): FaultRecord {
   const err = e as any, cls = err?.constructor?.name && err instanceof Error ? (err.name !== "Error" ? err.name : err.constructor.name) : "Unknown";
   const errno = typeof err?.code === "string" ? err.code.slice(0, 40) : "";
   const r: FaultRecord = { v: 1, source: o.source ?? "server", kind, errorClass: String(cls).slice(0, 100), errno, message: String(o.message ?? err?.message ?? err ?? "").split("\n")[0].slice(0, 2000),
     frames: framesOf(err?.stack ?? ""), where: "", time: o.time ?? Date.now() };
-  if ((errno === "EACCES" || errno === "EPERM") && typeof err?.path === "string") r.inApad = !!relTo(err.path, APAD_DIR);
+  if (typeof err?.path === "string") r.inApad = !!relTo(err.path, APAD_DIR);
+  if (o.input) r.input = true;
   return r;
+}
+/** G1: does this error come from the request's own input (a folder the user chose, a body that is not JSON) rather
+ *  than from APAD? A path outside the APAD folder, or a JSON parse error. */
+export function fromInput(e: unknown): boolean {
+  const err = e as any;
+  return (typeof err?.path === "string" && !relTo(err.path, APAD_DIR)) || (err?.name === "SyntaxError" && /JSON/i.test(String(err?.message ?? "")));
+}
+const logged = new Map<string, number>();
+/** Log a fault on stderr, at most once a minute for the same fault (a handler failing on every message stays one line). */
+export function logFault(label: string, rec: FaultRecord, now = Date.now()): void {
+  const key = [label, rec.kind, rec.errorClass, rec.frames[0] ?? "", rec.message.slice(0, 80)].join("|");
+  if (now - (logged.get(key) ?? -Infinity) < 60_000) return;
+  if (logged.size > 200) logged.clear();
+  logged.set(key, now);
+  console.error(`${label}:`, rec.message.split("\n")[0].slice(0, 300));
 }
 
 /** The places frames are mapped against: this APAD folder and its playbook (report-schema owns the mapping). */
@@ -107,7 +126,7 @@ export const vocabCache = (state: string) => join(state, "faults", "report-vocab
  *  HEAD commit in the state folder (a cache of another commit is made again; uncommitted edits are not looked at); a
  *  checkout without its playbook gets APAD's half only (fewer words pass, never more). Any
  *  other folder reads the server/report-vocab.txt its release carries (generated by ./apad release, never tracked). */
-export function reportVocab(apadDir = APAD_DIR, state = whereOf(apadDir).state, sources = () => sourcesAt(apadDir, programFiles(apadDir, "install"))): Vocab | null {
+export function reportVocab(apadDir = APAD_DIR, state = whereOf(apadDir).state, sources = () => headSources(apadDir, (rel) => !!covered(rel, programList(apadDir).filter((e) => e.tag === "program")))): Vocab | null {
   if (folderKind(apadDir) !== "dev") {
     const f = join(apadDir, "server", "report-vocab.txt");
     try { const v = f === VOCAB_FILE ? loadVocab() : loadVocab(f); return usable(v) ? v : null; } catch { return null; }
@@ -129,7 +148,7 @@ export function reportVocab(apadDir = APAD_DIR, state = whereOf(apadDir).state, 
 }
 
 export type Who = "apad" | "playbook" | "claude-code" | "environment" | "misuse" | "uncertain";
-interface Facts { source: Source; kind: Kind; errno: string; inApad?: boolean; topFrame: string; component: "apad" | "playbook" | "host"; sessions: number }
+interface Facts { source: Source; kind: Kind; errno: string; errorClass?: string; inApad?: boolean; input?: boolean; evidence?: boolean; noVocab?: boolean; topFrame: string; component: "apad" | "playbook" | "host"; sessions: number }
 /** SPEC D123 section 5, in its order; `why` is shown on the fault's row. */
 export function attribute(f: Facts): { who: Who; why: string } {
   if (f.kind === "agent-report") {
@@ -137,11 +156,16 @@ export function attribute(f: Facts): { who: Who; why: string } {
     return f.sessions >= 2 ? { who: f.component, why: `an agent reported it in ${f.sessions} sessions` } : { who: "uncertain", why: "an agent reported it in one session so far" };
   }
   if (f.kind === "session-end") return { who: "claude-code", why: "Claude Code ended on its own (not closed by you or by APAD)" };
+  if (f.noVocab) return { who: "uncertain", why: "kept while this APAD had no report vocabulary, so it cannot be told apart" };
+  if (f.input) return { who: "environment", why: "it came from what was asked (a folder or value chosen), not from APAD" };
   if (ENV_ERRNOS.includes(f.errno as any) && !((f.errno === "EACCES" || f.errno === "EPERM") && f.inApad))
     return { who: "environment", why: f.errno.startsWith("HTTP") ? "GitHub refused the sign-in" : `this computer answered ${f.errno}` };
+  if (f.errorClass === "TimeoutError") return { who: "environment", why: "something this computer asked did not answer in time" };
+  if (f.errno && !((f.errno === "EACCES" || f.errno === "EPERM") && f.inApad)) return { who: "uncertain", why: "an error code APAD does not know" };
   if (f.kind === "tool-usage") return { who: "misuse", why: "a playbook tool was called the wrong way" };
   if (f.kind === "tool-crash") return { who: "playbook", why: "a playbook tool crashed" };
-  if (f.kind === "session-start") return { who: "apad", why: "Claude Code stopped at once with APAD's options and runs without them" };
+  if (f.kind === "session-start") return f.evidence ? { who: "apad", why: "Claude Code named one of APAD's options when it stopped at once, and runs without them" }
+    : { who: "uncertain", why: "Claude Code runs without APAD's options, but its first stop named none of them" };
   if (f.kind === "update") return { who: "apad", why: "an update was put back because of APAD itself" };
   const top = splitFrame(f.topFrame).file;
   if (OWN_FILES.includes(top)) return { who: "uncertain", why: "a fault of the problem reports part itself is never reported" };
@@ -157,7 +181,9 @@ const componentOf = (r: FaultRecord): "apad" | "playbook" | "host" => r.componen
 
 interface Occ { t: number; run: string }
 export interface JournalEntry {
-  sig: string; source: Source; kind: Kind; component: "apad" | "playbook" | "host"; errorClass: string; errno: string; inApad?: boolean;
+  sig: string; source: Source; kind: Kind; component: "apad" | "playbook" | "host"; errorClass: string; errno: string; inApad?: boolean; input?: boolean; evidence?: boolean;
+  /** kept while there was no vocabulary: never ready to send; dropped once a vocabulary is here */
+  noVocab?: boolean;
   topFrame: string; frames: string[]; message: string; where: string; defect: string;
   occ: Occ[]; count: number; firstSeen: number; lastSeen: number;
 }
@@ -172,7 +198,11 @@ export interface Row {
   count: number; sessions: number; firstSeen: number; lastSeen: number; who: Who; why: string; state: RowState; stateText: string;
 }
 
-/** The journal of one state folder. Only the server writes it (one process); every change is saved at once. */
+const open = new Set<FaultJournal>();
+process.on("exit", () => { for (const j of open) try { j.flush(); } catch {} });
+/** The journal of one state folder. Only the server writes it (one process). A new signature is saved at once; a
+ *  repeat is counted in memory and saved at most every SAVE_MS, and on exit (flush). */
+export const SAVE_MS = 3000;
 export class FaultJournal {
   readonly dir: string; readonly file: string;
   private j: JournalFile;
@@ -182,7 +212,18 @@ export class FaultJournal {
     this.vocab = v;
     this.dir = join(state, "faults"); this.file = join(this.dir, "journal.json");
     this.j = this.read();
+    open.add(this);
   }
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private dirty = false;
+  private pruned = false;
+  /** Save soon (coalesced), not now. */
+  private later() {
+    this.dirty = true;
+    if (!this.timer) { this.timer = setTimeout(() => { this.timer = null; this.flush(); }, SAVE_MS); (this.timer as any).unref?.(); }
+  }
+  /** Write what is pending now. */
+  flush() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } if (this.dirty) this.save(); }
   private read(): JournalFile {
     const empty: JournalFile = { v: 1, entries: {}, bad: 0, storm: { firsts: [], pausedUntil: 0 }, marks: [] };
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return empty; }
@@ -190,6 +231,7 @@ export class FaultJournal {
     return { v: 1, entries: j.entries, bad: Number(j.bad) || 0, storm: { firsts: Array.isArray(j.storm?.firsts) ? j.storm.firsts : [], pausedUntil: Number(j.storm?.pausedUntil) || 0 }, marks: Array.isArray(j.marks) ? j.marks : [] };
   }
   private save() {
+    this.dirty = false;
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${process.pid}.tmp`;
     checkWrite(tmp, "fault journal");
@@ -207,7 +249,7 @@ export class FaultJournal {
     return this.vocab;
   }
   /** A malformed record was dropped (counted, never reported). */
-  dropped(n = 1) { this.j.bad += n; this.save(); }
+  dropped(n = 1) { this.j.bad += n; this.later(); }
   /** Once per key (an update journal already recorded, …): true the first time. */
   once(key: string): boolean {
     if (this.j.marks.includes(key)) return false;
@@ -216,17 +258,29 @@ export class FaultJournal {
   /** Sending is paused until this time (storm breaker), or 0. */
   pausedUntil(now = Date.now()) { return this.j.storm.pausedUntil > now ? this.j.storm.pausedUntil : 0; }
 
-  /** One occurrence from session or server run `run`; returns the entry's signature. */
+  /** One occurrence from session or server run `run`; returns the entry's signature, or "" when the record is refused
+   *  (an agent's report whose `where` is not APAD's or the playbook's file nor a rule id the playbook has: counted as
+   *  dropped). The journal keeps only allow-listed values: frames, message and `where` mapped, an unknown errno as "other". */
   add(rec: FaultRecord, run: string, now = Date.now()): string {
+    const noVocab = !usable(this.v);
+    if (!noVocab && !this.pruned) { // faults kept without a vocabulary cannot be told apart once there is one (their words were dropped): they go
+      this.pruned = true;
+      for (const k of Object.keys(this.j.entries)) if (this.j.entries[k].noVocab) delete this.j.entries[k];
+    }
+    let where = "";
+    if (rec.kind === "agent-report") { const w = noVocab ? null : mapWhere(rec.where, this.v, this.pl); if (w === null) { this.dropped(); return ""; } where = w; }
+    const errno = !rec.errno ? "" : ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "other";
     const frames = rec.frames.slice(0, 8).map((f) => mapFrame(f, this.v, this.pl));
     const topFrame = rec.kind === "agent-report" ? "-" : frames[0] ?? "-";
-    const errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec.errorClass, ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "", this.v);
-    const component = componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v, this.pl);
-    const sig = rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, rec.where]) : signature([component, rec.kind, errorClass, topFrame, message]);
-    let e = this.j.entries[sig];
+    const errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec.errorClass, errno === "other" ? "" : errno, this.v);
+    const component = componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v);
+    const sig = rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, where]) : signature([component, rec.kind, errorClass, topFrame, message]);
+    let e = this.j.entries[sig], fresh = false;
     if (!e) {
-      e = this.j.entries[sig] = { sig, source: rec.source, kind: rec.kind, component, errorClass, errno: rec.errno, ...(rec.inApad !== undefined ? { inApad: rec.inApad } : {}),
-        topFrame, frames, message, where: rec.where, defect: rec.defect ?? "", occ: [], count: 0, firstSeen: now, lastSeen: now };
+      e = this.j.entries[sig] = { sig, source: rec.source, kind: rec.kind, component, errorClass, errno, ...(rec.inApad !== undefined ? { inApad: rec.inApad } : {}),
+        ...(rec.input ? { input: true } : {}), ...(rec.evidence ? { evidence: true } : {}), ...(noVocab ? { noVocab: true } : {}),
+        topFrame, frames, message, where, defect: rec.defect ?? "", occ: [], count: 0, firstSeen: now, lastSeen: now };
+      fresh = true;
       const who = this.judge(e, now).who;
       if (who === "apad" || who === "playbook") { // storm breaker: many new reportable faults in an hour pause sending for a day
         const st = this.j.storm; st.firsts = [...st.firsts.filter((t) => now - t < STORM_WINDOW_MS), now];
@@ -236,12 +290,12 @@ export class FaultJournal {
     e.occ = [...e.occ, { t: now, run }].slice(-MAX_OCC); e.count++; e.lastSeen = Math.max(e.lastSeen, now);
     const keys = Object.keys(this.j.entries);
     if (keys.length > MAX_ENTRIES) for (const k of keys.sort((a, b) => this.j.entries[a].lastSeen - this.j.entries[b].lastSeen).slice(0, keys.length - MAX_ENTRIES)) delete this.j.entries[k];
-    this.save();
+    if (fresh) this.save(); else this.later(); // a repeat is coalesced
     return sig;
   }
   private recent(e: JournalEntry, now: number) { const occ = e.occ.filter((o) => now - o.t <= WINDOW_MS); return { occ: occ.length, runs: new Set(occ.map((o) => o.run)).size }; }
   private judge(e: JournalEntry, now: number) {
-    return attribute({ source: e.source, kind: e.kind, errno: e.errno, inApad: e.inApad, topFrame: e.topFrame, component: e.component, sessions: this.recent(e, now).runs });
+    return attribute({ source: e.source, kind: e.kind, errno: e.errno, errorClass: e.errorClass, inApad: e.inApad, input: e.input, evidence: e.evidence, noVocab: e.noVocab, topFrame: e.topFrame, component: e.component, sessions: this.recent(e, now).runs });
   }
   /** Repeated enough to be sent (SPEC D123 section 6). */
   repeated(e: JournalEntry, now = Date.now()): boolean {

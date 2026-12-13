@@ -25,9 +25,11 @@ export interface Journal {
   kind: "update" | "undo"; version: string; fromVersion: string;
   pid: number; swapPid?: number; argv: string[]; bun: string; stateDir: string;
   steps: Step[]; error?: string; file?: string; at: string; seen?: boolean;
-  /** why an update was put back (D123 G10): apad = a step of APAD's failed or the new version did not start; environment = a file or
-   *  server of this computer was in the way; interrupted = cut off */
-  cause?: "apad" | "environment" | "interrupted";
+  /** why an update was put back (D123 G10): apad = a step of APAD's failed without an error code, or the new version
+   *  did not start; errno = a step failed with an error code (in `errno`; the server's fault journal judges it: this
+   *  computer's, or not known); environment = a file or server of this computer was in the way; interrupted = cut off */
+  cause?: "apad" | "errno" | "environment" | "interrupted";
+  errno?: string;
 }
 export const upd = (apad: string) => join(apad, "PERSONAL", "update");
 const jfile = (apad: string) => join(upd(apad), "journal.json");
@@ -49,7 +51,14 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 const exists = (p: string) => { try { statSync(p); return true; } catch { return false; } };
 
 /** A program file another program holds open (Windows refuses the rename): retried, then reported by name. */
-class Locked extends Error { constructor(public rel: string) { super(`${rel} is in use`); } }
+export class Locked extends Error { constructor(public rel: string) { super(`${rel} is in use`); } }
+/** D123 G10: why a step of the swap failed: a file in use → environment; an error with an error code → errno (the
+ *  server's fault journal judges the code: this computer's, or not known); one without a code → apad. */
+export function causeOf(e: unknown): { cause: NonNullable<Journal["cause"]>; errno?: string } {
+  if (e instanceof Locked) return { cause: "environment" };
+  const code = (e as any)?.code;
+  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{1,40}$/.test(code) ? { cause: "errno", errno: code } : { cause: "apad" };
+}
 function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
   try { return readFileSync(f, "utf8").trim() === rel; } catch { return false; }
@@ -170,9 +179,9 @@ export async function run(apad: string): Promise<number> {
     j.error = "Another APAD server of this folder was still running, so nothing was changed. Stop it, then try again."; j.seen = false; saveJournal(apad, j); return 1;
   }
   const U = upd(apad);
-  const fail = async (msg: string, file?: string, cause: Journal["cause"] = "apad") => {
+  const fail = async (msg: string, file?: string, cause: Journal["cause"] = "apad", errno?: string) => {
     try { reverse(apad, j); } catch (e) { msg += ` Some files could not be put back yet (${(e as Error).message}); APAD finishes that at its next start.`; saveJournal(apad, j); await startServer(apad, j); return 1; }
-    j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; j.seen = false; saveJournal(apad, j);
+    j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; if (errno) j.errno = errno; j.seen = false; saveJournal(apad, j);
     await startServer(apad, j); return 1;
   };
   if (j.kind === "undo") {
@@ -183,7 +192,8 @@ export async function run(apad: string): Promise<number> {
   try { place(apad, j); }
   catch (e) {
     if (e instanceof Locked) return fail(`${e.rel} is in use by another program. Close it, then choose Retry.`, e.rel, "environment");
-    return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`);
+    const c = causeOf(e);
+    return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
   }
   if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
   j.state = "done"; j.seen = false; saveJournal(apad, j);

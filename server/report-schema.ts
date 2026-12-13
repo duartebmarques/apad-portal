@@ -21,7 +21,9 @@ export const COMPONENTS = ["apad", "playbook"] as const;
 export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report"] as const;
 export const DEFECTS = ["wrong-rule", "contradiction", "missing-route", "tool-bug", "host-bug"] as const;
 /** errno values a report may name (SPEC D123 section 5); the attribution keeps faults with most of them local. */
-export const ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EADDRINUSE", "EMFILE"] as const;
+export const ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOENT", "EBUSY", "ENOTEMPTY", "EIO", "EROFS", "EEXIST", "ENOMEM", "EPIPE", "EMFILE",
+  "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "EADDRINUSE",
+  "ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "UnableToConnect"] as const; // the last four: older Bun's fetch codes
 export const OSES = ["linux", "windows", "macos"] as const, ARCHES = ["x64", "arm64"] as const;
 export const COUNT_BUCKETS = ["1", "2-5", "6-20", "20+"] as const, DAY_BUCKETS = ["0", "1-7", "8-30", "30+"] as const;
 export const VERSION_RE = /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/, TOOL_VERSION_RE = /^\d+\.\d+\.\d+$/, CLASS_RE = /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/;
@@ -169,40 +171,71 @@ export function mapFrame(frame: string, v: Vocab, pl: Places): string {
   const t = pl.text(rel);
   return IDENT_RE.test(fn) && v.words.has(fn) && t !== null && new RegExp(`(^|[^\\w$])${fn.replace(/\$/g, "\\$")}($|[^\\w$])`).test(t) ? `${rel}:${fn}` : `${rel}:<other>`;
 }
-const PUNCT = new Set([..." .,:;'\"()[]{}=/?+-"]);
-/** The message as a report may carry it: words of the vocabulary kept, every other word, character or symbol "…",
- *  digit runs N, at most 160 characters (cut between tokens). `template(template(x)) === template(x)`. */
-export function template(message: string, v: Vocab, pl?: Pick<Places, "apadDir" | "playbookDir">): string {
+const PUNCT = new Set([..." .,:;=?+-"]);
+/** Openers of a quoted, back-ticked or bracketed span and their closers. */
+const SPAN: Record<string, string> = { "'": "'", '"': '"', "`": "`", "(": ")", "[": "]", "{": "}", "<": ">", "\u201c": "\u201d", "\u2018": "\u2019", "\u00ab": "\u00bb" };
+const CLOSERS = new Set(Object.values(SPAN));
+const LETTER = /[A-Za-z]/;
+/** An apostrophe inside a word (don't, it's) is no quote. */
+const apostrophe = (t: string, i: number) => (t[i] === "'" || t[i] === "\u2019") && LETTER.test(t[i - 1] ?? "") && LETTER.test(t[i + 1] ?? "");
+/** Step 1: each quoted, back-ticked or bracketed span becomes "…" whole, its content never looked at; an unclosed one
+ *  runs to the end of the line; a closer without its opener is "…" too. */
+function dropSpans(line: string): string {
+  let out = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (SPAN[c] !== undefined && !apostrophe(line, i)) {
+      const close = SPAN[c]; let depth = 1, j = i + 1;
+      for (; j < line.length; j++) {
+        if (line[j] === close && !apostrophe(line, j)) { if (--depth === 0) break; }
+        else if (line[j] === c && close !== c) depth++;
+      }
+      out += "\u2026"; i = j; continue; // j = the closer, or the line's end
+    }
+    out += CLOSERS.has(c) && !apostrophe(line, i) ? "\u2026" : c;
+  }
+  return out;
+}
+/** Step 2: a run (no white space) holding a path separator becomes "…" together with the rest of the line, whatever
+ *  leads into it (`open:/home/…`, `./x`, `~user/x`, `C:\Users\Jane Doe\…`); a run holding an @ (an e-mail address)
+ *  becomes "…" alone. */
+function dropPaths(line: string): string {
+  const runs = line.split(/(\s+)/);
+  for (let k = 0; k < runs.length; k++) {
+    if (/[\\/]/.test(runs[k])) return runs.slice(0, k).join("") + "\u2026";
+    if (runs[k].includes("@")) runs[k] = "\u2026";
+  }
+  return runs.join("");
+}
+/** The message as a report may carry it (SPEC D123 b), structural first: (1) quoted, back-ticked and bracketed spans
+ *  go whole; (2) a path goes with the rest of its line, an e-mail address whole; then (3) a word of the vocabulary is
+ *  kept, a digit run is N, the plain punctuation `.,:;=?+-` stays, every other word, character or symbol is "…"; runs
+ *  of "…" and of white space are one; at most 160 characters (cut between tokens). Nothing inside a span or after a
+ *  path is ever looked at, so a user's or folder's name never shows, even when it is a word of APAD's.
+ *  `template(template(x)) === template(x)`. */
+export function template(message: string, v: Vocab): string {
   const parts: string[] = [];
   const push = (t: string) => {
     if (t === " ") { if (parts.length && parts[parts.length - 1] !== " ") parts.push(t); return; }
-    if (t === "…" && parts[parts.length - 1] === "…") return; // one "…" for a run of them (not across a space: a word after it stays apart)
+    if (t === "\u2026" && parts[parts.length - 1] === "\u2026") return; // one "…" for a run of them (not across a space: a word after it stays apart)
     parts.push(t);
   };
-  // before any word is looked at: an address keeps only its scheme, an e-mail address goes whole, a path is APAD's own
-  // file (relative) or goes whole — a user's or folder's name that happens to be a word of APAD's never shows that way
-  let text = String(message ?? "")
-    .replace(/\b([a-z][a-z0-9+.-]{1,15}):\/\/[^\s'"`<>()]+/gi, (_m, s: string) => `${s.toLowerCase()}://…`)
-    .replace(/[^\s'"`<>()@]*@[^\s'"`<>()@]+/g, "…")
-    .replace(/(^|[\s'"`(=,[])((?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/)[^\s'"`<>()]*)/g, (_m, pre: string, p: string) => {
-      const rel = pl ? relTo(p, pl.playbookDir) ?? relTo(p, pl.apadDir) : null;
-      return pre + (rel !== null && v.places.has(rel) ? rel : "…");
-    });
+  let text = String(message ?? "").split(/\r?\n/).map((l) => dropPaths(dropSpans(l))).join(" ");
   // a run of one symbol (the ----- of a key's first line, a ==== line) is one "…"
-  text = text.replace(/([^A-Za-z0-9_\s])\1{2,}/gu, "…");
+  text = text.replace(/([^A-Za-z0-9_\s])\1{2,}/gu, "\u2026");
   for (const m of text.matchAll(/[A-Za-z0-9_]+|[\s\S]/gu)) {
     const t = m[0];
-    if (/^[A-Za-z0-9_]+$/.test(t)) push(/^\d+$/.test(t) || t === "N" ? "N" : WORD.test(t) && v.words.has(t) ? t : "…");
+    if (/^[A-Za-z0-9_]+$/.test(t)) push(/^\d+$/.test(t) || t === "N" ? "N" : WORD.test(t) && v.words.has(t) ? t : "\u2026");
     else if (/^\s$/u.test(t)) push(" ");
-    else push(PUNCT.has(t) ? t : "…");
+    else push(PUNCT.has(t) ? t : "\u2026");
   }
   while (parts[0] === " ") parts.shift();
   while (parts[parts.length - 1] === " ") parts.pop();
   let s = parts.join("");
   if (s.length > MAX_MESSAGE) { // cut between tokens, the rest marked
     let n = 0, k = 0; while (k < parts.length && n + parts[k].length <= MAX_MESSAGE - 2) n += parts[k++].length;
-    const head = parts.slice(0, k); while (head[head.length - 1] === " " || head[head.length - 1] === "…") head.pop();
-    s = head.join("") + " …";
+    const head = parts.slice(0, k); while (head[head.length - 1] === " " || head[head.length - 1] === "\u2026") head.pop();
+    s = head.join("") + " \u2026";
   }
   return s;
 }
@@ -259,7 +292,7 @@ export function fieldsOf(inp: Input, v: Vocab, pl: Places): Fields {
   } else {
     f.errorClass = errorClassOf(inp.errorClass ?? "", inp.errno ?? "", v);
     f.frames = (inp.frames ?? []).slice(0, MAX_FRAMES).map((x) => mapFrame(x, v, pl));
-    f.message = template(inp.message ?? "", v, pl);
+    f.message = template(inp.message ?? "", v);
   }
   return f;
 }
@@ -369,18 +402,45 @@ export function validateComment(body: string): Checked<Record<string, string> & 
 /** The sources of a development checkout: APAD's install set, and the playbook at the commit APAD's index points at
  *  (read from git, so a playbook checked out at another commit gives the same text); null playbook = not here. */
 export async function checkoutSources(apadDir: string): Promise<VocabSources> {
-  return sourcesAt(apadDir, (await import("./layout")).programFiles(apadDir, "install"));
+  const L = await import("./layout");
+  const entries = L.programList(apadDir).filter((e) => e.tag === "program");
+  return headSources(apadDir, (rel) => !!L.covered(rel, entries));
 }
-/** The same for a given install set (`files`, relative): read from the working folder, the playbook from git. */
-export function sourcesAt(apadDir: string, files: string[]): VocabSources {
-  const read = (rel: string) => { try { return readFileSync(join(apadDir, ...rel.split("/")), "utf8"); } catch { return null; } };
-  const git = (dir: string, a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, "-c", "core.quotepath=off", ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return r.exitCode === 0 ? r.stdout.toString() : null; };
-  const ptr = git(apadDir, ["ls-files", "-s", "agentic-pipeline-playbook"])?.match(/^160000 ([0-9a-f]{40}) /)?.[1];
+const gitOut = (dir: string, a: string[], input?: string) => {
+  const r = Bun.spawnSync(["git", "-C", dir, "-c", "core.quotepath=off", ...a], { stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
+  return r.exitCode === 0 ? (r.stdout as Buffer) : null;
+};
+/** The texts of `revs` (`<commit>:<path>`) in one `git cat-file --batch`; a missing one is left out. */
+function batchRead(dir: string, revs: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!revs.length) return out;
+  const buf = gitOut(dir, ["cat-file", "--batch"], revs.join("\n") + "\n");
+  if (!buf) return out;
+  let off = 0;
+  for (const rev of revs) { // "<oid> blob <size>\n<bytes>\n", or "<rev> missing\n"
+    const nl = buf.indexOf(10, off); if (nl < 0) break;
+    const head = buf.subarray(off, nl).toString().split(" ");
+    if (head[1] !== "blob") { off = nl + 1; continue; }
+    const size = Number(head[2]); out.set(rev, buf.subarray(nl + 1, nl + 1 + size).toString("utf8")); off = nl + 1 + size + 1;
+  }
+  return out;
+}
+/** The sources of a development checkout as committed at HEAD (never the working folder, so uncommitted text cannot
+ *  enter): APAD's tracked files that `keep` takes (its install set), and the playbook at the commit HEAD points at,
+ *  read from the playbook's own repository; playbook null = not here. */
+export function headSources(apadDir: string, keep: (rel: string) => boolean): VocabSources {
+  const tree = (gitOut(apadDir, ["ls-tree", "-r", "-z", "--full-tree", "HEAD"])?.toString() ?? "").split("\0").filter(Boolean)
+    .map((l) => { const [meta, path] = l.split("\t"); const [mode, type] = meta.split(" "); return { mode, type, oid: meta.split(" ")[2], path }; });
+  const files = tree.filter((t) => t.type === "blob" && keep(t.path)).map((t) => t.path).sort();
+  const texts = batchRead(apadDir, files.map((f) => `HEAD:${f}`));
+  const apad = { files, read: (rel: string) => texts.get(`HEAD:${rel}`) ?? null };
+  const ptr = tree.find((t) => t.mode === "160000" && t.path === "agentic-pipeline-playbook")?.oid;
   const pbDir = join(apadDir, "agentic-pipeline-playbook");
-  const list = ptr ? git(pbDir, ["ls-tree", "-r", "-z", "--name-only", ptr]) : null;
-  if (!ptr || list === null) return { apad: { files, read }, playbook: null };
-  const pfiles = list.split("\0").filter(Boolean);
-  return { apad: { files, read }, playbook: { files: pfiles, read: (rel) => git(pbDir, ["show", `${ptr}:${rel}`]) } };
+  const list = ptr ? gitOut(pbDir, ["ls-tree", "-r", "-z", "--name-only", ptr]) : null;
+  if (!ptr || list === null) return { apad, playbook: null };
+  const pfiles = list.toString().split("\0").filter(Boolean);
+  const ptexts = batchRead(pbDir, pfiles.filter((f) => /^bin\/[^/]+$/.test(f) || f.endsWith(".md")).map((f) => `${ptr}:${f}`));
+  return { apad, playbook: { files: pfiles, read: (rel) => ptexts.get(`${ptr}:${rel}`) ?? null } };
 }
 
 if (import.meta.main) {

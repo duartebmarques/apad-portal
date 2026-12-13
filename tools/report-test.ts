@@ -49,6 +49,17 @@ try {
     const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() }; };
     const tracked = git("ls-files", "--", "server/report-vocab.txt").out, ignored = git("check-ignore", "-q", "--no-index", "server/report-vocab.txt").code === 0;
     check("server/report-vocab.txt is generated, never tracked: git-ignored and not in the index", !tracked && ignored && !src.apad.files.includes("server/report-vocab.txt"), `tracked: ${JSON.stringify(tracked)}, ignored: ${ignored}`);
+    { // LOW 9: a checkout's vocabulary comes from what HEAD holds, never from uncommitted or untracked text
+      const G = join(base, "head-src"), w1 = canary(), w2 = canary(), w3 = canary();
+      mkdirSync(join(G, "server"), { recursive: true });
+      writeFileSync(join(G, "PROGRAM.files"), "server/\n"); writeFileSync(join(G, "server", "a.ts"), `export const ${w1} = 1;\n`);
+      const g = (...a: string[]) => Bun.spawnSync(["git", "-C", G, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe" }).exitCode;
+      const made = g("init", "-q") === 0 && g("add", "-A") === 0 && g("commit", "-qm", "x") === 0;
+      writeFileSync(join(G, "server", "a.ts"), `export const ${w1} = 1; export const ${w2} = 2;\n`); writeFileSync(join(G, "server", "b.ts"), `export const ${w3} = 3;\n`);
+      const hs = R.headSources(G, (rel) => rel.startsWith("server/")), hv = R.parseVocab(R.vocabText(hs));
+      check("a checkout's vocabulary comes from HEAD's tracked files: an uncommitted edit and an untracked file add no word",
+        made && hv.words.has(w1) && !hv.words.has(w2) && !hv.words.has(w3) && JSON.stringify(hs.apad.files) === JSON.stringify(["server/a.ts"]), JSON.stringify({ made, files: hs.apad.files, w1: hv.words.has(w1), w2: hv.words.has(w2), w3: hv.words.has(w3) }));
+    }
     // a development checkout's cache, in the state folder, keyed by HEAD commit
     const head = git("rev-parse", "HEAD").out, st = join(base, "vocab-state"), cache = vocabCache(st), plant = canary(), make = () => src;
     mkdirSync(join(st, "faults"), { recursive: true });
@@ -124,6 +135,29 @@ try {
     check(`canary fuzz, ${ROUNDS} rounds over both path styles (POSIX, Windows, UNC): no planted word, path part, e-mail, host, user or secret reaches a title or body`, !leaked.length && built > ROUNDS / 2, `${built} built, ${refused} refused; ${leaked.join(" | ")}`);
     check("canary fuzz: every body built validates, with its signature and title", !invalid.length, invalid.join(" | "));
   }
+  { // canaries made OF vocabulary words (user and folder names that are also words of APAD's): structural cleaning
+    const pool = [...V.words].filter((w) => /^[A-Za-z]{4,12}$/.test(w)).sort(() => Math.random() - 0.5);
+    const named = ["Mark", "Project", "secret", "client"].filter((w) => V.words.has(w));
+    const IN = [...new Set([...named, ...pool.slice(0, 200)])], INSET = new Set(IN), OUT = pool.slice(200, 400).filter((w) => !INSET.has(w));
+    const pick = (a: string[]) => a[rnd(a.length)], folder = () => (rnd(2) ? `${pick(IN)} ${pick(IN)}` : pick(IN)); // two-word folder names too
+    const paths = [() => `/home/${pick(IN)}/${folder()}/${pick(IN)}.ts`, () => `C:\\Users\\${folder()}\\${folder()}\\${pick(IN)}.txt`, () => `\\\\${pick(IN)}\\share\\${folder()}`,
+      () => `./${pick(IN)}/${pick(IN)}/${pick(IN)}`, () => `~${pick(IN)}/${pick(IN)}`, () => `${pick(IN)}/${pick(IN)}`, () => `file:///${pick(IN)}/${folder()}`, () => `https://${pick(IN)}.example/${pick(IN)}`];
+    const spans = [() => `'${folder()}'`, () => `"${folder()} ${pick(IN)}"`, () => `(${folder()})`, () => `[${pick(IN)}]`, () => `\`${folder()}\``, () => `{${pick(IN)}: ${pick(IN)}}`, () => `<${pick(IN)}>`,
+      () => `\u201c${folder()}\u201d`, () => `(${pick(IN)} '${pick(IN)}' ${pick(IN)})`];
+    const leadIns = ["", ":", ";", "|", "=", ",", " "];
+    let bad: string[] = [];
+    for (let round = 0; round < ROUNDS; round++) {
+      const pre = Array.from({ length: 1 + rnd(4) }, () => pick(OUT)).join(" ");
+      const mid = Array.from({ length: 1 + rnd(3) }, () => `${pick(OUT)} ${pick(spans)()}`).join(" ");
+      const tail = rnd(3) ? `${pick(OUT)}${pick(leadIns)}${pick(paths)()} ${pick(IN)} ${pick(OUT)}` : `${pick(OUT)} '${folder()} ${pick(IN)}`; // a path, or an unclosed quote, to the end
+      const msg = `${pre} ${mid} ${tail}`, got = R.template(msg, V);
+      const leak = (got.match(/[A-Za-z0-9_]+/g) ?? []).filter((w) => INSET.has(w));
+      if (leak.length && bad.length < 5) bad.push(`${JSON.stringify(msg)} → ${JSON.stringify(got)} (${leak.join(",")})`);
+      if (R.template(got, V) !== got && bad.length < 5) bad.push(`not stable: ${JSON.stringify(got)}`);
+    }
+    check(`canaries made of vocabulary words (${named.join(", ")} and ${IN.length - named.length} more, two-word folder names, lead-ins : ; | = ,), ${ROUNDS} rounds: nothing from inside a path or a quoted, back-ticked or bracketed span reaches the message; cleaning twice changes nothing`,
+      !bad.length && IN.length > 100 && OUT.length > 100, bad.join(" | "));
+  }
   { // golden
     const dir = join(APAD_DIR, "server", "fixtures", "reports"), names = readdirSync(dir).filter((n) => n.endsWith(".fault")).sort(), bad: string[] = [];
     const update = process.argv.includes("--update-golden");
@@ -135,6 +169,17 @@ try {
       if (got !== want) bad.push(`${n}: got ${JSON.stringify(got)}`);
       leakCheck(got, [], `golden ${n}`);
     }
+    // MED 3: the journal keeps the same allow-listed fields, so its signature is the report's for every fixture
+    const sigBad: string[] = [];
+    for (const n of names) {
+      const inp = JSON.parse(readFileSync(join(dir, n), "utf8")), pl: R.Places = { apadDir: inp.apadDir, playbookDir: inp.playbookDir, text: REAL.text }, i = inp.input;
+      const agent = i.kind === "agent-report", jd = join(base, `sig-${n}`);
+      const jr = new FaultJournal(jd, pl, FRESH.golden), sig = jr.add({ v: 1, source: agent ? "agent" : "server", kind: i.kind, errorClass: i.errorClass ?? "", errno: i.errno ?? "", message: i.message ?? "", frames: i.frames ?? [], where: i.where ?? "", time: Date.now(),
+        ...(agent ? { component: i.component, defect: i.defect } : {}) }, "r1");
+      const want = R.build(i, FRESH.golden, pl).sig;
+      if (sig !== want) sigBad.push(`${n}: journal ${sig}, report ${want}`);
+    }
+    check(`the journal's signature equals the report's for every fixture fault (${names.length})`, !sigBad.length && names.length >= 8, sigBad.join(" | "));
     check(`golden: the ${names.length} fixture faults (server/fixtures/reports/) give byte-exact titles and bodies (a fresh vocabulary: this checkout's half, the playbook's half from the fixed stand-in)`, names.length >= 4 && !bad.length, bad.join(" | "));
   }
   check("the leak check's content rules (secret shapes, this computer's secret values and home folder, the planted secrets) find nothing in any generated title or body", !leaks.length, leaks.slice(0, 8).join(", "));

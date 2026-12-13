@@ -1,6 +1,6 @@
-[report] apad crash: TypeError in server/sessions.ts:ended (v1-aabd3a0cceb9)
+[report] apad crash: TypeError in server/sessions.ts:ended (v1-b18cef93e950)
 <!-- apad-report v1 -->
-<!-- apad-sig: v1-aabd3a0cceb9 -->
+<!-- apad-sig: v1-b18cef93e950 -->
 **APAD problem report** (sent by APAD with the user's consent)
 | field | value |
 |---|---|
@@ -14,7 +14,7 @@
 | claudeCode | 2.1.325 |
 | errorClass | TypeError |
 | frames | `server/sessions.ts:ended` `server/sessions.ts:<other>` `<other>` |
-| message | `Cannot read properties of undefined (reading '…')` |
+| message | `Cannot read properties of undefined …` |
 | count | 2-5 |
 | sessions | 1 |
 | firstSeen | 0 |

@@ -5,8 +5,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attribute, FaultJournal, framesOf, fromError, parseRecord, places, RunMark, ENV_ERRNOS, type FaultRecord } from "../server/faults";
-import { mapFrame as schemaMap, type Places } from "../server/report-schema";
+import { attribute, FaultJournal, framesOf, fromError, fromInput, logFault, parseRecord, places, RunMark, ENV_ERRNOS, SAVE_MS, type FaultRecord } from "../server/faults";
+import { mapFrame as schemaMap, parseVocab, type Places } from "../server/report-schema";
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
@@ -37,7 +37,7 @@ try {
       ["component on a non-agent record", JSON.stringify({ ...rec(), component: "apad" })], ["inApad not a yes/no", JSON.stringify({ ...rec(), inApad: "yes" })]];
     const refused = bad.filter(([, t]) => parseRecord(t) !== null).map(([w]) => w);
     check("a record is checked once where it enters: a good one is taken, each malformed or oversized one (12 shapes) is refused", parseRecord(good)?.message === "x is not a function" && !refused.length, `taken anyway: ${refused.join(", ")}`);
-    const { d, j } = fresh(); j.dropped(); j.dropped();
+    const { d, j } = fresh(); j.dropped(); j.dropped(); j.flush();
     check("dropped records are counted, the count is kept across a restart and is never a fault row", new FaultJournal(d, PL, V).bad === 2 && new FaultJournal(d, PL, V).rows().length === 0, String(new FaultJournal(d, PL, V).bad));
   }
   { // frames of either system and of Python; the engine's own frames left out
@@ -59,7 +59,14 @@ try {
       ["top frame in APAD's program, no errno", { source: "server", kind: "exception", errno: "", topFrame: apadTop, component: "apad", sessions: 1 }, "apad"],
       ["a playbook tool's crash record", { source: "playbook", kind: "tool-crash", errno: "", topFrame: "bin/lock:main", component: "playbook", sessions: 1 }, "playbook"],
       ["a playbook tool's usage error", { source: "playbook", kind: "tool-usage", errno: "", topFrame: "bin/lock:main", component: "playbook", sessions: 1 }, "misuse"],
-      ["a quick exit whose reduced retry runs", { source: "server", kind: "session-start", errno: "", topFrame: "-", component: "apad", sessions: 1 }, "apad"],
+      ["a quick exit whose first stop named an APAD option and whose reduced retry runs", { source: "server", kind: "session-start", errno: "", evidence: true, topFrame: "-", component: "apad", sessions: 1 }, "apad"],
+      ["a quick exit whose reduced retry runs, its first stop naming no APAD option", { source: "server", kind: "session-start", errno: "", topFrame: "-", component: "apad", sessions: 1 }, "uncertain"],
+      ["an error code APAD does not know", { source: "server", kind: "exception", errno: "other", topFrame: apadTop, component: "apad", sessions: 1 }, "uncertain"],
+      ["an update put back with an error code APAD does not know", { source: "server", kind: "update", errno: "other", topFrame: "-", component: "apad", sessions: 1 }, "uncertain"],
+      ["an update put back with ENOSPC", { source: "server", kind: "update", errno: "ENOSPC", topFrame: "-", component: "apad", sessions: 1 }, "environment"],
+      ["fetch timing out (TimeoutError)", { source: "server", kind: "exception", errno: "", errorClass: "TimeoutError", topFrame: apadTop, component: "apad", sessions: 1 }, "environment"],
+      ["an API error from the request's own input (G1)", { source: "server", kind: "exception", errno: "", input: true, topFrame: apadTop, component: "apad", sessions: 1 }, "environment"],
+      ["a fault kept without a vocabulary", { source: "server", kind: "exception", errno: "", noVocab: true, topFrame: "<other>", component: "apad", sessions: 3 }, "uncertain"],
       ["a session that ended on its own", { source: "server", kind: "session-end", errno: "", topFrame: "-", component: "apad", sessions: 1 }, "claude-code"],
       ["EACCES inside the APAD folder", { source: "server", kind: "exception", errno: "EACCES", inApad: true, topFrame: apadTop, component: "apad", sessions: 1 }, "apad"],
       ["EACCES outside the APAD folder", { source: "server", kind: "exception", errno: "EACCES", inApad: false, topFrame: apadTop, component: "apad", sessions: 1 }, "environment"],
@@ -77,6 +84,12 @@ try {
     const e = fromError(Object.assign(new Error("no access"), { code: "EACCES", path: join(APAD_DIR, "server", "x") }), "exception");
     const e2 = fromError(Object.assign(new Error("no access"), { code: "EACCES", path: join(base, "x") }), "exception");
     check("a caught EACCES/EPERM says whether its path is inside the APAD folder", e.inApad === true && e2.inApad === false && e.errno === "EACCES", JSON.stringify([e.inApad, e2.inApad]));
+    const SW = await import("./swap");
+    const cs = [SW.causeOf(new SW.Locked("server/main.ts")), SW.causeOf(Object.assign(new Error("no space"), { code: "ENOSPC" })), SW.causeOf(Object.assign(new Error("odd"), { code: "EWEIRD" })), SW.causeOf(new TypeError("x is not a function"))];
+    check("G10: a swap step that fails says why: a file in use → environment; an error code → carried (ENOSPC, an unknown one), judged by the journal; no code → APAD's",
+      cs[0].cause === "environment" && cs[1].cause === "errno" && cs[1].errno === "ENOSPC" && cs[2].errno === "EWEIRD" && cs[3].cause === "apad" && !cs[3].errno, JSON.stringify(cs));
+    const inputs = [Object.assign(new Error("ENOENT: no such file or directory, scandir"), { code: "ENOENT", path: join(base, "chosen") }), new SyntaxError("JSON Parse error: Unexpected EOF")], own = [new TypeError("x is not a function"), Object.assign(new Error("gone"), { code: "ENOENT", path: join(APAD_DIR, "server", "x") })];
+    check("G1: an error of the request's own input (a path outside the APAD folder, a body that is not JSON) is told apart from APAD's own", inputs.every(fromInput) && !own.some(fromInput), JSON.stringify([inputs.map(fromInput), own.map(fromInput)]));
   }
   { // SPEC D123 section 6
     const { j } = fresh();
@@ -102,15 +115,44 @@ try {
   }
   { // persistence + file mode
     const { d, j } = fresh();
-    const s = j.add(rec(), "run-a", NOW); j.add(rec(), "run-b", NOW + H);
+    const s = j.add(rec(), "run-a", NOW); j.add(rec(), "run-b", NOW + H); j.flush();
     const again = new FaultJournal(d, PL, V), r = rowOf(again, s, NOW + H);
     const mode = WIN ? 0o600 : statSync(join(d, "faults", "journal.json")).mode & 0o777;
-    j.add(rec(), "run-c", NOW + 2 * H);
+    j.add(rec(), "run-c", NOW + 2 * H); j.flush();
     check("the journal is kept across a restart (counts, runs, first seen) and is private to this user (0600)", r?.count === 2 && r.sessions === 2 && r.firstSeen === NOW && mode === 0o600 && rowOf(new FaultJournal(d, PL, V), s, NOW + 2 * H).state === "ready",
       JSON.stringify({ r, mode: mode.toString(8) }));
     const { d: d2 } = fresh(); mkdirSync(join(d2, "faults"), { recursive: true }); require("node:fs").writeFileSync(join(d2, "faults", "journal.json"), "{garbage");
     const g = new FaultJournal(d2, PL, V); g.add(rec(), "r", NOW);
     check("an unreadable journal starts empty and is replaced by a good one", JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).v === 1 && g.rows(NOW).length === 1, readFileSync(join(d2, "faults", "journal.json"), "utf8").slice(0, 100));
+  }
+  { // MED 3: `where` is kept only mapped; MED 7: repeats are coalesced; LOW 8: faults kept without a vocabulary
+    const { d, j } = fresh();
+    const ag = (where: string) => rec({ source: "agent", kind: "agent-report", errorClass: "", message: "", frames: [], component: "apad", defect: "tool-bug", where });
+    const sA = j.add(ag(join(APAD_DIR, "server", "sessions.ts")), "s1", NOW), sB = j.add(ag("server/sessions.ts"), "s2", NOW), bad0 = j.bad;
+    const sC = j.add(ag(join(base, "Mark Project", "secret.md")), "s3", NOW), sD = j.add(ag("ZZ999"), "s3", NOW);
+    const ex = j.add(rec({ where: join(base, "Mark Project") }), "r", NOW);
+    const disk = readFileSync(join(d, "faults", "journal.json"), "utf8");
+    check("an agent's report keeps its where only as APAD's or the playbook's file or a rule id (an absolute path mapped, one signature with the relative form); one that maps to neither is refused and counted; no other record keeps a where",
+      sA === sB && j.entry(sA)?.where === "server/sessions.ts" && sC === "" && sD === "" && j.bad === bad0 + 2 && j.entry(ex)?.where === "" && !disk.includes("Mark Project") && !j.rows(NOW).some((r) => r.where.includes("Mark")),
+      JSON.stringify({ sA, sB, where: j.entry(sA)?.where, sC, sD, bad: [bad0, j.bad], ex: j.entry(ex)?.where }));
+    const { d: d2, j: j2 } = fresh();
+    const s = j2.add(rec(), "r1", NOW); const c0 = JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).entries[s]?.count;
+    for (let i = 0; i < 50; i++) j2.add(rec(), "r1", NOW + i);
+    const c1 = JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).entries[s]?.count;
+    j2.flush(); const c2 = JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).entries[s]?.count;
+    check(`a new signature is saved at once; its repeats are counted in memory and saved together (at most every ${SAVE_MS / 1000} s, and on exit)`, c0 === 1 && c1 === 1 && c2 === 51, JSON.stringify([c0, c1, c2]));
+    const errs: string[] = [], orig = console.error; console.error = (...a: unknown[]) => { errs.push(a.join(" ")); };
+    try { const r = rec({ message: "handler failed on every message" }); for (let i = 0; i < 20; i++) logFault("websocket handler failed", r, NOW + i * 1000); logFault("websocket handler failed", r, NOW + 61_000); } finally { console.error = orig; }
+    check("a fault logged on every message is one line a minute", errs.length === 2, JSON.stringify(errs.length));
+    const { d: d3 } = fresh();
+    const nv = new FaultJournal(d3, PL, parseVocab(""));
+    const n1 = nv.add(rec({ kind: "crash" }), "r1", NOW); nv.add(rec({ kind: "crash" }), "r2", NOW + H);
+    const row = rowOf(nv, n1, NOW + H), refused = nv.add(ag("server/sessions.ts"), "s1", NOW);
+    nv.flush();
+    const withV = new FaultJournal(d3, PL, V); withV.add(rec({ message: "after the vocabulary came" }), "r3", NOW + 2 * H); withV.flush();
+    const kept = Object.values(JSON.parse(readFileSync(join(d3, "faults", "journal.json"), "utf8")).entries) as any[];
+    check("faults kept without a vocabulary: marked, held (never ready to send, even repeated); an agent's report refused; dropped once a vocabulary is here",
+      row?.state === "held" && refused === "" && kept.length === 1 && !kept.some((e) => e.noVocab), JSON.stringify({ row: row && [row.state, row.why], refused, kept: kept.map((e) => [e.message, !!e.noVocab]) }));
   }
   { // storm breaker (distinct signatures: words of the vocabulary, as a report keeps them)
     const WORDS = ["access", "argument", "array", "buffer", "connection", "directory", "element", "iterator", "module", "operand", "socket"];
@@ -143,7 +185,7 @@ try {
 // ---- the capture points of a real server (SPEC D123 S3): test switches APAD_TEST_FAULT and a stand-in Claude Code ----
 async function serverPart() {
   const S = join(base, "srv"), home = join(S, "home"), st = join(S, "state"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), crashNow = join(S, "crash-now");
-  for (const d of [home, st, join(root, "quick-proj"), join(root, "crash-proj"), join(root, "closed-proj")]) mkdirSync(d, { recursive: true });
+  for (const d of [home, st, join(root, "quick-proj"), join(root, "named-proj"), join(root, "crash-proj"), join(root, "closed-proj")]) mkdirSync(d, { recursive: true });
   // the stand-in: answers the probe; in quick-proj it stops at once while APAD's options are on its command line and runs
   // without them; in crash-proj it runs until told, then ends with an error code; elsewhere it runs until closed
   require("node:fs").writeFileSync(fake, `const a = process.argv.slice(2), here = require("node:path").basename(process.cwd());
@@ -151,6 +193,7 @@ if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exi
 if (a[0] === "--help") { console.log("Usage: claude [options]\\nOptions:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --allowedTools\\n  --disallowedTools"); process.exit(0); }
 if (a[0] === "auth") { console.log('{"loggedIn":true,"authMethod":"claude.ai"}'); process.exit(0); }
 if (here === "quick-proj" && a.includes("--settings")) { console.log("refusing an option"); process.exit(3); }
+if (here === "named-proj" && a.includes("--settings")) { console.log("error: unknown option '--settings'"); process.exit(3); }
 console.log("stand-in Claude Code running");
 setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync(${JSON.stringify(crashNow)})) process.exit(7); }, 100);
 `);
@@ -186,23 +229,28 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   if (!s1.up) { check("server: the test server started", false, s1.log().slice(-800)); return; }
   const h = await s1.call("GET", "/api/health");
   const quick = (await s1.call("POST", "/api/sessions", { path: join(root, "quick-proj") })).j?.session;
+  const named = (await s1.call("POST", "/api/sessions", { path: join(root, "named-proj") })).j?.session;
   const crash = (await s1.call("POST", "/api/sessions", { path: join(root, "crash-proj") })).j?.session;
   const closed = (await s1.call("POST", "/api/sessions", { path: join(root, "closed-proj") })).j?.session;
   let qi: any = null; for (let i = 0; i < 60 && !(qi = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === quick?.id && x.state === "ended")); i++) await Bun.sleep(100);
   const retry = qi?.quickExit ? (await s1.call("POST", `/api/sessions/${quick.id}/retry-reduced`, { cols: 100, rows: 30 })).j?.session : null;
+  let ni: any = null; for (let i = 0; i < 60 && !(ni = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === named?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  const retry2 = ni?.quickExit ? (await s1.call("POST", `/api/sessions/${named.id}/retry-reduced`, { cols: 100, rows: 30 })).j?.session : null;
   await Bun.sleep(QUICK + 1500); // past the quick-exit time: the crash is not a quick exit, the reduced retry "runs"
   require("node:fs").writeFileSync(crashNow, "");
   if (closed) await s1.call("POST", `/api/sessions/${closed.id}/kill`);
   if (retry) await s1.call("DELETE", `/api/sessions/${retry.id}`); // dismissed while running: ended by APAD, not a fault
+  if (retry2) await s1.call("DELETE", `/api/sessions/${retry2.id}`);
   let ci: any = null; for (let i = 0; i < 60 && !(ci = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === crash?.id && x.state === "ended")); i++) await Bun.sleep(100);
   await Bun.sleep(400);
   const r1 = await s1.rows();
   const api = find(r1, (r) => r.kind === "exception" && r.topFrame === "server/main.ts:testFaultThrow");
   check("server: an API route that throws (APAD_TEST_FAULT=api) → its answer says so, the fault is listed: exception, TypeError, top frame server/main.ts:testFaultThrow, APAD's, waiting for a repeat",
     h.status === 500 && /APAD could not do that/.test(h.j?.error ?? "") && api?.errorClass === "TypeError" && api.who === "apad" && api.state === "waiting" && /^v1-[0-9a-f]{12}$/.test(api.sig), JSON.stringify({ h, api }));
-  const g5 = find(r1, (r) => r.kind === "session-start");
-  check("server: a session that stopped right away with APAD's options and runs without them (a stand-in Claude Code) → session-start, APAD's",
-    !!qi?.quickExit && retry?.reduced === true && g5?.who === "apad" && g5.count === 1, JSON.stringify({ qi: qi && { quickExit: qi.quickExit }, retry: retry && { reduced: retry.reduced }, g5 }));
+  const g5 = r1.filter((r) => r.kind === "session-start");
+  check("server: sessions that stopped right away with APAD's options and run without them (a stand-in Claude Code) → session-start; APAD's only when the first stop named an APAD option (--settings), else held (not sure)",
+    !!qi?.quickExit && retry?.reduced === true && !!ni?.quickExit && retry2?.reduced === true && g5.length === 2 && g5.some((r) => r.who === "apad") && g5.some((r) => r.who === "uncertain" && r.state === "held"),
+    JSON.stringify({ qi: qi && { quickExit: qi.quickExit }, ni: ni && { quickExit: ni.quickExit }, g5 }));
   const ends = r1.filter((r) => r.kind === "session-end");
   check("server: a stand-in Claude Code that ends on its own with an error code → Claude Code's, never ready to send; a session closed by the user and one dismissed while running add nothing",
     ci?.exitCode === 7 && ends.length === 1 && ends[0].who === "claude-code" && ends[0].state === "claude-code" && ends[0].count === 1, JSON.stringify({ ci: ci && { exitCode: ci.exitCode, endReason: ci.endReason }, ends }));
@@ -231,6 +279,35 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   const again = find(await s5.rows(), (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
   check("server: after a clean stop the next start records nothing new", again?.count === 1, JSON.stringify(again));
   await stop(s5);
+
+  // 4 (G7): a viewer whose attach throws is closed and unregistered; a live send that throws closes that viewer, and the
+  // scrollback still holds the bytes, so the next attach replays them (APAD_TEST_FAULT=viewer)
+  const s6 = await start("viewer");
+  const ses = (await s6.call("POST", "/api/sessions", { path: join(root, "closed-proj") })).j?.session;
+  const wsUrl = (readFileSync(join(st, "url"), "utf8").trim().replace(/^http/, "ws").replace(/\/\?token=.*/, "")) + `/ws/${ses?.id}?token=${encodeURIComponent(readFileSync(join(st, "token"), "utf8").trim())}`;
+  const connect = () => new Promise<{ ws: WebSocket; closed: Promise<number>; text: () => string }>((res) => {
+    const ws = new WebSocket(wsUrl); ws.binaryType = "arraybuffer"; let txt = ""; const dec = new TextDecoder();
+    const closed = new Promise<number>((r) => ws.addEventListener("close", (e) => r((e as CloseEvent).code)));
+    ws.addEventListener("message", (e) => { txt += typeof e.data === "string" ? e.data : dec.decode(e.data as ArrayBuffer); });
+    ws.addEventListener("open", () => res({ ws, closed, text: () => txt })); ws.addEventListener("error", () => res({ ws, closed, text: () => txt }));
+  });
+  const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, Bun.sleep(ms).then(() => null)]);
+  for (let i = 0; i < 50 && !((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id && x.hasScreen); i++) await Bun.sleep(100);
+  const w1 = await connect(), c1 = await within(w1.closed, 5000);
+  await Bun.sleep(200);
+  const v1 = ((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id)?.viewers;
+  const w2 = await connect(); for (let i = 0; i < 50 && !w2.text().includes("replayed"); i++) await Bun.sleep(100);
+  w2.ws.send(new TextEncoder().encode("echoedqword\r"));
+  const c2 = await within(w2.closed, 5000);
+  const w3 = await connect(); for (let i = 0; i < 50 && !w3.text().includes("replayed"); i++) await Bun.sleep(100);
+  const replay = w3.text(); w3.ws.close();
+  await Bun.sleep(300);
+  const r6 = await s6.rows(), att = find(r6, (r) => r.topFrame === "server/sessions.ts:attach"), out = find(r6, (r) => r.topFrame === "server/sessions.ts:output");
+  check("server (G7): an attach that throws → the socket is closed (1011) and not left registered; a live send that throws → that viewer is closed (1011) and the next attach replays the bytes; both listed as APAD's",
+    c1 === 1011 && v1 === 0 && c2 === 1011 && replay.includes("echoedqword") && att?.who === "apad" && out?.who === "apad",
+    JSON.stringify({ c1, v1, c2, replay: replay.slice(-200), rows: r6.map((r) => [r.kind, r.topFrame, r.who]) }));
+  if (ses) await s6.call("POST", `/api/sessions/${ses.id}/kill`);
+  await stop(s6);
 }
 const failed = results.filter((r) => !r).length;
 console.log(`faults: ${results.length - failed}/${results.length} passed`);

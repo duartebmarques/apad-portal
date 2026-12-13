@@ -8,6 +8,7 @@ import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, replaceFile, WIN } from "./os";
 import { fromError, noteFault, plainFault } from "./faults";
+import { testSwitch } from "./testswitch";
 import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
@@ -143,6 +144,8 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
 // QG-05: tasks whose output carries a secret (setup-token prints the portable sign-in token; claude-login shows
 // a sign-in link and code, D60): their screen is never written to disk (no final screen, no periodic
 // snapshot) and leaves memory when the session is closed
+/** D123 G5: the options APAD adds (and a reduced retry leaves out), as Claude Code would name them in an error. */
+const APAD_OPTION = /(^|[^\w-])--(settings|remote-control|session-id|allowedTools|allowed-tools|disallowedTools|disallowed-tools|append-system-prompt(-file)?)(?![\w-])/;
 /** R12: a session that ends within this time of its start (not closed by the user) stopped right away. */
 const QUICK_MS = WIN ? 8000 : 4000; // ConPTY + a cold start are slower on Windows
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
@@ -152,6 +155,8 @@ export type State = "live" | "ended" | "interrupted";
 export interface Meta {
   id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
   reduced?: boolean; quickExit?: boolean; dropped?: string[];
+  /** D123 G5: the session this retry replaces named one of APAD's options in its last output (the evidence that they broke its start) */
+  reducedEvidence?: boolean;
   mode: Mode; resumeId: string | null; extra: string[];
   claudeSessionId: string | null; transcriptPath: string | null;
   startedAt: string; endedAt: string | null; exitCode: number | null; state: State;
@@ -246,7 +251,7 @@ export class Session {
     });
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
     // D123 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
-    if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) noteFault(plainFault("session-start", "Claude Code stopped right away with the options APAD adds and runs without them"), this.id); }, QUICK_MS + 500).unref?.();
+    if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, QUICK_MS + 500).unref?.();
   }
 
   /** QG-06: the helper and the sync session get the portable token only when it is the ONLY sign-in (a machine
@@ -278,15 +283,30 @@ export class Session {
       this.tokTail = (this.tokTail + new TextDecoder().decode(copy).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")).slice(-64);
       if (this.tokTail.includes("sk-ant-oat")) { this.meta.tokenShown = true; this.tokTail = ""; }
     }
+    // D123 G7: modes first, then the scrollback, then each viewer on its own: a throw anywhere leaves the scrollback and
+    // the modes agreeing, and a viewer that missed these bytes is closed so it reattaches with a whole replay
+    let failed: unknown = null;
+    try { this.trackModes(copy); } catch (e) { failed = e; }
     this.ring.push(copy);
     this.ringBytes += copy.byteLength;
     while (this.ringBytes > cap && this.ring.length > 1) {
       this.ringBytes -= this.ring.shift()!.byteLength;
       this.truncated = true;
     }
-    this.trackModes(copy);
     this.snapDirty = true;
-    for (const v of this.viewers) this.sendTo(v, copy);
+    for (const v of [...this.viewers]) {
+      try {
+        if (testSwitch("APAD_TEST_FAULT") === "viewer" && this.viewerFaults === 1) { this.viewerFaults = 2; throw new TypeError("test fault switch: sending to a viewer failed"); }
+        this.sendTo(v, copy);
+      } catch (e) { failed ??= e; try { v.close(1011, "resync"); } catch {} }
+    }
+    if (failed) throw failed;
+  }
+  /** The last output as plain text (escape sequences left out), at most `n` bytes of it. */
+  tailText(n = 4096): string {
+    const parts: Uint8Array[] = []; let got = 0;
+    for (let i = this.ring.length - 1; i >= 0 && got < n; i--) { parts.unshift(this.ring[i]); got += this.ring[i].byteLength; }
+    return new TextDecoder().decode(Buffer.concat(parts.map((p) => Buffer.from(p))).subarray(-n)).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g, "");
   }
 
   private trackModes(data: Uint8Array) {
@@ -353,8 +373,12 @@ export class Session {
     if (v) v.send(JSON.stringify({ type: "role", responder: true }));
   }
 
+  /** D123 test switch APAD_TEST_FAULT=viewer (test runs only): the first attach throws (after the viewer is added),
+   *  then the first live send to a viewer throws */
+  private viewerFaults = 0;
   attach(v: Viewer) {
     this.viewers.add(v);
+    if (testSwitch("APAD_TEST_FAULT") === "viewer" && this.viewerFaults === 0) { this.viewerFaults = 1; throw new TypeError("test fault switch: attaching a viewer failed"); }
     v.data.nudgePending = this.running && this.ringBytes > 0;
     v.send(JSON.stringify({ type: "attached", id: this.id, cols: this.cols, rows: this.rows,
       running: this.running, state: this.meta.state, exitCode: this.meta.exitCode, truncated: this.truncated,
@@ -795,6 +819,7 @@ export class SessionManager {
     const m = old.meta;
     // QG-14: one retry only, enforced here (not just in the portal)
     if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Health"), { status: 409 });
+    const evidence = APAD_OPTION.test(old.tailText()); // D123 G5: the first exit named one of APAD's options
     let s: Session;
     if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
@@ -806,6 +831,7 @@ export class SessionManager {
       s = this.create({ path: m.path, name: m.name, cols, rows, mode: m.mode === "resume" ? "resume" : m.mode, resumeId: m.resumeId, extra: m.extra, label: m.label, reduced: true });
       void this.remove(id);
     }
+    s.meta.reducedEvidence = evidence;
     return s;
   }
 
