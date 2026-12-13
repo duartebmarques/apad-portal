@@ -28,6 +28,7 @@ const INIT = `(() => {
   window.open = (u) => { window.__opened.push(String(u)); return null; };
   window.fetch = async (u, o) => {
     const path = String(u).split('?')[0]; if (path.startsWith('/api/')) window.__calls.push({ m: (o && o.method) || 'GET', p: path, b: path === '/api/faults' && o ? o.body : undefined });
+    if (path === '/api/reports/preview' && window.__delayPreview) { const ms = window.__delayPreview; window.__delayPreview = 0; await new Promise((ok) => setTimeout(ok, ms)); }
     const r = await f(u, o);
     if (path === '/api/reports/preview' && window.__tamperOnce && r.ok) { window.__tamperOnce = false; const j = await r.clone().json(); j.hash = '0'.repeat(64); return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }
     return r;
@@ -101,6 +102,20 @@ setInterval(() => {}, 1000);
     await clickIn(rowSel(sigReady, "rep-pv-close")); await Bun.sleep(200);
     const closed = JSON.parse(String(await p.ev(`JSON.stringify({ pv: !!document.querySelector('#rep-list .rep-pv'), focus: document.activeElement && document.activeElement.className })`)));
     check("problem reports page: Close hides the text again and puts the focus back on its row's button", !closed.pv && closed.focus === "rep-show", JSON.stringify(closed));
+    // a preview closed, or another row's opened, while it loads: its late answer is dropped (no error, no wrong text)
+    const fA = await calls("/api/faults");
+    await p.ev(`window.__delayPreview = 800; 1`); await clickIn(rowSel(sigReady, "rep-show")); await Bun.sleep(100); await clickIn(rowSel(sigReady, "rep-show")); await Bun.sleep(1300);
+    const closedLate = JSON.parse(String(await p.ev(`JSON.stringify({ pv: !!document.querySelector('#rep-list .rep-pv'), faults: window.__calls.filter((c)=>c.p==='/api/faults').length })`)));
+    await p.ev(`window.__delayPreview = 800; 1`); await clickIn(rowSel(sigReady, "rep-show")); await Bun.sleep(100); await clickIn(rowSel(sigLink, "rep-show"));
+    await p.waitFor(`document.querySelector('${rowSel(sigLink, "rep-pv-body")}')`, 5000); await Bun.sleep(1200);
+    const other = JSON.parse(String(await p.ev(`JSON.stringify({ rows: [...document.querySelectorAll('#rep-list .rep-pv')].map((b)=>b.closest('li').dataset.sig), body: (document.querySelector('${rowSel(sigLink, "rep-pv-body")}')||{}).textContent||'', faults: window.__calls.filter((c)=>c.p==='/api/faults').length })`)));
+    // Copy where the browser gives no clipboard (plain http from another device): the fallback, said, no error
+    await p.ev(`(()=>{Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true});document.querySelector('${rowSel(sigLink, "rep-pv-copy")}').click();return 1})()`);
+    const copyMsg = await p.waitFor(`/Copied|did not allow copying/.test((document.querySelector('${rowSel(sigLink, "rep-pv-msg")}')||{}).textContent||'')`, 3000);
+    await Bun.sleep(300); const fB = await calls("/api/faults");
+    await clickIn(rowSel(sigLink, "rep-pv-close"));
+    check("problem reports page: a preview closed while it loads stays closed and its late answer throws nothing; another row opened meanwhile keeps its own text; Copy without a clipboard falls back and says so; no page error is recorded",
+      !closedLate.pv && closedLate.faults === fA && other.rows.join() === sigLink && other.body.includes(sigLink) && !other.body.includes(sigReady) && copyMsg && fB === fA, JSON.stringify({ fA, fB, closedLate, other: { rows: other.rows, hasWait: other.body.includes(sigLink), hasReady: other.body.includes(sigReady) }, copyMsg }));
     await p.ev(`(()=>{document.getElementById('rep-notnow').click();return 1})()`); await Bun.sleep(200);
     const nn = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, line: !document.getElementById('rep-off').hidden, focus: document.activeElement && document.activeElement.id })`)));
     await shot(p, "reports-off");

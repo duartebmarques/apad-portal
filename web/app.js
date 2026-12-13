@@ -1862,10 +1862,11 @@
   }
   const repPvUrl = (sig, link) => `/api/reports/preview?sig=${encodeURIComponent(sig)}${link ? "&path=link" : ""}`;
   async function repPreview(sig, send, link) {
-    repPv = { sig, data: null, send, link: !!link, msg: "Loading…" }; repNote = null; renderReports();
-    try { repPv.data = await api(repPvUrl(sig, link)); repPv.msg = ""; }
-    catch (e) { if (e.message === "unauthorized") return; repPv.msg = artWhy(e); repPv.err = true; }
-    if (!repPv || repPv.sig !== sig) return;
+    const me = { sig, data: null, send, link: !!link, msg: "Loading…" }; repPv = me; repNote = null; renderReports();
+    let data = null, msg = "", err = false;
+    try { data = await api(repPvUrl(sig, link)); } catch (e) { if (e.message === "unauthorized") return; msg = artWhy(e); err = true; }
+    if (repPv !== me) return; // closed, or another preview opened, while this one loaded: its answer is dropped
+    me.data = data; me.msg = msg; me.err = err;
     renderReports(); const box = $("rep-list").querySelector(`li[data-sig="${sig}"] .rep-pv`); if (box) box.focus();
   }
   async function repSend(sig) {
@@ -1875,12 +1876,12 @@
     try {
       const r = await api("/api/reports/send", { method: "POST", body: JSON.stringify({ sig, ...(p.data.hash ? { hash: p.data.hash } : {}), ...(viaLink ? { path: "link" } : {}) }) });
       if (repHttps(r.open)) window.open(r.open, "_blank", "noopener,noreferrer");
-      repPv = null; repNote = { sig, text: r.state === "fix-coming" && !r.open ? "This problem is already fixed: the fix is on its way in a coming version of APAD. Nothing was sent." : r.text, open: r.open };
+      if (repPv === p) repPv = null; repNote = { sig, text: r.state === "fix-coming" && !r.open ? "This problem is already fixed: the fix is on its way in a coming version of APAD. Nothing was sent." : r.text, open: r.open };
     } catch (e) {
       if (e.message === "unauthorized") { repBusy = false; return; }
       if (e.status === 409 && e.body && e.body.state === "changed") {
         // the text is no longer the one shown (the problem happened again, an issue was found or is gone): show it again
-        try { p.data = await api(repPvUrl(sig, p.link)); p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
+        try { const d = await api(repPvUrl(sig, p.link)); p.data = d; p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
         catch (e2) { p.data = null; p.msg = artWhy(e2); p.err = true; }
       } else { p.msg = artWhy(e); p.err = true; }
     }
@@ -1922,10 +1923,20 @@
     else if (b.classList.contains("rep-one")) repDismiss(x, "one");
     else if (b.classList.contains("rep-kind")) repDismiss(x, "kind");
     else if (b.classList.contains("rep-pv-close")) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show, .rep-send" }); }
-    else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) { const d = repPv.data; navigator.clipboard.writeText(`${d.title}\n\n${d.body}`).then(() => { if (repPv) { repPv.msg = "Copied."; repPv.err = false; renderReports({ sig: x.sig, sel: ".rep-pv-copy" }); } }, () => {}); }
+    else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) repCopy(repPv, x.sig);
     else if (b.classList.contains("rep-pv-send")) repSend(x.sig);
     else if (b.classList.contains("rep-pv-alt")) repPreview(x.sig, true, true);
   });
+  // Copy the text: the clipboard where the browser offers it (not on plain http from another device), else the
+  // browser's copy command; said either way, as the terminal's Copy does
+  async function repCopy(p, sig) {
+    const d = p.data, t = `${d.title}\n\n${d.body}`; let ok = false;
+    try { await navigator.clipboard.writeText(t); ok = true; } catch {
+      try { const a = document.createElement("textarea"); a.value = t; a.setAttribute("readonly", ""); a.style.position = "fixed"; a.style.opacity = "0"; document.body.append(a); a.select(); ok = document.execCommand("copy"); a.remove(); } catch {}
+    }
+    if (repPv !== p) return;
+    p.msg = ok ? "Copied." : "This browser did not allow copying: use its own Copy"; p.err = !ok; renderReports({ sig, sel: ".rep-pv-copy" });
+  }
   // Escape closes an open preview (and only that), as it would close a dialog
   $("rep-list").addEventListener("keydown", (e) => { if (e.key === "Escape" && repPv && e.target.closest(".rep-pv")) { e.preventDefault(); e.stopPropagation(); const sig = repPv.sig; repPv = null; renderReports({ sig, sel: ".rep-show, .rep-send" }); } });
   $("rep-ask").onclick = () => repMode("ask", () => $("rep-mode-ask"));
