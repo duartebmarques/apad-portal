@@ -264,7 +264,7 @@ export class Session {
     // the server's poll, removed with the session's other usage files; PLAYBOOK_FAULT_PRODUCT=apad lets the playbook's
     // report-defect take `--component apad`
     const faultDir = join(this.mgr.usageDir, `${this.id}.faults`);
-    try { mkdirSync(faultDir, { recursive: true, mode: 0o700 }); env.PLAYBOOK_FAULT_DIR = faultDir; env.PLAYBOOK_FAULT_PRODUCT = "apad"; } catch { delete env.PLAYBOOK_FAULT_DIR; delete env.PLAYBOOK_FAULT_PRODUCT; }
+    try { mkdirSync(faultDir, { recursive: true, mode: 0o700 }); env.PLAYBOOK_FAULT_DIR = faultDir; env.PLAYBOOK_FAULT_PRODUCT = "apad"; this.mgr.faultDirs.add(this.id); } catch { delete env.PLAYBOOK_FAULT_DIR; delete env.PLAYBOOK_FAULT_PRODUCT; }
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
@@ -347,6 +347,7 @@ export class Session {
     // reports a kill as 1); a quick exit is R12's (above), a task's end its own result. Claude Code's, never sent.
     if (!this.mgr.stopping && !this.meta.closedByUser && !this.killed && !this.meta.quickExit && this.meta.mode !== "task" && (code !== 0 || signal))
       noteFault(plainFault("session-end", signal ? "Claude Code was stopped by a signal" : "Claude Code ended with an error code"), this.id);
+    queueMicrotask(() => { try { this.mgr.onEnded(this); } catch {} }); // D123 S8: its fault folder collected
     // let the last PTY output drain to viewers before closing it and announcing the exit
     setTimeout(() => {
       try { this.proc?.terminal?.close(); } catch {}
@@ -553,6 +554,10 @@ export class SessionManager {
   private probe: Timer | null = null;
   onStateWarning: () => void = () => {};
   onStarted: (s: Session) => void = () => {};
+  /** D123 S8: a session ended (its fault folder is collected one last time) */
+  onEnded: (s: Session) => void = () => {};
+  /** D123 S8: sessions whose fault folder was made (the server's slow fallback reads only these; none = no work) */
+  readonly faultDirs = new Set<string>();
   stateWarnings() { return [...this.warnings, ...(this.saveError ? [this.saveError] : [])]; }
   private setSaveError(e: unknown | null) {
     const msg = e ? `cannot write session state in ${this.state} (${(e as any).code ?? (e as Error).message}) — sessions will not survive a restart` : null;
@@ -989,6 +994,7 @@ export class SessionManager {
     for (const v of s.viewers) v.close(1000, "session removed");
     rmSync(join(this.screens, `${id}.bin`), { force: true });
     rmSync(this.promptFile(id), { force: true });
+    this.faultDirs.delete(id);
     this.usage.forget(id);
     this.changed();
     return true;

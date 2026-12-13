@@ -15,8 +15,9 @@
 //  limits    3 new issues and 10 comments a day; one comment per signature (again only from a newer version); the
 //            storm breaker of server/faults.ts; a 403/429 rate-limit answer backs off 1 h; the outbox
 //            (<state>/faults/outbox/) is retried at start and every 15 min while not empty; APAD_NO_FETCH honoured.
-//  eligible  only an install whose program files match its program manifest (the update core's hashes), or a
-//            development checkout whose signed-in login owns the release repository (SPEC D123 e, Q7).
+//  eligible  only an install whose program files match its PUBLISHED release's manifest (fetched as the update core
+//            trusts a release: package + SHA256SUMS; not fetchable = held), or a development checkout whose signed-in
+//            login owns the release repository (SPEC D123 e, Q7).
 //  state     <state>/faults/reports.json (0600, written whole by tmp + rename): mode, the first confirmation, what was
 //            sent, what the user dismissed, what GitHub answered about each signature, the day's counts.
 // Same code on Linux and Windows (the rename retries on Windows: os.ts replaceFile; the browser is opened by the page).
@@ -26,7 +27,7 @@ import { join } from "node:path";
 import { checkWrite, kind as folderKind, MANIFEST_NAME, programList, walk } from "./layout";
 import { replaceFile } from "./os";
 import { api, type Answer } from "./github";
-import { auth as authOf, movedTo, tagFor, type Auth } from "./release";
+import { auth as authOf, movedTo, releaseManifest, tagFor, type Auth } from "./release";
 import { build, buildComment, securitySite, validate, validTitle, VERSION_RE, type Input, type Vocab } from "./report-schema";
 import { STATE_TEXT as FAULT_TEXT, type FaultJournal, type Row as FaultRow } from "./faults";
 import { homeForms, localValues, Scanner } from "../tools/leak-check";
@@ -45,7 +46,7 @@ export type RowState = keyof typeof STATE_TEXT;
 /** Why this APAD does not send reports (SPEC D123 e, Q7): the page's words for each key. */
 export const NOT_ELIGIBLE = {
   modified: "This APAD's program files differ from the release, so it does not send reports.",
-  "no-manifest": "This APAD is a plain copy without its program list, so it does not send reports.",
+  "no-manifest": "This APAD's program files could not be checked against its published release (no program list here, or the release's list could not be fetched), so it does not send reports yet.",
   "dev-not-owner": "This development copy sends reports only when its GitHub sign-in owns APAD's repository.",
   "dev-no-signin": "This development copy sends reports only with a GitHub sign-in that owns APAD's repository.",
 } as const;
@@ -86,6 +87,8 @@ export interface Deps {
   now?: () => number;
   /** the repositories (tests: a stand-in's); absent = the install's manifest or the checkout's origin, the playbook's origin */
   repos?: { apad: string; playbook: string };
+  /** the published manifest of a release (default: release.ts releaseManifest; tests may pass their own) */
+  releaseManifest?: typeof releaseManifest;
   /** tests only: changes a built body before the check (proves that a body failing the check is never sent) */
   tamper?: (body: string) => string;
 }
@@ -97,29 +100,36 @@ interface StateFile {
   done: Record<string, Done[]>; sent: { sig: string; what: "issue" | "comment" | "private"; n?: number; url: string; date: string }[];
   issues: Record<string, Issue>; held: Record<string, "privacy">; opened: Record<string, Opened>; cannotFile: string[];
   day: { date: string; issues: number; comments: number }; backoffUntil: number;
+  /** Q7: the published manifest of this release could not be fetched at the last send: ready rows are held */
+  manifestHeld: boolean;
 }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
-  state: RowState; stateText: string; why: string; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
+  state: RowState; stateText: string; why: string; reason?: "no-manifest"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
 }
 export interface Preview { repo: string; title: string; body: string; path: "api" | "link"; linkUrl?: string; private: boolean }
 type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState };
 
-const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0 });
+const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false });
 const SUPPRESS = ["not-apad", "cannot-reproduce", "invalid-report"];
 const SIG = /^v1-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
-/** Q7: do this folder's program files match its program manifest (every listed file there with its hash, every
- *  program file listed)? null = yes, else the reason key. A development checkout is judged by its sign-in instead. */
-export function unmodified(dir: string): NotEligible | null {
-  let m: any; try { m = JSON.parse(readFileSync(join(dir, MANIFEST_NAME), "utf8")); } catch { return "no-manifest"; }
-  if (!m?.files || typeof m.files !== "object") return "no-manifest";
-  for (const [f, e] of Object.entries<any>(m.files)) { try { if (sha(join(dir, ...f.split("/"))) !== e?.sha256) return "modified"; } catch { return "modified"; } }
-  const files: string[] = []; // what is on disk under the program's entries, each one listed
-  for (const e of programList(dir).filter((x) => x.tag === "program")) walk(dir, e.path, files);
-  return files.length > 0 && files.every((f) => f === MANIFEST_NAME || Object.hasOwn(m.files, f)) && VERSION_RE.test(tagFor(String(m.committed ?? ""), String(m.commit ?? ""))) ? null : "modified";
+/** The release an install says it is (its own program manifest: tag, commit, repository); null = none. Only names the
+ *  release to check against: the files are judged by the published manifest (unmodified). */
+export function installRelease(dir: string): { tag: string; commit: string; repo: string } | null {
+  let m: any; try { m = JSON.parse(readFileSync(join(dir, MANIFEST_NAME), "utf8")); } catch { return null; }
+  const commit = String(m?.commit ?? ""), tag = tagFor(String(m?.committed ?? ""), commit);
+  return /^[0-9a-f]{40}$/.test(commit) && VERSION_RE.test(tag) ? { tag, commit, repo: REPO.test(String(m?.repo ?? "")) ? movedTo(m.repo, dir) : "" } : null;
+}
+/** Q7: do this folder's program files match the PUBLISHED release's manifest `files` (path → sha256): every listed
+ *  file there with its hash, every file under the program entries of PROGRAM.files listed? null = yes. */
+export function unmodified(dir: string, files: Record<string, string>): "modified" | null {
+  for (const [f, h] of Object.entries(files)) { if (f === MANIFEST_NAME) continue; try { if (sha(join(dir, ...f.split("/"))) !== h) return "modified"; } catch { return "modified"; } }
+  const found: string[] = [];
+  for (const e of programList(dir).filter((x) => x.tag === "program")) walk(dir, e.path, found);
+  return found.length > 0 && found.every((f) => f === MANIFEST_NAME || Object.hasOwn(files, f)) ? null : "modified";
 }
 /** "owner/name" of a folder's git origin on GitHub (followed through the program's move map), or "". */
 export function originRepo(dir: string, apadDir: string): string {
@@ -144,7 +154,7 @@ export class Reporter {
     const e = empty(), arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === "string") : []), obj = (x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? x as any : {});
     return { ...e, mode: MODES.includes(j.mode) ? j.mode : "off", firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
       done: obj(j.done), sent: Array.isArray(j.sent) ? j.sent : [], issues: obj(j.issues), held: obj(j.held), opened: obj(j.opened), cannotFile: arr(j.cannotFile),
-      day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0 };
+      day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true };
   }
   private save() {
     mkdirSync(join(this.d.state, "faults"), { recursive: true, mode: 0o700 });
@@ -168,17 +178,42 @@ export class Reporter {
     return l;
   }
   private elig: { at: number; v: NotEligible | null } | null = null;
-  /** Q7. A development checkout: its sign-in's login must own APAD's repository (asked only while reporting is on). */
-  async eligible(): Promise<NotEligible | null> {
+  /** Q7, without asking GitHub. A development checkout: its sign-in's login must own APAD's repository (asked only
+   *  while reporting is on). An install: its files against the published release's manifest when that was fetched for
+   *  this release (kept in faults/release-manifest.json); not fetched yet = "unchecked" (send checks it first). */
+  async eligible(): Promise<NotEligible | "unchecked" | null> {
     if (folderKind(this.d.apadDir) === "dev") {
       if (this.s.mode === "off") return "dev-no-signin";
       const a = this.signIn(); if (!a) return "dev-no-signin";
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
       return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
     }
+    const rel = installRelease(this.d.apadDir); if (!rel) return "no-manifest";
+    const pub = this.published(); if (!pub || pub.tag !== rel.tag) return "unchecked";
     if (this.elig && this.now() - this.elig.at < 10 * 60_000) return this.elig.v;
-    this.elig = { at: this.now(), v: unmodified(this.d.apadDir) };
+    this.elig = { at: this.now(), v: unmodified(this.d.apadDir, pub.files) };
     return this.elig.v;
+  }
+  private get pubFile() { return join(this.d.state, "faults", "release-manifest.json"); }
+  private published(): { tag: string; files: Record<string, string> } | null {
+    try { const j = JSON.parse(readFileSync(this.pubFile, "utf8")); return typeof j?.tag === "string" && j.files && typeof j.files === "object" ? j : null; } catch { return null; }
+  }
+  /** At send time: the published manifest of this install's release, fetched once (as the update core trusts a release:
+   *  its package and SHA256SUMS), then the files judged against it. null = eligible; "no-manifest" = it could not be had
+   *  (the report is held). */
+  private async verifyInstall(): Promise<NotEligible | null> {
+    const e = await this.eligible();
+    if (e !== "unchecked") return e;
+    const rel = installRelease(this.d.apadDir)!, repo = rel.repo || this.repoFor("apad");
+    const r = await (this.d.releaseManifest ?? releaseManifest)(repo, rel.tag, this.signIn());
+    if (!r.ok || r.manifest.commit !== rel.commit) return "no-manifest";
+    const files: Record<string, string> = {};
+    for (const [f, x] of Object.entries<any>(r.manifest.files ?? {})) if (typeof x?.sha256 === "string") files[f] = x.sha256;
+    mkdirSync(join(this.d.state, "faults"), { recursive: true, mode: 0o700 });
+    checkWrite(this.pubFile, "problem reports", this.d.apadDir);
+    writeFileSync(this.pubFile, JSON.stringify({ tag: rel.tag, files }) + "\n", { mode: 0o600 });
+    this.elig = null;
+    return (await this.eligible()) as NotEligible | null;
   }
   private repos: Record<string, string> = {};
   /** APAD's repository (the install's manifest, or a checkout's origin) or the playbook's (its origin); "" = unknown. */
@@ -252,12 +287,12 @@ export class Reporter {
   }
   /** GET /api/reports */
   async list(): Promise<object> {
-    const now = this.now(), notE = await this.eligible(), a = this.signIn(), paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
+    const now = this.now(), e0 = await this.eligible(), notE = e0 === "unchecked" ? null : e0, a = this.signIn(), paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
     const login = a && this.s.mode !== "off" ? await this.loginOf(a) : "";
     const rows: ReportRow[] = this.d.journal.rows(now).map((r) => {
-      const state = this.stateOf(r), iss = this.s.issues[r.sig];
-      const canSend = this.s.mode !== "off" && !notE && !paused && ["ready", "signin", "queued", "opened"].includes(state) && !!this.repoFor(r.component) && !!this.vocab();
-      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state], why: r.why,
+      const st0 = this.stateOf(r), held = st0 === "ready" && this.s.manifestHeld, state: RowState = held ? "held" : st0, iss = this.s.issues[r.sig];
+      const canSend = this.s.mode !== "off" && !notE && !paused && (["ready", "signin", "queued", "opened"].includes(state) || held) && !!this.repoFor(r.component) && !!this.vocab();
+      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state], why: held ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(held ? { reason: "no-manifest" } : {}),
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: this.isSecurity(r.sig) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
@@ -330,7 +365,10 @@ export class Reporter {
     const state = this.stateOf(row);
     if (state === "dismissed" || state === "suppressed") return { ok: false, status: 409, error: SAY.dismissed, state };
     if (!["ready", "queued", "signin", "opened", "fix-coming"].includes(state) || (state === "fix-coming" && row.state !== "ready")) return { ok: false, status: 409, error: state === "waiting" || state === "held" || ["claude-code", "environment", "misuse"].includes(state) ? SAY.notReady : SAY.done, state };
-    const notE = await this.eligible(); if (notE) return { ok: false, status: 409, error: NOT_ELIGIBLE[notE] };
+    const notE = await this.verifyInstall();
+    if (notE === "no-manifest" && installRelease(this.d.apadDir)) { this.s.manifestHeld = true; this.save(); return { ok: false, status: 409, error: NOT_ELIGIBLE[notE], state: "held" }; }
+    if (notE) return { ok: false, status: 409, error: NOT_ELIGIBLE[notE] };
+    if (this.s.manifestHeld) { this.s.manifestHeld = false; this.save(); }
     const now = this.now();
     if (this.d.journal.pausedUntil(now)) return { ok: false, status: 409, error: SAY.paused };
     const rep = this.report(sig);
@@ -445,7 +483,7 @@ export class Reporter {
         }
         this.save();
       }
-      if (!this.s.firstSendConfirmed || (await this.eligible())) return;
+      const e = await this.eligible(); if (!this.s.firstSendConfirmed || (e && e !== "unchecked")) return;
       if (o.outbox) for (const n of (() => { try { return readdirSync(this.outbox).filter((x) => /^v1-[0-9a-f]{12}\.json$/.test(x)); } catch { return []; } })()) {
         const sig = n.slice(0, -5), row = this.faultRow(sig);
         if (!row) { this.unqueue(sig); continue; }

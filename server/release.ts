@@ -217,6 +217,33 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null } };
 }
 
+/** D123 Q7: the program manifest of the published release `tag` of `repo`, as the update core trusts a release: its
+ *  package `apad-<tag>.apadpkg` and `SHA256SUMS`, both GitHub's own assets of that release, the package's bytes equal
+ *  to its published checksum and size; the manifest is the one in the package's header. */
+export async function releaseManifest(repo: string, tag: string, a: Auth | null, lim: Limits = LIMITS): Promise<{ ok: true; manifest: Manifest } | { ok: false; error: string }> {
+  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo) || !/^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40}$/.test(tag)) return { ok: false, error: "not a release of this APAD" };
+  const g = await get(`${apiBase()}/repos/${repo}/releases/tags/${tag}`, a, "application/vnd.github+json", MB, 9000, "GitHub's answer");
+  if (!g.ok) return g;
+  if (g.status !== 200) return { ok: false, error: refused(g.status, g.headers, a, repo) };
+  let j: any; try { j = JSON.parse(Buffer.from(g.body).toString("utf8")); } catch { return { ok: false, error: "GitHub's answer could not be read." }; }
+  const assets: Asset[] = (Array.isArray(j?.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
+  const apiOrigin = new URL(apiBase()).origin, own = (x: Asset) => { try { return new URL(x.url).origin === apiOrigin; } catch { return false; } };
+  const pkg = assets.find((x) => x.name === `apad-${tag}${PKG_EXT}`), sums = assets.find((x) => x.name === SUMS);
+  if (j?.tag_name !== tag || !pkg || !sums || !own(pkg) || !own(sums) || pkg.size > lim.download) return { ok: false, error: "the release carries no APAD package with its checksum" };
+  const fetchAsset = async (x: Asset, max: number) => { const r = await get(x.url, a, "application/octet-stream", max, 180000, "The release's package"); return !r.ok ? r : r.status === 200 ? r : { ok: false as const, error: refused(r.status, r.headers, a, repo) }; };
+  const sm = await fetchAsset(sums, 64 * 1024); if (!sm.ok) return sm;
+  const want = Buffer.from(sm.body).toString("utf8").split(/\r?\n/).map((l) => l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i)).find((m) => m && m[2] === pkg.name)?.[1]?.toLowerCase();
+  if (!want) return { ok: false, error: "the release publishes no checksum for its package" };
+  const p = await fetchAsset(pkg, lim.download); if (!p.ok) return p;
+  if ((pkg.size && p.body.length !== pkg.size) || sha(p.body) !== want) return { ok: false, error: "the release's package does not match its published checksum" };
+  let raw: Buffer; try { raw = gunzipSync(p.body, { maxOutputLength: lim.unpacked + MB }); } catch { return { ok: false, error: "the release's package cannot be unpacked" }; }
+  if (raw.length < MAGIC.length + 4 || !raw.subarray(0, MAGIC.length).equals(MAGIC)) return { ok: false, error: "it is not an APAD package" };
+  const hl = raw.readUInt32BE(MAGIC.length), at = MAGIC.length + 4;
+  let h: any; try { h = JSON.parse(raw.subarray(at, at + hl).toString("utf8")); } catch { return { ok: false, error: "the package's list of files cannot be read" }; }
+  if (h?.format !== "apad-package" || h.v !== 1 || !h.manifest?.files || typeof h.manifest.files !== "object") return { ok: false, error: "it is not a package this APAD can read" };
+  return { ok: true, manifest: h.manifest as Manifest };
+}
+
 // ---------------- check + download ----------------
 /** The release tool (tools/release.ts): the tag of the newest regular release of `repo` (GitHub's "latest"), null
  *  when none is published. */

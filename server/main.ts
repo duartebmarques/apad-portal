@@ -340,7 +340,7 @@ setInterval(async () => { // D96: the folders sessions work in, re-checked: chea
 setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
-setInterval(() => { for (const d of sessions.pollDone()) if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); }, 1000);
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start
@@ -408,9 +408,12 @@ setInterval(() => void reporter.tick(), Number(process.env.APAD_REPORT_TICK_MS) 
 // the outbox: at start and every 15 minutes while it is not empty
 setTimeout(() => void reporter.tick({ outbox: true }), 5000).unref?.();
 setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: true }); }, 15 * 60_000).unref?.();
-// S8: each session's fault folder (PLAYBOOK_FAULT_DIR), read with the artifact poll's tick
+// S8: a session's fault folder (PLAYBOOK_FAULT_DIR) is read when its turn ends (the done hook's mark), when it ends,
+// and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
-setInterval(() => { for (const id of sessions.sessions.keys()) if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }, Number(process.env.APAD_ARTIFACT_POLL_MS) || 500);
+function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
+sessions.onEnded = (s) => { collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
 const SERVER_STARTED = new Date().toISOString();

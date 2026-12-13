@@ -101,6 +101,8 @@ export function githubStandIn() {
       return j(pr); }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)$/);
     if (rc && req.method === "GET") { const r = repos.get(`${rc[1]}/${rc[2]}`.toLowerCase()); return r ? j(r) : j({ message: "Not Found" }, 404); }
+    const rt = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/); // D123: a release by its tag
+    if (rt) { const x = mode === "none" ? null : all.find((r) => r.tag_name === decodeURIComponent(rt[1])); return x ? j(x) : j({ message: "Not Found" }, 404); }
     let m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/releases\/latest$/);
     if (m) return release && mode !== "none" ? j(release) : j({ message: "Not Found" }, 404);
     if (/^\/repos\/[^/]+\/[^/]+\/releases$/.test(u.pathname)) return j(mode === "none" ? [] : all); // D90: the list, pre-releases and drafts too
