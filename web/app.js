@@ -1898,9 +1898,11 @@
   async function repUndo(x) {
     let r = null;
     try {
-      for (const scope of ["one", "kind"]) { r = await api("/api/reports/dismiss", { method: "POST", body: JSON.stringify({ sig: x.sig, scope, undo: true }) }); if (r && r.state && r.state !== "dismissed") break; }
-      repNote = r && r.state && r.state !== "dismissed" ? { sig: x.sig, text: "Undone: this problem can be sent again." } : { sig: x.sig, text: "This APAD cannot undo that choice yet.", err: true };
-    } catch (e) { if (e.message === "unauthorized") return; repNote = { sig: x.sig, text: e.status === 400 ? "This APAD cannot undo that choice yet." : artWhy(e), err: true }; }
+      const scope = x.dismissedBy === "kind" ? "kind" : "one"; // the choice that keeps it unsent ("kind" wins; then "one")
+      r = await api("/api/reports/dismiss", { method: "POST", body: JSON.stringify({ sig: x.sig, scope, undo: true }) });
+      repNote = r && r.state && r.state !== "dismissed" ? { sig: x.sig, text: scope === "kind" ? "Undone: problems of this kind can be sent again." : "Undone: this problem can be sent again." }
+        : { sig: x.sig, text: "It is still not sent: another choice of yours also covers it. Undo again to lift that one too." };
+    } catch (e) { if (e.message === "unauthorized") return; repNote = { sig: x.sig, text: e.body && e.body.state === "suppressed" ? "APAD's developer decided this is not APAD's, so it stays unsent." : e.status === 400 ? "This APAD cannot undo that choice." : artWhy(e), err: true }; }
     await loadReports({ sig: x.sig, sel: ".rep-show, .rep-send" });
   }
   async function repMode(mode, focusEl) {

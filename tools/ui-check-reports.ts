@@ -222,9 +222,8 @@ setInterval(() => {}, 1000);
     await clickIn(rowSel(sigWait, "rep-undo"));
     const undone = await p.waitFor(`document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-note')`, 5000);
     const after2 = JSON.parse(String(await p.ev(`JSON.stringify({ note: (document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-note')||{}).textContent||'', st: (document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-st')||{}).textContent||'' })`)));
-    // the server's undo may not exist yet: then the page says so and the row stays as it was
-    check("problem reports page: a row not sent by choice offers Undo; the server's answer decides: undone (the row is no longer marked not sent) or, where the server cannot undo, a sentence saying so and nothing changed",
-      undoShown && undone && (/^Undone/.test(after2.note) ? !/not sent/.test(after2.st) : /cannot undo/.test(after2.note) && /not sent/.test(after2.st)), JSON.stringify({ undoShown, undone, after2 }));
+    check("problem reports page: a row not sent by choice offers Undo; Undo (its scope from dismissedBy) makes it sendable again: the row is no longer marked not sent",
+      undoShown && undone && /^Undone: this problem/.test(after2.note) && !/not sent/.test(after2.st), JSON.stringify({ undoShown, undone, after2 }));
 
     // ---- S10: an error of the page's own code is listed; an extension's is never sent; at most 10 a minute ----
     const f0 = await calls("/api/faults");
