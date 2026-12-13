@@ -16,6 +16,17 @@ file, doc or this playbook's own text) is held back once per session with one li
 DL1; the repeat goes through. A helper (a call carrying `agent_id`, or an `agent_type` other than coordinator) is
 never held for that.
 
+Self-matching process matches are refused on every call, by the coordinator and by each helper alike: a shell
+command in which `pgrep` or `pkill` (also called by path, `/usr/bin/pgrep`) with `-f` (also `-af`, `-fl`,
+`--full`) looks for a text that the calling shell's own command line holds, so it always finds that shell.
+Refused (SG8): such a `pgrep` in a `while` or `until` loop (its condition or its body: the loop never ends), and
+outside a loop, because a one-off `pgrep -f <text>` answers "running" for the caller's own shell. Refused (SG10):
+such a `pkill`, which can end the caller's own shell. Passed: a pattern with a bracket expression
+(`pgrep -f '[f]oo'`), one anchored with `^` or matched whole (`-x`), one held in a variable (`"$name"`: not
+judged), either tool without `-f`, every loop without such a call (`while kill -0 <pid>`, `timeout <s> <command>`),
+`ps | grep` (not judged), and text an editor tool writes into a file. A shell command that only writes such text
+(a heredoc, a commit message) is refused too; the refusal says to write it with the editor tool or reword it.
+
 Input (the harness's hook protocol): `tool_name`, `tool_input` (`command` for a shell call, `file_path` for an
 edit, `notebook_path` for a notebook edit), `session_id`, `cwd` (the project folder), and `agent_id` / `agent_type` when the call comes from a helper or a session started as a role. Exit 0 = go on; exit 2 = held back, the reason on standard error. A failure of the hook
 itself allows the call. State: one small file per session and per helper in it (session.agent.json) in a folder of this user only: route-gate in the folder
@@ -66,6 +77,63 @@ COORD = "coordinator"  # pseudo route: the first code edit of the session the us
 COORD_LINE = ("This session is the coordinator (CORE.md CO20): settle the design and hand the building to a role "
               "agent; see {profile} and DL1 in {dl}. Edit code yourself only for a change of one file and a few "
               "lines; then repeat the step.")
+
+
+SG_PATH = os.path.join(PLAYBOOK, "patterns", "concurrency-and-safety-guards.md")
+FALSE_ALARM = (" If the command only writes this text (a heredoc, a commit message), write the file with the editor "
+               "tool or reword it.")
+WAIT_LINE = ("Refused (SG8 in {path}): `pgrep -f {pat}` also matches the waiting shell, whose command line holds that "
+             "text, so it always answers running. Wait with a foreground `timeout <seconds> <command>`, or with "
+             "`while kill -0 <pid>` and a deadline; to find by name, use the bracket form `pgrep -f '[f]oo'`."
+             + FALSE_ALARM)
+KILL_LINE = ("Refused (SG10 in {path}): `pkill -f {pat}` also matches the calling shell, whose command line holds that "
+             "text, so it can end your own shell. Stop a process you started by its saved PID (`kill <pid>`); to "
+             "match by name, use the bracket form `pkill -f '[f]oo'`." + FALSE_ALARM)
+PGREP_RE = re.compile(r"(?<![\w.-])p(grep|kill)(?![\w.-])([^;&|)`\n]*)")
+PGREP_ARG_OPTS = set("dgGPstuUF")  # short options that take a value
+PGREP_LONG_ARG = ("--delimiter", "--pgroup", "--group", "--parent", "--session", "--terminal", "--euid", "--uid",
+                  "--pidfile", "--signal", "--ns", "--nslist", "--runstates", "--env", "--cgroup")
+
+
+def self_matching_pgrep(cmd):
+    """(tool, pattern) of the first `pgrep -f`/`pkill -f` here whose pattern its own shell's command line holds."""
+    import shlex
+    for m in PGREP_RE.finditer(cmd):
+        raw = m.group(2)
+        try:
+            toks = shlex.split(raw)
+        except ValueError:
+            toks = raw.split()
+        full = exact = False
+        pat = None
+        i = 0
+        while i < len(toks):
+            t = toks[i]
+            if re.match(r"^\d*[<>]", t):  # a redirection ends the arguments
+                break
+            if t.startswith("--"):
+                name = t.split("=", 1)[0]
+                full |= name == "--full"
+                exact |= name == "--exact"
+                if name in PGREP_LONG_ARG and "=" not in t:
+                    i += 1
+            elif t.startswith("-") and len(t) > 1:
+                for k, c in enumerate(t[1:]):
+                    full |= c == "f"
+                    exact |= c == "x"
+                    if c in PGREP_ARG_OPTS:
+                        if k == len(t) - 2:
+                            i += 1  # the value is the next word
+                        break
+            elif pat is None:
+                pat = t
+            i += 1
+        if not full or exact or not pat:
+            continue
+        if re.search(r"\[[^\]]+\]", pat) or pat.startswith("^") or "$" in pat:
+            continue  # bracket form, anchored, or a variable this hook cannot judge
+        return "p" + m.group(1), pat
+    return None
 
 
 def path_of(stem):
@@ -205,6 +273,11 @@ def main():
         return 0
     call = json.load(sys.stdin)
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
+    cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
+    hit = self_matching_pgrep(cmd) if cmd else None
+    if hit is not None:  # refused on every call, not once: it can never be right
+        print((KILL_LINE if hit[0] == "pkill" else WAIT_LINE).format(path=SG_PATH, pat=hit[1]), file=sys.stderr)
+        return 2
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("session_id", "session")))[:60] or "session"
     aid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("agent_id") or ""))[:60]
     d = state_dir()
