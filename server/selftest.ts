@@ -3231,7 +3231,8 @@ try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDi
 rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: true, force: true });
 { // only APAD's own names count: other programs a test starts (the real Claude Code) keep theirs; all go with the folder
   const left = (() => { try { return readdirSync(RUN_TMP).filter((n) => /^apad-/i.test(n)); } catch { return []; } })();
-  const what = (n: string) => { if (!/^apad-sync-/.test(n)) return n; try { const d = readdirSync(join(RUN_TMP, n)).find((f) => f.endsWith(".md")); return `${n} (${d ? readFileSync(join(RUN_TMP, n, d), "utf8").split("\n").filter((l) => /^(Playbook|## )/.test(l)).join("; ").slice(0, 300) : "empty"})`; } catch { return n; } };
+  const files = (d: string, rel = ""): string[] => { const out: string[] = []; try { for (const e of readdirSync(join(d, rel), { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) out.push(...files(d, r)); else out.push(r); } } catch {} return out; };
+  const what = (n: string) => { if (!/^apad-sync-/.test(n)) { const f = files(join(RUN_TMP, n)); return f.length ? `${n} (${f.length} file(s): ${f.slice(0, 5).join(", ")})` : n; } try { const d = readdirSync(join(RUN_TMP, n)).find((f) => f.endsWith(".md")); return `${n} (${d ? readFileSync(join(RUN_TMP, n, d), "utf8").split("\n").filter((l) => /^(Playbook|## )/.test(l)).join("; ").slice(0, 300) : "empty"})`; } catch { return n; } };
   check("cleanup: no apad-* folder or file of this run left in its system temp folder (every test removes its own, also on failure)", left.length === 0, left.slice(0, 20).map(what).join(", ") + (left.length > 20 ? ` … ${left.length} in all` : "")); }
 
 const failed = results.filter((r) => !r.ok);
