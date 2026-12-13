@@ -128,8 +128,9 @@ try {
   // ---- the publish_files checks ----
   const refused: string[] = [];
   const tryFiles = async (label: string, list: { as: string; path: string }[], re: RegExp) => {
-    const f = fixture("publish_files"); f.tool_input.files = list; const t0 = D1.tip(), r = await run(D1, f);
-    if (r.ok || !re.test(r.text) || D1.tip() !== t0) refused.push(`${label}: ${r.text}`);
+    const f = fixture("publish_files"); f.tool_input.files = list; const t0 = D1.tip(), r = await run(D1, f), t1 = D1.tip();
+    // a failure names which part did not hold: the answer, its text, or the branch tip (before → after; "" = not read)
+    if (r.ok || !re.test(r.text) || t1 !== t0) refused.push(`${label}: ${r.text} [ok ${!!r.ok}, text ${re.test(r.text) ? "as expected" : "unexpected"}, tip ${t0.slice(0, 8) || '""'} → ${t1.slice(0, 8) || '""'}]`);
   };
   writeFileSync(join(APAD, "PERSONAL", "x.html"), "personal\n"); writeFileSync(join(LOGIN, "c.json"), "{}\n");
   await tryFiles("APAD folder", [{ as: "index.html", path: join(APAD, "PERSONAL", "x.html") }], /lies in an APAD folder or the Claude login folder/);
