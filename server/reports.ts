@@ -59,11 +59,13 @@ export const UNCHECKED = {
   unconfirmed: "Whether this APAD may send is checked at your first Send.",
   manifest: "This APAD's program files are checked against its published release at the first Send.",
   backoff: "Whether this APAD may send is checked when GitHub can be reached again.",
+  unreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. It is checked again at your next Send.",
 } as const;
 /** Words of a refused send (the answer's `error`). */
 const SAY = {
   off: "Problem reports are off. Nothing was sent.",
   laterCheck: "Whether this APAD may send is checked when GitHub can be reached again.",
+  devUnreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. Nothing was sent; choose Send again later.",
   unconfirmed: "The first report is sent only after you have seen it and chosen Send.",
   unknown: "There is no such problem in the list.",
   notReady: "This problem is not ready to be sent (it has not repeated, or it is not APAD's).",
@@ -205,13 +207,17 @@ export class Reporter {
   /** The sign-in reports use: the settings' token, else the GitHub CLI's; null = none (the link path). */
   signIn(): Auth | null { const t = this.d.settingsToken(); return this.d.gh === undefined ? authOf(t) : authOf(t, this.d.gh); }
   private login: { tok: string; login: string; at: number } | null = null;
-  /** The signed-in login (asked of GitHub once per token and hour; only while reporting is on). "" = unknown. */
-  private async loginOf(a: Auth): Promise<string> {
+  /** The signed-in login (asked of GitHub once per token and hour; only while reporting is on). "" = GitHub answered
+   *  and named no login (refused the sign-in, or no usable answer to it); null = GitHub did not answer about it (not
+   *  reachable, a server error, a back-off): not known, nothing remembered, asked again next time. */
+  private async loginOf(a: Auth): Promise<string | null> {
     const key = createHash("sha256").update(a.token).digest("hex");
     if (this.login?.tok === key && this.now() - this.login.at < 3600_000) return this.login.login;
-    if (this.s.backoffUntil > this.now()) return this.login?.tok === key ? this.login.login : ""; // L4: nothing asked while GitHub asks APAD to wait
-    const r = await api("GET", "/user", a), l = r.ok && r.status === 200 && typeof r.json?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(r.json.login) ? r.json.login : "";
-    if (r.ok) this.login = { tok: key, login: l, at: this.now() };
+    if (this.s.backoffUntil > this.now()) return this.login?.tok === key ? this.login.login : null; // L4: nothing asked while GitHub asks APAD to wait
+    const r = await api("GET", "/user", a);
+    if (!r.ok || (r.status !== 200 && r.status !== 401 && r.status !== 403)) return null; // no verdict: only GitHub's answer about the sign-in is one
+    const l = r.status === 200 && typeof r.json?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(r.json.login) ? r.json.login : "";
+    this.login = { tok: key, login: l, at: this.now() };
     return l;
   }
   /** L2: the sign-in as kind and login (the login only once known; never the token). */
@@ -244,7 +250,7 @@ export class Reporter {
       }
       const a = this.signIn(); if (!a) return "dev-no-signin";
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
-      if (!l && this.s.backoffUntil > this.now()) { this.uncheckedWhy = "backoff"; return "unchecked"; } // S3: not asked during a back-off: checked when GitHub can be reached again
+      if (l === null) { this.uncheckedWhy = this.s.backoffUntil > this.now() ? "backoff" : "unreachable"; return "unchecked"; } // S3: not asked during a back-off, or GitHub not reachable: checked again at the next Send
       return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
     }
     const rel = installRelease(this.d.apadDir); if (!rel) return "no-manifest";
@@ -264,13 +270,15 @@ export class Reporter {
   /** At send time: the published manifest of this install's release, fetched once (as the update core trusts a release:
    *  its package and SHA256SUMS), then the files judged against it. null = eligible; "no-manifest" = it could not be had
    *  (the report is held). */
-  private async verifyInstall(): Promise<NotEligible | null> {
+  private async verifyInstall(): Promise<NotEligible | "dev-unreachable" | null> {
     const e = await this.eligible();
     if (e !== "unchecked") return e;
     if (folderKind(this.d.apadDir) === "dev") { // the user's click (with a text shown) lets the login be asked now
       const a = this.signIn(); if (!a) return this.learnt("dev-no-signin");
-      const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
-      if (!l) return "dev-no-signin"; // GitHub did not say who is signed in: nothing learnt, asked again at the next click
+      // eligible() just asked and GitHub did not answer: not asked a second time in this Send
+      const l = this.s.firstSendConfirmed && this.uncheckedWhy === "unreachable" ? null : await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
+      if (l === null) return "dev-unreachable"; // GitHub did not answer: a hold, nothing learnt, asked again at the next Send
+      if (!l) return "dev-no-signin";
       return this.learnt(owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner");
     }
     const rel = installRelease(this.d.apadDir)!, repo = rel.repo || this.repoFor("apad");
@@ -573,7 +581,7 @@ export class Reporter {
     // R3: a cannot-file mark is compared with the login known (asked only once confirmed, not during a back-off)
     const a0 = this.signIn();
     if (a0 && f.confirmed && !f.backoff) { await this.loginOf(a0); if (this.stopped(by)) return this.refusal("off"); f = this.factsOf(row, f.eligible); }
-    let searched = false, verified: NotEligible | null | undefined;
+    let searched = false, verified: NotEligible | "dev-unreachable" | null | undefined;
     try {
       for (let step = 0; step < 6; step++) {
         const act = Rules.sendStep(f, asker, prefer, searched, shown);
@@ -581,14 +589,14 @@ export class Reporter {
           case "refuse": {
             // U2: an outbox entry goes only for a final refusal; a pause, a hold or a cap keep it
             if (o.outbox && ["off", "dismissed", "suppressed", "fixed", "privacy", "notEligible", "needsUser", "security"].includes(act.why)) this.unqueue(sig);
-            if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
+            if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" && e !== "dev-unreachable" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
             return this.refusal(act.why, act.state);
           }
-          case "hold": return { ok: false, status: 409, error: f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
+          case "hold": return { ok: false, status: 409, error: verified === "dev-unreachable" ? SAY.devUnreachable : f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
           case "verify": {
             const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off"); verified = e;
             if (e === "no-manifest" && installRelease(this.d.apadDir)) this.s.manifestHeld = true; else if (!e) this.s.manifestHeld = false;
-            f = { ...this.factsOf(row, e === null ? "yes" : e === "no-manifest" && installRelease(this.d.apadDir) ? "held" : "no") }; continue;
+            f = { ...this.factsOf(row, e === null ? "yes" : e === "dev-unreachable" || (e === "no-manifest" && installRelease(this.d.apadDir)) ? "held" : "no") }; continue;
           }
           case "queue": return this.queue(sig, by) ? { ok: false, status: 503, error: SAY.backoff, state: "queued" } : this.refusal("off");
           case "search": {

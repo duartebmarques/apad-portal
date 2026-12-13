@@ -1790,7 +1790,7 @@
         : "Reports are posted under your GitHub account: there is no GitHub sign-in here, so each report opens on GitHub in your browser, already filled in, for you to post there.";
       const u = r.unchecked || {};
       $("rep-elig").hidden = r.eligible !== null && r.eligible !== undefined;
-      $("rep-elig").textContent = u.reason === "backoff" ? (u.text || "APAD checks that this is an unchanged copy when GitHub can be reached again; reports wait until then.") : "APAD checks that this is an unchanged copy before the first report is sent.";
+      $("rep-elig").textContent = u.reason === "unreachable" && u.text ? u.text : u.reason === "backoff" ? (u.text || "APAD checks that this is an unchanged copy when GitHub can be reached again; reports wait until then.") : "APAD checks that this is an unchanged copy before the first report is sent.";
       const ne = r.eligible === false, why = (r.notEligible && r.notEligible.text) || "This APAD does not send reports.", upd = ne && ["modified", "no-manifest"].includes(r.notEligible && r.notEligible.reason);
       $("rep-noteligible").hidden = !ne; $("rep-ne-text").textContent = ne ? `${why}${upd ? " Update APAD from the Update page to send reports." : ""}` : ""; $("rep-ne-update").hidden = !upd;
       $("rep-paused").hidden = !r.pausedUntil || ne;

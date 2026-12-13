@@ -670,6 +670,24 @@ try {
       !s1.ok && /owns APAD's repository/.test(s1.error) && l1.rows[0].canSend === false && l1.eligible === false && l1.notEligible?.reason === "dev-not-owner" && !s2.ok && quiet && !r.firstSendConfirmed
         && l2.rows[0].canSend === true && l2.eligible === null, JSON.stringify({ s1, c1: l1.rows[0].canSend, e1: l1.notEligible, s2, quiet, c2: l2.rows[0].canSend, e2: l2.eligible }));
   }
+  { // a development copy whose login lookup could not reach GitHub: a hold, not a verdict; the next Send asks again
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const keep = process.env.APAD_TEST_GITHUB_API; process.env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // nothing listens there
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), l1: any = await r.list(), kept = (r as any).s.verdict;
+    process.env.APAD_TEST_GITHUB_API = keep;
+    const at = gh.seen.length, s2 = await r.send(sigs[0], us(r, sigs[0])), asked = reqs(at).some((x) => x.path === "/user");
+    check("a development copy whose GitHub could not be reached at Send: held with 'could not be checked' (not 'no sign-in'), nothing remembered; with GitHub back the next Send asks again and sends",
+      !s1.ok && /could not be checked: GitHub was not reachable/.test(s1.error) && !/owns APAD/.test(s1.error) && l1.notEligible?.reason !== "dev-no-signin" && kept === undefined && asked && s2.ok,
+      JSON.stringify({ s1, e1: l1.notEligible, u1: l1.unchecked, kept, s2, asked }));
+    const c = reporter({ recs: [uniq()] }); c.r.setMode("ask"); (c.r as any).s.firstSendConfirmed = true; // after the first confirmation
+    process.env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9";
+    const c1 = await c.r.send(c.sigs[0], us(c.r, c.sigs[0])), cl: any = await c.r.list();
+    process.env.APAD_TEST_GITHUB_API = keep;
+    const at2 = gh.seen.length, c2 = await c.r.send(c.sigs[0], us(c.r, c.sigs[0])), asked2 = reqs(at2).some((x) => x.path === "/user");
+    check("the same once confirmed: held, the page reads 'could not be checked' (unchecked: unreachable, not no-sign-in); with GitHub back the next Send asks again and sends",
+      !c1.ok && c1.state === "held" && /GitHub was not reachable/.test(c1.error) && cl.unchecked?.reason === "unreachable" && cl.eligible === null && asked2 && c2.ok,
+      JSON.stringify({ c1, u: cl.unchecked, e: cl.eligible, c2, asked2 }));
+  }
   { // Undo of "Not this one" / "Never this kind"
     const recs = [uniq(), uniq({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
     const { r, sigs } = reporter({ recs }); r.setMode("ask");
