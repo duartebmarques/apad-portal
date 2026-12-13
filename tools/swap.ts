@@ -11,7 +11,8 @@
 // Reversal is idempotent and crash-safe: it only looks at what exists. The launcher reverses a journal that is
 // still "swapping" when no swapper runs (recover()).
 // Test hooks: APAD_TEST_SWAP_RETRY_MS (lock retry window), APAD_TEST_SWAP_START_MS (start check window),
-// APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program).
+// APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program),
+// APAD_TEST_SWAP_CUTFILE=<file> (the swapper ends at the step named in it: set-aside, done).
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -60,6 +61,11 @@ export function causeOf(e: unknown): { cause: NonNullable<Journal["cause"]>; err
   if (e instanceof Locked) return { cause: "environment" };
   const code = (e as any)?.code;
   return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{1,40}$/.test(code) ? { cause: "errno", errno: code } : { cause: "apad" };
+}
+/** test switch: the swapper "dies" at the step named in APAD_TEST_SWAP_CUTFILE (APAD_TEST runs only) */
+function testCut(step: string) {
+  const f = process.env.APAD_TEST === "1" ? process.env.APAD_TEST_SWAP_CUTFILE : ""; if (!f) return;
+  try { if (readFileSync(f, "utf8").trim() === step) process.exit(9); } catch {}
 }
 function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
@@ -162,6 +168,8 @@ export function recover(apad: string): string | null {
   const j = readJournal(apad);
   if (!j || !["swapping", "placed", "undoing"].includes(j.state) || alive(j.swapPid ?? 0)) return null;
   try { reverse(apad, j); } catch (e) { return `the interrupted update could not be put back yet (${(e as Error).message}); APAD tries again at the next start`; }
+  // cut off after the staged copy was set aside: it goes back, so Retry has it
+  const U = upd(apad), spent = join(U, SPENT); if (j.kind === "update" && existsSync(spent) && !existsSync(join(U, "staging"))) try { renameSync(spent, join(U, "staging")); } catch {}
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
   else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
@@ -198,15 +206,17 @@ export async function run(apad: string): Promise<number> {
     return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
   }
   if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
-  // the staged copy is gone before `done` is written: a portal that reads `done` never finds it still staged.
-  // staged.json first (the portal offers a staged version only while it exists), then one rename; the slow part,
-  // deleting the copy file by file (seconds on a loaded Windows), comes after `done` and races nothing.
-  rmSync(join(U, "staged.json"), { force: true });
-  const spent = join(U, SPENT);
-  try { rmSync(spent, { recursive: true, force: true }); renameSync(join(U, "staging"), spent); }
-  catch { try { rmSync(join(U, "staging"), { recursive: true, force: true }); } catch {} }
+  // the staged copy is out of the portal's sight before `done` is written: one rename (the portal offers a staged
+  // version only while staging/ holds its manifest). Cut off before `done`, recover() renames it back, so Retry has
+  // its copy; after `done`, staged.json and the set-aside copy are deleted, and the slow part, file by file (seconds
+  // on a loaded Windows), races nothing. A rename that fails leaves the copy to be deleted in place after `done`.
+  const spent = join(U, SPENT); let setAside = false;
+  try { rmSync(spent, { recursive: true, force: true }); renameSync(join(U, "staging"), spent); setAside = true; } catch {}
+  testCut("set-aside");
   j.state = "done"; j.seen = false; saveJournal(apad, j);
-  try { rmSync(spent, { recursive: true, force: true }); } catch {} // a leftover goes at the next stage()
+  testCut("done");
+  rmSync(join(U, "staged.json"), { force: true });
+  try { rmSync(setAside ? spent : join(U, "staging"), { recursive: true, force: true }); } catch {} // a leftover goes at the next stage()
   return 0;
 }
 

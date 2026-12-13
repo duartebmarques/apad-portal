@@ -71,7 +71,7 @@ function newer(name: string, version: string, edit: (d: string) => void): string
 
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
   XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_LOCKFILE: lockFile,
+  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
   APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
@@ -245,6 +245,33 @@ try {
   const stage7 = await api("/api/update/stage", "POST", { source: B });
   const ok7 = await restartVia("/api/update/apply", "done");
   check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, stage: { status: stage7.status, j: stage7.j }, apply: lastApply, journal: journal(), log: read(join(U, "swap.log")).slice(-300) }).slice(0, 1500));
+  // ---- the swapper cut off at each step of its end (test switch: it exits there, as a computer switched off would) ----
+  { const cutFile = join(base, "cut.txt"), spent = join(U, "staging.done"), TB = tree(A);
+    const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !alive(j.swapPid); }, WIN ? 150000 : 60000);
+    // after the staged copy was set aside, before `done`: the next start puts the previous version back and the copy
+    // with it, so Retry has it
+    const F = newer("newer F", "test-F", (d) => writeFileSync(join(d, "docs", "added-by-f.txt"), "new in F\n"));
+    const sF = await api("/api/update/stage", "POST", { source: F }); writeFileSync(cutFile, "set-aside");
+    const aF = await api("/api/update/apply", "POST"); const cut1 = await swapGone(), j1 = journal()?.state, asideF = existsSync(spent) && !existsSync(join(U, "staging"));
+    cli("stop"); await until(() => !pidNow(), 10000); rmSync(cutFile, { force: true });
+    const st3 = cli("start", "-d"); pids.add(pidNow());
+    const core3 = (await api("/api/update/core")).j;
+    check("cut off after the staged copy was set aside, before done: the next start puts the previous version back and the staged copy too (Retry possible)",
+      sF.status === 200 && aF.status === 200 && cut1 && j1 === "placed" && asideF && st3.code === 0 && journal()?.state === "rolledback" && diff(TB, tree(A), true).length === 0 && core3.staged?.version === "test-F" && !existsSync(spent),
+      JSON.stringify({ sF: sF.status, aF: aF.status, cut1, j1, asideF, start: st3.out.slice(-200), journal: journal()?.state, diff: diff(TB, tree(A), true), staged: core3.staged ?? null, spent: existsSync(spent) }));
+    const okF = await restartVia("/api/update/apply", "done");
+    check("…and Retry puts it in", okF && version() === "test-F", JSON.stringify({ okF, v: version(), apply: lastApply }));
+    // after `done`, before the deletes: done, nothing offered; the next stage removes the leftovers
+    const G = newer("newer G", "test-G", (d) => writeFileSync(join(d, "docs", "added-by-g.txt"), "new in G\n"));
+    await api("/api/update/stage", "POST", { source: G }); writeFileSync(cutFile, "done");
+    const okG = await restartVia("/api/update/apply", "done"); const cut2 = await swapGone(); rmSync(cutFile, { force: true });
+    const info4 = (await api("/api/info")).j, core4 = (await api("/api/update/core")).j, left4 = existsSync(spent);
+    const H = newer("newer H", "test-H", () => {}); const sH = await api("/api/update/stage", "POST", { source: H });
+    check("cut off after done, before the deletes: the update is done, nothing offered as staged; the next stage removes the set-aside copy",
+      okG && cut2 && version() === "test-G" && info4.update?.state === "done" && !core4.staged && left4 && sH.status === 200 && !existsSync(spent),
+      JSON.stringify({ okG, cut2, v: version(), update: info4.update ?? null, staged: core4.staged ?? null, left4, sH: sH.status, spent: existsSync(spent) }));
+  }
+
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   try { gh.stop(); } catch {}
