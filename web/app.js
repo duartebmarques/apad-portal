@@ -1782,19 +1782,20 @@
   function repPvBox(x) {
     const p = repPv, d = p.data, box = document.createElement("div"); box.className = "rep-pv"; box.tabIndex = -1; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Exactly what would be sent");
     if (d) {
-      const c = d.comment && Number.isInteger(d.comment.n) ? d.comment : null, to = d.private ? `Goes privately to APAD's developer as a security report on GitHub (${d.repo}); it is not public.`
+      const c = d.comment && Number.isInteger(d.comment.n) ? d.comment : null, ex = d.existing && Number.isInteger(d.existing.n) ? d.existing : null, to = ex ? "" : d.private ? `Goes privately to APAD's developer as a security report on GitHub (${d.repo}); it is not public.`
         : c && c.regression ? `Added as a comment to issue #${c.n} in ${d.repo}, under your GitHub name, saying the problem is back in this version after its fix. Anyone can read it.`
         : c ? `Added as a comment to the report that is already open on GitHub: issue #${c.n} in ${d.repo}, under your GitHub name. Anyone can read it.`
         : `Opens a public issue on GitHub in ${d.repo}, under your GitHub name. Anyone can read it.`;
       const how = d.path !== "link" ? "" : d.private ? "Open on GitHub opens GitHub's private report form; copy this text and paste it there."
-        : c ? `This problem is already reported as issue #${c.n}: Open on GitHub shows that issue, where you can add a thumbs-up. Nothing is posted from here.`
+        : ex ? `This problem is already reported as issue #${ex.n} in ${d.repo}: Open on GitHub shows that issue, where you can add a thumbs-up. Nothing is sent from here.`
         : "Open on GitHub opens the GitHub page with this text filled in; check it there and choose Submit.";
-      box.innerHTML = `<p class="rep-pv-to">${esc(to)}</p>${how ? `<p class="dim">${esc(how)}</p>` : ""}<p class="rep-pv-l">Title</p><pre class="rep-pv-title" tabindex="0"></pre><p class="rep-pv-l">Text</p><pre class="rep-pv-body" tabindex="0"></pre>`;
-      box.querySelector(".rep-pv-title").textContent = d.title; box.querySelector(".rep-pv-body").textContent = d.body;
+      // a known issue on the link path: nothing is sent and nothing filled in, so there is no text to show
+      box.innerHTML = `${to ? `<p class="rep-pv-to">${esc(to)}</p>` : ""}${how ? `<p class="${ex ? "rep-pv-to" : "dim"}">${esc(how)}</p>` : ""}${ex ? "" : `<p class="rep-pv-l">Title</p><pre class="rep-pv-title" tabindex="0"></pre><p class="rep-pv-l">Text</p><pre class="rep-pv-body" tabindex="0"></pre>`}`;
+      if (!ex) { box.querySelector(".rep-pv-title").textContent = d.title; box.querySelector(".rep-pv-body").textContent = d.body; }
     }
     const m = document.createElement("p"); m.className = p.err ? "rep-pv-msg err" : "rep-pv-msg"; m.setAttribute("role", "status"); m.textContent = p.msg || ""; box.append(m);
     const sendable = !!d && p.send, row = document.createElement("div"); row.className = "row end";
-    row.innerHTML = `<button type="button" class="rep-pv-close">Close</button>${d ? ` <button type="button" class="rep-pv-copy">Copy the text</button>` : ""}`
+    row.innerHTML = `<button type="button" class="rep-pv-close">Close</button>${d && !d.existing ? ` <button type="button" class="rep-pv-copy">Copy the text</button>` : ""}`
       + (sendable && d.path === "api" && !p.link ? ` <button type="button" class="rep-pv-alt">Open on GitHub instead</button>` : "")
       + (sendable ? ` <button type="button" class="primary rep-pv-send">${d.path === "link" ? "Open on GitHub" : "Send"}</button>` : "");
     for (const b of row.querySelectorAll("button")) b.disabled = repBusy && !b.classList.contains("rep-pv-close");
@@ -1804,7 +1805,7 @@
   const repPvUrl = (sig, link) => `/api/reports/preview?sig=${encodeURIComponent(sig)}${link ? "&path=link" : ""}`;
   async function repPreview(sig, send, link) {
     repPv = { sig, data: null, send, link: !!link, msg: "Loading…" }; repNote = null; renderReports();
-    try { repPv.data = await api(repPvUrl(sig, link)); if (link) repPv.data.path = "link"; repPv.msg = ""; }
+    try { repPv.data = await api(repPvUrl(sig, link)); repPv.msg = ""; }
     catch (e) { if (e.message === "unauthorized") return; repPv.msg = artWhy(e); repPv.err = true; }
     if (!repPv || repPv.sig !== sig) return;
     renderReports(); const box = $("rep-list").querySelector(`li[data-sig="${sig}"] .rep-pv`); if (box) box.focus();
@@ -1814,14 +1815,14 @@
     const viaLink = p.link || p.data.path === "link";
     repBusy = true; p.msg = viaLink ? "Opening…" : "Sending…"; p.err = false; renderReports();
     try {
-      const r = await api("/api/reports/send", { method: "POST", body: JSON.stringify({ sig, hash: p.data.hash, ...(viaLink ? { path: "link" } : {}) }) });
+      const r = await api("/api/reports/send", { method: "POST", body: JSON.stringify({ sig, ...(p.data.hash ? { hash: p.data.hash } : {}), ...(viaLink ? { path: "link" } : {}) }) });
       if (repHttps(r.open)) window.open(r.open, "_blank", "noopener,noreferrer");
       repPv = null; repNote = { sig, text: r.text, open: r.open };
     } catch (e) {
       if (e.message === "unauthorized") { repBusy = false; return; }
       if (e.status === 409 && e.body && e.body.state === "changed") {
         // the text is no longer the one shown: show the new one and ask again
-        try { p.data = await api(repPvUrl(sig, p.link)); if (p.link) p.data.path = "link"; p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
+        try { p.data = await api(repPvUrl(sig, p.link)); p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
         catch (e2) { p.data = null; p.msg = artWhy(e2); p.err = true; }
       } else { p.msg = artWhy(e); p.err = true; }
     }
