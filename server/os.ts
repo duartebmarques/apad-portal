@@ -101,14 +101,18 @@ export function replaceFile(tmp: string, dst: string): void {
 
 /** D123 S8: the text of a small regular file, or why not: never follows a link, never waits on a FIFO or a device
  *  (POSIX: O_NOFOLLOW | O_NONBLOCK; Windows has neither, and fstat refuses what is not a regular file), reads at most
- *  `max` + 1 bytes. "big" = larger than `max`; "other" = not a regular file (left where it is); "gone" = cannot open. */
-export function readSmallFile(path: string, max: number): { text: string } | { not: "big" | "other" | "gone" } {
+ *  `max` + 1 bytes. "big" = larger than `max`; "other" = not a regular file (left where it is); "gone" = cannot open;
+ *  "changed" = not the file `seen` (an lstat taken before) described. */
+export function readSmallFile(path: string, max: number, seen?: { dev: number; ino: number; size: number; mtimeMs: number }): { text: string } | { not: "big" | "other" | "gone" | "changed" } {
   let fd: number;
   try { fd = openSync(path, WIN ? "r" : fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); }
   catch (e) { return { not: (e as any)?.code === "ELOOP" ? "other" : "gone" }; }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return { not: "other" };
+    // R6: the file opened is the one looked at before (POSIX: same device and inode; Windows, whose inode numbers
+    // Bun may not report: same size and time), else it was swapped in between and is not read
+    if (seen && (WIN ? st.size !== seen.size || st.mtimeMs !== seen.mtimeMs : st.dev !== seen.dev || st.ino !== seen.ino)) return { not: "changed" };
     if (st.size > max) return { not: "big" };
     const buf = Buffer.alloc(max + 1); let n = 0, r = 0;
     while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r;

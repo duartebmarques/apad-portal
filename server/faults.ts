@@ -395,8 +395,8 @@ export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, b
     if (!/^\d+-\d+\.json$/.test(name)) continue;
     if (seen.has(f)) { if (st.isFile()) try { rmSync(f, { force: true }); seen.delete(f); } catch {} continue; }
     if (!st.isFile()) { seen.add(f); bad(); continue; } // a link, FIFO, device or folder: left alone, counted once
-    const r = readSmallFile(f, RECORD_MAX);
-    if ("not" in r && r.not === "gone") continue;
+    const r = readSmallFile(f, RECORD_MAX, st);
+    if ("not" in r && (r.not === "gone" || r.not === "changed")) continue; // R6: swapped since the lstat: not read, looked at again next time
     try { rmSync(f, { force: true }); } catch { seen.add(f); }
     const rec = "text" in r ? parseRecord(r.text) : null;
     if (rec && SESSION_SOURCES.has(rec.source)) { keep(rec); n++; } else bad();

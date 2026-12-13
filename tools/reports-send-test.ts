@@ -10,7 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -21,7 +21,7 @@ import { folderFiles, pack, releaseManifest } from "../server/release";
 import { githubStandIn } from "./github-standin";
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR, MANIFEST_NAME } from "../server/layout";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, readSmallFile } from "../server/os";
 await quietNetSelf(); // D109
 
 const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
@@ -371,6 +371,13 @@ try {
     const pv = r.preview(sigs[0]); if (pv.ok) gh.issue(REPO, "[report] forged", pv.preview.body, { state: "closed", labels: ["invalid-report"] });
     const s = await r.send(sigs[0], us(r, sigs[0]));
     check("L8: an issue carrying the marker but labelled invalid-report is ignored: the report is created, not suppressed", s.ok && s.state === "sent" && !((r as any).s.suppressed as string[]).includes(sigs[0]), JSON.stringify(s));
+  }
+  { // R6: the file read is the file looked at
+    const d = join(base, "r6"); mkdirSync(d, { recursive: true });
+    const f = join(d, "1-1.json"), other = join(d, "other"); writeFileSync(f, "{}"); writeFileSync(other, '{"v":1,"swapped":true}');
+    const before = lstatSync(f); renameSync(other, f); // swapped after the look
+    const r = readSmallFile(f, 8192, before), same = readSmallFile(f, 8192, lstatSync(f));
+    check("R6: a record file swapped between the look (lstat) and the read is not read; the same file is", "not" in r && r.not === "changed" && "text" in same, JSON.stringify({ r, same: "text" in same }));
   }
   { // F1: the fault folder is read safely
     const usage = join(base, "usage-f1"), dir = join(usage, "s1.faults"), elsewhere = join(base, "elsewhere"); mkdirSync(dir, { recursive: true }); mkdirSync(elsewhere, { recursive: true });
