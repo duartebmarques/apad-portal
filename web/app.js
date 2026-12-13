@@ -159,7 +159,7 @@
         paths.push(/\s/.test(r.path) ? `"${r.path}"` : r.path);
       }
       topnote("");
-    } catch (err) { if (err.message !== "unauthorized") topnote(esc("The file could not be attached: " + err.message), [{ label: "OK", quiet: true, run: () => topnote("") }]); }
+    } catch (err) { if (err.message !== "unauthorized") topnote(esc("The file could not be attached: " + err.message), [{ label: "OK", quiet: true, run: () => topnote("") }], "bad"); }
     if (!paths.length || !current || current.id !== sid) return;
     const text = paths.join(" ") + " ";
     send(enc.encode(winPaste() ? text : "\x1b[200~" + text + "\x1b[201~")); // marked: Claude Code attaches only a pasted image path
@@ -1008,10 +1008,10 @@
   let actionNote = null;
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
-  function topnote(html, actions) {
+  function topnote(html, actions, kind) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
     const n = $("topnote");
     if (!html) { n.hidden = true; n.replaceChildren(); placeGetStarted(); return; }
-    n.innerHTML = `<span>${html}</span>`;
+    n.innerHTML = `<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
     placeGetStarted();
@@ -1079,17 +1079,17 @@
     renderGetStarted();
     showNotice(info.warnings, info.stateWarnings);
     if (info.restartFailed) {
-      topnote(esc(info.restartFailed), []);
+      topnote(esc(info.restartFailed), [], "bad");
     } else if (info.safe) {
       // QC-11: safe mode — defaults, loopback, generated token; repair the file with the helper
       topnote(info.configErrors && info.configErrors.length
         ? `<b>Safe mode</b> on ${esc(info.address || "")} — your settings have errors (${esc(info.configErrors.join("; "))}); running with defaults (valid port kept) on this machine only.`
         : "<b>Safe mode</b> — your settings are valid now; restart to use them.",
-        info.configErrors && info.configErrors.length ? [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }] : [{ label: "Restart APAD", run: restartApad }]);
+        info.configErrors && info.configErrors.length ? [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }] : [{ label: "Restart APAD", run: restartApad }], "warn");
     } else if (info.configErrors && info.configErrors.length) {
-      topnote(`Your settings have errors — still running with the previous settings: ${esc(info.configErrors.join("; "))}`, [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }]);
+      topnote(`Your settings have errors — still running with the previous settings: ${esc(info.configErrors.join("; "))}`, [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }], "bad");
     } else if (info.restartNeeded && info.restartNeeded.length) {
-      topnote(`Config changed — a restart is needed for: ${esc(info.restartNeeded.join(", "))}.`, [{ label: "Restart APAD", run: restartApad }]);
+      topnote(`Config changed — a restart is needed for: ${esc(info.restartNeeded.join(", "))}.`, [{ label: "Restart APAD", run: restartApad }], "warn");
     } else if (actionNote) {
       topnote(actionNote.html, actionNoteButtons());
     } else if (info.claude && info.claude.hud && info.claude.hud.running && !hudBannerHidden) {
@@ -1102,7 +1102,7 @@
       const u = info.update, seen = async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; setInfo(info); };
       if (u.state === "done") topnote(`APAD was updated to version ${esc(u.version)}.`, [{ label: "OK", run: seen }, { label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }]);
       else if (u.state === "undone") topnote(`The last update was undone: APAD is back on version ${esc(u.version)}.`, [{ label: "OK", run: seen }]);
-      else topnote(esc(u.error || "Update failed; the previous version is back."), [{ label: "OK", quiet: true, run: seen }, ...(u.file ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : [])]);
+      else topnote(esc(u.error || "Update failed; the previous version is back."), [{ label: "OK", quiet: true, run: seen }, ...(u.file ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : [])], "bad");
     } else if (info.migration && info.migration.length) {
       // D60: an old folder's personal files were moved into PERSONAL by the launcher — said once, until OK
       topnote(info.migration.map(esc).join("<br>"), [{ label: "OK", run: async () => { try { await api("/api/migration/seen", { method: "POST" }); } catch {} info.migration = null; setInfo(info); } }]);
@@ -1131,7 +1131,7 @@
       if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
       const target = new URL(r.url);
       setTimeout(() => { if (target.host !== location.host) location.href = target.href; else location.reload(); }, 2500);
-    } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }]); } // QC-01: refused → portal keeps running
+    } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
   }
 
   // ---- new project (M5) ----
@@ -1931,7 +1931,7 @@
     const q = what === "undo" ? "Undo the last update? APAD puts the previous program files back and restarts." : "Restart APAD now to put the new version in place?";
     if (!(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, what === "undo" ? "Go back" : "Restart to update"))) return;
     try { await api(`/api/update/${what}`, { method: "POST" }); topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment."); setTimeout(() => location.reload(), 6000); }
-    catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }]); }
+    catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); }
   }
   async function loadUpdateCore() {
     try {
@@ -2099,7 +2099,7 @@
       events = null;
       $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage();
       clearTimeout(offlineHelp); offlineHelp = setTimeout(() => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return; offlineNote = true;
-        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`); }, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
+        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
       clearTimeout(eventsRetry);
       eventsRetry = setTimeout(() => refresh(), 2000);
     };
