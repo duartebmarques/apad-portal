@@ -1203,7 +1203,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   // D123 problem reports (server/reports.ts): the page's Problem reports
   if (p === "/api/reports" && req.method === "GET") return json(await reporter.list());
   if (p === "/api/reports/mode" && req.method === "POST") { const b = await body(req); const r = reporter.setMode(b?.mode); if (r.ok && r.mode !== "off") kickReports(); return r.ok ? json(r) : json({ error: r.error }, 400); }
-  if (p === "/api/reports/preview" && req.method === "GET") { const r = reporter.preview(url.searchParams.get("sig") ?? ""); return r.ok ? json(r.preview) : json({ error: r.error }, r.status); }
+  if (p === "/api/reports/preview" && req.method === "GET") { const r = reporter.preview(url.searchParams.get("sig") ?? "", url.searchParams.get("path") ?? undefined); /* S1: the path Send will take */ return r.ok ? json(r.preview) : json({ error: r.error }, r.status); }
   if (p === "/api/reports/send" && req.method === "POST") {
     const b = await body(req);
     if (b?.path !== undefined && b.path !== "link") return json({ error: "path: only link may be chosen" }, 400);

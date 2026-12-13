@@ -54,6 +54,7 @@ export type NotEligible = keyof typeof NOT_ELIGIBLE;
 /** Words of a refused send (the answer's `error`). */
 const SAY = {
   off: "Problem reports are off. Nothing was sent.",
+  laterCheck: "Whether this APAD may send is checked when GitHub can be reached again.",
   unconfirmed: "The first report is sent only after you have seen it and chosen Send.",
   unknown: "There is no such problem in the list.",
   notReady: "This problem is not ready to be sent (it has not repeated, or it is not APAD's).",
@@ -116,7 +117,7 @@ export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
   state: RowState; stateText: string; why: string; reason?: "no-manifest"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
 }
-export interface Preview { repo: string; title: string; body: string; hash: string; path: "api" | "link"; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean } }
+export interface Preview { repo: string; title: string; body: string; hash?: string; path: "api" | "link"; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string } }
 type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" };
 /** Who chose a send: the user's own Send (after seeing its text) or the automatic mode. An outbox entry keeps it. */
 type By = "user" | "auto";
@@ -216,6 +217,7 @@ export class Reporter {
       if (this.s.mode === "off" || !this.s.firstSendConfirmed) return "unchecked";
       const a = this.signIn(); if (!a) return "dev-no-signin";
       const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
+      if (!l && this.s.backoffUntil > this.now()) return "unchecked"; // S3: not asked during a back-off: checked when GitHub can be reached again
       return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
     }
     const rel = installRelease(this.d.apadDir); if (!rel) return "no-manifest";
@@ -310,13 +312,20 @@ export class Reporter {
     if (iss?.state === "closed" && iss.releasedIn && this.newerThan(iss.releasedIn) && !mine.some((d) => d.what === "regression" && d.version === v)) return { ...this.commentText(sig, iss.n, true), comment: { n: iss.n, url: iss.url, regression: true } };
     return rep;
   }
+  /** An open issue of this signature known here (S1). */
+  private knownOpen(sig: string): Issue | null { const i = this.s.issues[sig]; return i?.state === "open" ? i : null; }
   /** GET /api/reports/preview: exactly what the sender would hand over (no request is made): the report, or the comment
    *  on its known issue (R5); `hash` covers that text. */
-  preview(sig: string): { ok: true; preview: Preview } | { ok: false; status: number; error: string } {
+  preview(sig: string, prefer?: unknown): { ok: true; preview: Preview } | { ok: false; status: number; error: string } {
     if (!SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
+    if (prefer !== undefined && prefer !== "link") return { ok: false, status: 400, error: "path: only link may be chosen" };
     const r = this.report(sig);
     if (!r.ok) return { ok: false, status: r.why === "unknown" ? 404 : 409, error: SAY[r.why] };
-    const path = this.pathFor(r.repo), t = path === "api" && !r.security ? this.shown(sig, r) : r;
+    const path = this.pathFor(r.repo, prefer as "link" | undefined);
+    // S1: the link path with an open issue known here sends nothing: the page opens that issue (a thumbs-up there)
+    const known = this.knownOpen(sig);
+    if (path === "link" && !r.security && known) return { ok: true, preview: { repo: r.repo, title: "", body: "", path, private: false, linkUrl: known.url, existing: { n: known.n, url: known.url } } };
+    const t = path === "api" && !r.security ? this.shown(sig, r) : r;
     return { ok: true, preview: { repo: r.repo, title: t.title, body: t.body, hash: textHash(t.title, t.body), path, private: r.security, ...("comment" in t && t.comment ? { comment: t.comment } : {}),
       ...(path === "link" ? { linkUrl: this.linkUrl(r.repo, r.title, r.body, r.security) } : {}) } };
   }
@@ -354,7 +363,7 @@ export class Reporter {
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: this.isSecurity(r.sig) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
-      eligible: e0 === "unchecked" ? null : !notE, ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
+      eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" && this.s.backoffUntil > now ? { unchecked: { reason: "backoff", text: SAY.laterCheck } } : {}), ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };
   }
   private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
@@ -462,6 +471,9 @@ export class Reporter {
     // R1: the path first: the link path needs the user there, never queues, and works under a back-off
     const path = this.pathFor(rep.repo, o.prefer);
     if (path === "link" && !typed) { this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.needsUser, state: "signin" }; } // R2: never without the user
+    // S1: the link path with an open issue known here: nothing is sent and no text prefilled; the page opens the issue
+    const known = path === "link" && !rep.security ? this.knownOpen(sig) : null;
+    if (known) { this.save(); return { ok: true, state, open: known.url, text: `Already reported as #${known.n}: you can add a thumbs-up there.` }; }
     // C3/R4/R5: the user's Send (or their queued entry) names the text it was shown; built again here, it must be the same
     const expect = path === "api" && !rep.security ? this.shown(sig, rep) : rep;
     if (o.user && !this.asShown(expect)) { if (o.outbox) this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
@@ -470,6 +482,7 @@ export class Reporter {
     // L4: while GitHub asks APAD to wait, nothing is asked at all (the link path asks nothing it needs)
     if (backoff && path === "api") { if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off }; this.save(); return { ok: false, status: 503, error: SAY.backoff, state: "queued" }; }
     const e0 = backoff ? await this.eligible() : null;
+    if (backoff && e0 === "unchecked" && !installRelease(this.d.apadDir)) { this.save(); return { ok: false, status: 409, error: SAY.laterCheck, state: "held" }; } // S3: held, not refused
     const notE = backoff ? (e0 === "unchecked" ? "no-manifest" : e0) : await this.verifyInstall();
     if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off }; // C2: re-read after every wait
     if (notE === "no-manifest" && installRelease(this.d.apadDir)) { this.s.manifestHeld = true; this.save(); return { ok: false, status: 409, error: NOT_ELIGIBLE[notE], state: "held" }; }
@@ -498,6 +511,7 @@ export class Reporter {
     if (!found.ok) return found.unauthorized ? this.unauthorized(sig, a) : this.offline(sig, by, found.limited ? { ok: true, status: 429, json: null } : undefined);
     const iss = found.issue, f = this.d.facts();
     if (!iss) {
+      delete this.s.issues[sig]; // S2: the search corrects the issue known here first, so the next preview shows the report
       const day = this.today();
       if (day.issues >= DAY_ISSUES) { if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off }; return { ok: false, status: 429, error: SAY.dayIssues, state: "queued" }; }
       if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
@@ -581,10 +595,11 @@ export class Reporter {
     if (rep.body.length >= LINK_BODY_MAX) return { ok: false, status: 409, error: "The report is too long for GitHub's form." };
     const found = noSearch ? { ok: false as const } : await this.search(rep.repo, sig, null); // unauthenticated (allowed: 10 a minute); none under a back-off
     if (this.stopped(by)) return { ok: false, status: 409, error: SAY.off };
-    if (found.ok && found.issue && found.issue.state === "open") {
-      this.s.issues[sig] = found.issue; this.s.opened[sig] = { repo: rep.repo, at: this.now(), existing: { n: found.issue.n, url: found.issue.url } };
-      return { ok: true, state: "commented", open: found.issue.url, text: `Already reported as #${found.issue.n}: add a thumbs-up there.` };
+    if (found.ok && found.issue && found.issue.state === "open") { // S1: known from now on; nothing is recorded as sent
+      this.s.issues[sig] = found.issue;
+      return { ok: true, state: "ready", open: found.issue.url, text: `Already reported as #${found.issue.n}: you can add a thumbs-up there.` };
     }
+    if (found.ok && !found.issue) delete this.s.issues[sig]; // S2: the search corrects what was known
     this.s.opened[sig] = { repo: rep.repo, at: this.now() };
     return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, false), text: "GitHub opens with the report filled in: choose Submit there." };
   }

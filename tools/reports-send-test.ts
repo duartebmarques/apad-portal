@@ -427,6 +427,32 @@ try {
       sig === a.sigs[0] && p1.ok && !p1.preview.comment && !s1.ok && s1.state === "changed" && noPost && p2.ok && !!p2.preview.comment && p2.preview.title.startsWith("Comment on #") && s2.ok && s2.state === "commented" && JSON.parse(posted || "{}").body === (p2.ok ? p2.preview.body : "?"),
       JSON.stringify({ s1, s2, p2: p2.ok && p2.preview.title }));
   }
+  { // S1: the link path with an open issue known here
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const p0 = r.preview(sigs[0]); const iss = p0.ok ? gh.issue(REPO, p0.preview.title, p0.preview.body) : null; // someone else's issue
+    await r.send(sigs[0], us(r, sigs[0])); // found at send time: 409 changed, now known here
+    const pa = r.preview(sigs[0]), pl = r.preview(sigs[0], "link"), at = gh.seen.length;
+    const s1 = await r.send(sigs[0], { user: true, prefer: "link" }), row = ((await r.list()) as any).rows[0];
+    check("S1: with an open issue known here the link path sends nothing: its preview prefills no text and needs no hash, Send answers the issue's address, nothing is posted or recorded as sent; the API path's preview is the comment",
+      !!iss && pa.ok && !!pa.preview.comment && pl.ok && pl.preview.path === "link" && pl.preview.existing?.n === iss.number && !pl.preview.hash && pl.preview.body === "" && pl.preview.linkUrl === iss.html_url
+        && s1.ok && s1.open === iss.html_url && gh.seen.length === at && !((r as any).s.done[sigs[0]]) && row.state === "ready", JSON.stringify({ pl: pl.ok && pl.preview, s1, row: row.state }));
+  }
+  { // S2: the search contradicts the issue known here: the cache is corrected first, the page shows the new text
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    const p0 = r.preview(sigs[0]); const iss = p0.ok ? gh.issue(REPO, p0.preview.title, p0.preview.body) : null;
+    await r.send(sigs[0], us(r, sigs[0])); // known now: the preview is the comment
+    if (iss) gh.issues.splice(gh.issues.indexOf(iss), 1); // the issue is gone (deleted, transferred)
+    const pc = r.preview(sigs[0]), s1 = await r.send(sigs[0], us(r, sigs[0])), pr = r.preview(sigs[0]), s2 = await r.send(sigs[0], us(r, sigs[0]));
+    check("S2: an issue known here that the search no longer finds: the Send answers changed and the cache is corrected, so the next preview is the report and its Send creates the issue",
+      pc.ok && !!pc.preview.comment && !s1.ok && s1.state === "changed" && pr.ok && !pr.preview.comment && s2.ok && s2.state === "sent", JSON.stringify({ s1, pr: pr.ok && pr.preview.title, s2 }));
+  }
+  { // S3: an unknown login during a back-off: not checked yet, a Send is held
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask");
+    (r as any).s.firstSendConfirmed = true; (r as any).s.backoffUntil = T0 + H;
+    const at = gh.seen.length, l: any = await r.list(), s1 = await r.send(sigs[0], { ...us(r, sigs[0]), prefer: "link" });
+    check("S3: during a back-off with no login known yet, a development copy is not checked yet (eligible null, the reason given), and a Send is held, not refused; nothing is asked of GitHub",
+      l.eligible === null && l.unchecked?.reason === "backoff" && !s1.ok && s1.state === "held" && !/owns|sign-in that/.test(s1.error) && gh.seen.length === at, JSON.stringify({ e: l.eligible, u: l.unchecked, s1 }));
+  }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });
     const f = join(d, "1-1.json"), other = join(d, "other"); writeFileSync(f, "{}"); writeFileSync(other, '{"v":1,"swapped":true}');
