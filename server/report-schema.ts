@@ -2,19 +2,21 @@
 // built ONLY from the enumerated fields below, each value checked against its grammar; no field is copied from free
 // text. The validator parses a body back and refuses anything else, so the same file checks a report before it leaves
 // an install and again in the receiving workflow of APAD's and the playbook's repositories (a byte-identical copy at
-// the playbook's tools/report-schema.ts; APAD's selftest compares them). Node built-ins only, no other APAD module.
+// the playbook's tools/report-schema.ts; APAD's selftest compares them). Node built-ins and server/redact.ts only (no
+// imports of its own; the workflow's copy carries it beside this file).
 //  vocabulary  generated, never tracked (vocabText): the words of APAD's own program code and of the playbook's bin/
 //              tools, a fixed list of JavaScript engine and Python error words, the files a frame may name, the
 //              playbook's files and rule ids. A release carries it as server/report-vocab.txt (made by ./apad release,
 //              listed in the manifest); a development checkout makes it on demand (server/faults.ts reportVocab, cached
-//              by HEAD commit in the state folder). Without one no report is built. A word of an error message passes
-//              only when APAD's own public text has it; any other is replaced by "…", digit runs by N.
+//              by HEAD commit in the state folder). Without one no report is built. A message keeps a word only from
+//              the much smaller list of APAD's own error texts (template() has the rules); frames use the identifiers.
 //  signature   v1- + 12 hex of sha256 over component|kind|errorClass|topFrame|message (agent reports:
 //              component|agent-report|defect|where): every install and the workflow compute the same one.
 // Same code on Linux and Windows (paths of either form are mapped; the vocabulary file is read with either line end).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SECRET_SHAPES } from "./redact";
 
 export const FORMAT = 1;
 export const COMPONENTS = ["apad", "playbook"] as const;
@@ -57,9 +59,12 @@ export const ENGINE_WORDS = `a able about access accessed after already an and a
   TypeError URIError Unable UnicodeDecodeError UnicodeError Unexpected ValueError ZeroDivisionError`.split(/\s+/).filter(Boolean);
 
 // ---------------- the vocabulary ----------------
-export interface Vocab { words: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; sections: Map<string, string[]> }
+/** words: identifiers and words of APAD's code (frame functions, error classes); messages: the much smaller list a
+ *  message may keep (the words of APAD's own error texts and the playbook tools' ERROR lines, the engine words, the
+ *  error codes); files, places, rules: what a frame or an agent's `where` may name. */
+export interface Vocab { words: Set<string>; messages: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; sections: Map<string, string[]> }
 export const VOCAB_FILE = join(import.meta.dir, "report-vocab.txt");
-export const VOCAB_SECTIONS = ["words", "engine", "files", "playbook-words", "playbook-files", "playbook-places", "rules"] as const;
+export const VOCAB_SECTIONS = ["words", "engine", "files", "messages", "playbook-words", "playbook-messages", "playbook-files", "playbook-places", "rules"] as const;
 /** The vocabulary file: `[section]` lines, then one entry per line (`#` lines are comments). */
 export function parseVocab(text: string): Vocab {
   const sections = new Map<string, string[]>(); let cur: string[] | null = null;
@@ -70,7 +75,8 @@ export function parseVocab(text: string): Vocab {
     if (cur) cur.push(l);
   }
   const of = (...n: string[]) => new Set(n.flatMap((x) => sections.get(x) ?? []));
-  return { words: of("words", "engine", "playbook-words"), files: of("files", "playbook-files"), places: of("files", "playbook-places"), rules: of("rules"), sections };
+  const messages = of("messages", "playbook-messages", "engine"); for (const e of ERRNOS) messages.add(e);
+  return { words: of("words", "engine", "playbook-words"), messages, files: of("files", "playbook-files"), places: of("files", "playbook-places"), rules: of("rules"), sections };
 }
 let cached: Vocab | null = null;
 export function loadVocab(file = VOCAB_FILE): Vocab { if (file !== VOCAB_FILE) return parseVocab(readFileSync(file, "utf8")); return (cached ??= parseVocab(readFileSync(file, "utf8"))); }
@@ -92,23 +98,39 @@ export interface VocabSources {
   /** the playbook at the commit APAD points at; null = not present here (its sections are left out) */
   playbook: { files: string[]; read: (rel: string) => string | null } | null;
 }
+const LIT = /(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
+const litWords = (lit: string) => wordsOf(lit.replace(/\$\{[^}]*\}|\{[^}]*\}/g, " ")); // no ${…} / {…} interpolation
+/** The words of APAD's own error texts: the string literals right after `new …Error(` or `throw ` in a code file. */
+export function errorTextWords(code: string): string[] {
+  const out: string[] = [];
+  for (const m of code.matchAll(/(?:\bnew\s+[A-Za-z_$]*(?:Error|Exception)\s*\(|\bthrow\s+)\s*(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g)) out.push(...litWords(m[2]));
+  return out;
+}
+/** The words of a playbook tool's ERROR lines: the string literals on a line that says ERROR. */
+export function errorLineWords(code: string): string[] {
+  const out: string[] = [];
+  for (const line of code.split(/\r?\n/)) if (line.includes("ERROR")) for (const m of line.matchAll(LIT)) out.push(...litWords(m[2]));
+  return out;
+}
 /** The vocabulary text from its sources (deterministic: sorted, "\n" line ends; the same sources give the same bytes). */
 export function vocabText(src: VocabSources): string {
   const sorted = (s: Iterable<string>) => [...new Set(s)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const words = new Set<string>(), files: string[] = [];
+  const words = new Set<string>(), messages = new Set<string>(), files: string[] = [];
   for (const f of src.apad.files) {
     if (isCodeFile(f)) files.push(f);
     if (!isWordSource(f)) continue;
     const t = src.apad.read(f); if (t === null || t.includes("\0")) continue;
     for (const w of wordsOf(t)) words.add(w);
+    if (isCodeFile(f) && !f.startsWith("web/vendor/")) for (const w of errorTextWords(t)) messages.add(w); // code only: no json, css, txt or desktop words
   }
   const out = ["# APAD problem report vocabulary (SPEC D123): generated from APAD's program and its playbook, never edited or tracked.",
-    "[words]", ...sorted(words), "[engine]", ...sorted(ENGINE_WORDS), "[files]", ...sorted(files)];
+    "[words]", ...sorted(words), "[engine]", ...sorted(ENGINE_WORDS), "[files]", ...sorted(files), "[messages]", ...sorted(messages)];
   if (src.playbook) {
     const pw = new Set<string>(), bin = src.playbook.files.filter((f) => /^bin\/[A-Za-z0-9_.-]+$/.test(f)), rules = new Set<string>();
-    for (const f of bin) { const t = src.playbook.read(f); if (t !== null && !t.includes("\0")) for (const w of wordsOf(t)) pw.add(w); }
+    const pm = new Set<string>();
+    for (const f of bin) { const t = src.playbook.read(f); if (t !== null && !t.includes("\0")) { for (const w of wordsOf(t)) pw.add(w); for (const w of errorLineWords(t)) pm.add(w); for (const w of errorTextWords(t)) pm.add(w); } }
     for (const f of src.playbook.files.filter((x) => x.endsWith(".md"))) for (const m of (src.playbook.read(f) ?? "").matchAll(/^- ([A-Z]{2,3}\d{1,3}) /gm)) rules.add(m[1]);
-    out.push("[playbook-words]", ...sorted(pw), "[playbook-files]", ...sorted(bin), "[playbook-places]", ...sorted(src.playbook.files), "[rules]", ...sorted(rules));
+    out.push("[playbook-words]", ...sorted(pw), "[playbook-messages]", ...sorted(pm), "[playbook-files]", ...sorted(bin), "[playbook-places]", ...sorted(src.playbook.files), "[rules]", ...sorted(rules));
   }
   return out.join("\n") + "\n";
 }
@@ -203,9 +225,15 @@ function dropPaths(line: string): string {
   const runs = line.split(/(\s+)/);
   for (let k = 0; k < runs.length; k++) {
     if (/[\\/]/.test(runs[k])) return runs.slice(0, k).join("") + "\u2026";
-    if (runs[k].includes("@")) runs[k] = "\u2026";
+    if (runs[k].includes("@") || /[^\s.]\.[^\s.]/.test(runs[k])) runs[k] = "\u2026"; // an e-mail address; a dotted name (budget.xlsx, a.b.c)
   }
   return runs.join("");
+}
+/** Step 0: a token holding a secret's shape (server/redact.ts SECRET_SHAPES) becomes "…" whole, before anything else. */
+function dropSecrets(text: string): string {
+  let t = text;
+  for (const sh of SECRET_SHAPES) t = t.replace(new RegExp(sh.re.source, "g"), "\u0000");
+  return t.includes("\u0000") ? t.split(/(\s+)/).map((r) => (r.includes("\u0000") ? "\u2026" : r)).join("") : t;
 }
 /** The message as a report may carry it (SPEC D123 b), structural first: (1) quoted, back-ticked and bracketed spans
  *  go whole; (2) a path goes with the rest of its line, an e-mail address whole; then (3) a word of the vocabulary is
@@ -220,12 +248,21 @@ export function template(message: string, v: Vocab): string {
     if (t === "\u2026" && parts[parts.length - 1] === "\u2026") return; // one "…" for a run of them (not across a space: a word after it stays apart)
     parts.push(t);
   };
-  let text = String(message ?? "").split(/\r?\n/).map((l) => dropPaths(dropSpans(l))).join(" ");
+  let text = dropSecrets(String(message ?? "")).split(/\r?\n/).map((l) => dropPaths(dropSpans(l))).join(" ");
   // a run of one symbol (the ----- of a key's first line, a ==== line) is one "…"
   text = text.replace(/([^A-Za-z0-9_\s])\1{2,}/gu, "\u2026");
+  let first = true;
   for (const m of text.matchAll(/[A-Za-z0-9_]+|[\s\S]/gu)) {
-    const t = m[0];
-    if (/^[A-Za-z0-9_]+$/.test(t)) push(/^\d+$/.test(t) || t === "N" ? "N" : WORD.test(t) && v.words.has(t) ? t : "\u2026");
+    const t = m[0], at = m.index!;
+    if (/^[A-Za-z0-9_]+$/.test(t)) {
+      const isFirst = first; first = false;
+      if (/^\d+$/.test(t) || t === "N") { push("N"); continue; }
+      // (a) a value: right after "=", or right after a ":" that follows something (key:value, C:Users)
+      const before = text[at - 1], value = before === "=" || (before === ":" && at >= 2 && !/\s/.test(text[at - 2]));
+      // (b) a capitalised word (a name?) only as the message's first word, an error class or an error code
+      const capOk = !/^[A-Z]/.test(t) || isFirst || CLASS_RE.test(t) || (ERRNOS as readonly string[]).includes(t);
+      push(!value && capOk && WORD.test(t) && v.messages.has(t) ? t : "\u2026");
+    }
     else if (/^\s$/u.test(t)) push(" ");
     else push(PUNCT.has(t) ? t : "\u2026");
   }
@@ -393,7 +430,7 @@ export function validateComment(body: string): Checked<Record<string, string> & 
   if (regression && ls[n] !== "seen again after the fix") return { ok: false, error: "a line after the table that is not the regression line" };
   const r = rows(ls.slice(3, n), ORDER_PLUS);
   if (typeof r === "string") return { ok: false, error: r };
-  const empty: Vocab = { words: new Set(), files: new Set(), places: new Set(), rules: new Set(), sections: new Map() };
+  const empty: Vocab = { words: new Set(), messages: new Set(), files: new Set(), places: new Set(), rules: new Set(), sections: new Map() };
   for (const [k, c] of Object.entries(r)) if (value(k, c, empty) === null) return { ok: false, error: `the ${k} value is outside its grammar` };
   return { ok: true, fields: { ...r, regression }, sig: s[1] };
 }

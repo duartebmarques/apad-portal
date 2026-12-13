@@ -158,17 +158,48 @@ try {
     check(`canaries made of vocabulary words (${named.join(", ")} and ${IN.length - named.length} more, two-word folder names, lead-ins : ; | = ,), ${ROUNDS} rounds: nothing from inside a path or a quoted, back-ticked or bracketed span reaches the message; cleaning twice changes nothing`,
       !bad.length && IN.length > 100 && OUT.length > 100, bad.join(" | "));
   }
+  { // M1: bare names that are also words of APAD's code (after "for", "user", "by"), KEY=value, dotted names, C:Name;
+    // L2: a secret's shape made of message words. Messages keep only the words of APAD's error texts.
+    const msgw = [...V.messages].filter((w) => /^[a-z]{3,12}$/.test(w)), idents = [...V.words].filter((w) => /^[a-z]{4,12}$/.test(w) && !V.messages.has(w));
+    const caps = [...V.messages].filter((w) => /^[a-z]{4,12}$/.test(w)).map(cap).filter((w) => !/(Error|Exception)$/.test(w) && !(R.ERRNOS as readonly string[]).includes(w));
+    const NAMES = ["Mark", "Max", "Will", "Anna", "admin", "secret", "client", "mark"].filter((w) => !V.messages.has(w) || /^[A-Z]/.test(w));
+    const pick = (a: string[]) => a[rnd(a.length)], name = () => pick([pick(NAMES), pick(idents), pick(caps)]);
+    const shapes = [(n: string) => `${pick(msgw)} for ${n}`, (n: string) => `${pick(msgw)} user ${n} ${pick(msgw)}`, (n: string) => `${pick(msgw)} by ${n}`, (n: string) => `${pick(msgw)} ${pick(["USER", "HOME", "LOGNAME", "key"])}=${n}`,
+      (n: string) => `${pick(msgw)} ${n}.${pick(["txt", "xlsx", "md"])}`, (n: string) => `${pick(msgw)} ${pick(msgw)}.${n}`, (n: string) => `${pick(msgw)} C:${n}`, (n: string) => `${pick(msgw)} host:${n} ${pick(msgw)}`];
+    let bad: string[] = [];
+    for (let round = 0; round < ROUNDS; round++) {
+      const ns = Array.from({ length: 1 + rnd(3) }, name), msg = ns.map((n) => pick(shapes)(n)).join(rnd(2) ? ", " : "; ");
+      const got = R.template(msg, V), toks = new Set(got.match(/[A-Za-z0-9_]+/g) ?? []);
+      const leak = ns.filter((n) => toks.has(n));
+      if (leak.length && bad.length < 5) bad.push(`${JSON.stringify(msg)} → ${JSON.stringify(got)} (${leak.join(",")})`);
+    }
+    const vbad: string[] = []; // a value after "=" or "key:", and a dotted name, go even when they are words of APAD's error texts
+    for (let round = 0; round < ROUNDS; round++) {
+      const lead = pick(msgw), w = pick(msgw.filter((x) => x !== lead && x !== "key")), w2 = pick(msgw); // "key" is the test's own key word
+      for (const msg of [`${lead} USER=${w}`, `${lead} key:${w}`, `${lead} ${w}.${w2}`, `${lead} ${w2}.${w}`]) {
+        const got = R.template(msg, V);
+        if ((got.match(/[A-Za-z0-9_]+/g) ?? []).slice(1).includes(w) && vbad.length < 5) vbad.push(`${JSON.stringify(msg)} → ${JSON.stringify(got)}`);
+      }
+    }
+    check(`a value after "=" or after "key:" and a dotted name go whole, even when made of error-text words (${ROUNDS} rounds)`, !vbad.length, vbad.join(" | "));
+    const [w1, w2] = [pick(msgw), pick(msgw)], sk = `sk-ant-oat01-${Array.from({ length: 8 }, () => pick(msgw)).join("-")}${"-x".repeat(20)}`, gotSk = R.template(`${w1} ${sk} ${w2}`, V);
+    check(`bare names (${NAMES.join(", ")}, identifiers and capitalised words of APAD's) after for, user, by, as KEY=value, dotted or C:Name, ${ROUNDS} rounds: none reaches the message; messages keep only error-text words (${V.messages.size} of ${V.words.size})`,
+      !bad.length && msgw.length > 50 && idents.length > 1000 && V.messages.size < V.words.size / 5, bad.join(" | "));
+    check("a token with a secret's shape goes whole before anything else, even when its parts are message words", gotSk === `${w1} \u2026 ${w2}`, `${sk} → ${gotSk}`);
+  }
   { // golden
     const dir = join(APAD_DIR, "server", "fixtures", "reports"), names = readdirSync(dir).filter((n) => n.endsWith(".fault")).sort(), bad: string[] = [];
-    const update = process.argv.includes("--update-golden");
+    const update = process.argv.includes("--update-golden"), sigs: string[] = [];
     for (const n of names) {
       const inp = JSON.parse(readFileSync(join(dir, n), "utf8")), pl: R.Places = { apadDir: inp.apadDir, playbookDir: inp.playbookDir, text: REAL.text };
       const out = R.build(inp.input, FRESH.golden, pl), got = `${out.title}\n${out.body}`, f = join(dir, n.replace(/\.fault$/, ".expected"));
       if (update) writeFileSync(f, got);
+      sigs.push(out.sig);
       let want = ""; try { want = readFileSync(f, "utf8").replace(/\r\n/g, "\n"); } catch {}
       if (got !== want) bad.push(`${n}: got ${JSON.stringify(got)}`);
       leakCheck(got, [], `golden ${n}`);
     }
+    check(`the fixture faults keep ${names.length} distinct signatures (the cleaned messages still tell them apart)`, new Set(sigs).size === names.length, sigs.join(" "));
     // MED 3: the journal keeps the same allow-listed fields, so its signature is the report's for every fixture
     const sigBad: string[] = [];
     for (const n of names) {
@@ -179,7 +210,7 @@ try {
       const want = R.build(i, FRESH.golden, pl).sig;
       if (sig !== want) sigBad.push(`${n}: journal ${sig}, report ${want}`);
     }
-    check(`the journal's signature equals the report's for every fixture fault (${names.length})`, !sigBad.length && names.length >= 8, sigBad.join(" | "));
+    check(`the journal's signature equals the report's for every fixture fault (${names.length})`, !sigBad.length && names.length >= 9, sigBad.join(" | "));
     check(`golden: the ${names.length} fixture faults (server/fixtures/reports/) give byte-exact titles and bodies (a fresh vocabulary: this checkout's half, the playbook's half from the fixed stand-in)`, names.length >= 4 && !bad.length, bad.join(" | "));
   }
   check("the leak check's content rules (secret shapes, this computer's secret values and home folder, the planted secrets) find nothing in any generated title or body", !leaks.length, leaks.slice(0, 8).join(", "));

@@ -2,7 +2,7 @@
 // anything; sending is server/reports.ts (S6), the report format server/report-schema.ts.
 //  record    one JSON object per fault (`<time>-<pid>.json` in a fault folder, or handed in by the server itself):
 //            {"v":1,"source","kind","errorClass","errno","message","frames":["<file>:<function>",…],"where","time"} plus,
-//            for an agent's report, "component" and "defect"; "inApad" (the error's path is inside the APAD folder),
+//            for an agent's report, "component" and "defect"; "inApad" (the error's path is one of APAD's own program files),
 //            "input" (G1: it came from the request's own input), "evidence" (G5: the first exit named an APAD option).
 //            `where` is kept only for an agent's report, mapped to APAD's or the playbook's file or a rule id when it is
 //            added (a record whose `where` cannot be mapped is refused); never as given.
@@ -96,10 +96,21 @@ export function fromError(e: unknown, kind: Kind, o: { source?: Source; message?
   const errno = typeof err?.code === "string" ? err.code.slice(0, 40) : "";
   const r: FaultRecord = { v: 1, source: o.source ?? "server", kind, errorClass: String(cls).slice(0, 100), errno, message: String(o.message ?? err?.message ?? err ?? "").split("\n")[0].slice(0, 2000),
     frames: framesOf(err?.stack ?? ""), where: "", time: o.time ?? Date.now() };
-  if (typeof err?.path === "string") r.inApad = !!relTo(err.path, APAD_DIR);
+  if (typeof err?.path === "string") r.inApad = inProgram(err.path);
   if (o.input) r.input = true;
   return r;
 }
+let programEntries: ReturnType<typeof programList> | null = null;
+/** Is `path` one of APAD's own program files (inside the APAD folder and covered by PROGRAM.files' program entries,
+ *  so never the personal folder, the runtime or the playbook)? */
+export function inProgram(path: string, apadDir = APAD_DIR): boolean {
+  const rel = relTo(path, apadDir); if (rel === null) return false;
+  programEntries ??= programList(apadDir).filter((e) => e.tag === "program");
+  return !!covered(rel, programEntries);
+}
+/** Error codes that, on one of APAD's own program files, are APAD's (its file missing, already there, held or not
+ *  writable), not this computer's. */
+const PROGRAM_ERRNOS = ["EACCES", "EPERM", "ENOENT", "EEXIST", "EBUSY"];
 /** G1: does this error come from the request's own input (a folder the user chose, a body that is not JSON) rather
  *  than from APAD? A path outside the APAD folder, or a JSON parse error. */
 export function fromInput(e: unknown): boolean {
@@ -158,10 +169,11 @@ export function attribute(f: Facts): { who: Who; why: string } {
   if (f.kind === "session-end") return { who: "claude-code", why: "Claude Code ended on its own (not closed by you or by APAD)" };
   if (f.noVocab) return { who: "uncertain", why: "kept while this APAD had no report vocabulary, so it cannot be told apart" };
   if (f.input) return { who: "environment", why: "it came from what was asked (a folder or value chosen), not from APAD" };
-  if (ENV_ERRNOS.includes(f.errno as any) && !((f.errno === "EACCES" || f.errno === "EPERM") && f.inApad))
+  const ownFile = f.inApad === true && PROGRAM_ERRNOS.includes(f.errno);
+  if (ENV_ERRNOS.includes(f.errno as any) && !ownFile)
     return { who: "environment", why: f.errno.startsWith("HTTP") ? "GitHub refused the sign-in" : `this computer answered ${f.errno}` };
   if (f.errorClass === "TimeoutError") return { who: "environment", why: "something this computer asked did not answer in time" };
-  if (f.errno && !((f.errno === "EACCES" || f.errno === "EPERM") && f.inApad)) return { who: "uncertain", why: "an error code APAD does not know" };
+  if (f.errno && !ownFile) return { who: "uncertain", why: "an error code APAD does not know" };
   if (f.kind === "tool-usage") return { who: "misuse", why: "a playbook tool was called the wrong way" };
   if (f.kind === "tool-crash") return { who: "playbook", why: "a playbook tool crashed" };
   if (f.kind === "session-start") return f.evidence ? { who: "apad", why: "Claude Code named one of APAD's options when it stopped at once, and runs without them" }

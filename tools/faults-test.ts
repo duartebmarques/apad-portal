@@ -69,6 +69,8 @@ try {
       ["a fault kept without a vocabulary", { source: "server", kind: "exception", errno: "", noVocab: true, topFrame: "<other>", component: "apad", sessions: 3 }, "uncertain"],
       ["a session that ended on its own", { source: "server", kind: "session-end", errno: "", topFrame: "-", component: "apad", sessions: 1 }, "claude-code"],
       ["EACCES inside the APAD folder", { source: "server", kind: "exception", errno: "EACCES", inApad: true, topFrame: apadTop, component: "apad", sessions: 1 }, "apad"],
+      ...["ENOENT", "EEXIST", "EBUSY", "EPERM"].map((e) => [`${e} on one of APAD's own program files`, { source: "server", kind: "exception", errno: e, inApad: true, topFrame: apadTop, component: "apad", sessions: 1 }, "apad"] as [string, Parameters<typeof attribute>[0], string]),
+      ...["ENOENT", "EEXIST", "EBUSY"].map((e) => [`${e} elsewhere`, { source: "server", kind: "exception", errno: e, inApad: false, topFrame: apadTop, component: "apad", sessions: 1 }, "environment"] as [string, Parameters<typeof attribute>[0], string]),
       ["EACCES outside the APAD folder", { source: "server", kind: "exception", errno: "EACCES", inApad: false, topFrame: apadTop, component: "apad", sessions: 1 }, "environment"],
       ["top frame in web/vendor/", { source: "client", kind: "client", errno: "", topFrame: "web/vendor/xterm/xterm.js:t", component: "apad", sessions: 1 }, "uncertain"],
       ["no frame of APAD's", { source: "server", kind: "exception", errno: "", topFrame: "<other>", component: "apad", sessions: 1 }, "uncertain"],
@@ -83,7 +85,8 @@ try {
     check(`attribution follows SPEC D123 section 5 (${cases.length} cases), each with a reason`, !wrong.length && cases.every(([, f]) => attribute(f).why.length > 10), wrong.join("; "));
     const e = fromError(Object.assign(new Error("no access"), { code: "EACCES", path: join(APAD_DIR, "server", "x") }), "exception");
     const e2 = fromError(Object.assign(new Error("no access"), { code: "EACCES", path: join(base, "x") }), "exception");
-    check("a caught EACCES/EPERM says whether its path is inside the APAD folder", e.inApad === true && e2.inApad === false && e.errno === "EACCES", JSON.stringify([e.inApad, e2.inApad]));
+    const e3 = fromError(Object.assign(new Error("gone"), { code: "ENOENT", path: join(APAD_DIR, "PERSONAL", "state", "x.json") }), "exception");
+    check("a caught error with a path says whether it is one of APAD's own program files (not the personal folder, not elsewhere)", e.inApad === true && e2.inApad === false && e3.inApad === false && e.errno === "EACCES", JSON.stringify([e.inApad, e2.inApad, e3.inApad]));
     const SW = await import("./swap");
     const cs = [SW.causeOf(new SW.Locked("server/main.ts")), SW.causeOf(Object.assign(new Error("no space"), { code: "ENOSPC" })), SW.causeOf(Object.assign(new Error("odd"), { code: "EWEIRD" })), SW.causeOf(new TypeError("x is not a function"))];
     check("G10: a swap step that fails says why: a file in use → environment; an error code → carried (ENOSPC, an unknown one), judged by the journal; no code → APAD's",
@@ -192,7 +195,7 @@ async function serverPart() {
 if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help") { console.log("Usage: claude [options]\\nOptions:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --allowedTools\\n  --disallowedTools"); process.exit(0); }
 if (a[0] === "auth") { console.log('{"loggedIn":true,"authMethod":"claude.ai"}'); process.exit(0); }
-if (here === "quick-proj" && a.includes("--settings")) { console.log("refusing an option"); process.exit(3); }
+if (here === "quick-proj" && a.includes("--settings")) { console.log("Usage: claude [options]\\n  --settings <file>   Load settings\\n  --session-id <id>   Use this session"); process.exit(3); }
 if (here === "named-proj" && a.includes("--settings")) { console.log("error: unknown option '--settings'"); process.exit(3); }
 console.log("stand-in Claude Code running");
 setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync(${JSON.stringify(crashNow)})) process.exit(7);
@@ -249,7 +252,7 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   check("server: an API route that throws (APAD_TEST_FAULT=api) → its answer says so, the fault is listed: exception, TypeError, top frame server/main.ts:testFaultThrow, APAD's, waiting for a repeat",
     h.status === 500 && /APAD could not do that/.test(h.j?.error ?? "") && api?.errorClass === "TypeError" && api.who === "apad" && api.state === "waiting" && /^v1-[0-9a-f]{12}$/.test(api.sig), JSON.stringify({ h, api }));
   const g5 = r1.filter((r) => r.kind === "session-start");
-  check("server: sessions that stopped right away with APAD's options and run without them (a stand-in Claude Code) → session-start; APAD's only when the first stop named an APAD option (--settings), else held (not sure)",
+  check("server: sessions that stopped right away with APAD's options and run without them (a stand-in Claude Code) → session-start; APAD's only when an error line of the first stop named an APAD option (error: unknown option '--settings'), held (not sure) when only a usage listing named it",
     !!qi?.quickExit && retry?.reduced === true && !!ni?.quickExit && retry2?.reduced === true && g5.length === 2 && g5.some((r) => r.who === "apad") && g5.some((r) => r.who === "uncertain" && r.state === "held"),
     JSON.stringify({ qi: qi && { quickExit: qi.quickExit }, ni: ni && { quickExit: ni.quickExit }, g5 }));
   const ends = r1.filter((r) => r.kind === "session-end");

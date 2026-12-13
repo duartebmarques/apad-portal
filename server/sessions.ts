@@ -146,6 +146,8 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
 // snapshot) and leaves memory when the session is closed
 /** D123 G5: the options APAD adds (and a reduced retry leaves out), as Claude Code would name them in an error. */
 const APAD_OPTION = /(^|[^\w-])--(settings|remote-control|session-id|allowedTools|allowed-tools|disallowedTools|disallowed-tools|append-system-prompt(-file)?)(?![\w-])/;
+/** D123 G5: a line that reports an error (not a usage listing that merely names the options). */
+const ERROR_LINE = /\b(error|unknown|unrecogni[sz]ed|invalid|unexpected|not (?:supported|allowed|recogni[sz]ed))\b/i;
 /** R12: a session that ends within this time of its start (not closed by the user) stopped right away. */
 const QUICK_MS = WIN ? 8000 : 4000; // ConPTY + a cold start are slower on Windows
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
@@ -819,7 +821,7 @@ export class SessionManager {
     const m = old.meta;
     // QG-14: one retry only, enforced here (not just in the portal)
     if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Health"), { status: 409 });
-    const evidence = APAD_OPTION.test(old.tailText()); // D123 G5: the first exit named one of APAD's options
+    const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
     let s: Session;
     if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
