@@ -96,8 +96,10 @@ try {
     const keys = Object.keys(V) as (keyof typeof V)[];
     /** every combination, one at a time (about 2.7 million: none is kept) */
     const each = (visit: (f: SigFacts) => void) => (function rec(i: number, f: any) { if (i === keys.length) { if ((f.did !== "private" || f.security) && (!f.own || f.did !== "nothing")) visit({ ...f }); return; } /* private only for a security fault; own = an issue opened before */ for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
-    /** the table blocks the row as fixed: a fix listed ahead of this version, unless dismissed or suppressed */
-    const fixedRow = (f: SigFacts) => f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed";
+    /** the table blocks the row as fixed: a fix listed ahead of this version, unless suppressed (the user's dismissal
+     *  applies only to rows not done and not fixed) */
+    const doneRow = (f: SigFacts) => f.security ? f.did === "private" : ((f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer);
+    const fixedRow = (f: SigFacts) => f.listed === "ahead" && f.block !== "suppressed";
     const ASKERS: Asker[] = ["user", "outbox-user", "auto", "outbox-auto"], PREFS = [null, "link"] as const, TRUTH: Known[] = ["none", "open", "closed", "closed-released"];
     const kindOf = (a: any) => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : null);
     /** a Send carried out on the table as reports.ts does: the user's click with the preview's text confirms; a search answers `truth` */
@@ -120,6 +122,8 @@ try {
     let sends = 0, combos = 0; const t0 = performance.now();
     each((f) => { combos++;
       const st = rowState(f);
+      if (st === "dismissed" && (doneRow(f) || f.listed === "ahead")) fail("a done or fixed row is never shown as dismissed", { f, st });
+      if (f.block === "dismissed" && doneRow(f) && st !== rowState({ ...f, block: "none" })) fail("the user's don't-send leaves a done row's state as it was", { f, st });
       if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
       if (roundSends(f) && f.signin !== "usable") fail("the round sends only with a usable sign-in", f);
       if (f.eligible === "no" && canSend(f)) fail("no Send offered where the last check said not eligible", f);
@@ -687,6 +691,14 @@ try {
     check("the same once confirmed: held, the page reads 'could not be checked' (unchecked: unreachable, not no-sign-in); with GitHub back the next Send asks again and sends",
       !c1.ok && c1.state === "held" && /GitHub was not reachable/.test(c1.error) && cl.unchecked?.reason === "unreachable" && cl.eligible === null && asked2 && c2.ok,
       JSON.stringify({ c1, u: cl.unchecked, e: cl.eligible, c2, asked2 }));
+  }
+  { // "Never send this kind" applies to rows not sent yet: a row of that kind already sent keeps its state
+    const { r, sigs } = reporter({ recs: [uniq(), uniq()] }); r.setMode("ask");
+    const s0 = await r.send(sigs[0], us(r, sigs[0])); await r.dismiss(sigs[1], "kind");
+    const l: any = await r.list(), row = (x: string) => l.rows.find((y: any) => y.sig === x);
+    check("never this kind: a row of the kind already sent still reads sent (no dismissedBy); the row not sent yet is dismissed",
+      s0.ok && row(sigs[0]).state === "sent" && row(sigs[0]).dismissedBy === undefined && row(sigs[1]).state === "dismissed" && row(sigs[1]).dismissedBy === "kind",
+      JSON.stringify({ s0, a: [row(sigs[0])?.state, row(sigs[0])?.dismissedBy], b: [row(sigs[1])?.state, row(sigs[1])?.dismissedBy] }));
   }
   { // Undo of "Not this one" / "Never this kind"
     const recs = [uniq(), uniq({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];

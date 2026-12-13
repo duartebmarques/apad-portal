@@ -402,7 +402,7 @@ export class Reporter {
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
       return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
-        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
+        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),

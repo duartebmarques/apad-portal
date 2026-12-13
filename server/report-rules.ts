@@ -42,9 +42,14 @@ export interface SigFacts {
   /** D123 h: what the newest release's notes say of the signature */
   listed: Listed;
 }
-/** The facts as the table judges them: a fix listed ahead of this version blocks the row as "fixed" (the user's
- *  dismissal and a developer's suppression come first); a fix this version holds changes nothing. */
-const eff = (f: SigFacts): SigFacts => (f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed" && f.block !== "fixed" ? { ...f, block: "fixed" } : f);
+/** The facts as the table judges them: the user's "don't send" applies only to what is not sent yet, so a row already
+ *  done (sent, commented or reported privately from this version) or fixed keeps its own state; a fix listed ahead of
+ *  this version blocks the row as "fixed" (a developer's suppression comes first); a fix this version holds changes
+ *  nothing. */
+const eff = (f0: SigFacts): SigFacts => {
+  const f = f0.block === "dismissed" && (done(f0) || f0.listed === "ahead") ? { ...f0, block: "none" as const } : f0;
+  return f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed" && f.block !== "fixed" ? { ...f, block: "fixed" } : f;
+};
 export type Asker = "user" | "outbox-user" | "auto" | "outbox-auto";
 export type Path = "api" | "link";
 export type Kind = "report" | "comment" | "regression";
@@ -63,6 +68,8 @@ export type Act =
 const user = (a: Asker) => a === "user" || a === "outbox-user";
 /** Already done from this version: nothing more is sent for the signature (one report per version). */
 const final = (f: SigFacts) => (f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer;
+/** Done: sent, commented or reported privately from this version (nothing more goes for it). */
+export const done = (f: SigFacts) => (f.security ? f.did === "private" : final(f));
 
 /** The path a Send takes: a security fault goes as a private report (the API with a usable sign-in, else the form);
  *  otherwise the API with a usable sign-in unless the link is preferred. */
