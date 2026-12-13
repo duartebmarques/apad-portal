@@ -114,7 +114,7 @@ setInterval(() => {}, 1000);
     const mode = (await call("GET", "/api/reports")).j;
     await shot(p, "reports-ask");
     check("problem reports page: Ask me each time turns them on in ask mode (focus on its choice); the sign-in line names the saved token; eligibility is not checked yet; Send… on the ready rows of APAD only (not the one seen once, not this computer's); the security row says it goes privately; still nothing reached GitHub",
-      asked && mode?.mode === "ask" && ask.focus === "rep-mode-ask" && /token saved in Sign-in & secrets/.test(ask.signin) && /checked when the first report is sent/.test(ask.elig) && ask.send.length === 3 && ask.send.includes(sigLink) && ask.send.includes(sigReady) && ask.send.includes(sigSec)
+      asked && mode?.mode === "ask" && ask.focus === "rep-mode-ask" && /token saved in Sign-in & secrets/.test(ask.signin) && /may send.* is checked/.test(ask.elig) && ask.send.length === 3 && ask.send.includes(sigLink) && ask.send.includes(sigReady) && ask.send.includes(sigSec)
         && /privately/.test(ask.sec) && !ask.envDismiss && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
       JSON.stringify({ asked, mode: mode?.mode, ask }));
 

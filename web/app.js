@@ -1740,7 +1740,10 @@
         : "There is no GitHub sign-in here: each report opens on GitHub in your browser, already filled in, for you to submit there.";
       const el = $("rep-elig");
       if (r.eligible === false) { el.className = "m-warn"; el.textContent = (r.notEligible && r.notEligible.text) || "This APAD does not send reports."; el.hidden = false; }
-      else if (r.eligible == null) { el.className = "dim"; el.textContent = (r.notEligible && r.notEligible.text) || "Whether this APAD may send reports is checked when the first report is sent."; el.hidden = false; }
+      else if (r.eligible == null) { el.className = "dim"; const u = r.unchecked || {};
+        el.textContent = u.text || (u.reason === "backoff" ? "Whether this APAD may send reports is checked when GitHub can be reached again; a report sent meanwhile waits."
+          : u.reason === "manifest" ? "Whether this APAD's program files match its published release is checked when the first report is sent."
+          : "Whether this APAD may send reports is checked when the first report is sent."); el.hidden = false; }
       else el.hidden = true;
       $("rep-paused").hidden = !r.pausedUntil;
       if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${artWhen(new Date(r.pausedUntil))}: many different problems at once, or GitHub asked APAD to wait. Reports wait here until then.`;
