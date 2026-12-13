@@ -246,7 +246,11 @@ export class Reporter {
   private async verifyInstall(): Promise<NotEligible | null> {
     const e = await this.eligible();
     if (e !== "unchecked") return e;
-    if (folderKind(this.d.apadDir) === "dev") return "dev-no-signin"; // unchecked = not confirmed yet: nothing is asked
+    if (folderKind(this.d.apadDir) === "dev") { // the user's click (with a text shown) lets the login be asked now
+      const a = this.signIn(); if (!a) return "dev-no-signin";
+      const l = await this.loginOf(a), owner = this.repoFor("apad").split("/")[0];
+      return !l ? "dev-no-signin" : owner && l.toLowerCase() === owner.toLowerCase() ? null : "dev-not-owner";
+    }
     const rel = installRelease(this.d.apadDir)!, repo = rel.repo || this.repoFor("apad");
     if (this.now() - this.s.manifestFailAt < MANIFEST_RETRY_MS) return "no-manifest"; // L5: not asked again for 6 h
     const r = await (this.d.releaseManifest ?? releaseManifest)(repo, rel.tag, this.signIn());
@@ -326,7 +330,7 @@ export class Reporter {
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
-      did: last ? last.what : "nothing", newer: !!last && this.newerThan(last.version),
+      did: last ? last.what : "nothing", own: done.some((d) => d.what === "issue"), newer: !!last && this.newerThan(last.version),
       pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none" };
   }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
@@ -363,8 +367,7 @@ export class Reporter {
     const rows: ReportRow[] = this.d.journal.rows(now).map((r) => {
       const f = this.factsOf(r, ef), state = this.stateFrom(r, f), iss = this.s.issues[r.sig];
       // a user's Send could do something now (their click is the confirmation)
-      const act = Rules.sendStep({ ...f, confirmed: true }, "user", null, false);
-      const canSend = act.do !== "refuse" && act.do !== "hold" && !!this.repoFor(r.component) && !!this.vocab();
+      const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
       return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), canSend, security: f.security };
@@ -407,6 +410,7 @@ export class Reporter {
   private stopped(by: By) { return this.s.mode === "off" || (by === "auto" && this.s.mode !== "auto"); }
   private queue(sig: string, by: By): boolean {
     if (this.stopped(by)) return false; // C2: a mode switched meanwhile wins
+    this.confirmNow(); // the user's Send waits here to go: it was their choice
     mkdirSync(this.outbox, { recursive: true, mode: 0o700 }); const f = join(this.outbox, `${sig}.json`); checkWrite(f, "problem reports", this.d.apadDir);
     writeFileSync(f, JSON.stringify({ sig, at: this.now(), by, ...(by === "user" && this.cur.hash ? { hash: this.cur.hash } : {}) }) + "\n", { mode: 0o600 }); return true; // R4: the user's entry keeps the hash of the text shown
   }
@@ -457,6 +461,9 @@ export class Reporter {
   private cur: { user: boolean; typed: boolean; hash?: string } = { user: false, typed: false };
   /** The text about to be posted or put in the form is the one the user was shown (sends without the user need none). */
   private asShown(t: { title: string; body: string }) { return !this.cur.user || this.cur.hash === textHash(t.title, t.body); }
+  /** U1: the user's click confirms when it hands over what was shown (a post, a form, an issue to open, or the queue
+   *  it waits in): called there, after the text was checked; never for a refusal, a hold or nothing. */
+  private confirmNow() { if (this.cur.typed && !this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); } }
   private refusal(why: Rules.Why, state?: RowState): SendResult {
     const text: Record<Rules.Why, string> = { off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, privacy: SAY.privacy, notReady: SAY.notReady,
       paused: SAY.paused, security: "A security-relevant problem is sent only after you choose Send.", notEligible: "", needsUser: SAY.needsUser };
@@ -473,30 +480,31 @@ export class Reporter {
     if (!rep.ok) { if (rep.held) { this.s.held[sig] = "privacy"; this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; } return { ok: false, status: 409, error: SAY[rep.why] }; }
     this.cur = { user: o.user, typed, ...(o.user && o.hash ? { hash: o.hash } : {}) };
     let f = this.factsOf(row, await this.eligibleFact());
-    // the user's click names the text it was shown: checked before anything is asked of GitHub, and it is the
-    // confirmation, whatever the Send then does (also when it only opens an issue or finds nothing to do)
+    // the user's click names the text it was shown: checked before anything is asked of GitHub. It confirms only when
+    // the table's step for it does (report-rules confirms: it posts, opens or queues what was shown), U1
+    let shown: Rules.Show | null = null;
     if (typed) {
       if (f.mode === "off") return this.refusal("off");
-      if (!this.asShown(this.textOf(sig, Rules.previewOf(f, prefer).show, rep))) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
-      if (!this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); }
-      f = this.factsOf(row, await this.eligibleFact());
+      shown = Rules.previewOf(f, prefer).show;
+      if (!this.asShown(this.textOf(sig, shown, rep))) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
     }
     // R3: a cannot-file mark is compared with the login known (asked only once confirmed, not during a back-off)
     const a0 = this.signIn();
     if (a0 && f.confirmed && !f.backoff) { await this.loginOf(a0); if (this.stopped(by)) return this.refusal("off"); f = this.factsOf(row, f.eligible); }
-    let searched = false;
+    let searched = false, verified: NotEligible | null | undefined;
     try {
       for (let step = 0; step < 6; step++) {
-        const act = Rules.sendStep(f, asker, prefer, searched);
+        const act = Rules.sendStep(f, asker, prefer, searched, shown);
         switch (act.do) {
           case "refuse": {
-            if (o.outbox) this.unqueue(sig);
-            if (act.why === "notEligible") { const e = await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
+            // U2: an outbox entry goes only for a final refusal; a pause, a hold or a cap keep it
+            if (o.outbox && ["off", "dismissed", "suppressed", "privacy", "notEligible", "needsUser", "security"].includes(act.why)) this.unqueue(sig);
+            if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
             return this.refusal(act.why, act.state);
           }
           case "hold": return { ok: false, status: 409, error: f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
           case "verify": {
-            const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off");
+            const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off"); verified = e;
             if (e === "no-manifest" && installRelease(this.d.apadDir)) this.s.manifestHeld = true; else if (!e) this.s.manifestHeld = false;
             f = { ...this.factsOf(row, e === null ? "yes" : e === "no-manifest" && installRelease(this.d.apadDir) ? "held" : "no") }; continue;
           }
@@ -518,12 +526,12 @@ export class Reporter {
           case "open-form": {
             if (!this.asShown(rep)) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
             if (rep.body.length >= LINK_BODY_MAX) return { ok: false, status: 409, error: "The report is too long for GitHub's form." };
-            this.s.opened[sig] = { repo: rep.repo, at: this.now(), ...(act.private ? { private: true } : {}) }; this.unqueue(sig);
+            this.confirmNow(); this.s.opened[sig] = { repo: rep.repo, at: this.now(), ...(act.private ? { private: true } : {}) }; this.unqueue(sig);
             return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, act.private),
               text: act.private ? "Paste the report shown into GitHub's private report form." : "GitHub opens with the report filled in: choose Submit there." };
           }
           case "open-issue": {
-            const iss = this.s.issues[sig]!;
+            const iss = this.s.issues[sig]!; this.confirmNow();
             return { ok: true, state: this.stateFrom(row, this.factsOf(row, f.eligible)), open: iss.url,
               text: act.lastSeen ? `As last seen, this was already reported as #${iss.n}: you can add a thumbs-up or a comment there.` : `Already reported as #${iss.n}: you can add a thumbs-up or a comment there.` };
           }
@@ -561,6 +569,7 @@ export class Reporter {
     const a = this.signIn()!, day = this.today(), iss = this.s.issues[sig];
     if (kind === "private") {
       if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      this.confirmNow();
       const r = await api("POST", `/repos/${rep.repo}/security-advisories/reports`, a, { summary: rep.title, description: rep.body });
       if (r.ok && r.status === 201 && typeof r.json?.html_url === "string") { this.unqueue(sig); this.record(sig, { what: "private", url: r.json.html_url }); return { ok: true, state: "private", text: "Sent as a private security report." }; }
       if (r.ok && r.status === 401) return this.unauthorized(sig, a);
@@ -574,6 +583,7 @@ export class Reporter {
     }
     if (kind === "report") {
       if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      this.confirmNow();
       if (day.issues >= DAY_ISSUES) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayIssues, state: "queued" } : this.refusal("off");
       day.issues++; this.save(); // L1: counted before the request, given back when nothing was created
       const r = await api("POST", `/repos/${rep.repo}/issues`, a, { title: rep.title, body: rep.body });
@@ -596,6 +606,7 @@ export class Reporter {
     // a comment (or the regression comment) on the issue known here
     const regression = kind === "regression", ct = this.commentText(sig, iss!.n, regression);
     if (!this.asShown(ct)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+    this.confirmNow();
     if (day.comments >= DAY_COMMENTS) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayComments, state: "queued" } : this.refusal("off");
     if (!this.leakFree(ct.body)) { this.s.held[sig] = "privacy"; this.unqueue(sig); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; }
     day.comments++; this.save(); // L1: counted before the request

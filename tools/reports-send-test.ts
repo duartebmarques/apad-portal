@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { FaultJournal, fromClient, places, reportVocab, type FaultRecord } from "../server/faults";
 import { installRelease, originRepo, Reporter, textHash, unmodified, type Deps, type Facts } from "../server/reports";
-import { previewOf, roundSends, rowState, sendStep, type Asker, type Known, type SigFacts } from "../server/report-rules";
+import { canSend, confirms, previewOf, roundSends, rowState, sendStep, type Asker, type Known, type Show, type SigFacts } from "../server/report-rules";
 import { validate, validateComment, type Vocab } from "../server/report-schema";
 import { folderFiles, pack, releaseManifest } from "../server/release";
 import { githubStandIn } from "./github-standin";
@@ -92,24 +92,25 @@ try {
   { // the rules table (server/report-rules.ts): every combination of the facts, the invariants (pure, about 2 s)
     const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "privacy", "waiting", "paused"], security: [false, true],
       signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released"], fresh: [false, true],
-      did: ["nothing", "issue", "comment", "regression", "private"], newer: [false, true], pending: ["none", "opened", "queued"] } as const;
+      did: ["nothing", "issue", "comment", "regression", "private"], own: [false, true], newer: [false, true], pending: ["none", "opened", "queued"] } as const;
     const keys = Object.keys(V) as (keyof typeof V)[], all: SigFacts[] = [];
-    (function rec(i: number, f: any) { if (i === keys.length) { if (f.did !== "private" || f.security) all.push({ ...f }); return; } for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
+    (function rec(i: number, f: any) { if (i === keys.length) { if ((f.did !== "private" || f.security) && (!f.own || f.did !== "nothing")) all.push({ ...f }); return; } /* private only for a security fault; own = an issue opened before */ for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
     const ASKERS: Asker[] = ["user", "outbox-user", "auto", "outbox-auto"], PREFS = [null, "link"] as const, TRUTH: Known[] = ["none", "open", "closed", "closed-released"];
     const kindOf = (a: any) => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : null);
     /** a Send carried out on the table as reports.ts does: the user's click with the preview's text confirms; a search answers `truth` */
-    const run = (f0: SigFacts, asker: Asker, prefer: "link" | null, truth: Known, shown: string | null) => {
-      let f = { ...f0 }, searched = false;
-      if (asker === "user") { if (f.mode === "off") return { a: { do: "refuse", why: "off" } as any, f }; if (shown === previewOf(f, prefer).show) f = { ...f, confirmed: true }; else return { a: { do: "changed" } as any, f }; }
+    const run = (f0: SigFacts, asker: Asker, prefer: "link" | null, truth: Known, shown: Show | null) => {
+      let f = { ...f0 }, searched = false; const steps: string[] = [];
+      if (asker === "user") { if (f.mode === "off") return { a: { do: "refuse", why: "off" } as any, f, steps }; if (shown !== previewOf(f, prefer).show) return { a: { do: "changed" } as any, f, steps }; }
       for (let step = 0; step < 6; step++) {
-        const a: any = sendStep(f, asker, prefer, searched);
+        const a: any = sendStep(f, asker, prefer, searched, asker === "user" ? shown : null); steps.push(a.do);
         if (a.do === "verify") { f = { ...f, eligible: "yes" }; continue; }
-        if (a.do === "search") { f = { ...f, known: truth, fresh: true }; searched = true; continue; }
+        if (a.do === "search") { f = { ...f, known: truth, fresh: true, ...(truth === "closed" && f.block === "none" ? {} : {}) }; searched = true; continue; }
         const k = kindOf(a);
-        if (shown !== null && (a.do === "post" || a.do === "open-form") && k !== shown) return { a: { do: "changed" } as any, f };
-        return { a, f };
+        if (shown !== null && (a.do === "post" || a.do === "open-form") && k !== shown) return { a: { do: "changed" } as any, f, steps };
+        if (asker === "user" && !f.confirmed && confirms(a)) f = { ...f, confirmed: true }; // as reports.ts: the step that hands over what was shown confirms
+        return { a, f, steps };
       }
-      return { a: { do: "loop" } as any, f };
+      return { a: { do: "loop" } as any, f, steps };
     };
     const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x).slice(0, 400)); };
     const FINAL = new Set(["sent", "commented", "private", "suppressed", "dismissed", "privacy", "waiting"]);
@@ -117,6 +118,10 @@ try {
     for (const f of all) {
       const st = rowState(f);
       if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
+      if (roundSends(f) && f.signin !== "usable") fail("the round sends only with a usable sign-in", f);
+      // U4: Send is offered only when a user Send would post, open or queue (for some answer of the search), and then it does
+      { const cs = canSend(f), reach = TRUTH.some((tr) => { const x = run(f, "user", null, tr, previewOf(f, null).show).a; return ["post", "open-form", "open-issue", "queue"].includes(x.do); });
+        if (cs && !reach) fail("Send offered only when it would do something", f); if (!cs && reach && f.mode !== "off") fail("Send offered whenever it would do something", f); }
       if (!FINAL.has(st) && f.eligible !== "no") { // a modified install is final until its program is (the page says so once)
         const later: SigFacts = { ...f, block: f.block === "paused" ? "none" : f.block, fresh: false, backoff: false, signin: f.signin === "refused" ? "usable" : f.signin, eligible: f.eligible === "held" ? "unchecked" : f.eligible, pending: "none" };
         let moves = rowState(later) !== st;
@@ -137,11 +142,18 @@ try {
           if (a.do === "post" && (f.mode === "off" || (!f.confirmed && asker !== "user") || f.backoff || f.block !== "none" || f.eligible === "no" || f.eligible === "held"
               || (f.security && (asker === "auto" || asker === "outbox-auto")) || ((asker === "auto" || asker === "outbox-auto") && f.mode !== "auto"))) fail("nothing posts while off, unconfirmed, backing off, blocked, not eligible, or security without the user", { f, asker, prefer, truth });
           if (a.do === "loop") fail("every Send ends", { f, asker, prefer, truth });
-          if (asker === "user" && f.mode !== "off" && a.do === "refuse" && a.why === "unconfirmed") fail("a user Send with the text shown is the confirmation on every path", { f, prefer, truth });
+          if (a.do === "post" && a.kind === "comment" && r.f.own) fail("no comment on the issue this install opened", { f, asker, truth });
+          if (asker === "user" && f.mode !== "off" && a.do === "refuse" && a.why === "unconfirmed" && shownNow !== "none") fail("a user Send with a text shown is not refused as unconfirmed", { f, prefer, truth });
+          // U1: a refused, held or empty-handed Send never confirms; a Send whose preview shows nothing never confirms
+          if (!f.confirmed && r.f.confirmed && (a.do === "refuse" || a.do === "hold" || a.do === "nothing" || a.do === "changed" || shownNow === "none")) fail("only a Send that posts, opens or queues what was shown confirms", { f, prefer, truth, a });
+          // C4/U1: before the first confirmation nothing is asked of GitHub unless the user clicked something shown
+          if (!f.confirmed && !(asker === "user" && shownNow !== "none") && (r.steps.includes("verify") || r.steps.includes("search"))) fail("nothing asked before a confirmation", { f, asker, prefer });
+          // U6: a no-user asker without a usable sign-in never verifies or searches
+          if ((asker === "auto" || asker === "outbox-auto" || asker === "outbox-user") && f.signin !== "usable" && !f.security && (r.steps.includes("verify") || r.steps.includes("search"))) fail("no work for a Send that cannot go", { f, asker, prefer });
           if (asker === "user" && (a.do === "post" || a.do === "open-form") && kindOf(a) !== previewOf(r.f, prefer).show) fail("what a user Send posts is what the preview shows for the same facts", { f: r.f, prefer, a });
           if (a.do === "changed" && asker === "user") { const r2 = run(r.f, asker, prefer, truth, previewOf(r.f, prefer).show); if (r2.a.do === "changed") fail("a Send answers changed at most once on unchanged facts", { f, prefer, truth }); }
           if (asker === "user" && f.mode !== "off" && f.block === "none") {
-            const after: SigFacts | null = a.do === "post" ? { ...r.f, did: a.kind === "report" ? "issue" : a.kind === "private" ? "private" : a.kind, newer: false, known: a.kind === "private" ? r.f.known : r.f.known === "closed-released" ? "closed-released" : "open", fresh: true, pending: "none" }
+            const after: SigFacts | null = a.do === "post" ? { ...r.f, did: a.kind === "report" ? "issue" : a.kind === "private" ? "private" : a.kind, own: r.f.own || a.kind === "report", newer: false, known: a.kind === "private" ? r.f.known : r.f.known === "closed-released" ? "closed-released" : "open", fresh: true, pending: "none" }
               : a.do === "open-form" ? { ...r.f, pending: "opened" } : null;
             const want = a.do === "post" ? (a.kind === "private" ? "private" : a.kind === "report" ? "sent" : "commented") : a.do === "open-form" ? "opened" : null;
             if (after && rowState(after) !== want) fail("the row state after a Send agrees with its answer", { f, a, got: rowState(after), want });
@@ -150,9 +162,9 @@ try {
         }
       }
     }
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready"];
     check(`the rules table: ${all.length} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
-      Object.keys(bad).length === 0 && all.length > 300000, JSON.stringify(bad));
+      Object.keys(bad).length === 0 && all.length > 500000, JSON.stringify(bad));
   }
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
@@ -245,7 +257,7 @@ try {
     const a = reporter({ recs: [rec({ frames: [fr("ensureNewRoot")], message: "cannot find", errorClass: "RangeError" })] }); a.r.setMode("ask");
     const pv = a.r.preview(a.sigs[0]); if (pv.ok) gh.issue(REPO, pv.preview.title, pv.preview.body, { state: "closed", labels: ["not-apad"] });
     const at = gh.seen.length, s = await a.r.send(a.sigs[0], us(a.r, a.sigs[0])), row = ((await a.r.list()) as any).rows[0];
-    check("closed as not APAD's → suppressed here (row: not APAD's, decided by its developer), nothing posted", s.state === "suppressed" && row.state === "suppressed" && posts(at).length === 0, JSON.stringify({ s, row: row.state }));
+    check("closed as not APAD's → suppressed here (row: not APAD's, decided by its developer), nothing posted", s.ok && s.state === "suppressed" && /developer/.test(s.text) && row.state === "suppressed" && posts(at).length === 0, JSON.stringify({ s, row: row.state }));
     const b = reporter({ recs: [rec({ frames: [fr("serveStatic")], message: "cannot parse", errorClass: "RangeError" })], facts: { version: V_OLD } }); b.r.setMode("ask");
     const pb = b.r.preview(b.sigs[0]);
     const iss = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body, { state: "closed", labels: ["released"], comments: [{ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" }, { body: "Released in v2026.12.30-ddddddd.", author_association: "NONE", html_url: "y" }] }) : null;
@@ -534,7 +546,8 @@ try {
     // during a back-off: the issue as last seen, nothing asked; an entry not confirmed for a day is not shown as existing
     const b = reporter({ recs: [uniq()], clock }); b.r.setMode("ask");
     const pb = b.r.preview(b.sigs[0]); const ib = pb.ok ? gh.issue(REPO, pb.preview.title, pb.preview.body) : null;
-    await b.r.send(b.sigs[0], us(b.r, b.sigs[0])); (b.r as any).s.backoffUntil = clock.t + H;
+    await b.r.send(b.sigs[0], us(b.r, b.sigs[0])); // the search found the issue: known here now (answered changed)
+    (b.r as any).s.firstSendConfirmed = true; await (b.r as any).loginOf(b.r.signIn()); (b.r as any).s.backoffUntil = clock.t + H;
     const plb = b.r.preview(b.sigs[0], "link"), at = gh.seen.length, sb = await b.r.send(b.sigs[0], { user: true, prefer: "link", ...(plb.ok ? { hash: plb.preview.hash } : {}) }), quiet = gh.seen.length === at;
     clock.t += D + 1000; (b.r as any).s.backoffUntil = 0; const old = b.r.preview(b.sigs[0], "link");
     check("T1: during a back-off the link Send answers the issue as last seen here (it says so) and asks nothing; an issue not confirmed for a day is not shown as existing in the preview",
@@ -568,6 +581,25 @@ try {
     (c.r as any).s.cannotFile = [{ repo: REPO, who: "settings:test-owner", at: c.clock.t }];
     const st = ((await c.r.list()) as any).rows[0].state, at = gh.seen.length; await c.r.tick();
     check("(c) a day-old closed issue with a refused sign-in: the row says waiting for a GitHub sign-in and the automatic round asks GitHub nothing", st === "signin" && reqs(at).filter((x) => x.path !== "/user").length === 0, JSON.stringify({ st }));
+  }
+  { // U1, U2, U4, U6 on the real sender
+    // U1: a Send on a row that cannot go (dismissed: the preview shows nothing) is refused and does not confirm
+    const u1 = reporter({ recs: [uniq()] }); u1.r.setMode("auto"); u1.r.dismiss(u1.sigs[0], "one");
+    const p1 = u1.r.preview(u1.sigs[0]), r1 = await u1.r.send(u1.sigs[0], { user: true, ...(p1.ok ? { hash: p1.preview.hash } : {}) });
+    check("U1: a Send on a dismissed row (nothing shown) is refused and never counts as the first confirmation", !r1.ok && !u1.r.firstSendConfirmed, JSON.stringify({ r1, c: u1.r.firstSendConfirmed }));
+    // U2: the user's queued Send survives a storm pause in the outbox
+    const u2 = reporter({ recs: [uniq()] }); u2.r.setMode("ask");
+    gh.fail("GET", /^\/search\/issues$/, 500, { message: "down" }); const q = await u2.r.send(u2.sigs[0], us(u2.r, u2.sigs[0]));
+    const storm = Array.from({ length: 11 }, () => uniq()); for (const x of storm) u2.j.add(x, "run-z", u2.clock.t);
+    await u2.r.tick({ outbox: true }); const kept = existsSync(join(u2.r.outbox, `${u2.sigs[0]}.json`));
+    check("U2: a user's Send queued in the outbox stays there while the storm pause refuses it", !q.ok && q.state === "queued" && kept, JSON.stringify({ q, kept }));
+    // U4: Send is not offered for a row already sent
+    const u4 = reporter({ recs: [uniq()] }); u4.r.setMode("ask"); const s4 = await u4.r.send(u4.sigs[0], us(u4.r, u4.sigs[0])), row4 = ((await u4.r.list()) as any).rows[0];
+    check("U4: a row already sent offers no Send", s4.ok && row4.state === "sent" && row4.canSend === false, JSON.stringify({ s4, row4: [row4.state, row4.canSend] }));
+    // U6: automatic mode without a sign-in: the round does no work (no manifest fetch, no search)
+    const u6 = reporter({ recs: [uniq()], deps: { settingsToken: () => "", apadDir: makeInstall(join(base, "install-u6")) } }); u6.r.setMode("auto"); (u6.r as any).s.firstSendConfirmed = true;
+    const at = gh.seen.length; await u6.r.tick({ outbox: true });
+    check("U6: automatic mode without a usable sign-in: the round asks GitHub nothing (it never takes the link path, so it does no work first)", gh.seen.length === at, String(gh.seen.length - at));
   }
   { // R6: the file read is the file looked at
     const d = join(base, "r6"); mkdirSync(d, { recursive: true });

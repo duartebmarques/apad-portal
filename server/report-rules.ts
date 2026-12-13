@@ -26,6 +26,8 @@ export interface SigFacts {
   /** the knowledge of the issue is from a search within a day (or from this very Send) */
   fresh: boolean;
   did: Did;
+  /** this install opened the issue (anywhere in its history, not only as its last action) */
+  own: boolean;
   /** this version is of a later day than the version `did` was done from */
   newer: boolean;
   /** a link handed over and not yet found submitted, or an outbox entry */
@@ -61,7 +63,7 @@ export function pathOf(f: SigFacts, prefer: "link" | null): Path {
 function outcome(f: SigFacts, path: Path): Act {
   if (f.security) return f.did === "private" ? { do: "nothing" } : path === "api" ? { do: "post", kind: "private" } : { do: "open-form", private: true };
   if (final(f)) return { do: "nothing" };
-  const own = f.did === "issue"; // this install opened it (and is on a newer version, else final)
+  const own = f.own; // this install opened it: no comment on its own issue
   switch (f.known) {
     case "none": return path === "api" ? { do: "post", kind: "report" } : { do: "open-form", private: false };
     case "open": return own ? { do: "nothing" } : path === "api" ? { do: "post", kind: "comment" } : { do: "open-issue", lastSeen: false };
@@ -76,7 +78,7 @@ const trusted = (f: SigFacts): SigFacts => (f.fresh ? f : { ...f, known: "none" 
 /** The preview: what a Send with this path preference would hand over, with what is known here. */
 export function previewOf(f: SigFacts, prefer: "link" | null): { path: Path; show: Show } {
   const path = pathOf(f, prefer);
-  if (f.block !== "none") return { path, show: "none" };
+  if (f.block !== "none" && f.block !== "paused") return { path, show: "none" }; // (paused: the text stays shown; Send waits)
   return { path, show: showOf(outcome(trusted(f), path)) };
 }
 
@@ -96,22 +98,35 @@ export function rowState(f: SigFacts): RowState {
   if (f.eligible === "held") return "held";
   return "ready"; // (paused: ready, but no Send goes now)
 }
-/** May the automatic round send this row? Only a ready one, never a security fault. */
-export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && !f.security && f.block === "none" && rowState(f) === "ready";
+/** May the automatic round send this row? Only a ready one, with a usable sign-in (the round never takes the link
+ *  path), never a security fault. */
+export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && f.signin === "usable" && !f.security && f.block === "none" && rowState(f) === "ready";
+/** Does this step of the user's Send confirm (the first confirmation)? Only one that posts, opens a form or an issue
+ *  the user was shown, or queues it to go later; never a refusal, a hold or nothing. */
+export const confirms = (a: Act) => a.do === "post" || a.do === "open-form" || a.do === "open-issue" || a.do === "queue";
+/** May the user Send this row now (it would post, open or queue, possibly after a search)? */
+export function canSend(f: SigFacts, prefer: "link" | null = null): boolean {
+  const shown = previewOf(f, prefer).show; if (shown === "none") return false; // nothing shown: nothing a Send could hand over
+  const a = sendStep(f, "user", prefer, false, shown);
+  return a.do !== "refuse" && a.do !== "hold" && a.do !== "nothing";
+}
 
 /** One step of a Send by `asker`. `searched`: the issue facts come from this Send's own search (or none was needed).
- *  The caller has already checked a user's click against the text shown and confirmed (see reports.ts). */
-export function sendStep(f: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean): Act {
+ *  `shown`: for the user's click, what the preview showed (the caller checked the click's hash against it). Before
+ *  the first confirmation only such a click with something shown goes on; it confirms when its step does (confirms). */
+export function sendStep(f: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean, shown: Show | null = null): Act {
   if (f.mode === "off") return { do: "refuse", why: "off" };
   if (!user(asker) && f.mode !== "auto") return { do: "refuse", why: "off" };
-  if (!f.confirmed) return { do: "refuse", why: "unconfirmed" };
+  if (!f.confirmed && !(asker === "user" && shown !== null && shown !== "none")) return { do: "refuse", why: "unconfirmed" };
+  if (f.block === "suppressed" && searched) return { do: "nothing" }; // this Send's search found it closed as not APAD's
   if (f.block !== "none") return { do: "refuse", why: f.block === "waiting" ? "notReady" : f.block, state: rowState(f) };
+  if (asker === "user" && shown === "none") return { do: "nothing" }; // nothing was shown: nothing is handed over, queued or asked
   if (f.security && !user(asker)) return { do: "refuse", why: "security" };
+  const path = pathOf(f, prefer);
+  if (path === "link" && asker !== "user") return { do: "refuse", why: "needsUser", state: "signin" }; // the form needs the user there; nothing is checked first
   if (f.eligible === "no") return { do: "refuse", why: "notEligible" };
   if (f.eligible === "held") return { do: "hold" };
   if (f.eligible === "unchecked") return f.backoff ? { do: "hold" } : { do: "verify" };
-  const path = pathOf(f, prefer);
-  if (path === "link" && asker !== "user") return { do: "refuse", why: "needsUser", state: "signin" }; // the form needs the user there
   if (path === "api" && f.backoff && !(f.security ? f.did === "private" : final(f))) return { do: "queue" }; // nothing asked of GitHub meanwhile
   if (f.security) return outcome(f, path); // a private report is not searched for
   if (final(f)) return { do: "nothing" };
