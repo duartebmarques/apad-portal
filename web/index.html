@@ -261,12 +261,13 @@
     <p id="art-msg" class="dim" role="status"></p>
   </section>
   <section class="m-page" data-page="reports" id="reports-sec" hidden><h3>Problem reports</h3>
+    <p id="rep-loading" class="dim" role="status" hidden>Loading…</p>
     <div id="rep-err" class="art-note art-bad" role="alert" hidden><p id="rep-err-text"></p><div class="row"><button type="button" id="rep-retry">Try again</button></div></div>
     <div id="rep-optin" class="rep-card" hidden>
       <dl id="rep-consent">
         <dt>Public</dt><dd>When APAD or its playbook keeps failing in the same way, APAD can tell its developer by opening a <strong>public</strong> GitHub issue <strong>under your GitHub name</strong>.</dd>
         <dt>What a report holds</dt><dd>A report holds only the APAD version, your kind of system, the kind of error and the place in APAD's program it came from:</dd>
-        <dt>What it never holds</dt><dd>never your files, folder names, user or computer name, projects, sessions or secrets.</dd>
+        <dt>Not included</dt><dd>never your files, folder names, user or computer name, projects, sessions or secrets.</dd>
         <dt>Who can see it</dt><dd>Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it.</dd>
         <dt>Your control</dt><dd>You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.</dd>
       </dl>
@@ -286,9 +287,9 @@
       <p id="rep-paused" class="m-warn" hidden></p>
     </div>
     <p id="rep-msg" class="dim" role="status"></p>
-    <h4 id="rep-sent-h">Sent from this computer</h4>
+    <h4 id="rep-sent-h" class="rep-head">Sent from this computer</h4>
     <ul id="rep-sent" class="rep-lists"></ul>
-    <h4>Problems seen on this computer</h4>
+    <h4 class="rep-head">Problems seen on this computer</h4>
     <ul id="rep-list" class="rep-lists"></ul>
     <div class="row" id="rep-stop-end" hidden><button type="button" id="rep-stop-2">Stop reporting</button></div>
   </section>

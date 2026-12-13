@@ -208,6 +208,24 @@ setInterval(() => {}, 1000);
     check("problem reports page: Escape in a preview closes it and keeps the menu open (focus back on its button); Don't send this one (in the row's text) marks the row not sent",
       !esc.pv && esc.menu && esc.focus === "rep-show" && dismissed, JSON.stringify({ esc, dismissed }));
 
+    // ---- a sent row: today's text, said to be so, with the issue that holds what was sent; Undo of a choice ----
+    await clickIn(rowSel(sigReady, "rep-show"));
+    await p.waitFor(`document.querySelector('${rowSel(sigReady, "rep-pv-was")}')`, 5000);
+    const was = JSON.parse(String(await p.ev(`JSON.stringify({ label: (document.querySelector('${rowSel(sigReady, "rep-show")}')||{}).textContent||'', was: (document.querySelector('${rowSel(sigReady, "rep-pv-was")}')||{}).textContent||'', href: (document.querySelector('${rowSel(sigReady, "rep-pv-was-link")}')||{}).href||'', send: !!document.querySelector('${rowSel(sigReady, "rep-pv-send")}') })`)));
+    await shot(p, "reports-sent-open");
+    await clickIn(rowSel(sigReady, "rep-pv-close"));
+    const label0 = String(await p.ev(`(document.querySelector('${rowSel(sigReady, "rep-show")}')||{}).textContent||''`));
+    const sentIss = gh.issues.find((i) => i.body.includes(sigReady) && i.title.startsWith("[report] apad"));
+    check("problem reports page: a sent row offers Show what a report holds now; its view says it is today's text and that the sent report is issue #n (linked), with no Send",
+      label0 === "Show what a report holds now" && /would send for this problem today/.test(was.was) && !!sentIss && was.was.includes(`issue #${sentIss.number}`) && was.href === sentIss.html_url && !was.send, JSON.stringify({ label0, was }));
+    const undoShown = await p.waitFor(`document.querySelector('${rowSel(sigWait, "rep-undo")}')`, 3000);
+    await clickIn(rowSel(sigWait, "rep-undo"));
+    const undone = await p.waitFor(`document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-note')`, 5000);
+    const after2 = JSON.parse(String(await p.ev(`JSON.stringify({ note: (document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-note')||{}).textContent||'', st: (document.querySelector('#rep-list li[data-sig="${sigWait}"] .rep-st')||{}).textContent||'' })`)));
+    // the server's undo may not exist yet: then the page says so and the row stays as it was
+    check("problem reports page: a row not sent by choice offers Undo; the server's answer decides: undone (the row is no longer marked not sent) or, where the server cannot undo, a sentence saying so and nothing changed",
+      undoShown && undone && (/^Undone/.test(after2.note) ? !/not sent/.test(after2.st) : /cannot undo/.test(after2.note) && /not sent/.test(after2.st)), JSON.stringify({ undoShown, undone, after2 }));
+
     // ---- S10: an error of the page's own code is listed; an extension's is never sent; at most 10 a minute ----
     const f0 = await calls("/api/faults");
     // the page's own code throws: a click whose handler (app.js) finds document.getElementById broken for a moment
