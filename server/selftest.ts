@@ -164,10 +164,11 @@ for (const d of [proj, outside, join(tmp, "state1"), join(tmp, "state2")]) mkdir
 symlinkSync(outside, join(root, "sneaky"), WINS ? "junction" : undefined); // symlink inside a root pointing outside it
 mkdirSync(join(root, ".hidden"), { recursive: true }); mkdirSync(join(proj, "sub"), { recursive: true });
 symlinkSync(proj, join(root, "alias"), WINS ? "junction" : undefined); // listed symlink to a project inside the root
-const script = join(tmp, "echo.sh");
+const script = join(tmp, "echo.sh"), scriptIn = join(tmp, "echo-in.log"); // every line the script read, by its pid: a failed check tells a lost input from a lost output
 writeFileSync(script, [
   'echo "READY"',
   'while IFS= read -r l; do',
+  `  printf '%s %s\\n' "$$" "$l" >> '${scriptIn.replace(/\\/g, "/")}'`,
   `  case "$l" in creds) echo "CREDS:\${CLAUDE_CODE_OAUTH_TOKEN:-none}|\${ANTHROPIC_API_KEY:-none}|\${ANTHROPIC_AUTH_TOKEN:-none}";; umask) echo "UMASK:$(umask)";; env) tr '\\0' '\\n' < /proc/$$/environ | grep -E '^(PWD|OLDPWD)=' | sed 's/^/ENV:/'; echo ENV_END;; size) echo "SIZE:$(stty size)";; modes) printf '\\033[?2004h'; head -c 9000 /dev/zero | tr '\\0' x; echo; echo FLOOD_END;; quit) exit 7;; *) echo "echo:$l";; esac`,
   'done',
 ].join("\n"));
@@ -252,6 +253,13 @@ class Viewer {
   send(s: string) { this.ws.send(new TextEncoder().encode(s)); }
   resize(cols: number, rows: number) { this.ws.send(JSON.stringify({ type: "resize", cols, rows })); }
   wait(re: RegExp | string, ms = 4000) { return until(() => (typeof re === "string" ? this.text.includes(re) : re.test(this.text)), ms); }
+  /** resize, then wait until the server says the terminal has that size (it resizes before it says so) */
+  async resized(cols: number, rows: number, want = { cols, rows }) {
+    const n = this.msgs.length; this.resize(cols, rows);
+    return until(() => this.msgs.slice(n).some((m) => m.type === "size" && m.cols === want.cols && m.rows === want.rows), 4000);
+  }
+  /** what a failed terminal check names: the screen's last characters and the lines the echo script read */
+  why() { let inLog = ""; try { inLog = readFileSync(scriptIn, "utf8").split("\n").slice(-6).join(" | "); } catch {} return `screen ${JSON.stringify(this.text.slice(-200))} | script read: ${inLog}`; }
   close() { this.ws.close(); return until(() => this.closed, 2000); }
   /** Waits for `re` on the screen; the deadline moves out by the time this process was stalled meanwhile. `seen` is
    *  what a failed check names: the time waited and the screen's last characters, escaped. */
@@ -324,15 +332,13 @@ async function phase1() {
   check("pty: child output reaches viewer", await v1.wait("READY"));
   v1.send("ping123\r");
   check("pty: input round-trips", await v1.wait("echo:ping123"));
-  v1.resize(91, 27);
-  await Bun.sleep(100);
+  const sized1 = await v1.resized(91, 27);
   v1.send("size\r");
-  check("pty: resize reaches PTY (stty size)", await v1.wait("SIZE:27 91"), v1.text.match(/SIZE:[^\r\n]*/)?.[0] ?? "");
-  v1.resize(0, -1); v1.resize(99999, 2);
-  await Bun.sleep(100);
+  check("pty: resize reaches PTY (stty size)", sized1 && await v1.wait("SIZE:27 91"), `size message: ${sized1} | ${v1.why()}`);
+  v1.resize(0, -1); const sized2 = await v1.resized(99999, 2, { cols: 500, rows: 4 });
   v1.send("size\r");
-  check("validation: nonsense resize ignored, extremes clamped", await v1.wait("SIZE:4 500"), v1.text.match(/SIZE:[^\r\n]*/g)?.at(-1) ?? "");
-  v1.resize(91, 27); await Bun.sleep(100);
+  check("validation: nonsense resize ignored, extremes clamped", sized2 && await v1.wait("SIZE:4 500"), `size message: ${sized2} | ${v1.text.match(/SIZE:[^\r\n]*/g)?.at(-1) ?? ""} | ${v1.why()}`);
+  await v1.resized(91, 27);
   v1.send("env\r");
   await v1.wait("ENV_END");
   check("env: child PWD = project dir, no stale OLDPWD", (WINS || v1.text.includes(`ENV:PWD=${proj}`)) && !v1.text.includes("ENV:OLDPWD") /* Git Bash rewrites PWD in its own form */, (v1.text.match(/ENV:[^\r\n]*/g) ?? []).join(","));
@@ -348,14 +354,14 @@ async function phase1() {
   check("replay: second viewer gets scrollback", await v2.wait("echo:ping123"));
   v2.send("both\r");
   const seen = await Promise.all([v1.wait("echo:both"), v2.wait("echo:both")]);
-  check("multi-viewer: both see live output", seen[0] && seen[1]);
+  check("multi-viewer: both see live output", seen[0] && seen[1], `v1 ${seen[0]}, v2 ${seen[1]} | ${v2.why()}`);
 
   await v1.close(); await v2.close();
   const ls = await (await fetch(`${s1.base}/api/sessions`, { headers: A })).json() as any;
   check("session: survives with no viewers", ls.sessions?.[0]?.running === true && ls.sessions?.[0]?.viewers === 0);
   const v3 = new Viewer(wsUrl(sess.id));
   await v3.ready();
-  check("replay: reattach replays scrollback", await v3.wait(/echo:ping123[\s\S]*SIZE:27 91[\s\S]*echo:both/));
+  check("replay: reattach replays scrollback", await v3.wait(/echo:ping123[\s\S]*SIZE:27 91[\s\S]*echo:both/), v3.why());
   v3.send("modes\r");
   await v3.wait("FLOOD_END");
   const v4 = new Viewer(wsUrl(sess.id));
@@ -1567,7 +1573,7 @@ async function r10() {
   Bun.spawnSync(["git", "-C", join(inst, "agentic-pipeline-playbook"), "checkout", "-q", "master"]);
   writeFileSync(join(up, "f.txt"), "2\n"); G(up, "commit", "-qam", "two: new feature");
   writeFileSync(join(inst, "agentic-pipeline-playbook", "lesson.md"), "a local lesson\n"); // uncommitted playbook lesson: must not block or be touched
-  const U = (dir: string, ...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(dir, "tools", "update.ts"), ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() }; };
+  const U = (dir: string, ...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(dir, "tools", "update.ts"), ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
   const c1 = U(inst, "--check");
   writeFileSync(join(inst, "f.txt"), "local\n");
   const c2 = U(inst);
@@ -1576,10 +1582,14 @@ async function r10() {
   const pbBranch = G(join(inst, "agentic-pipeline-playbook"), "symbolic-ref", "--short", "-q", "HEAD").stdout.toString().trim();
   mkdirSync(join(plain, "tools"), { recursive: true }); fs.copyFileSync(join(APAD_DIR, "tools", "update.ts"), join(plain, "tools", "update.ts"));
   const c4 = U(plain);
-  check("update: incoming listed; own edits explained then set aside by name (recoverable); playbook lesson untouched + not detached; plain copy explained; no raw git hints",
-    /two: new feature/.test(c1.out) && /STATE: incoming/.test(c1.out) && /STATE: local-changes/.test(c2.out) && c2.code === 1 && /Keep my changes aside and update/.test(c2.out) && c3.code === 0 && /set aside as "APAD update/.test(c3.out)
-    && /APAD update/.test(stash) && readFileSync(join(inst, "f.txt"), "utf8") === "2\n" && existsSync(join(inst, "agentic-pipeline-playbook", "lesson.md")) && pbBranch === "master" && /left exactly as it is/.test(c3.out)
-    && /plain copy/.test(c4.out) && !/hint:|fatal:/.test(c1.out + c2.out + c3.out), c3.out.slice(-500) + " | stash=" + stash + " | branch=" + pbBranch + setupErr);
+  // a failed run names each part that failed and what every run said (the one detail used to be c3's tail only)
+  const fTxt = readFileSync(join(inst, "f.txt"), "utf8");
+  const upParts: [string, boolean][] = [["c1 incoming", /two: new feature/.test(c1.out) && /STATE: incoming/.test(c1.out)], ["c2 local changes explained", /STATE: local-changes/.test(c2.out) && c2.code === 1 && /Keep my changes aside and update/.test(c2.out)],
+    ["c3 set aside", c3.code === 0 && /set aside as "APAD update/.test(c3.out) && /APAD update/.test(stash)], ["f.txt updated", fTxt === "2\n"], ["lesson kept", existsSync(join(inst, "agentic-pipeline-playbook", "lesson.md"))],
+    ["playbook on master", pbBranch === "master"], ["c3 playbook left", /left exactly as it is/.test(c3.out)], ["c4 plain copy", /plain copy/.test(c4.out)], ["no raw git", !/hint:|fatal:/.test(c1.out + c2.out + c3.out)]];
+  const upBad = upParts.filter(([, ok]) => !ok).map(([n]) => n), q = (o: { code: number | null; out: string; err: string }) => `(exit ${o.code}) ${JSON.stringify(o.out.slice(-300))}${o.err.trim() ? ` stderr ${JSON.stringify(o.err.slice(-200))}` : ""}`;
+  check("update: incoming listed; own edits explained then set aside by name (recoverable); playbook lesson untouched + not detached; plain copy explained; no raw git hints", upBad.length === 0,
+    `failed: ${upBad.join(", ") || "none"} | c1 ${q(c1)} | c2 ${q(c2)} | c3 ${q(c3)} | c4 ${q(c4)} | f.txt=${JSON.stringify(fTxt)} | stash=${JSON.stringify(stash)} | branch=${pbBranch}` + setupErr);
 
   // server: tasks, health with fixes, git identity form, integration via API (redirected HOME), stop
   const pbr = join(base, "pb", "agentic-pipeline-playbook"); mkdirSync(join(pbr, "bin"), { recursive: true }); writeFileSync(join(pbr, "README.md"), "x\n");

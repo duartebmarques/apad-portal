@@ -15,6 +15,8 @@ const say = (s: string) => console.log(s);
 const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 const git = (...a: string[]) => { const r = Bun.spawnSync(["git", ...a], { cwd: APAD_DIR, env, stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
 const done = (code: number) => process.exit(code);
+/** git's own reason, its first line without the "fatal:"/"error:" label, so a failure says why (the user can pass it on) */
+const why = (err: string) => { const l = err.split("\n").map((x) => x.replace(/^(fatal|error|hint|warning):\s*/i, "").trim()).find(Boolean); return l ? ` (git says: ${l.slice(0, 200)})` : ""; };
 
 if (!existsSync(join(APAD_DIR, ".git"))) {
   say("This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.");
@@ -50,10 +52,12 @@ if (local) {
   }
   const d = new Date(), p2 = (n: number) => String(n).padStart(2, "0");
   const name = `APAD update ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  if (!git("stash", "push", "--quiet", "--message", name).ok) { say("Your local changes could not be set aside. Nothing was changed."); done(1); }
+  const st = git("stash", "push", "--quiet", "--message", name);
+  if (!st.ok) { say(`Your local changes could not be set aside${why(st.err)}. Nothing was changed.`); done(1); }
   say(`Your local changes were set aside as "${name}" (kept in this folder's git stash; a session in the APAD folder can bring them back).`);
 }
-if (!git("merge", "--ff-only", "--quiet", "@{u}").ok) { say("The update could not be applied. Nothing was changed."); done(1); }
+const mg = git("merge", "--ff-only", "--quiet", "@{u}");
+if (!mg.ok) { say(`The update could not be applied${why(mg.err)}. Nothing was changed.`); done(1); }
 say(`APAD updated to ${git("rev-parse", "--short", "HEAD").out}.`);
 const pb = "agentic-pipeline-playbook", pg = (...a: string[]) => git("-C", pb, ...a);
 if (existsSync(join(APAD_DIR, pb, ".git"))) {
