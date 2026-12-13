@@ -221,6 +221,7 @@ export function gitignoreText(dir = APAD_DIR): string {
   }
   for (const [top, inner] of nested) lines.push(`!/${esc(top)}/`, `/${esc(top)}/*`, ...inner);
   lines.push("/agent/private/", "/agent/evidence/", "node_modules/", "*.log"); // D101: the private notes and the stage evidence are never part of the project
+  lines.push("/server/report-vocab.txt"); // D123: generated (a release carries it, a checkout makes it on demand), never tracked
   return lines.join("\n") + "\n";
 }
 

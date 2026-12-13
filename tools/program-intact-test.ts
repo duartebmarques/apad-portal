@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { programFiles, programList } from "../server/layout";
 import { canary, compare, show, snapshot } from "./tree-check";
 import { quietNetSelf } from "../server/os";
+import { freshVocab } from "./report-fixture";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 
@@ -70,6 +71,7 @@ async function runPass(mode: "unlocked" | "locked" | "plant") {
   try {
     // ---- the copy: exactly the program files + a fixture playbook (its own repository) ----
     for (const f of programFiles(APAD_DIR, "install")) { const d = join(C, f); mkdirSync(join(d, ".."), { recursive: true }); cpSync(join(APAD_DIR, f), d); }
+    writeFileSync(join(C, "server", "report-vocab.txt"), (await freshVocab(APAD_DIR)).text); // D123: generated into every release; the snapshots cover it like any program file
     const PB = join(C, "agentic-pipeline-playbook");
     cpSync(join(APAD_DIR, "server", "fixtures", "playbook"), PB, { recursive: true });
     const git = !!Bun.which("git");

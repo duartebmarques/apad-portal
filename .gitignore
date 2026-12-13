@@ -33,3 +33,4 @@
 /agent/evidence/
 node_modules/
 *.log
+/server/report-vocab.txt

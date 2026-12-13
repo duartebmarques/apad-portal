@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attribute, FaultJournal, framesOf, fromError, parseRecord, places, RunMark, ENV_ERRNOS, type FaultRecord } from "../server/faults";
-import { loadVocab, mapFrame as schemaMap, type Places } from "../server/report-schema";
+import { mapFrame as schemaMap, type Places } from "../server/report-schema";
+import { freshVocab } from "./report-fixture";
 import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
@@ -19,12 +20,12 @@ const check = (name: string, ok: boolean, detail = "") => { results.push(ok); co
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-faults-test-")));
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0), H = 3600_000, D = 24 * H;
 // a stand-in APAD folder of either system: the real program list, a root in the other system's form too
-const PL: Places = places(APAD_DIR, join(APAD_DIR, "agentic-pipeline-playbook")), V = loadVocab();
+const PL: Places = places(APAD_DIR, join(APAD_DIR, "agentic-pipeline-playbook")), V = (await freshVocab(APAD_DIR)).vocab; // freshly generated (SPEC D123 b)
 const WPL: Places = { apadDir: "C:\\Users\\someone\\Desktop\\APAD", playbookDir: "C:\\Users\\someone\\Desktop\\APAD\\agentic-pipeline-playbook", text: PL.text };
 const mapFrame = (f: string, pl: Places) => schemaMap(f, V, pl);
 const rec = (o: Partial<FaultRecord> = {}): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "x is not a function", frames: [`${join(APAD_DIR, "server", "main.ts")}:api`], where: "", time: NOW, ...o });
 let n = 0;
-const fresh = (pl = PL) => { const d = join(base, `s${n++}`); mkdirSync(d, { recursive: true }); return { d, j: new FaultJournal(d, pl) }; };
+const fresh = (pl = PL) => { const d = join(base, `s${n++}`); mkdirSync(d, { recursive: true }); return { d, j: new FaultJournal(d, pl, V) }; };
 const rowOf = (j: FaultJournal, sig: string, now = NOW) => j.rows(now).find((r) => r.sig === sig)!;
 
 try {
@@ -37,7 +38,7 @@ try {
     const refused = bad.filter(([, t]) => parseRecord(t) !== null).map(([w]) => w);
     check("a record is checked once where it enters: a good one is taken, each malformed or oversized one (12 shapes) is refused", parseRecord(good)?.message === "x is not a function" && !refused.length, `taken anyway: ${refused.join(", ")}`);
     const { d, j } = fresh(); j.dropped(); j.dropped();
-    check("dropped records are counted, the count is kept across a restart and is never a fault row", new FaultJournal(d, PL).bad === 2 && new FaultJournal(d, PL).rows().length === 0, String(new FaultJournal(d, PL).bad));
+    check("dropped records are counted, the count is kept across a restart and is never a fault row", new FaultJournal(d, PL, V).bad === 2 && new FaultJournal(d, PL, V).rows().length === 0, String(new FaultJournal(d, PL, V).bad));
   }
   { // frames of either system and of Python; the engine's own frames left out
     let real = ""; try { (function testThrower() { throw new TypeError("boom"); })(); } catch (e) { real = (e as Error).stack ?? ""; }
@@ -102,13 +103,13 @@ try {
   { // persistence + file mode
     const { d, j } = fresh();
     const s = j.add(rec(), "run-a", NOW); j.add(rec(), "run-b", NOW + H);
-    const again = new FaultJournal(d, PL), r = rowOf(again, s, NOW + H);
+    const again = new FaultJournal(d, PL, V), r = rowOf(again, s, NOW + H);
     const mode = WIN ? 0o600 : statSync(join(d, "faults", "journal.json")).mode & 0o777;
     j.add(rec(), "run-c", NOW + 2 * H);
-    check("the journal is kept across a restart (counts, runs, first seen) and is private to this user (0600)", r?.count === 2 && r.sessions === 2 && r.firstSeen === NOW && mode === 0o600 && rowOf(new FaultJournal(d, PL), s, NOW + 2 * H).state === "ready",
+    check("the journal is kept across a restart (counts, runs, first seen) and is private to this user (0600)", r?.count === 2 && r.sessions === 2 && r.firstSeen === NOW && mode === 0o600 && rowOf(new FaultJournal(d, PL, V), s, NOW + 2 * H).state === "ready",
       JSON.stringify({ r, mode: mode.toString(8) }));
     const { d: d2 } = fresh(); mkdirSync(join(d2, "faults"), { recursive: true }); require("node:fs").writeFileSync(join(d2, "faults", "journal.json"), "{garbage");
-    const g = new FaultJournal(d2, PL); g.add(rec(), "r", NOW);
+    const g = new FaultJournal(d2, PL, V); g.add(rec(), "r", NOW);
     check("an unreadable journal starts empty and is replaced by a good one", JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).v === 1 && g.rows(NOW).length === 1, readFileSync(join(d2, "faults", "journal.json"), "utf8").slice(0, 100));
   }
   { // storm breaker (distinct signatures: words of the vocabulary, as a report keeps them)

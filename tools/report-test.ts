@@ -1,6 +1,9 @@
 // bun tools/report-test.ts [-v] [--rounds N] — D123 problem reports: the privacy tests of the report format
 // (server/report-schema.ts), both systems, headless, no network, a few seconds:
-//  - the vocabulary file equals a fresh generation (the playbook's part only where the playbook is here);
+//  - the vocabulary generator (SPEC D123 b; never a tracked file): the same sources give the same bytes, whatever
+//    their order; the file is git-ignored and not tracked; a development checkout's cache of another commit is made
+//    again, one of HEAD is used; a folder without a vocabulary builds no report (the empty vocabulary is refused);
+//    the fuzz and golden tests below run against a fresh generation (tools/report-fixture.ts);
 //  - canary fuzz: 500 rounds plant random marker words in every input (error message, stack frames with absolute paths of
 //    both systems and UNC, errno text, the agent's where, environment values, secret values and every secret shape of
 //    server/redact.ts, e-mails, host names, URLs with credentials, Unicode and bidi controls); none may reach title or body,
@@ -10,11 +13,12 @@
 //    generated body;
 //  - the validator refuses a body with anything added or changed; a journal entry and its report share one signature.
 // One line per check; selftest phase `reports` reads them.
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../server/report-schema";
-import { FaultJournal } from "../server/faults";
+import { FaultJournal, reportVocab, vocabCache } from "../server/faults";
+import { freshVocab } from "./report-fixture";
 import { homeForms, localValues, Scanner } from "./leak-check";
 import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
@@ -24,7 +28,7 @@ const verbose = process.argv.includes("-v"), ri = process.argv.indexOf("--rounds
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} reports: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-report-test-")));
-const V = R.loadVocab(), REAL = R.placesAt(APAD_DIR);
+const FRESH = await freshVocab(APAD_DIR), V = FRESH.vocab, REAL = R.placesAt(APAD_DIR);
 const lowWords = [...V.words].map((w) => w.toLowerCase());
 
 // ---- random marker words ("canaries"): never a word of the vocabulary, never part of one ----
@@ -35,13 +39,38 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 try {
-  { // the vocabulary is the one a fresh generation gives
-    const src = await R.checkoutSources(APAD_DIR), fresh = R.vocabText(src), cur = readFileSync(R.VOCAB_FILE, "utf8").replace(/\r\n/g, "\n");
-    const diff = R.vocabDiff(cur, fresh);
-    check(`the vocabulary file (server/report-vocab.txt) equals a fresh generation${src.playbook ? "" : " (the playbook is not here: its sections not compared)"} — after a change: bun server/report-schema.ts --vocab`,
-      !diff.length, diff.join("; "));
-    const files = R.parseVocab(cur).sections.get("files") ?? [];
+  { // the generator: deterministic, never tracked, cached by HEAD commit in a checkout, refused when absent
+    const src = FRESH.src, rev = <T,>(x: T[]) => [...x].reverse();
+    const again = R.vocabText({ apad: { files: rev(src.apad.files), read: src.apad.read }, playbook: { files: rev(src.playbook!.files), read: src.playbook!.read } });
+    const diff = R.vocabDiff(FRESH.text, again);
+    check(`the vocabulary generator: the same sources give the same bytes, in any order${FRESH.realPlaybook ? "" : " (the playbook is not here: its half from the fixed stand-in)"}`, again === FRESH.text && R.vocabText(src) === FRESH.text && !diff.length, diff.join("; "));
+    const files = V.sections.get("files") ?? [];
     check("the vocabulary names only APAD's program code as frame files (no personal folder, no texts)", files.length > 50 && files.every((f) => R.isCodeFile(f) && src.apad.files.includes(f)), files.filter((f) => !src.apad.files.includes(f)).slice(0, 5).join(", "));
+    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() }; };
+    const tracked = git("ls-files", "--", "server/report-vocab.txt").out, ignored = git("check-ignore", "-q", "--no-index", "server/report-vocab.txt").code === 0;
+    check("server/report-vocab.txt is generated, never tracked: git-ignored and not in the index", !tracked && ignored && !src.apad.files.includes("server/report-vocab.txt"), `tracked: ${JSON.stringify(tracked)}, ignored: ${ignored}`);
+    // a development checkout's cache, in the state folder, keyed by HEAD commit
+    const head = git("rev-parse", "HEAD").out, st = join(base, "vocab-state"), cache = vocabCache(st), plant = canary(), make = () => src;
+    mkdirSync(join(st, "faults"), { recursive: true });
+    writeFileSync(cache, `# commit ${"0".repeat(40)}\n[words]\n${plant}\n[files]\nserver/${plant}.ts\n`);
+    const v1 = reportVocab(APAD_DIR, st, make), c1 = readFileSync(cache, "utf8");
+    writeFileSync(cache, c1.replace("[words]\n", `[words]\n${plant}\n`));
+    const v2 = reportVocab(APAD_DIR, st, make);
+    check("a development checkout: a cached vocabulary of another commit is made again (the planted word gone, the cache names HEAD); one of HEAD is used as it is",
+      !!v1 && !v1.words.has(plant) && R.usable(v1) && c1.startsWith(`# commit ${head}\n`) && c1.slice(c1.indexOf("\n") + 1) === FRESH.text && !!v2 && v2.words.has(plant),
+      `head ${head}, cache starts ${JSON.stringify(c1.slice(0, 60))}, v1 ${!!v1}, v2 has plant ${v2?.words.has(plant)}`);
+    const noPb = reportVocab(APAD_DIR, join(base, "vocab-state-2"), () => ({ apad: src.apad, playbook: null })), noPbCache = readFileSync(vocabCache(join(base, "vocab-state-2")), "utf8");
+    // a release install: its shipped file, or none at all
+    const inst = join(base, "install"); mkdirSync(join(inst, "server"), { recursive: true }); writeFileSync(join(inst, "program-manifest.json"), "{}\n");
+    const none = reportVocab(inst, join(inst, "st"));
+    let refused = "", sent = "";
+    try { sent = R.build({ component: "apad", kind: "exception", version: "dev", prerelease: false, os: "linux", arch: "x64", bun: "1.4.5", claudeCode: "2.1.325", errorClass: "TypeError", errno: "", frames: [], message: `${plant} is not defined`, count: 3, sessions: 2, firstSeenDays: 1 }, R.parseVocab(""), REAL).body; } catch (e) { refused = (e as Error).message; }
+    writeFileSync(join(inst, "server", "report-vocab.txt"), FRESH.text);
+    const shipped = reportVocab(inst, join(inst, "st"));
+    check("a release install builds reports only with the vocabulary its release carries: without it none (the build refuses, nothing to send); with it, that one; a checkout without its playbook gets APAD's half only, cached as such",
+      none === null && /no report vocabulary/.test(refused) && !sent && !R.validate("<!-- apad-report v1 -->\n", R.parseVocab("")).ok && !!shipped && shipped.words.size === V.words.size
+      && !!noPb && R.usable(noPb) && !noPb.sections.has("rules") && noPbCache.startsWith(`# commit ${head} without the playbook\n`),
+      `none ${none === null}, refused ${JSON.stringify(refused)}, sent ${JSON.stringify(sent.slice(0, 80))}, shipped ${shipped?.words.size}/${V.words.size}, noPb ${noPb ? [...noPb.sections.keys()].join(",") : null}`);
   }
   // what every generated title and body passes besides the fuzz's own checks
   const leakValues = localValues(APAD_DIR), homes = homeForms();
@@ -83,7 +112,7 @@ try {
         frames, message, count: rnd(40), sessions: rnd(10), firstSeenDays: rnd(60),
       };
       let out: ReturnType<typeof R.build> | null = null;
-      try { out = R.build(inp, R.loadVocab(), pl); } catch { refused++; continue; } // refused = nothing to send
+      try { out = R.build(inp, V, pl); } catch { refused++; continue; } // refused = nothing to send
       built++;
       const text = (out.title + "\n" + out.body).toLowerCase();
       const hit = c.filter((x) => text.includes(x)).concat(secrets.filter((s) => text.includes(s.toLowerCase())));
@@ -100,13 +129,13 @@ try {
     const update = process.argv.includes("--update-golden");
     for (const n of names) {
       const inp = JSON.parse(readFileSync(join(dir, n), "utf8")), pl: R.Places = { apadDir: inp.apadDir, playbookDir: inp.playbookDir, text: REAL.text };
-      const out = R.build(inp.input, V, pl), got = `${out.title}\n${out.body}`, f = join(dir, n.replace(/\.fault$/, ".expected"));
+      const out = R.build(inp.input, FRESH.golden, pl), got = `${out.title}\n${out.body}`, f = join(dir, n.replace(/\.fault$/, ".expected"));
       if (update) writeFileSync(f, got);
       let want = ""; try { want = readFileSync(f, "utf8").replace(/\r\n/g, "\n"); } catch {}
       if (got !== want) bad.push(`${n}: got ${JSON.stringify(got)}`);
       leakCheck(got, [], `golden ${n}`);
     }
-    check(`golden: the ${names.length} fixture faults (server/fixtures/reports/) give byte-exact titles and bodies`, names.length >= 4 && !bad.length, bad.join(" | "));
+    check(`golden: the ${names.length} fixture faults (server/fixtures/reports/) give byte-exact titles and bodies (a fresh vocabulary: this checkout's half, the playbook's half from the fixed stand-in)`, names.length >= 4 && !bad.length, bad.join(" | "));
   }
   check("the leak check's content rules (secret shapes, this computer's secret values and home folder, the planted secrets) find nothing in any generated title or body", !leaks.length, leaks.slice(0, 8).join(", "));
   { // the validator refuses everything but the grammar
@@ -137,7 +166,7 @@ try {
       c1.ok && c1.sig === ok.sig && !c1.fields.regression && c2.ok && c2.fields.regression && !R.validateComment(cm + word + "\n").ok && !R.validateComment(rg.replace("seen again after the fix", word)).ok, cm + rg);
     check("security-relevant sites (section 9): a frame in main.ts tokenOk or in redact.ts is one, main.ts api is not", R.securitySite(["server/main.ts:tokenOk"]) && R.securitySite(["server/x.ts:a", "server/redact.ts:<other>"]) && !R.securitySite(["server/main.ts:api"]));
     // one signature from the journal to the report
-    const st = join(base, "st"); const j = new FaultJournal(st);
+    const st = join(base, "st"); const j = new FaultJournal(st, REAL, V);
     const sig = j.add({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: `undefined is not an object (evaluating '${word}.x')`, frames: [`${join(APAD_DIR, "server", "main.ts")}:api`], where: "", time: Date.now() }, "run-1");
     const e = j.entry(sig)!, rep = R.build({ ...inp, errorClass: e.errorClass, frames: e.frames, message: e.message }, V, REAL);
     check("a journal entry and the report built from it carry one signature; the journal keeps only the allow-listed message", rep.sig === sig && !e.message.includes(word), `${sig} ${rep.sig} ${e.message}`);

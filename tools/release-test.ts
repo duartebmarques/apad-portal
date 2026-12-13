@@ -9,7 +9,7 @@
 // to the API (never to the storage host, in argv, answers or files); `gh auth token` as the fallback sign-in; the
 // release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync, inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
@@ -17,6 +17,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
+import { sourcesAt, vocabText } from "../server/report-schema";
+import { FIXTURE_PLAYBOOK } from "./report-fixture";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
@@ -253,7 +255,12 @@ try {
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "APAD_TEST_GITHUB_API"]) delete env[k];
   const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() + r.stderr.toString() }; };
   for (const f of programFiles(APAD_DIR, "dev")) { const d = join(T, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, readFileSync(join(APAD_DIR, ...f.split("/")))); if (!WIN && (statSync(join(APAD_DIR, ...f.split("/"))).mode & 0o111)) chmodSync(d, 0o755); }
-  g(T, "init", "-q"); g(T, "add", "-A"); g(T, "commit", "-qm", "test release");
+  { // D123: its playbook (the stand-in of tools/report-fixture.ts, a repository of its own) is what the report vocabulary is made from
+    const P = join(T, "agentic-pipeline-playbook");
+    for (const [f, t] of Object.entries(FIXTURE_PLAYBOOK)) { const d = join(P, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, t); }
+    g(P, "init", "-q"); g(P, "add", "-A"); g(P, "commit", "-qm", "playbook");
+  }
+  g(T, "init", "-q"); g(T, "-c", "advice.addEmbeddedRepo=false", "add", "-A"); g(T, "commit", "-qm", "test release");
   const PATHK = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH"; // Windows: `Path`
   const shimDir = join(base, "shim"), ghArgv = join(base, "gh-argv.json"); mkdirSync(shimDir);
   writeFileSync(join(base, "gh-rec.ts"), `require("node:fs").writeFileSync(${JSON.stringify(ghArgv)}, JSON.stringify(process.argv.slice(2)));`);
@@ -271,12 +278,25 @@ try {
   check("release tool: refuses a HEAD not on origin, one without the green record, and a tree that is not clean", n1.code === 1 && /not on origin/.test(n1.j.error) && n2.code === 1 && /green record/.test(n2.j.error) && n3.code === 1 && /not clean/.test(n3.j.error), JSON.stringify([n1.j, n2.j, n3.j]));
   const out = join(base, "release-out"), dr = rel("--dry-run", "--out", out), head = g(T, "rev-parse", "HEAD").out.split("\n")[0];
   const u2 = dr.code === 0 ? R.unpack(new Uint8Array(readFileSync(dr.j.package)), join(base, "dry-unpacked")) : { ok: false, error: dr.err };
-  const set = u2.ok ? Object.keys(u2.manifest.files).sort() : [], want = programFiles(T, "install");
+  const set = u2.ok ? Object.keys(u2.manifest.files).sort() : [], want = [...programFiles(T, "install"), "server/report-vocab.txt"].sort();
   const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", join(base, "dry-unpacked")], { stdout: "pipe", stderr: "pipe" });
   const sumLine = read(join(out, "SHA256SUMS")).trim().split("\n")[0];
   check("release tool --dry-run: a package of exactly the install set (no agent/, PERSONAL/, runtime/, playbook), leak check clean, its SHA256SUMS line, nothing published",
     dr.code === 0 && dr.j.dryRun === true && JSON.stringify(set) === JSON.stringify(want) && !set.some((f) => /^(agent|PERSONAL|runtime|agentic-pipeline-playbook|\.git)(\/|$)|^CLAUDE\.md$/.test(f)) && lc.exitCode === 0
       && u2.ok && u2.manifest.repo === "test-owner/APAD" && u2.manifest.commit === head && sumLine === `${dr.j.sha256}  apad-${dr.j.tag}.apadpkg` && !existsSync(ghArgv), JSON.stringify({ dr: dr.j, err: dr.err.slice(-300), extra: set.filter((f) => !want.includes(f)), missing: want.filter((f) => !set.includes(f)) }));
+  { // D123: the report vocabulary is generated into the package (never tracked), listed in its manifest; without the playbook the release is refused
+    const vocab = (() => { try { return read(join(base, "dry-unpacked", "server", "report-vocab.txt")); } catch { return ""; } })();
+    const fresh = vocabText(sourcesAt(T, programFiles(T, "install"))), tracked = g(T, "ls-files", "--", "server/report-vocab.txt").out;
+    const mf = u2.ok ? u2.manifest.files["server/report-vocab.txt"] : undefined;
+    const P = join(T, "agentic-pipeline-playbook"), aside = join(base, "playbook-aside");
+    renameSync(P, aside); mkdirSync(P); // as a checkout without its submodule: an empty folder, the tree still clean
+    const np = rel("--dry-run", "--out", join(base, "release-out-nopb"));
+    rmdirSync(P); renameSync(aside, P);
+    check("release tool (D123): the package carries server/report-vocab.txt, generated from HEAD's files and the playbook at its pointer (same bytes as a fresh generation), in its manifest with its sha256, never tracked; without the playbook the release is refused, nothing written",
+      !!vocab && vocab === fresh && /\[rules\]\nCO1\nTE4\nTE9\n/.test(vocab) && mf?.sha256 === createHash("sha256").update(vocab).digest("hex") && !tracked
+        && np.code === 1 && /playbook .*is not here/.test(np.j.error ?? "") && !existsSync(join(base, "release-out-nopb", "SHA256SUMS")),
+      JSON.stringify({ vocab: vocab.length, same: vocab === fresh, mf, tracked, np: np.j }).slice(0, 600));
+  }
   { // an unknown argument (--help, a typo) refuses before anything runs, nothing published or written
     const hOut = join(base, "release-out-help"), h1 = rel("--help", "--out", hOut), h2 = rel("--dry-run", "--notes");
     check("release tool: an unknown argument (--help) or an option without its value is refused before anything runs; nothing published or written", h1.code === 1 && /unknown argument "--help"/.test(h1.j.error ?? "") && h2.code === 1 && /--notes needs a value/.test(h2.j.error ?? "") && !existsSync(hOut) && !existsSync(ghArgv), JSON.stringify([h1.j, h2.j]));
