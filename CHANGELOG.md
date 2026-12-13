@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD 2026-12-12
+## APAD 2026-12-13
 APAD now keeps your own copy of the pages Claude publishes, and reminds Claude to note where it stopped before a usage limit.
 
 ### Added
