@@ -157,6 +157,20 @@ try {
     check("faults kept without a vocabulary: marked, held (never ready to send, even repeated); an agent's report refused; dropped once a vocabulary is here",
       row?.state === "held" && refused === "" && kept.length === 1 && !kept.some((e) => e.noVocab), JSON.stringify({ row: row && [row.state, row.why], refused, kept: kept.map((e) => [e.message, !!e.noVocab]) }));
   }
+  { // a journal that cannot be written (here its folder's place is a file): counts kept in memory, saved later, logged once, never a fault of its own
+    const { d } = fresh(); require("node:fs").writeFileSync(join(d, "faults"), "not a folder");
+    const errs: string[] = [], orig = console.error; console.error = (...a: unknown[]) => { errs.push(a.join(" ")); };
+    let threw = "", s = "", timerThrew = false;
+    const onErr = () => { timerThrew = true; }; process.on("uncaughtException", onErr);
+    const jj = new FaultJournal(d, PL, V);
+    try { s = jj.add(rec(), "r1", NOW); for (let i = 0; i < 5; i++) jj.add(rec(), "r2", NOW + i); jj.add(rec({ message: "another fault" }), "r2", NOW); await Bun.sleep(SAVE_MS + 500); jj.flush(); }
+    catch (e) { threw = String(e); } finally { console.error = orig; process.off("uncaughtException", onErr); }
+    const rowsMem = jj.rows(NOW + 1), mem = rowsMem.find((r) => r.sig === s);
+    rmSync(join(d, "faults"), { force: true }); jj.add(rec(), "r3", NOW + 2); jj.flush();
+    const disk = JSON.parse(readFileSync(join(d, "faults", "journal.json"), "utf8")).entries[s];
+    check("a journal that cannot be saved: no throw (not from add, not from the timer), counts kept in memory, one log line, no fault about itself; saved with every count once it can be",
+      !threw && !timerThrew && mem?.count === 6 && rowsMem.length === 2 && errs.filter((e) => /could not be saved/.test(e)).length === 1 && disk?.count === 7, JSON.stringify({ threw, timerThrew, mem: mem?.count, rows: rowsMem.length, errs: errs.length, disk: disk?.count }));
+  }
   { // storm breaker (distinct signatures: words of the vocabulary, as a report keeps them)
     const WORDS = ["access", "argument", "array", "buffer", "connection", "directory", "element", "iterator", "module", "operand", "socket"];
     const { j } = fresh();
@@ -307,11 +321,24 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   const replay = w3.text(); w3.ws.close();
   await Bun.sleep(300);
   const r6 = await s6.rows(), att = find(r6, (r) => r.topFrame === "server/sessions.ts:attach"), out = find(r6, (r) => r.topFrame === "server/sessions.ts:output");
-  check("server (G7): an attach that throws → the socket is closed (1011) and not left registered; a live send that throws → that viewer is closed (1011) and the next attach replays the bytes; both listed as APAD's",
-    c1 === 1011 && v1 === 0 && c2 === 1011 && replay.includes("echoedqword") && att?.who === "apad" && out?.who === "apad",
+  check("server (G7): an attach that throws → the socket is closed (1011) and not left registered; a live send that throws → that viewer is closed (1011) and the next attach replays the bytes; both listed as APAD's and logged",
+    c1 === 1011 && v1 === 0 && c2 === 1011 && replay.includes("echoedqword") && att?.who === "apad" && out?.who === "apad" && /websocket handler failed: test fault switch: attaching/.test(s6.log()) && /terminal output handler failed: test fault switch: sending/.test(s6.log()),
     JSON.stringify({ c1, v1, c2, replay: replay.slice(-200), rows: r6.map((r) => [r.kind, r.topFrame, r.who]) }));
   if (ses) await s6.call("POST", `/api/sessions/${ses.id}/kill`);
   await stop(s6);
+
+  // 5: the state folder's fault place cannot be written (a file where its folder belongs): the server starts, records
+  // faults in memory, lists them, and stays up past the deferred save
+  rmSync(join(st, "faults"), { recursive: true, force: true }); require("node:fs").writeFileSync(join(st, "faults"), "not a folder");
+  const s7 = await start("api");
+  const h7 = s7.up ? await s7.call("GET", "/api/health").catch(() => null) : null; if (s7.up) await s7.call("GET", "/api/health").catch(() => null);
+  await Bun.sleep(4000);
+  const alive = s7.up && s7.p.exitCode === null, r7 = alive ? await s7.rows().catch(() => []) : [];
+  const a7 = find(r7, (r) => r.topFrame === "server/main.ts:testFaultThrow");
+  check("server: with a fault journal that cannot be written, the server starts, keeps the faults in memory (listed), and stays up past the deferred save; the failure is logged",
+    alive && h7?.status === 500 && a7?.count === 2 && /fault journal could not be saved/.test(s7.log()), JSON.stringify({ up: s7.up, alive, h7: h7?.status, a7: a7?.count, log: s7.log().slice(-300) }));
+  if (s7.up) await stop(s7);
+  rmSync(join(st, "faults"), { force: true });
 }
 const failed = results.filter((r) => !r).length;
 console.log(`faults: ${results.length - failed}/${results.length} passed`);

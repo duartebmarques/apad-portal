@@ -235,7 +235,17 @@ export class FaultJournal {
     if (!this.timer) { this.timer = setTimeout(() => { this.timer = null; this.flush(); }, SAVE_MS); (this.timer as any).unref?.(); }
   }
   /** Write what is pending now. */
-  flush() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } if (this.dirty) this.save(); }
+  flush() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } if (this.dirty) this.trySave(); }
+  private saveLogged = 0;
+  /** Save; a journal that cannot be written (a full disk, no access) keeps its counts in memory and is tried again at
+   *  the next save. Logged at most once a minute and never recorded as a fault (that would write the journal again). */
+  private trySave(now = Date.now()): boolean {
+    try { this.save(); return true; } catch (e) {
+      this.dirty = true;
+      if (now - this.saveLogged >= 60_000) { this.saveLogged = now; console.error("faults: the fault journal could not be saved; it is kept in memory and saved again later:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }
+      return false;
+    }
+  }
   private read(): JournalFile {
     const empty: JournalFile = { v: 1, entries: {}, bad: 0, storm: { firsts: [], pausedUntil: 0 }, marks: [] };
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return empty; }
@@ -243,12 +253,11 @@ export class FaultJournal {
     return { v: 1, entries: j.entries, bad: Number(j.bad) || 0, storm: { firsts: Array.isArray(j.storm?.firsts) ? j.storm.firsts : [], pausedUntil: Number(j.storm?.pausedUntil) || 0 }, marks: Array.isArray(j.marks) ? j.marks : [] };
   }
   private save() {
-    this.dirty = false;
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${process.pid}.tmp`;
     checkWrite(tmp, "fault journal");
-    writeFileSync(tmp, JSON.stringify(this.j) + "\n", { mode: 0o600 });
-    try { replaceFile(tmp, this.file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+    try { writeFileSync(tmp, JSON.stringify(this.j) + "\n", { mode: 0o600 }); replaceFile(tmp, this.file); } catch (e) { try { rmSync(tmp, { force: true }); } catch {} throw e; }
+    this.dirty = false;
   }
   get bad() { return this.j.bad; }
   /** The vocabulary faults are kept with; none here (a copy without one) keeps them without words or frames, said once. */
@@ -265,7 +274,7 @@ export class FaultJournal {
   /** Once per key (an update journal already recorded, …): true the first time. */
   once(key: string): boolean {
     if (this.j.marks.includes(key)) return false;
-    this.j.marks = [...this.j.marks, key].slice(-50); this.save(); return true;
+    this.j.marks = [...this.j.marks, key].slice(-50); this.trySave(); return true;
   }
   /** Sending is paused until this time (storm breaker), or 0. */
   pausedUntil(now = Date.now()) { return this.j.storm.pausedUntil > now ? this.j.storm.pausedUntil : 0; }
@@ -302,7 +311,7 @@ export class FaultJournal {
     e.occ = [...e.occ, { t: now, run }].slice(-MAX_OCC); e.count++; e.lastSeen = Math.max(e.lastSeen, now);
     const keys = Object.keys(this.j.entries);
     if (keys.length > MAX_ENTRIES) for (const k of keys.sort((a, b) => this.j.entries[a].lastSeen - this.j.entries[b].lastSeen).slice(0, keys.length - MAX_ENTRIES)) delete this.j.entries[k];
-    if (fresh) this.save(); else this.later(); // a repeat is coalesced
+    if (fresh) this.trySave(); else this.later(); // a repeat is coalesced
     return sig;
   }
   private recent(e: JournalEntry, now: number) { const occ = e.occ.filter((o) => now - o.t <= WINDOW_MS); return { occ: occ.length, runs: new Set(occ.map((o) => o.run)).size }; }
@@ -340,7 +349,7 @@ export class RunMark {
   /** At start: the previous run if it ended unexpectedly (its run id), then this run is marked as running. */
   start(): string | null {
     let prev: any = null; try { prev = JSON.parse(readFileSync(this.file, "utf8")); } catch {}
-    this.write({ run: this.run, clean: false, crashed: false });
+    try { this.write({ run: this.run, clean: false, crashed: false }); } catch (e) { console.error("faults: the run mark could not be written:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }
     return prev && typeof prev.run === "string" && prev.run !== this.run && prev.clean === false && prev.crashed === false ? prev.run : null;
   }
   clean() { try { this.write({ run: this.run, clean: true, crashed: false }); } catch {} }

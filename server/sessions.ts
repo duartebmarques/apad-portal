@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, replaceFile, WIN } from "./os";
-import { fromError, noteFault, plainFault } from "./faults";
+import { fromError, logFault, noteFault, plainFault } from "./faults";
 import { testSwitch } from "./testswitch";
 import { apadPython } from "./python";
 import type { Config } from "./config";
@@ -247,7 +247,7 @@ export class Session {
       env: this.envFor(cfg),
       terminal: {
         cols: this.cols, rows: this.rows, name: "xterm-256color",
-        data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { noteFault(fromError(e, "exception"), this.id); } }, // D123 G7
+        data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { const rec = fromError(e, "exception"); noteFault(rec, this.id); logFault("terminal output handler failed", rec); } }, // D123 G7
       },
       onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
     });
