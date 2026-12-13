@@ -242,7 +242,7 @@ setInterval(() => {}, 1000);
     const last = (() => { try { return JSON.parse(bodies[bodies.length - 1]); } catch { return null; } })();
     check("page errors (S10): an error thrown by the page's own code goes to POST /api/faults and is listed (kind client, in web/app.js; a row in Problem reports); a stack from an extension is never sent; at most 10 leave the page in a minute; quoted text and a URL's query are never sent",
       f1 - f0 >= 1 && !!client && String(client.topFrame).startsWith("web/app.js") && inList && f2 === f1 && f3 - f0 === 10 && !!last && !/private words|secret=/.test(bodies.join("")) && /'…'/.test(last.message) && /https:\/\/example\.invalid\/x\b/.test(last.message),
-      JSON.stringify({ f0, f1, f2, f3, client: client && { kind: client.kind, top: client.topFrame }, inList, last }));
+      JSON.stringify({ f0, f1, f2, f3, client: client && { kind: client.kind, top: client.topFrame }, inList, last, page: await p.ev(`JSON.stringify({ href: location.pathname + location.hash, menu: document.getElementById("menu").open, ask: document.getElementById("ask").open, locked: document.body.classList.contains("locked"), stopped: !document.getElementById("stopped").hidden, calls: (window.__calls||[]).length })`) }));
 
     // ---- Stop reporting: asked first, then off; the choice to turn them on again ----
     await p.ev(`(()=>{document.getElementById('rep-stop').click();return 1})()`);
