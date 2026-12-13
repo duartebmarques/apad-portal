@@ -396,6 +396,24 @@ def verdict(text, code):
     return code
 
 
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -407,6 +425,7 @@ if __name__ == "__main__":
     except Setup as e:
         code = verdict("ERROR — %s" % e, 2)
     except Exception as e:  # a crash must never look like a verdict
+        fault_record(e)
         sys.stdout.flush()
         code = verdict("ERROR — %s: %s" % (type(e).__name__, e), 2)
     sys.exit(code)

@@ -170,6 +170,24 @@ def main(argv):
     return 0
 
 
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     for s in (sys.stdout, sys.stderr):
         try:
@@ -185,6 +203,7 @@ if __name__ == "__main__":
         print("stages: ERROR — interrupted")
         code = 2
     except BaseException as e:  # a crash must never look like a pass
+        fault_record(e)
         print(f"stages: ERROR — {type(e).__name__}: {e}")
         code = 2
     sys.stdout.flush()
