@@ -1708,8 +1708,8 @@
   // the text shown; a text that changed meanwhile is shown again and asked again ----
   const REP_COMP = { apad: "APAD", playbook: "The playbook", host: "Claude Code" };
   const REP_KIND = { exception: "an unexpected error", crash: "a crash", hook: "a hand-off from Claude Code that failed", "session-start": "Claude Code stopped at once with APAD's options",
-    client: "an error in this page", "tool-crash": "a playbook tool crashed", update: "an update had to be put back", "agent-report": "a fault a session reported",
-    "session-end": "Claude Code ended on its own", "tool-usage": "a playbook tool used the wrong way" };
+    client: "an error in this page", "tool-crash": "one of its tools crashed", update: "an update had to be put back", "agent-report": "a fault a session reported",
+    "session-end": "Claude Code ended on its own", "tool-usage": "one of its tools used the wrong way" };
   const REP_DONE = ["sent", "commented", "private", "fixed", "fix-coming", "suppressed", "dismissed"];
   let rep = null, repGen = 0, repCardOff = false, repPv = null, repNote = null, repBusy = false;
   // a row the server says is not APAD's, or not sure whose: listed, never sendable from here
@@ -1740,7 +1740,7 @@
         : "There is no GitHub sign-in here: each report opens on GitHub in your browser, already filled in, for you to submit there.";
       const el = $("rep-elig");
       if (r.eligible === false) { el.className = "m-warn"; el.textContent = (r.notEligible && r.notEligible.text) || "This APAD does not send reports."; el.hidden = false; }
-      else if (r.eligible == null) { el.className = "dim"; el.textContent = "Whether this APAD may send reports is checked when the first report is sent."; el.hidden = false; }
+      else if (r.eligible == null) { el.className = "dim"; el.textContent = (r.notEligible && r.notEligible.text) || "Whether this APAD may send reports is checked when the first report is sent."; el.hidden = false; }
       else el.hidden = true;
       $("rep-paused").hidden = !r.pausedUntil;
       if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${artWhen(new Date(r.pausedUntil))}: many different problems at once, or GitHub asked APAD to wait. Reports wait here until then.`;
@@ -1786,30 +1786,32 @@
         : c && c.regression ? `Added as a comment to issue #${c.n} in ${d.repo}, under your GitHub name, saying the problem is back in this version after its fix. Anyone can read it.`
         : c ? `Added as a comment to the report that is already open on GitHub: issue #${c.n} in ${d.repo}, under your GitHub name. Anyone can read it.`
         : `Opens a public issue on GitHub in ${d.repo}, under your GitHub name. Anyone can read it.`;
-      const how = d.path !== "link" ? "" : d.private ? "No GitHub sign-in here can send it: Open on GitHub opens GitHub's private report form; copy this text and paste it there."
-        : "No GitHub sign-in here can send it: Open on GitHub opens the GitHub page with this text filled in; check it there and choose Submit.";
+      const how = d.path !== "link" ? "" : d.private ? "Open on GitHub opens GitHub's private report form; copy this text and paste it there."
+        : c ? `This problem is already reported as issue #${c.n}: Open on GitHub shows that issue, where you can add a thumbs-up. Nothing is posted from here.`
+        : "Open on GitHub opens the GitHub page with this text filled in; check it there and choose Submit.";
       box.innerHTML = `<p class="rep-pv-to">${esc(to)}</p>${how ? `<p class="dim">${esc(how)}</p>` : ""}<p class="rep-pv-l">Title</p><pre class="rep-pv-title" tabindex="0"></pre><p class="rep-pv-l">Text</p><pre class="rep-pv-body" tabindex="0"></pre>`;
       box.querySelector(".rep-pv-title").textContent = d.title; box.querySelector(".rep-pv-body").textContent = d.body;
     }
     const m = document.createElement("p"); m.className = p.err ? "rep-pv-msg err" : "rep-pv-msg"; m.setAttribute("role", "status"); m.textContent = p.msg || ""; box.append(m);
     const sendable = !!d && p.send, row = document.createElement("div"); row.className = "row end";
     row.innerHTML = `<button type="button" class="rep-pv-close">Close</button>${d ? ` <button type="button" class="rep-pv-copy">Copy the text</button>` : ""}`
-      + (sendable && d.path === "api" ? ` <button type="button" class="rep-pv-alt">Open on GitHub instead</button>` : "")
+      + (sendable && d.path === "api" && !p.link ? ` <button type="button" class="rep-pv-alt">Open on GitHub instead</button>` : "")
       + (sendable ? ` <button type="button" class="primary rep-pv-send">${d.path === "link" ? "Open on GitHub" : "Send"}</button>` : "");
     for (const b of row.querySelectorAll("button")) b.disabled = repBusy && !b.classList.contains("rep-pv-close");
     box.append(row);
     return box;
   }
-  async function repPreview(sig, send) {
-    repPv = { sig, data: null, send, msg: "Loading…" }; repNote = null; renderReports();
-    try { repPv.data = await api(`/api/reports/preview?sig=${encodeURIComponent(sig)}`); repPv.msg = ""; }
+  const repPvUrl = (sig, link) => `/api/reports/preview?sig=${encodeURIComponent(sig)}${link ? "&path=link" : ""}`;
+  async function repPreview(sig, send, link) {
+    repPv = { sig, data: null, send, link: !!link, msg: "Loading…" }; repNote = null; renderReports();
+    try { repPv.data = await api(repPvUrl(sig, link)); if (link) repPv.data.path = "link"; repPv.msg = ""; }
     catch (e) { if (e.message === "unauthorized") return; repPv.msg = artWhy(e); repPv.err = true; }
     if (!repPv || repPv.sig !== sig) return;
     renderReports(); const box = $("rep-list").querySelector(`li[data-sig="${sig}"] .rep-pv`); if (box) box.focus();
   }
-  async function repSend(sig, link) {
+  async function repSend(sig) {
     const p = repPv; if (!p || p.sig !== sig || !p.data || !p.send || repBusy) return; // only the text on screen, and only once
-    const viaLink = link || p.data.path === "link";
+    const viaLink = p.link || p.data.path === "link";
     repBusy = true; p.msg = viaLink ? "Opening…" : "Sending…"; p.err = false; renderReports();
     try {
       const r = await api("/api/reports/send", { method: "POST", body: JSON.stringify({ sig, hash: p.data.hash, ...(viaLink ? { path: "link" } : {}) }) });
@@ -1819,7 +1821,7 @@
       if (e.message === "unauthorized") { repBusy = false; return; }
       if (e.status === 409 && e.body && e.body.state === "changed") {
         // the text is no longer the one shown: show the new one and ask again
-        try { p.data = await api(`/api/reports/preview?sig=${encodeURIComponent(sig)}`); p.msg = "The text changed since it was shown (for example, the problem happened again). This is the new text: read it, then choose Send again."; p.err = false; }
+        try { p.data = await api(repPvUrl(sig, p.link)); if (p.link) p.data.path = "link"; p.msg = "What would be sent changed since it was shown (the problem happened again, or its issue on GitHub was found or is gone). This is it now: read it, then choose again."; p.err = false; }
         catch (e2) { p.data = null; p.msg = artWhy(e2); p.err = true; }
       } else { p.msg = artWhy(e); p.err = true; }
     }
@@ -1849,8 +1851,8 @@
     else if (b.classList.contains("rep-kind")) repDismiss(x, "kind");
     else if (b.classList.contains("rep-pv-close")) { repPv = null; renderReports({ sig: x.sig, sel: ".rep-show" }); }
     else if (b.classList.contains("rep-pv-copy") && repPv && repPv.data) { const d = repPv.data; navigator.clipboard.writeText(`${d.title}\n\n${d.body}`).then(() => { if (repPv) { repPv.msg = "Copied."; repPv.err = false; renderReports({ sig: x.sig, sel: ".rep-pv-copy" }); } }, () => {}); }
-    else if (b.classList.contains("rep-pv-send")) repSend(x.sig, false);
-    else if (b.classList.contains("rep-pv-alt")) repSend(x.sig, true);
+    else if (b.classList.contains("rep-pv-send")) repSend(x.sig);
+    else if (b.classList.contains("rep-pv-alt")) repPreview(x.sig, true, true);
   });
   // Escape closes an open preview (and only that), as it would close a dialog
   $("rep-list").addEventListener("keydown", (e) => { if (e.key === "Escape" && repPv && e.target.closest(".rep-pv")) { e.preventDefault(); e.stopPropagation(); const sig = repPv.sig; repPv = null; renderReports({ sig, sel: ".rep-show" }); } });

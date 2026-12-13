@@ -54,6 +54,7 @@ setInterval(() => {}, 1000);
   const rec = (x: Partial<FaultRecord>): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "x is not a function", frames: [fr("api")], where: "", time: t, ...x });
   const j = new FaultJournal(st, places(), v), three = (r: FaultRecord) => { j.add(r, "run-a", t - 3 * H); j.add(r, "run-b", t - 2 * H); return j.add(r, "run-b", t - H); };
   const sigReady = three(rec({})), sigSec = three(rec({ errorClass: "RangeError", message: "bad token", frames: [fr("tokenOk")] }));
+  const sigLink = three(rec({ errorClass: "EvalError", message: "bad call" }));
   const sigWait = j.add(rec({ errorClass: "SyntaxError", message: "unexpected end", frames: [fr("newProject")] }), "run-a", t - H), sigEnv = three(rec({ errno: "ENOSPC", message: "no space left", frames: [fr("serveStatic")] }));
   j.flush();
   const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GH: "none", APAD_TEST_GITHUB_API: gh.url, HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1",
@@ -79,7 +80,7 @@ setInterval(() => {}, 1000);
     const ghCalls = () => gh.seen.filter((x) => x.host === "api").length;
     await p.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`); await Bun.sleep(400);
     await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=reports]').click();return 1})()`);
-    const listed = await p.waitFor(`document.querySelectorAll('#rep-list li.rep-row').length === 4`, 8000);
+    const listed = await p.waitFor(`document.querySelectorAll('#rep-list li.rep-row').length === 5`, 8000);
 
     // ---- off: the consent card, rows to look at, nothing sendable, nothing to GitHub ----
     const off = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, text: document.getElementById('rep-consent').textContent,
@@ -91,7 +92,7 @@ setInterval(() => {}, 1000);
     const shownOff = String(await p.ev(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}').textContent`)), srvPv = (await call("GET", `/api/reports/preview?sig=${sigReady}`)).j;
     const offButtons = Number(await p.ev(`document.querySelectorAll('#rep-list .rep-pv-send, #rep-list .rep-pv-alt').length`));
     check("problem reports page, off (the default): the consent card shows the consent text word for word with Ask me each time (the default, first) · Send automatically · Not now; every row can be looked at, none can be sent; its text is the server's; nothing reached GitHub",
-      listed && off.card && off.text === CONSENT && off.buttons.join("|") === "Ask me each time*|Send automatically|Not now" && off.sends === 0 && off.shows === 4 && !off.on && !off.stop && pvOff && shownOff === srvPv?.body && offButtons === 0 && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
+      listed && off.card && off.text === CONSENT && off.buttons.join("|") === "Ask me each time*|Send automatically|Not now" && off.sends === 0 && off.shows === 5 && !off.on && !off.stop && pvOff && shownOff === srvPv?.body && offButtons === 0 && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
       JSON.stringify({ listed, off, pvOff, same: shownOff === srvPv?.body, offButtons, gh: gh.seen.map((x) => x.path) }));
     await clickIn(rowSel(sigReady, "rep-pv-close")); await Bun.sleep(200);
     const closed = JSON.parse(String(await p.ev(`JSON.stringify({ pv: !!document.querySelector('#rep-list .rep-pv'), focus: document.activeElement && document.activeElement.className })`)));
@@ -113,7 +114,7 @@ setInterval(() => {}, 1000);
     const mode = (await call("GET", "/api/reports")).j;
     await shot(p, "reports-ask");
     check("problem reports page: Ask me each time turns them on in ask mode (focus on its choice); the sign-in line names the saved token; eligibility is not checked yet; Send… on the ready rows of APAD only (not the one seen once, not this computer's); the security row says it goes privately; still nothing reached GitHub",
-      asked && mode?.mode === "ask" && ask.focus === "rep-mode-ask" && /token saved in Sign-in & secrets/.test(ask.signin) && /checked when the first report is sent/.test(ask.elig) && ask.send.length === 2 && ask.send.includes(sigReady) && ask.send.includes(sigSec)
+      asked && mode?.mode === "ask" && ask.focus === "rep-mode-ask" && /token saved in Sign-in & secrets/.test(ask.signin) && /checked when the first report is sent/.test(ask.elig) && ask.send.length === 3 && ask.send.includes(sigLink) && ask.send.includes(sigReady) && ask.send.includes(sigSec)
         && /privately/.test(ask.sec) && !ask.envDismiss && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
       JSON.stringify({ asked, mode: mode?.mode, ask }));
 
@@ -124,7 +125,7 @@ setInterval(() => {}, 1000);
     const before = { send: await calls("/api/reports/send"), gh: ghCalls() };
     await shot(p, "reports-preview");
     await clickIn(rowSel(sigReady, "rep-pv-send"));
-    const again = await p.waitFor(`/text changed since it was shown/.test((document.querySelector('${rowSel(sigReady, "rep-pv-msg")}')||{}).textContent||'') && document.querySelector('${rowSel(sigReady, "rep-pv-send")}')`, 8000);
+    const again = await p.waitFor(`/changed since it was shown/.test((document.querySelector('${rowSel(sigReady, "rep-pv-msg")}')||{}).textContent||'') && document.querySelector('${rowSel(sigReady, "rep-pv-send")}')`, 8000);
     const changed = { send: await calls("/api/reports/send"), issues: gh.issues.length, focus: String(await p.ev(`document.activeElement && document.activeElement.className`)) };
     await shot(p, "reports-changed");
     check("problem reports page: Send… only shows the text (nothing asked of /api/reports/send, nothing to GitHub); Send with a text that is no longer the one shown is refused (changed) and the new text is shown with a note, nothing sent",
@@ -148,6 +149,21 @@ setInterval(() => {}, 1000);
     const adv = gh.advisories.find((a: any) => String(a.description).includes(sigSec));
     check("problem reports page: the security row's text says it goes privately; Send files a private report whose text is the one shown (no public issue)",
       /privately/.test(secTo) && secDone && !!adv && adv.description === secBody && !gh.issues.some((i) => i.body.includes(sigSec)), JSON.stringify({ secTo, secDone, adv: !!adv, same: adv?.description === secBody }));
+
+    // ---- Open on GitHub instead: first shows what that does, then opens GitHub's filled-in form (nothing posted) ----
+    await clickIn(rowSel(sigLink, "rep-send"));
+    await p.waitFor(`document.querySelector('${rowSel(sigLink, "rep-pv-alt")}')`, 5000);
+    const l0 = await calls("/api/reports/send");
+    await clickIn(rowSel(sigLink, "rep-pv-alt"));
+    const linkPv = await p.waitFor(`/^Open on GitHub$/.test((document.querySelector('${rowSel(sigLink, "rep-pv-send")}')||{}).textContent||'') && !document.querySelector('${rowSel(sigLink, "rep-pv-alt")}')`, 5000);
+    const l1 = await calls("/api/reports/send"), linkBody = String(await p.ev(`(document.querySelector('${rowSel(sigLink, "rep-pv-body")}')||{}).textContent||''`)), issues0 = gh.issues.length;
+    await clickIn(rowSel(sigLink, "rep-pv-send"));
+    const linkDone = await p.waitFor(`window.__opened.length === 1 && document.querySelector('#rep-list li[data-sig="${sigLink}"] a.rep-open')`, 8000);
+    const openedUrl = String(await p.ev(`window.__opened[0] || ''`)), state = String(await p.ev(`(document.querySelector('#rep-list li[data-sig="${sigLink}"] .rep-st')||{}).textContent||''`));
+    let formBody = ""; try { formBody = new URL(openedUrl).searchParams.get("body") ?? ""; } catch {}
+    check("problem reports page: Open on GitHub instead first shows that choice (nothing asked of /api/reports/send), then its button opens GitHub's new-issue form filled in with exactly the text shown, keeps the link in the row, and posts nothing",
+      linkPv && l1 === l0 && openedUrl.startsWith(`https://github.com/${repo}/issues/new?`) && formBody === linkBody && linkDone && /opened/.test(state) && gh.issues.length === issues0,
+      JSON.stringify({ linkPv, l0, l1, linkDone, openedUrl: openedUrl.slice(0, 80), same: formBody === linkBody, state }));
 
     // ---- Escape closes a preview, not the menu; Not this one ----
     await clickIn(rowSel(sigWait, "rep-show"));
