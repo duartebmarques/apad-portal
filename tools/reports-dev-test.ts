@@ -114,10 +114,14 @@ try {
   { // label
     const at = gh.seen.length;
     const r = [await cli(["label", String(i2.number), "wontfix"], W), await cli(["label", String(i2.number), "not-apad"], W), await cli(["label", String(i2.number), "not-apad", "--reason", "see https://x.example"], W), await cli(["label", String(i2.number), "confirmed", "--close"], W)];
-    const refusedWrites = writes(at).length, na = await cli(["label", String(i2.number), "not-apad", "--reason", "the disk of that computer was full"], W);
-    check("label: an unknown state, not-apad without a reason, a reason with a link, --close with confirmed → refused, nothing written; not-apad --reason → the one reason line, labelled not-apad (needs-triage removed), closed as not planned",
-      r.every((x) => x.code === 1) && refusedWrites === 0 && na.code === 0 && i2.comments.some((x) => x.body === "Not APAD's problem: the disk of that computer was full\n") && i2.labels.includes("not-apad") && !i2.labels.includes("needs-triage") && i2.state === "closed" && i2.state_reason === "not_planned",
-      JSON.stringify({ r: r.map((x) => x.out.trim()), na: na.out, labels: i2.labels, w: refusedWrites }));
+    const refusedWrites = writes(at).length;
+    gh.fail("POST", new RegExp(`/issues/${i2.number}/labels$`), 500, { message: "Server Error" }); // the first run stops after its comment
+    const half = await cli(["label", String(i2.number), "not-apad", "--reason", "the disk of that computer was full"], W);
+    const na = await cli(["label", String(i2.number), "not-apad", "--reason", "the disk of that computer was full"], W);
+    const reasons = i2.comments.filter((x) => x.body.startsWith("Not APAD's problem:")).length;
+    check("label: an unknown state, not-apad without a reason, a reason with a link, --close with confirmed → refused, nothing written; not-apad --reason → the one reason line, labelled not-apad (needs-triage removed), closed as not planned; a run that failed after its comment, run again, posts no second comment",
+      r.every((x) => x.code === 1) && refusedWrites === 0 && half.code === 1 && reasons === 1 && na.code === 0 && i2.comments.some((x) => x.body === "Not APAD's problem: the disk of that computer was full\n") && i2.labels.includes("not-apad") && !i2.labels.includes("needs-triage") && i2.state === "closed" && i2.state_reason === "not_planned",
+      JSON.stringify({ r: r.map((x) => x.out.trim()), na: na.out, labels: i2.labels, w: refusedWrites, half: half.out, reasons }));
   }
   const D = await import("./reports-dev");
   { // the release's lines

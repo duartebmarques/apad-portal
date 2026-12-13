@@ -212,6 +212,7 @@ async function relabel(repo: string, n: number, a: Auth, have: string[], add: st
 }
 const closeIssue = (repo: string, n: number, a: Auth, reason: "completed" | "not_planned") => write("PATCH", `/repos/${repo}/issues/${n}`, a, { state: "closed", state_reason: reason }, `closing ${repo}#${n}`);
 export const LABEL_STATES = ["confirmed", "cannot-reproduce", "not-apad"] as const;
+const REASON = "Not APAD's problem:";
 /** `label <ref> confirmed | cannot-reproduce [--close] | not-apad --reason TEXT`. */
 export async function label(ref: string | undefined, state: string | undefined, o: { close?: boolean; reason?: string }): Promise<Out> {
   if (!(LABEL_STATES as readonly string[]).includes(state ?? "")) return fail([], `the state must be one of ${LABEL_STATES.join(", ")}`);
@@ -223,10 +224,15 @@ export async function label(ref: string | undefined, state: string | undefined, 
   if (!l.s.valid) return fail([], `#${l.is.n} is not a valid report (${l.s.error}); the receiving workflow handles it`);
   const e0 = await mayWrite(l.repo, l.a); if (e0) return fail([], e0);
   const a = l.a!, n = l.is.n, lines: string[] = [];
-  if (o.reason !== undefined) { const e = await write("POST", `/repos/${l.repo}/issues/${n}/comments`, a, { body: `Not APAD's problem: ${o.reason.trim()}\n` }, `a comment on ${l.repo}#${n}`); if (e) return fail(lines, e); lines.push(`#${n}: reason comment posted`); }
-  const e1 = await relabel(l.repo, n, a, l.is.labels, [state!], ["needs-triage", ...LABEL_STATES.filter((x) => x !== state)]); if (e1) return fail(lines, e1);
+  // in order, each step skipped when done already (a rerun after a partial failure repeats nothing): the one reason
+  // comment (any maintainer's earlier one counts), the state label, the close, and the labels it replaces last
+  if (o.reason !== undefined && !l.cs.some((c) => MAINTAINER.includes(c.assoc) && c.body.startsWith(REASON))) {
+    const e = await write("POST", `/repos/${l.repo}/issues/${n}/comments`, a, { body: `${REASON} ${o.reason.trim()}\n` }, `a comment on ${l.repo}#${n}`); if (e) return fail(lines, e); lines.push(`#${n}: reason comment posted`);
+  }
+  const e1 = await relabel(l.repo, n, a, l.is.labels, [state!], []); if (e1) return fail(lines, e1);
   lines.push(`#${n}: labelled ${state}`);
   if ((state === "not-apad" || o.close) && l.is.state === "open") { const e = await closeIssue(l.repo, n, a, "not_planned"); if (e) return fail(lines, e); lines.push(`#${n}: closed`); }
+  const e2 = await relabel(l.repo, n, a, l.is.labels, [], ["needs-triage", ...LABEL_STATES.filter((x) => x !== state)]); if (e2) return fail(lines, e2);
   return { lines: [...lines, `reports: OK — ${l.repo}#${n} ${state}`], code: 0 };
 }
 /** The fix commit in full, when it is on an origin branch of the component's git folder; else why not. */
