@@ -701,11 +701,14 @@ try {
   }
   { // "Never send this kind" applies to rows not sent yet: a row of that kind already sent keeps its state
     const { r, sigs } = reporter({ recs: [uniq(), uniq()] }); r.setMode("ask");
-    const s0 = await r.send(sigs[0], us(r, sigs[0])); await r.dismiss(sigs[1], "kind");
+    const s0 = await r.send(sigs[0], us(r, sigs[0])); const dk = await r.dismiss(sigs[1], "kind");
     const l: any = await r.list(), row = (x: string) => l.rows.find((y: any) => y.sig === x);
-    check("never this kind: a row of the kind already sent still reads sent (no dismissedBy); the row not sent yet is dismissed",
-      s0.ok && row(sigs[0]).state === "sent" && row(sigs[0]).dismissedBy === undefined && row(sigs[1]).state === "dismissed" && row(sigs[1]).dismissedBy === "kind",
-      JSON.stringify({ s0, a: [row(sigs[0])?.state, row(sigs[0])?.dismissedBy], b: [row(sigs[1])?.state, row(sigs[1])?.dismissedBy] }));
+    check("never this kind: a row of the kind already sent still reads sent (no dismissedBy); the row not sent yet is dismissed; the answer gives the state the list shows",
+      s0.ok && row(sigs[0]).state === "sent" && row(sigs[0]).dismissedBy === undefined && row(sigs[1]).state === "dismissed" && row(sigs[1]).dismissedBy === "kind" && dk.ok && dk.state === "dismissed",
+      JSON.stringify({ s0, dk, a: [row(sigs[0])?.state, row(sigs[0])?.dismissedBy], b: [row(sigs[1])?.state, row(sigs[1])?.dismissedBy] }));
+    // Dismiss on a row that is not shown as dismissed (sent) answers that row's state, not a fixed "dismissed"
+    const ds = await r.dismiss(sigs[0], "one"), l3: any = await r.list(), st3 = l3.rows.find((y: any) => y.sig === sigs[0])?.state;
+    check("dismiss answers the state the table gives the row (a sent row is not answered as dismissed)", ds.ok && ds.state === st3 && st3 !== "dismissed", JSON.stringify({ ds, st3 }));
   }
   { // a rate-limit answer to a checkout's login lookup is a hold with a back-off, not a verdict; an outbox entry stays
     const { r, sigs, clock } = reporter({ recs: [uniq()] }); r.setMode("ask"); (r as any).s.firstSendConfirmed = true;

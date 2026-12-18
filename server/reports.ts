@@ -484,7 +484,9 @@ export class Reporter {
     if (scope === "one") { if (!this.s.dismissed.includes(sig)) this.s.dismissed.push(sig); }
     else { const k = `${e.component}|${e.kind}`; if (!this.s.dismissedKinds.includes(k)) this.s.dismissedKinds.push(k); }
     rmSync(join(this.outbox, `${sig}.json`), { force: true });
-    this.save(); return { ok: true, state: "dismissed" };
+    this.save();
+    const row = this.faultRow(sig)!; // the table decides what the row shows (a done or fixed row stays so)
+    return { ok: true, state: this.stateFrom(row, this.factsOf(row, await this.eligibleFact())) };
   }
 
   // ---------------- sending ----------------
