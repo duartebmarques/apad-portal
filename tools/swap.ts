@@ -12,8 +12,8 @@
 // still "swapping" when no swapper runs (recover()).
 // Test hooks: APAD_TEST_SWAP_RETRY_MS (lock retry window), APAD_TEST_SWAP_START_MS (start check window),
 // APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program),
-// APAD_TEST_SWAP_CUTFILE=<file> (words in it: set-aside / done = the swapper ends at that step; rename-fails = setting
-// the staging folder aside fails).
+// APAD_TEST_SWAP_CUTFILE=<file> (words in it: cut:<step> = the swapper ends right after that step of the finish
+// sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive).
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -35,10 +35,7 @@ export interface Journal {
 }
 export const upd = (apad: string) => join(apad, "PERSONAL", "update");
 const jfile = (apad: string) => join(upd(apad), "journal.json");
-/** the staging folder of an update that went in, set aside under the update folder to be deleted */
-export const SPENT = "staging.done";
-/** staged.json of an update that went in, set aside under the update folder with it */
-export const SPENT_RECORD = "staged.done.json";
+
 const P = (root: string, rel: string) => join(root, ...rel.split("/"));
 export function readJournal(apad: string): Journal | null { try { return JSON.parse(readFileSync(jfile(apad), "utf8")); } catch { return null; } }
 export function saveJournal(apad: string, j: Journal) {
@@ -65,13 +62,15 @@ export function causeOf(e: unknown): { cause: NonNullable<Journal["cause"]>; err
   const code = (e as any)?.code;
   return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{1,40}$/.test(code) ? { cause: "errno", errno: code } : { cause: "apad" };
 }
-/** test switches, one word per line of APAD_TEST_SWAP_CUTFILE (APAD_TEST runs only): a step name = the swapper
- *  "dies" there; `rename-fails` = setting the staging folder aside fails, as when another program holds a file in it */
+/** test switches, words in APAD_TEST_SWAP_CUTFILE (APAD_TEST runs only): `cut:<step>` = the swapper "dies" right
+ *  after that step (`cut:alive` = once the new server answered, before the finish sequence); `fail:<step>` = that
+ *  step's file-system call fails (an injected error with a code) */
 function testSet(): string[] {
   const f = process.env.APAD_TEST === "1" ? process.env.APAD_TEST_SWAP_CUTFILE : ""; if (!f) return [];
   try { return readFileSync(f, "utf8").split(/\s+/).filter(Boolean); } catch { return []; }
 }
-function testCut(step: string) { if (testSet().includes(step)) process.exit(9); }
+function testCut(step: string) { if (testSet().includes(`cut:${step}`)) process.exit(9); }
+function testFail(step: string) { if (testSet().includes(`fail:${step}`)) throw Object.assign(new Error(`test: ${step} fails`), { code: "EIO" }); }
 function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
   try { return readFileSync(f, "utf8").trim() === rel; } catch { return false; }
@@ -145,6 +144,7 @@ function killTree(pid: number) {
 /** Start the server as the restart does; true when it answers. A server that ends is a failure at once; one that
  *  is still starting is waited for up to 120 s, a hang guard: a slow computer or drive takes 30-45 s to load APAD
  *  (D83), and a shorter window rolled back an update that was fine. */
+let started = 0; // the pid of the server startServer() last saw answer
 export async function startServer(apad: string, j: Journal): Promise<boolean> {
   mkdirSync(j.stateDir, { recursive: true });
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
@@ -161,7 +161,7 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
     if (!alive(pid)) break;
     const p = Number(read("apad.pid").split(/\s/)[0]), u = read("url").replace(/\?.*$/, "").replace(/\/$/, "");
     if (p !== pid || !u) continue;
-    try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2000) }); if (r.ok && (await r.json() as any).pid === pid) return true; } catch {}
+    try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2000) }); if (r.ok && (await r.json() as any).pid === pid) { started = pid; return true; } } catch {}
   }
   killTree(pid);
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
@@ -173,10 +173,6 @@ export function recover(apad: string): string | null {
   const j = readJournal(apad);
   if (!j || !["swapping", "placed", "undoing"].includes(j.state) || alive(j.swapPid ?? 0)) return null;
   try { reverse(apad, j); } catch (e) { return `the interrupted update could not be put back yet (${(e as Error).message}); APAD tries again at the next start`; }
-  // cut off after the staged copy was set aside: it goes back, so Retry has it
-  const U = upd(apad), spent = join(U, SPENT), record = join(U, SPENT_RECORD);
-  if (j.kind === "update" && existsSync(spent) && !existsSync(join(U, "staging"))) try { renameSync(spent, join(U, "staging")); } catch {}
-  if (j.kind === "update" && existsSync(record) && !existsSync(join(U, "staged.json"))) try { renameSync(record, join(U, "staged.json")); } catch {}
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
   else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
@@ -213,21 +209,50 @@ export async function run(apad: string): Promise<number> {
     return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
   }
   if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
-  // the staged version is out of the portal's sight before `done` is written: the portal offers one only while
-  // staged.json exists (and staging/ holds its manifest). staged.json is renamed aside first (APAD's own small file),
-  // then the staging folder (that rename may fail: on Windows while another program holds a file in it). Cut off
-  // before `done`, recover() renames both back, so Retry has its copy; after `done` both are deleted, and the slow
-  // part, the copy file by file (seconds on a loaded Windows), races nothing.
-  const spent = join(U, SPENT), record = join(U, SPENT_RECORD); let setAside = false;
-  try { rmSync(record, { force: true }); renameSync(join(U, "staged.json"), record); }
-  catch { rmSync(join(U, "staged.json"), { force: true }); } // not even that: out of sight comes first, Retry then stages again
-  try { if (testSet().includes("rename-fails")) throw new Error("test: rename fails"); rmSync(spent, { recursive: true, force: true }); renameSync(join(U, "staging"), spent); setAside = true; } catch {}
-  testCut("set-aside");
-  j.state = "done"; j.seen = false; saveJournal(apad, j);
-  testCut("done");
-  rmSync(record, { force: true });
-  try { rmSync(setAside ? spent : join(U, "staging"), { recursive: true, force: true }); } catch {} // a leftover goes at the next stage()
-  return 0;
+  testCut("alive");
+  return finish(apad, j, fail);
 }
 
-if (import.meta.main) void run(process.argv[2] ?? join(import.meta.dir, "..", "..")).then((c) => process.exit(c)); // no top-level await: update-core.ts require()s this file
+/** The finish sequence (SPEC D60), from the new server answering alive to nothing left: one file-system call per
+ *  step, each guarded. `done` failing → the new server is stopped and the previous version put back, the staged copy
+ *  kept (Retry); any later step failing → a leftover the next stage removes. The portal never offers the version it
+ *  runs as staged (status()), so nothing after `done` is needed for that. */
+export const FINISH = ["done", "staged-record", "staging"] as const;
+async function finish(apad: string, j: Journal, fail: (msg: string, file?: string, cause?: Journal["cause"], errno?: string) => Promise<number>): Promise<number> {
+  const U = upd(apad);
+  const steps: Record<typeof FINISH[number], () => void> = {
+    "done": () => { j.state = "done"; j.seen = false; saveJournal(apad, j); },
+    "staged-record": () => rmSync(join(U, "staged.json"), { force: true }),
+    "staging": () => rmSync(join(U, "staging"), { recursive: true, force: true }),
+  };
+  for (const step of FINISH) {
+    try { testFail(step); steps[step](); }
+    catch (e) {
+      if (step !== "done") { log(`${step}: ${(e as Error).message} (left for the next stage)`); testCut(step); continue; }
+      j.state = "placed"; // not recorded as done: the new server goes, the previous version comes back
+      killTree(started); for (const f of ["apad.pid", "url"]) try { rmSync(join(j.stateDir, f), { force: true }); } catch {}
+      const c = causeOf(e);
+      return fail(`The update could not be recorded as done (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
+    }
+    testCut(step);
+  }
+  return 0;
+}
+const log = (m: string) => { try { console.error(`swap: ${m}`); } catch {} }; // swap.log
+
+/** I4: an error nothing else caught still ends in a journal state that says what happened: the update is put back as
+ *  an interrupted one would be (recover), with the error and its cause (the server's fault journal judges it). */
+async function crashed(apad: string, e: unknown): Promise<number> {
+  log(`stopped by an error: ${(e as Error)?.stack ?? e}`);
+  try {
+    const j = readJournal(apad); if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return 1;
+    killTree(started); j.swapPid = 0; saveJournal(apad, j);
+    recover(apad);
+    const k = readJournal(apad); if (!k) return 1;
+    const c = causeOf(e); k.error = `The update stopped with an error (${String((e as Error)?.message ?? e).split("\n")[0]}); the previous version is back.`; k.cause = c.cause; if (c.errno) k.errno = c.errno; saveJournal(apad, k);
+    await startServer(apad, k);
+  } catch (e2) { log(`and could not record it: ${(e2 as Error)?.message ?? e2}`); }
+  return 1;
+}
+
+if (import.meta.main) { const apad = process.argv[2] ?? join(import.meta.dir, "..", ".."); void run(apad).catch((e) => crashed(apad, e)).then((c) => process.exit(c)); } // no top-level await: update-core.ts require()s this file

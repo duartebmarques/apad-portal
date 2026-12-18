@@ -64,7 +64,6 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   if (out) return { ok: false, error: `In that folder ${out} is a link to a place outside it, so it is not part of that APAD's program. Nothing was changed.` };
   const own = readJson(join(src, MANIFEST_NAME)); // a plain copy or install carries its manifest: its hashes must match
   try {
-    rmSync(join(U, SW().SPENT), { recursive: true, force: true }); rmSync(join(U, SW().SPENT_RECORD), { force: true }); // an earlier update's set-aside copy whose delete was cut off
     rmSync(S, { recursive: true, force: true }); mkdirSync(S, { recursive: true, mode: 0o700 });
     for (const f of files) { const d = P(S, f); mkdirSync(dirname(d), { recursive: true }); writeFileSync(d, readFileSync(P(src, f))); clearMark(d); }
     const m = manifest(src, S, files);
@@ -107,10 +106,13 @@ export function status(dir = APAD_DIR) {
   const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
-    version, source, staged: staged && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
+    // I3 (D60): the version this folder runs is never offered as staged (a staged copy whose delete after `done` was
+    // cut off or failed stays until the next stage removes it)
+    version, source, staged: staged && staged.version !== version && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
-    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state),
+    // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
+    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state) && (j.swapPid ? SW().alive(j.swapPid) : Date.now() - Date.parse(j.at) < 60_000),
   };
 }
 export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen) { j.seen = true; saveJournal(dir, j); } }
@@ -126,6 +128,7 @@ const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.fi
 /** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). */
 export function apply(argv: string[], pid: number, dir = APAD_DIR): string | null {
   const s = status(dir); if (s.busy) return "An update is being put in place right now.";
+  if (s.last && ["swapping", "placed", "undoing"].includes(s.last.state)) return "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.";
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
   const v = verify(dir); if (v) return v;
   launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown" }, join(upd(dir), "staging", "tools", "swap.ts"));

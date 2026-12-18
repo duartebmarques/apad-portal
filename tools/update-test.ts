@@ -143,15 +143,15 @@ try {
   // ---- swap ----
   const ok1 = await restartVia("/api/update/apply", "done");
   const T1 = tree(A);
-  check("swap: the new version runs after Restart to update", ok1 && await pageHas(MARK), JSON.stringify(journal())?.slice(0, 400) + read(join(U, "swap.log")).slice(-400));
+  check("swap: the new version runs after Restart to update", ok1 && await pageHas(MARK), read(join(U, "swap.log")).slice(-500) + " | " + JSON.stringify(journal())?.slice(0, 300));
   check("swap: a file the old manifest lists and the new one not is removed (kept for Undo); a new file is added", !existsSync(join(A, "README.md")) && existsSync(join(U, "previous", "README.md")) && existsSync(join(A, "docs", "added-by-b.txt")));
   check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
   check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
-  { // the journal says done only once the staged copy is set aside (tools/swap.ts); its delete may still run, briefly
+  { // I3: once done, the version just installed is never offered as staged, while the staged copy may still be deleted
     const info = (await api("/api/info")).j, core = (await api("/api/update/core")).j, staged = existsSync(join(U, "staging"));
-    check("swap: the staging folder is gone, the portal reports the update once", !staged && !core.staged && info.update?.state === "done" && core.canUndo === true,
-      JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")).slice(-300));
-    check("swap: the set-aside staging copy is deleted", await until(() => !existsSync(join(U, "staging.done")), WIN ? 30000 : 10000), existsSync(join(U, "staging.done")) ? `${readdirSync(join(U, "staging.done")).length} entries left; swap.log: ${read(join(U, "swap.log")).slice(-300)}` : "");
+    check("swap: the portal reports the update once and offers nothing as staged", !core.staged && info.update?.state === "done" && core.canUndo === true && !core.busy,
+      JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, busy: core.busy, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")).slice(-300));
+    check("swap: the staged copy is deleted", await until(() => !existsSync(join(U, "staging")) && !existsSync(join(U, "staged.json")), WIN ? 30000 : 10000), existsSync(join(U, "staging")) ? `${readdirSync(join(U, "staging")).length} entries left; swap.log: ${read(join(U, "swap.log")).slice(-300)}` : "staged.json left");
   }
   if (WIN) check("windows: the installed files carry no mark of the web", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(A, ...f.split("/")))));
   else check("linux: the launcher keeps its exec bit", (statSync(join(A, "apad")).mode & 0o111) !== 0);
@@ -245,50 +245,36 @@ try {
   const stage7 = await api("/api/update/stage", "POST", { source: B });
   const ok7 = await restartVia("/api/update/apply", "done");
   check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, stage: { status: stage7.status, j: stage7.j }, apply: lastApply, journal: journal(), log: read(join(U, "swap.log")).slice(-300) }).slice(0, 1500));
-  // ---- the swapper cut off at each step of its end (test switch: it exits there, as a computer switched off would) ----
-  { const cutFile = join(base, "cut.txt"), spent = join(U, "staging.done"), TB = tree(A);
+  // ---- the finish sequence walked (SPEC D60): every step made to fail, and the swapper cut off right after every
+  // step (and right after the new server answered), each followed by a fresh start of APAD. Invariants: I1 an update
+  // whose new server answered is not put back by a later step's failure or cut, except one not recorded as done;
+  // I2 a version put back has its staged copy offered for Retry; I3 the running version is never offered as staged;
+  // I4 the swapper's every exit leaves the journal saying what happened; I5 no "busy" with a dead swapper.
+  { const cutFile = join(base, "cut.txt"), SWm = await import("./swap");
+    const X = newer("newer X", "test-X", (d) => writeFileSync(join(d, "docs", "added-by-x.txt"), "new in X\n")), Y = newer("newer Y", "test-Y", (d) => writeFileSync(join(d, "docs", "added-by-y.txt"), "new in Y\n"));
     const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !alive(j.swapPid); }, WIN ? 150000 : 60000);
-    // after the staged copy was set aside, before `done`: the next start puts the previous version back and the copy
-    // with it, so Retry has it
-    const F = newer("newer F", "test-F", (d) => writeFileSync(join(d, "docs", "added-by-f.txt"), "new in F\n"));
-    const sF = await api("/api/update/stage", "POST", { source: F }); writeFileSync(cutFile, "set-aside");
-    const aF = await api("/api/update/apply", "POST"); const cut1 = await swapGone(), j1 = journal()?.state, asideF = existsSync(spent) && !existsSync(join(U, "staging"));
-    cli("stop"); await until(() => !pidNow(), 10000); rmSync(cutFile, { force: true });
-    const st3 = cli("start", "-d"); pids.add(pidNow());
-    const core3 = (await api("/api/update/core")).j;
-    check("cut off after the staged copy was set aside, before done: the next start puts the previous version back and the staged copy too (Retry possible)",
-      sF.status === 200 && aF.status === 200 && cut1 && j1 === "placed" && asideF && st3.code === 0 && journal()?.state === "rolledback" && diff(TB, tree(A), true).length === 0 && core3.staged?.version === "test-F" && !existsSync(spent),
-      JSON.stringify({ sF: sF.status, aF: aF.status, cut1, j1, asideF, start: st3.out.slice(-200), journal: journal()?.state, diff: diff(TB, tree(A), true), staged: core3.staged ?? null, spent: existsSync(spent) }));
-    const okF = await restartVia("/api/update/apply", "done");
-    check("…and Retry puts it in", okF && version() === "test-F", JSON.stringify({ okF, v: version(), apply: lastApply }));
-    // after `done`, before the deletes: done, nothing offered; the next stage removes the leftovers
-    const G = newer("newer G", "test-G", (d) => writeFileSync(join(d, "docs", "added-by-g.txt"), "new in G\n"));
-    await api("/api/update/stage", "POST", { source: G }); writeFileSync(cutFile, "done");
-    const okG = await restartVia("/api/update/apply", "done"); const cut2 = await swapGone(); rmSync(cutFile, { force: true });
-    const info4 = (await api("/api/info")).j, core4 = (await api("/api/update/core")).j, left4 = existsSync(spent);
-    const H = newer("newer H", "test-H", () => {}); const sH = await api("/api/update/stage", "POST", { source: H });
-    check("cut off after done, before the deletes: the update is done, nothing offered as staged; the next stage removes the set-aside copy",
-      okG && cut2 && version() === "test-G" && info4.update?.state === "done" && !core4.staged && left4 && sH.status === 200 && !existsSync(spent),
-      JSON.stringify({ okG, cut2, v: version(), update: info4.update ?? null, staged: core4.staged ?? null, left4, sH: sH.status, spent: existsSync(spent) }));
-    // the staging folder cannot be set aside (another program holds a file in it): still nothing offered after done,
-    // and a cut-off before done still leaves the copy for Retry
-    const okH0 = await restartVia("/api/update/apply", "done"); // H (staged above) goes in: a clean start for these two
-    const I = newer("newer I", "test-I", (d) => writeFileSync(join(d, "docs", "added-by-i.txt"), "new in I\n"));
-    await api("/api/update/stage", "POST", { source: I }); writeFileSync(cutFile, "rename-fails\ndone");
-    const okI = await restartVia("/api/update/apply", "done"); const cut3 = await swapGone(); rmSync(cutFile, { force: true });
-    const core5 = (await api("/api/update/core")).j, inPlace = existsSync(join(U, "staging", "program-manifest.json"));
-    check("the staging folder cannot be set aside, cut off after done: the version just installed is not offered as staged",
-      okH0 && okI && cut3 && version() === "test-I" && inPlace && !core5.staged && core5.last?.state === "done", JSON.stringify({ okH0, okI, cut3, v: version(), inPlace, staged: core5.staged ?? null, last: core5.last?.state }));
-    const J = newer("newer J", "test-J", (d) => writeFileSync(join(d, "docs", "added-by-j.txt"), "new in J\n")), TI = tree(A);
-    const sJ = await api("/api/update/stage", "POST", { source: J }); writeFileSync(cutFile, "rename-fails\nset-aside");
-    const aJ = await api("/api/update/apply", "POST"); const cut4 = await swapGone(), j4 = journal()?.state;
-    cli("stop"); await until(() => !pidNow(), 10000); rmSync(cutFile, { force: true });
-    const st5 = cli("start", "-d"); pids.add(pidNow());
-    const core6 = (await api("/api/update/core")).j, back6 = diff(TI, tree(A), true);
-    const okJ = await restartVia("/api/update/apply", "done");
-    check("the staging folder cannot be set aside, cut off before done: the next start puts the previous version back, the staged copy is offered again and Retry puts it in",
-      sJ.status === 200 && aJ.status === 200 && cut4 && j4 === "placed" && st5.code === 0 && core6.last?.state === "rolledback" && core6.staged?.version === "test-J" && back6.length === 0 && okJ && version() === "test-J",
-      JSON.stringify({ sJ: sJ.status, aJ: aJ.status, cut4, j4, start: st5.out.slice(-200), last: core6.last?.state, staged: core6.staged ?? null, back6, okJ, v: version(), apply: lastApply }));
+    const cases = [...SWm.FINISH.map((st) => `fail:${st}`), "cut:alive", ...SWm.FINISH.map((st) => `cut:${st}`)];
+    const bad: string[] = [];
+    for (const c of cases) {
+      const before = version(), next = before === "test-X" ? Y : X, want = before === "test-X" ? "test-Y" : "test-X";
+      const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, c);
+      const ap = await api("/api/update/apply", "POST"); const gone = await swapGone();
+      const jAfter = journal()?.state; let busyDead = false; try { busyDead = (await api("/api/update/core")).j.busy === true; } catch {}
+      rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
+      const st = cli("start", "-d"); pids.add(pidNow());
+      const core = (await api("/api/update/core")).j, v = version();
+      const rolled = c === "fail:done" || c === "cut:alive"; // not recorded as done: put back (I2 then applies)
+      const why: string[] = [];
+      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${sg.status} apply ${ap.status} gone ${gone} start ${st.code}`);
+      if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
+      if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
+      if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
+      if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
+      if (busyDead || core.busy) why.push(`I5: busy ${busyDead}/${core.busy}`);
+      if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
+      if (why.length) bad.push(`${c}: ${why.join("; ")} | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-200))}`);
+    }
+    check(`finish sequence: each of its ${SWm.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
   }
 
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
