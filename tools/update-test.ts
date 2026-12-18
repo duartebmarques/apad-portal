@@ -276,6 +276,20 @@ try {
       if (why.length) bad.push(`${c}: ${why.join("; ")} | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-200))}`);
     }
     check(`finish sequence: each of its ${SWm.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
+    // I6: what is staged after a finished update is a new offer, whatever its version string says
+    const i6: string[] = [];
+    const offerAndApply = async (label: string, src: string, mark: string) => {
+      const sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
+      const has = existsSync(join(A, "docs", mark));
+      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${sg.status} offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)}`);
+    };
+    const cur = version() === "test-X" ? X : Y; writeFileSync(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt"), "damaged\n");
+    await offerAndApply("the installed release staged again (to repair a damaged file)", cur, "added-by-" + (cur === X ? "x" : "y") + ".txt");
+    if (read(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt")) !== `new in ${cur === X ? "X" : "Y"}\n`) i6.push("the repaired file was not put back");
+    const U1 = newer("plain one", "unknown", (d) => writeFileSync(join(d, "docs", "plain-one.txt"), "one\n")), U2 = newer("plain two", "unknown", (d) => writeFileSync(join(d, "docs", "plain-two.txt"), "two\n"));
+    await offerAndApply("a plain copy reading \"unknown\"", U1, "plain-one.txt");
+    await offerAndApply("a second plain copy also reading \"unknown\"", U2, "plain-two.txt");
+    check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\")", i6.length === 0, i6.join(" || "));
   }
 
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

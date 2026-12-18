@@ -32,6 +32,8 @@ export interface Journal {
    *  computer's, or not known); environment = a file or server of this computer was in the way; interrupted = cut off */
   cause?: "apad" | "errno" | "environment" | "interrupted";
   errno?: string;
+  /** the staged copy this update applies (update-core's Staged.id): once done, that copy is no longer offered */
+  stagedId?: string;
 }
 export const upd = (apad: string) => join(apad, "PERSONAL", "update");
 const jfile = (apad: string) => join(upd(apad), "journal.json");

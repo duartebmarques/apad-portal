@@ -9,7 +9,7 @@
 //  3 apply / undo: journal, the staged (undo: current) swap.ts copied into PERSONAL/update/, spawned detached; the
 //    caller stops the server as Restart does.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { APAD_DIR, kind, MANIFEST_NAME, programFiles, where } from "./layout";
 import { manifest } from "./copy";
@@ -27,7 +27,9 @@ export const FORBIDDEN = /^(personal|runtime|agentic-pipeline-playbook|state|\.g
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 const readJson = (f: string) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 const P = (root: string, rel: string) => join(root, ...rel.split("/"));
-export interface Staged { version: string; source: string; at: string; changed: number; added: number; removed: number }
+/** `id`: this staging's own identity (a version string can repeat: the same release staged again to repair files,
+ *  two plain copies both "unknown"); the journal of the swap that applies it records it as `stagedId` */
+export interface Staged { id?: string; version: string; source: string; at: string; changed: number; added: number; removed: number }
 
 /** Why `src` cannot be the source of an update of `dir`, or null. A development checkout needs its green record. */
 export function sourceProblem(src: string, dir = APAD_DIR): string | null {
@@ -80,7 +82,7 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   let changed = 0, added = 0, removed = 0;
   for (const f of Object.keys(next)) { const p = P(dir, f); if (!existsSync(p)) added++; else if (sha(p) !== next[f].sha256) changed++; }
   if (cur) for (const f of Object.keys(cur)) if (!next[f] && existsSync(P(dir, f))) removed++;
-  const st: Staged = { version: readJson(join(S, MANIFEST_NAME)).version, source: o.from ?? src, at: new Date().toISOString(), changed, added, removed };
+  const st: Staged = { id: randomBytes(8).toString("hex"), version: readJson(join(S, MANIFEST_NAME)).version, source: o.from ?? src, at: new Date().toISOString(), changed, added, removed };
   writeFileSync(join(U, "staged.json"), JSON.stringify(st, null, 1) + "\n", { mode: 0o600 });
   if (!o.from) writeFileSync(join(U, "source.txt"), src + "\n", { mode: 0o600 }); // remembered for next time (not secret)
   return { ok: true, staged: st };
@@ -106,9 +108,9 @@ export function status(dir = APAD_DIR) {
   const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
-    // I3 (D60): the version this folder runs is never offered as staged (a staged copy whose delete after `done` was
-    // cut off or failed stays until the next stage removes it)
-    version, source, staged: staged && staged.version !== version && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
+    // I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off
+    // or failed; the next stage removes it); I6: anything staged after it is a new offer, whatever its version says
+    version, source, staged: staged && !(j?.kind === "update" && j.state === "done" && !!staged.id && j.stagedId === staged.id) && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
@@ -131,7 +133,7 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR): string | nul
   if (s.last && ["swapping", "placed", "undoing"].includes(s.last.state)) return "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.";
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
   const v = verify(dir); if (v) return v;
-  launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown" }, join(upd(dir), "staging", "tools", "swap.ts"));
+  launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts"));
   return null;
 }
 /** Undo last update: the previous files go back after this server stops. */
