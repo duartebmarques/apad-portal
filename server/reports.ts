@@ -364,13 +364,13 @@ export class Reporter {
   }
   /** Everything the table needs about one signature, with time applied here (fresh = searched within a day). */
   private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
-    const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig], now = this.now(), a = this.signIn();
+    const sig = r.sig, iss = this.s.issues[sig], now = this.now(), a = this.signIn();
     const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
     const known: Rules.Known = !iss ? "none" : withdrawn(iss) ? "withdrawn" : iss.state === "open" ? "open" : iss.releasedIn && this.holds(iss.releasedIn) ? "closed-released" : "closed"; // this version holds the fix: a repeat is a regression
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
-      did: last ? last.what : "nothing", own: done.some((d) => d.what === "issue" && !d.withdrawn), newer: !!last && this.newerThan(last.version),
+      ...Rules.didFrom(this.s.done[sig] ?? [], (v) => this.newerThan(v)), // (a record on a withdrawn issue counts as never made)
       pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none", listed: this.listed(sig) };
   }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
