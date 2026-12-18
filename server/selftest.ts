@@ -14,7 +14,10 @@ if (!process.env.APAD_SELFTEST_TMP) {
   const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => p.kill(sig));
   const code = await p.exited;
-  rmSync(runTmp, { recursive: true, force: true });
+  // a run stopped from outside (a signal, a timeout) can leave servers running in this folder, and a server whose
+  // folder is deleted under it keeps running without it: then the folder stays, and its path is printed
+  if (p.signalCode || (code !== 0 && code !== 1)) console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); its temp folder is left for programs that may still use it: ${runTmp}`);
+  else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);
 }
 const RUN_TMP = process.env.APAD_SELFTEST_TMP;
