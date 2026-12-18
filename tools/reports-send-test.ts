@@ -319,6 +319,17 @@ try {
     const s0 = await usAgain(a.r, a.sigs[0]), sig = a.sigs[0], first = gh.issues.find((i) => i.body.includes(sig))!;
     // the maintainers withdraw it; it also carries labels that would otherwise suppress it or mark it fixed
     first.state = "closed"; first.labels = ["apad-report", "withdrawn", "not-apad", "released"]; first.comments.push({ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" } as any);
+    // an install that had this signature suppressed (the issue was seen as not APAD's, or a release said so) learns it
+    // withdrawn: the suppression goes; while it is known withdrawn, a release line listing it suppressed adds nothing
+    const c = reporter({ recs: [rw()], facts: { version: V_OLD } }), cs = (c.r as any).s, wIss = { repo: first.repo, n: first.number, url: first.html_url, state: "closed", labels: [...first.labels], at: T0 };
+    cs.suppressed.push(sig); await (c.r as any).learn(sig, wIss, null);
+    const unsup = !cs.suppressed.includes(sig);
+    c.r.learnRelease({ state: "available", tag: V_NEW, suppressed: [sig] });
+    const notAgain = !cs.suppressed.includes(sig), rowC = ((await c.r.list()) as any).rows[0];
+    cs.issues[sig] = { ...wIss, labels: ["apad-report", "not-apad"] }; c.r.learnRelease({ state: "available", tag: V_NEW, suppressed: [sig] });
+    const otherwise = cs.suppressed.includes(sig);
+    check("a signature suppressed here, then its issue learnt as withdrawn: no longer suppressed (the row is ready); a release line listing it suppressed adds nothing while the issue is known withdrawn, and suppresses it once the issue is known as not APAD's",
+      unsup && notAgain && rowC.state === "ready" && otherwise, JSON.stringify({ unsup, notAgain, rowC: rowC.state, otherwise }));
     const b = reporter({ recs: [rw()] }); b.r.setMode("ask");
     const pb = b.r.preview(sig), at = gh.seen.length, sb = await b.r.send(sig, us(b.r, sig));
     const made = gh.issues.filter((i) => i.body.includes(sig)), second = made.find((i) => i !== first), rowB = ((await b.r.list()) as any).rows[0], postedB = posts(at).length;

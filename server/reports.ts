@@ -445,7 +445,10 @@ export class Reporter {
     const v = this.d.facts().version, sigs = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string" && SIG.test(y)).slice(0, 2000) : []);
     if (!VERSION_RE.test(v) || c.state === "error" || typeof c.tag !== "string" || !VERSION_RE.test(c.tag)) return false; // a development checkout is updated by git, not by releases
     let changed = false;
-    for (const sig of sigs(c.suppressed)) if (!this.s.suppressed.includes(sig)) { this.s.suppressed.push(sig); this.unqueue(sig); changed = true; }
+    // a release never lists a withdrawn report as suppressed (tools/reports-dev.ts): a line naming one whose issue was
+    // last seen here withdrawn was written before that withdrawal, so the issue's labels are newer and decide; if it is
+    // later seen again as not APAD's, learn() suppresses it then
+    for (const sig of sigs(c.suppressed)) if (!this.s.suppressed.includes(sig) && !(this.s.issues[sig] && withdrawn(this.s.issues[sig]))) { this.s.suppressed.push(sig); this.unqueue(sig); changed = true; }
     if (this.s.suppressed.length > 4000) { this.s.suppressed = this.s.suppressed.slice(-4000); changed = true; }
     const fixes = (Array.isArray(c.fixes) ? c.fixes : []).slice(0, 2000).flatMap((x: any) => (SIG.test(String(x?.sig)) && VERSION_RE.test(String(x?.in)) ? [{ sig: String(x.sig), first: String(x.in) }] : []));
     for (const x of fixes) {
@@ -658,7 +661,7 @@ export class Reporter {
    *  nothing (it is kept only to be known as withdrawn: no issue). */
   private async learn(sig: string, iss: Issue | null, a: Auth | null) {
     if (!iss) { delete this.s.issues[sig]; return; }
-    if (withdrawn(iss)) { this.s.issues[sig] = iss; return; }
+    if (withdrawn(iss)) { this.s.issues[sig] = iss; this.s.suppressed = this.s.suppressed.filter((x) => x !== sig); return; } // (a suppression it gave before goes with it)
     if (iss.state === "closed" && iss.labels.some((l) => SUPPRESS.includes(l)) && !this.s.suppressed.includes(sig)) this.s.suppressed.push(sig);
     if (iss.state === "closed" && iss.labels.includes("released")) { const tag = await this.releasedIn(iss, a); if (tag) iss.releasedIn = tag; }
     this.s.issues[sig] = iss;
