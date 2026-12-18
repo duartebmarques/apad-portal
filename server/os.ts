@@ -574,9 +574,18 @@ function quietWay(): Quiet {
   const offline = (a: string[]) => ["unshare", "-rn", "sh", "-c", `ip link set lo up && ${LOW_PORTS} || exit 97\n${BACK_TO_USER}`, "sh", String(u), String(g), "offline", ...a];
   return (quiet = Bun.which("pasta") && !process.env.APAD_TEST_NO_PASTA && ok(viaPasta) ? { wrap: viaPasta, internet: true } : ok(offline) ? { wrap: offline, internet: false } : null);
 }
+export const HOST_NET_LINE = "apad: private test network is off (APAD_TEST_NET=host): the phone will be asked to forward this run's ports";
+/** The line a run on Android's Linux terminal prints when APAD_TEST_NET=host turns the private test network off (once
+ *  per process: `said` is that process's record), else null. Inside the private network already: null. */
+export function hostNetNotice(env: Record<string, string | undefined>, android: boolean, said: { done: boolean }): string | null {
+  if (!android || env.APAD_QUIET_NET || env.APAD_TEST_NET !== "host" || said.done) return null;
+  said.done = true; return HOST_NET_LINE;
+}
+const hostNetSaid = { done: false };
 /** The argv that runs `argv` in the private test network where one is needed and can be made; else `argv` itself.
  *  `internet`: the command needs it — run as it is when the private network would have none. */
 export function quietNetArgv(argv: string[], o: { internet?: boolean } = {}): string[] {
+  const notice = hostNetNotice(process.env, ANDROID_VM, hostNetSaid); if (notice) console.error(notice);
   if (!ANDROID_VM || process.env.APAD_QUIET_NET || process.env.APAD_TEST_NET === "host") return argv;
   const q = quietWay();
   return q && (q.internet || !o.internet) ? q.wrap(argv) : argv;

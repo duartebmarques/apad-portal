@@ -2830,6 +2830,11 @@ async function personal() {
         const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }), p0 = l.port; l.stop(true); const pt = testPort();
         check("private test network (Android's Linux terminal): any free port and a test server's own port are below 1024, so the phone is not asked to forward them (D109)", p0 < 1024 && pt < 600, `${p0} ${pt}`);
       } else check("private test network: not needed here or already in it — a command runs as it is (D109)", JSON.stringify(O.quietNetArgv(["x", "y"])) === JSON.stringify(["x", "y"]));
+      { const s1 = { done: false }, s2 = { done: false }, s3 = { done: false }, H = { APAD_TEST_NET: "host" };
+        const said = [O.hostNetNotice(H, true, s1), O.hostNetNotice(H, true, s1), O.hostNetNotice(H, false, s2), O.hostNetNotice({}, true, s3), O.hostNetNotice({ ...H, APAD_QUIET_NET: "internet" }, true, s3)];
+        const src = readFileSync(join(APAD_DIR, "server", "os.ts"), "utf8"), body = src.slice(src.indexOf("export function quietNetArgv"), src.indexOf("export async function quietNetSelf"));
+        check("private test network: APAD_TEST_NET=host on Android's Linux terminal prints that the network is off and the phone will be asked to forward ports, once per process, before anything else in quietNetArgv; elsewhere, without the switch or inside the network: nothing (D109)",
+          said[0] === O.HOST_NET_LINE && said.slice(1).every((x) => x === null) && /^export function quietNetArgv[^\n]*\n\s*const notice = hostNetNotice\(process\.env, ANDROID_VM, hostNetSaid\); if \(notice\) console\.error\(notice\);/.test(body), JSON.stringify(said)); }
       // started directly (`bun tools/<x>.ts`), a tool that opens ports moves itself in: every test, check, ui, real and
       // release tool calls quietNetSelf at its top (static: a new tool cannot forget it)
       const fsx = require("node:fs"), quiet = (s: string) => /^await quietNetSelf\(/m.test(s);
