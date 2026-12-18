@@ -39,7 +39,7 @@ const die = (msg: string): never => { console.error(`release: ${msg}`); console.
   const flags = ["--dry-run", "--prerelease", "--bridge"], valued = ["--notes", "--out"];
   for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--bridge] [--notes FILE] [--out DIR]`); }
 }
-const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout }; };
+const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout, err: r.stderr.toString() }; };
 
 if (kind(APAD_DIR) !== "dev") die("only a development checkout makes a release");
 if (!Bun.which("git")) die("git is not installed");
@@ -60,7 +60,15 @@ const version = `${cs} ${commit.slice(0, 7)}`, tag = tagFor(committed, commit);
 
 // ---- the notes for users (D122): the newest section of CHANGELOG.md at HEAD, or --notes FILE; judged before packaging ----
 const PRE_LINE = `APAD ${version} — pre-release: checked on Linux only, not yet on Windows`;
-const changelogAt = (rev: string) => { const r = git("show", `${rev}:${CHANGELOG}`); return r.code === 0 ? r.out : null; };
+/** the changelog at `rev`; null = that commit has none. Any other git failure stops the release with git's reason:
+ *  it is not "no notes" (CQ5) */
+const changelogAt = (rev: string) => {
+  const t = git("ls-tree", "--name-only", rev, "--", CHANGELOG); // locale-free: an empty answer = the commit has none
+  const r = t.code === 0 && t.out.trim() === "" ? null : git("show", `${rev}:${CHANGELOG}`);
+  if (!r) return null; if (t.code === 0 && r.code === 0) return r.out;
+  const bad = t.code !== 0 ? t : r;
+  return die(`${CHANGELOG} at ${rev} could not be read (git: ${bad.err.trim().split("\n")[0] || `exit ${bad.code}`}). Nothing was changed.`);
+};
 let notesBody = "", notesFrom = "", notCompared = ""; // notCompared: refuses a real release after the hosted checks (D103) are asked
 if (notesFile) {
   const nf = notesOfFile(readFileSync(resolve(notesFile), "utf8")), probs = notesProblems(nf.body, notesFile, nf.bodyLine);
