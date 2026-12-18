@@ -74,10 +74,11 @@ const user = (a: Asker) => a === "user" || a === "outbox-user";
 /** Already done from this version: nothing more is sent for the signature (one report per version). */
 const final = (f: SigFacts) => (f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer;
 /** What this install did for a signature, from its records (oldest first): the last record that is not on an issue
- *  found withdrawn. A record on a withdrawn issue counts as never made, whatever issue is known now, so it never makes a
- *  row final (an open issue of another install is then commented on, not taken for this install's). */
-export function didFrom(records: readonly { what: Exclude<Did, "nothing">; version: string; withdrawn?: true }[], newer: (version: string) => boolean): Pick<SigFacts, "did" | "own" | "newer"> {
-  const live = records.filter((d) => !d.withdrawn), last = live[live.length - 1];
+ *  known withdrawn now (`withdrawn`: by its number, from the latest search). A record on a withdrawn issue counts as
+ *  never made, whatever issue is known now, so it never makes a row final (an open issue of another install is then
+ *  commented on, not taken for this install's); once the issue is reinstated it counts again (no comment on it). */
+export function didFrom(records: readonly { what: Exclude<Did, "nothing">; version: string; n?: number }[], newer: (version: string) => boolean, withdrawn: (n: number) => boolean): Pick<SigFacts, "did" | "own" | "newer"> {
+  const live = records.filter((d) => d.n === undefined || !withdrawn(d.n)), last = live[live.length - 1];
   return { did: last ? last.what : "nothing", own: live.some((d) => d.what === "issue"), newer: !!last && newer(last.version) };
 }
 /** Done: sent, commented or reported privately from this version (nothing more goes for it). */

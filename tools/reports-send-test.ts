@@ -203,14 +203,15 @@ try {
   }
   { // the records this install keeps (server/report-rules.ts didFrom): every list of up to 3, each of every kind,
     // version (older or newer than this one) and withdrawn or not
-    const KIND = ["issue", "comment", "regression", "private"] as const, one = KIND.flatMap((what) => ["old", "new"].flatMap((version) => [{ what, version }, { what, version, withdrawn: true as const }]));
+    // (issue numbers 1 and 2, or none: a private report), against every set of issues known withdrawn now
+    const KIND = ["issue", "comment", "regression", "private"] as const, one = KIND.flatMap((what) => ["old", "new"].flatMap((version) => (what === "private" ? [{ what, version }] : [1, 2].map((n) => ({ what, version, n })))));
     const lists: any[][] = [[]]; for (let k = 0; k < 3; k++) for (const l of lists.filter((x) => x.length === k)) for (const e of one) lists.push([...l, e]);
-    const newer = (v: string) => v === "old", bad: unknown[] = [];
-    for (const l of lists) {
-      const got = didFrom(l, newer), clean = didFrom(l.filter((e) => !e.withdrawn), newer);
-      if (JSON.stringify(got) !== JSON.stringify(clean) && bad.length < 3) bad.push({ l, got, clean });
+    const newer = (v: string) => v === "old", bad: unknown[] = [], GONE = [[], [1], [2], [1, 2]];
+    for (const l of lists) for (const g of GONE) {
+      const w = (n: number) => g.includes(n), got = didFrom(l, newer, w), clean = didFrom(l.filter((e) => e.n === undefined || !w(e.n)), newer, () => false);
+      if (JSON.stringify(got) !== JSON.stringify(clean) && bad.length < 3) bad.push({ l, g, got, clean });
     }
-    check(`a record on a withdrawn issue never makes a row final: for all ${lists.length} lists of records, what was done (did, own, newer) equals that of the list without the withdrawn ones`, !bad.length && lists.length > 4000, JSON.stringify(bad));
+    check(`a record on an issue known withdrawn never makes a row final, and counts again once it is not: for all ${lists.length} lists of records and 4 sets of withdrawn issues, what was done (did, own, newer) equals that of the list without the records on withdrawn issues`, !bad.length && lists.length > 2900, JSON.stringify(bad));
   }
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
@@ -333,10 +334,10 @@ try {
     const b = reporter({ recs: [rw()] }); b.r.setMode("ask");
     const pb = b.r.preview(sig), at = gh.seen.length, sb = await b.r.send(sig, us(b.r, sig));
     const made = gh.issues.filter((i) => i.body.includes(sig)), second = made.find((i) => i !== first), rowB = ((await b.r.list()) as any).rows[0], postedB = posts(at).length;
-    // the install that sent the withdrawn one, from the same version, once a search has marked its record on #first as
-    // on a withdrawn issue (set here as that search sets it: from this version nothing else asks GitHub again): the
-    // record counts as never made, so the other install's open issue is commented on (not "sent" with nothing posted)
-    for (const d of (a.r as any).s.done[sig]) if (d.n === first.number) d.withdrawn = true;
+    // the install that sent the withdrawn one, from the same version, once a search has found #first withdrawn (its
+    // answer set here as a search records it: from this version nothing else asks GitHub again): the record counts as
+    // never made, so the other install's open issue is commented on (not "sent" with nothing posted)
+    (a.r as any).s.issues[sig].withdrawnNs = [first.number];
     clock.t += D; const sa = await usAgain(a.r, sig);
     check("an issue closed as withdrawn (also labelled not-apad and released) counts as no issue: another install's preview is the full report and its Send opens a new issue (not suppressed, no fix on its way, no comment on the withdrawn one); the row links the new issue; the install that sent the withdrawn one comments on the new issue, from the same version",
       s0.ok && s0.state === "sent" && pb.ok && pb.preview.show === "report" && sb.ok && sb.state === "sent" && made.length === 2 && !!second && second.state === "open" && first.comments.length === 1

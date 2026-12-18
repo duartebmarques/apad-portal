@@ -110,9 +110,11 @@ export interface Deps {
   /** tests only: changes a built body before the check (proves that a body failing the check is never sent) */
   tamper?: (body: string) => string;
 }
-/** `withdrawn`: the issue it was done on was found closed as withdrawn (it no longer counts as this install's issue). */
-interface Done { what: "issue" | "comment" | "private" | "regression"; n?: number; url: string; version: string; date: string; withdrawn?: true }
-interface Issue { repo: string; n: number; url: string; state: "open" | "closed"; labels: string[]; at: number; releasedIn?: string; checkedBy?: string }
+interface Done { what: "issue" | "comment" | "private" | "regression"; n?: number; url: string; version: string; date: string }
+/** `withdrawnNs`: the issues of this signature the same search found closed as withdrawn (this one too, if it is):
+ *  what this install did on one of them counts as never made while it is so (report-rules didFrom); the next search
+ *  replaces the list, so an issue the maintainers reinstate counts again. */
+interface Issue { repo: string; n: number; url: string; state: "open" | "closed"; labels: string[]; at: number; releasedIn?: string; checkedBy?: string; withdrawnNs?: number[] }
 interface Opened { repo: string; at: number; existing?: { n: number; url: string }; private?: boolean }
 interface StateFile {
   v: 1; mode: Mode; firstSendConfirmed: boolean; dismissed: string[]; dismissedKinds: string[]; suppressed: string[];
@@ -370,7 +372,7 @@ export class Reporter {
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
-      ...Rules.didFrom(this.s.done[sig] ?? [], (v) => this.newerThan(v)), // (a record on a withdrawn issue counts as never made)
+      ...Rules.didFrom(this.s.done[sig] ?? [], (v) => this.newerThan(v), (n) => !!iss?.withdrawnNs?.includes(n)), // (a record on an issue last found withdrawn counts as never made)
       pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none", listed: this.listed(sig) };
   }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
@@ -536,10 +538,9 @@ export class Reporter {
     // L8: an issue the receiving workflow closed as invalid-report (forged or malformed) is not this report
     const items = r.json.items.filter((i: any) => Number.isInteger(i?.number) && typeof i?.body === "string" && i.body.split(/\r?\n/).includes(marker) && !i.pull_request && typeof i.html_url === "string" && i.html_url.startsWith("https://") && !labelsOf(i).includes("invalid-report"))
       .sort((x: any, y: any) => { const rank = (i: any) => (i.state !== "closed" ? 0 : labelsOf(i).includes(WITHDRAWN) ? 2 : 1); return rank(x) - rank(y) || x.number - y.number; });
-    // what this install did on a withdrawn issue no longer makes it this install's issue (report-rules `own`)
-    for (const w of items.filter((x: any) => x.state === "closed" && labelsOf(x).includes(WITHDRAWN))) for (const d of this.s.done[sig] ?? []) if (d.n === w.number) d.withdrawn = true;
+    const gone = items.filter((x: any) => x.state === "closed" && labelsOf(x).includes(WITHDRAWN)).map((x: any) => x.number as number);
     const i = items[0]; if (!i) return { ok: true, issue: null };
-    return { ok: true, issue: { repo, n: i.number, url: i.html_url, state: i.state === "closed" ? "closed" : "open", labels: (i.labels ?? []).map((l: any) => String(l?.name ?? l)).filter(Boolean), at: this.now() } };
+    return { ok: true, issue: { repo, n: i.number, url: i.html_url, state: i.state === "closed" ? "closed" : "open", labels: (i.labels ?? []).map((l: any) => String(l?.name ?? l)).filter(Boolean), at: this.now(), ...(gone.length ? { withdrawnNs: gone.slice(0, 10) } : {}) } };
   }
   /** The release a closed issue's fix came in, from the release comment of the repository's owner or members. */
   /** The first release of the issue's latest fix: the first "Released in <tag>" (a pre-release too) after the newest
