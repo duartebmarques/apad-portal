@@ -643,6 +643,7 @@ dialog#artview [hidden] { display: none !important; }
 #menu .rep-card { border: 1px solid var(--line3); border-radius: 6px; padding: 12px 14px; background: var(--raised); margin: 0 0 14px; max-width: 60em; }
 #rep-consent { margin: 0 0 12px; display: grid; grid-template-columns: 11em 1fr; gap: 8px 14px; font-size: 13.5px; line-height: 1.5; }
 #rep-consent dt { color: var(--fg2); font-weight: 600; } #rep-consent dd { margin: 0; color: var(--fg); }
+#rep-consent .rep-sub { margin: 4px 0 0; } #rep-consent .rep-sub dt, #rep-consent .rep-sub dd { display: inline; margin: 0; } #rep-consent .rep-sub dt::after { content: ":"; }
 #rep-consent strong { color: var(--fg); font-weight: 700; text-decoration: underline; text-decoration-color: var(--warn); text-underline-offset: 3px; }
 @media (max-width: 720px) { #rep-consent { grid-template-columns: 1fr; gap: 2px; } #rep-consent dd { margin-bottom: 8px; }
   #menu .rep-choices { flex-direction: column; align-items: stretch; } #menu .rep-choices button { width: 100%; } }

@@ -44,6 +44,8 @@ export const STATE_TEXT = {
   "fix-coming": "fix on its way", fixed: "fixed in a newer version: Update", suppressed: "not APAD's (decided by its developer)", dismissed: "not sent: you chose not to",
 } as const;
 export type RowState = keyof typeof STATE_TEXT;
+/** A row queued because the day's limit was reached (GitHub is reachable): it goes out tomorrow (UTC). */
+const CAP_TEXT = { issues: "queued: today's limit of new reports is reached, so it goes out tomorrow", comments: "queued: today's limit of comments is reached, so it goes out tomorrow" } as const;
 /** Why this APAD does not send reports (SPEC D123 e, Q7): the page's words for each key. */
 export const NOT_ELIGIBLE = {
   modified: "This APAD's program files differ from the release, so it does not send reports.",
@@ -400,7 +402,7 @@ export class Reporter {
       const f = this.factsOf(r, ef), state = this.stateFrom(r, f), iss = this.s.issues[r.sig];
       // a user's Send could do something now (their click is the confirmation)
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
-      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: STATE_TEXT[state],
+      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: state === "queued" && this.capOf(r.sig) ? CAP_TEXT[this.capOf(r.sig)!] : STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
@@ -491,11 +493,15 @@ export class Reporter {
   }
   /** C2: may this send still go on? Off always stops it; the automatic mode's send stops when the mode left auto. */
   private stopped(by: By) { return this.s.mode === "off" || (by === "auto" && this.s.mode !== "auto"); }
-  private queue(sig: string, by: By): boolean {
+  private queue(sig: string, by: By, cap?: "issues" | "comments"): boolean {
     if (this.stopped(by)) return false; // C2: a mode switched meanwhile wins
     this.confirmNow(); // the user's Send waits here to go: it was their choice
     mkdirSync(this.outbox, { recursive: true, mode: 0o700 }); const f = join(this.outbox, `${sig}.json`); checkWrite(f, "problem reports", this.d.apadDir);
-    writeFileSync(f, JSON.stringify({ sig, at: this.now(), by, ...(by === "user" && this.cur.hash ? { hash: this.cur.hash } : {}) }) + "\n", { mode: 0o600 }); return true; // R4: the user's entry keeps the hash of the text shown
+    writeFileSync(f, JSON.stringify({ sig, at: this.now(), by, ...(cap ? { cap } : {}), ...(by === "user" && this.cur.hash ? { hash: this.cur.hash } : {}) }) + "\n", { mode: 0o600 }); return true; // R4: the user's entry keeps the hash of the text shown
+  }
+  /** The day's cap an outbox entry waits for (queued today because the day's limit was reached), else null. */
+  private capOf(sig: string): "issues" | "comments" | null {
+    try { const j = JSON.parse(readFileSync(join(this.outbox, `${sig}.json`), "utf8")); return (j?.cap === "issues" || j?.cap === "comments") && new Date(Number(j.at)).toISOString().slice(0, 10) === new Date(this.now()).toISOString().slice(0, 10) ? j.cap : null; } catch { return null; }
   }
   private unqueue(sig: string) { rmSync(join(this.outbox, `${sig}.json`), { force: true }); }
   private record(sig: string, d: Omit<Done, "date" | "version">, list = true) {
@@ -674,7 +680,7 @@ export class Reporter {
     if (kind === "report") {
       if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
       this.confirmNow();
-      if (day.issues >= DAY_ISSUES) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayIssues, state: "queued" } : this.refusal("off");
+      if (day.issues >= DAY_ISSUES) return this.queue(sig, by, "issues") ? { ok: false, status: 429, error: SAY.dayIssues, state: "queued" } : this.refusal("off");
       day.issues++; this.save(); // L1: counted before the request, given back when nothing was created
       const r = await api("POST", `/repos/${rep.repo}/issues`, a, { title: rep.title, body: rep.body });
       if (r.ok && r.status === 201 && Number.isInteger(r.json?.number)) {
@@ -697,7 +703,7 @@ export class Reporter {
     const regression = kind === "regression", ct = this.commentText(sig, iss!.n, regression);
     if (!this.asShown(ct)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
     this.confirmNow();
-    if (day.comments >= DAY_COMMENTS) return this.queue(sig, by) ? { ok: false, status: 429, error: SAY.dayComments, state: "queued" } : this.refusal("off");
+    if (day.comments >= DAY_COMMENTS) return this.queue(sig, by, "comments") ? { ok: false, status: 429, error: SAY.dayComments, state: "queued" } : this.refusal("off");
     if (!this.leakFree(ct.body)) { this.s.held[sig] = "privacy"; this.unqueue(sig); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; }
     day.comments++; this.save(); // L1: counted before the request
     const r = await api("POST", `/repos/${iss!.repo}/issues/${iss!.n}/comments`, a, { body: ct.body });

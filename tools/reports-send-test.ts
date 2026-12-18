@@ -227,11 +227,11 @@ try {
     const recs = [0, 1, 2, 3].map((i) => rec({ frames: [`${join(APAD_DIR, "server", "sessions.ts")}:ended`], message: `failed ${"x".repeat(i)}`, errorClass: ["TypeError", "RangeError", "SyntaxError", "ReferenceError"][i] }));
     const { r, sigs, clock } = reporter({ recs }); r.setMode("ask");
     const out: any[] = []; for (const s of sigs) out.push(await r.send(s, us(r, s)));
-    const q = existsSync(join(r.outbox, `${sigs[3]}.json`)), rowQ = ((await r.list()) as any).rows.find((x: any) => x.sig === sigs[3])?.state;
+    const q = existsSync(join(r.outbox, `${sigs[3]}.json`)), rowQ0 = ((await r.list()) as any).rows.find((x: any) => x.sig === sigs[3]), rowQ = rowQ0?.state, textQ = rowQ0?.stateText;
     clock.t += 12 * H + 60_000; const at = gh.seen.length; await r.tick({ outbox: true }); // the next UTC day, the report's text unchanged
     const sentNext = !existsSync(join(r.outbox, `${sigs[3]}.json`)) && gh.issues.some((i) => i.body.includes(sigs[3])) && posts(at).length === 1;
-    check("at most 3 new issues a day: the 4th is queued (row: queued) and the outbox sends it the next day",
-      out.slice(0, 3).every((x) => x.ok) && !out[3].ok && out[3].state === "queued" && q && rowQ === "queued" && sentNext, JSON.stringify({ out, q, rowQ, sentNext }));
+    check("at most 3 new issues a day: the 4th is queued (row: queued, its text names today's limit and tomorrow, not GitHub being unreachable) and the outbox sends it the next day",
+      out.slice(0, 3).every((x) => x.ok) && !out[3].ok && out[3].state === "queued" && q && rowQ === "queued" && /limit of new reports.*tomorrow/.test(textQ) && !/reached$|can be reached/.test(textQ) && sentNext, JSON.stringify({ out, q, rowQ, textQ, sentNext }));
   }
   { // storm breaker
     const CLASSES = ["TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "AbortError", "KeyError", "ValueError", "IndexError", "NameError"];
@@ -691,6 +691,13 @@ try {
     check("the same once confirmed: held, the page reads 'could not be checked' (unchecked: unreachable, not no-sign-in); with GitHub back the next Send asks again and sends",
       !c1.ok && c1.state === "held" && /GitHub was not reachable/.test(c1.error) && cl.unchecked?.reason === "unreachable" && cl.eligible === null && asked2 && c2.ok,
       JSON.stringify({ c1, u: cl.unchecked, e: cl.eligible, c2, asked2 }));
+  }
+  { // the body's firstSeen carries the days since the fault was first seen here (bucketed), not always 0
+    const rc = uniq(), { r, j, sigs, clock } = reporter({ recs: [rc] }); r.setMode("ask");
+    const b0 = r.preview(sigs[0]); clock.t += 10 * D; for (const run of ["run-c", "run-d", "run-d"]) j.add(rc, run, clock.t - H); // it repeats ten days later
+    const b1 = r.preview(sigs[0]);
+    const line = (p: any) => p.ok ? (p.preview.body.split("\n").find((l: string) => /firstSeen/.test(l)) ?? "") : "";
+    check("the report's firstSeen line is the days since first seen, bucketed: 0 on its first day, 8-30 ten days later", /\b0\b/.test(line(b0)) && /8-30/.test(line(b1)), JSON.stringify([line(b0), line(b1)]));
   }
   { // "Never send this kind" applies to rows not sent yet: a row of that kind already sent keeps its state
     const { r, sigs } = reporter({ recs: [uniq(), uniq()] }); r.setMode("ask");
