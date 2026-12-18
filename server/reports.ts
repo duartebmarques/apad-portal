@@ -110,7 +110,8 @@ export interface Deps {
   /** tests only: changes a built body before the check (proves that a body failing the check is never sent) */
   tamper?: (body: string) => string;
 }
-interface Done { what: "issue" | "comment" | "private" | "regression"; n?: number; url: string; version: string; date: string }
+/** `withdrawn`: the issue it was done on was found closed as withdrawn (it no longer counts as this install's issue). */
+interface Done { what: "issue" | "comment" | "private" | "regression"; n?: number; url: string; version: string; date: string; withdrawn?: true }
 interface Issue { repo: string; n: number; url: string; state: "open" | "closed"; labels: string[]; at: number; releasedIn?: string; checkedBy?: string }
 interface Opened { repo: string; at: number; existing?: { n: number; url: string }; private?: boolean }
 interface StateFile {
@@ -149,6 +150,10 @@ export const textHash = (title: string, body: string) => createHash("sha256").up
 
 const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], manifestFailAt: 0, day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false, fixed: {} });
 const SUPPRESS = ["not-apad", "cannot-reproduce", "invalid-report"];
+/** D123 g: a report the maintainers closed as `withdrawn` (a test report, or one taken down for a reason that says
+ *  nothing about the problem): it counts as no issue (report-rules Known "withdrawn"), never suppresses, never fixes. */
+export const WITHDRAWN = "withdrawn";
+const withdrawn = (i: { state: string; labels: string[] }) => i.state === "closed" && i.labels.includes(WITHDRAWN);
 const SIG = /^v1-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
@@ -361,11 +366,11 @@ export class Reporter {
   private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
     const sig = r.sig, done = this.s.done[sig] ?? [], last = done[done.length - 1], iss = this.s.issues[sig], now = this.now(), a = this.signIn();
     const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
-    const known: Rules.Known = !iss ? "none" : iss.state === "open" ? "open" : iss.releasedIn && this.holds(iss.releasedIn) ? "closed-released" : "closed"; // this version holds the fix: a repeat is a regression
+    const known: Rules.Known = !iss ? "none" : withdrawn(iss) ? "withdrawn" : iss.state === "open" ? "open" : iss.releasedIn && this.holds(iss.releasedIn) ? "closed-released" : "closed"; // this version holds the fix: a repeat is a regression
     return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
-      did: last ? last.what : "nothing", own: done.some((d) => d.what === "issue"), newer: !!last && this.newerThan(last.version),
+      did: last ? last.what : "nothing", own: done.some((d) => d.what === "issue" && !d.withdrawn), newer: !!last && this.newerThan(last.version),
       pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none", listed: this.listed(sig) };
   }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
@@ -407,7 +412,7 @@ export class Reporter {
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
       return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: state === "queued" && this.capOf(r.sig) ? CAP_TEXT[this.capOf(r.sig)!] : STATE_TEXT[state],
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
-        ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
+        ...(iss && !withdrawn(iss) ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
     return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}), ...(this.refusedNow(a) ? { refused: true } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
@@ -518,7 +523,8 @@ export class Reporter {
   /** A rate-limit answer (secondary limit, or the primary one used up): back off 1 h. */
   private limited(r: Answer) { return r.ok && (r.status === 429 || (r.status === 403 && /rate limit/i.test(String(r.json?.message ?? "")))); }
   private searchQ(repo: string, sig: string) { return `/search/issues?q=${encodeURIComponent(`repo:${repo} is:issue in:body "apad-sig: ${sig}"`)}&per_page=10`; }
-  /** The issue of this signature on GitHub (the oldest open one, else the oldest), null = none, or why it is not known. */
+  /** The issue of this signature on GitHub (the oldest open one, else the oldest closed one, a withdrawn one last), null
+   *  = none, or why it is not known. */
   private async search(repo: string, sig: string, a: Auth | null): Promise<{ ok: true; issue: Issue | null } | { ok: false; limited?: boolean; unauthorized?: boolean }> {
     const r = await api("GET", this.searchQ(repo, sig), a);
     // L4: a 403 on search is the rate limit; a 401 a refused sign-in
@@ -526,7 +532,9 @@ export class Reporter {
     const marker = `<!-- apad-sig: ${sig} -->`, labelsOf = (i: any): string[] => (Array.isArray(i?.labels) ? i.labels : []).map((l: any) => String(l?.name ?? l)).filter(Boolean);
     // L8: an issue the receiving workflow closed as invalid-report (forged or malformed) is not this report
     const items = r.json.items.filter((i: any) => Number.isInteger(i?.number) && typeof i?.body === "string" && i.body.split(/\r?\n/).includes(marker) && !i.pull_request && typeof i.html_url === "string" && i.html_url.startsWith("https://") && !labelsOf(i).includes("invalid-report"))
-      .sort((x: any, y: any) => (x.state === y.state ? x.number - y.number : x.state === "open" ? -1 : 1));
+      .sort((x: any, y: any) => { const rank = (i: any) => (i.state !== "closed" ? 0 : labelsOf(i).includes(WITHDRAWN) ? 2 : 1); return rank(x) - rank(y) || x.number - y.number; });
+    // what this install did on a withdrawn issue no longer makes it this install's issue (report-rules `own`)
+    for (const w of items.filter((x: any) => x.state === "closed" && labelsOf(x).includes(WITHDRAWN))) for (const d of this.s.done[sig] ?? []) if (d.n === w.number) d.withdrawn = true;
     const i = items[0]; if (!i) return { ok: true, issue: null };
     return { ok: true, issue: { repo, n: i.number, url: i.html_url, state: i.state === "closed" ? "closed" : "open", labels: (i.labels ?? []).map((l: any) => String(l?.name ?? l)).filter(Boolean), at: this.now() } };
   }
@@ -646,9 +654,11 @@ export class Reporter {
     } finally { this.save(); }
   }
   /** A search's answer becomes what is known here (also when it says there is none). A closed issue's labels decide:
-   *  not APAD's (suppressed here), or released (its release read from the owner's comment). */
+   *  not APAD's (suppressed here), or released (its release read from the owner's comment); a withdrawn one decides
+   *  nothing (it is kept only to be known as withdrawn: no issue). */
   private async learn(sig: string, iss: Issue | null, a: Auth | null) {
     if (!iss) { delete this.s.issues[sig]; return; }
+    if (withdrawn(iss)) { this.s.issues[sig] = iss; return; }
     if (iss.state === "closed" && iss.labels.some((l) => SUPPRESS.includes(l)) && !this.s.suppressed.includes(sig)) this.s.suppressed.push(sig);
     if (iss.state === "closed" && iss.labels.includes("released")) { const tag = await this.releasedIn(iss, a); if (tag) iss.releasedIn = tag; }
     this.s.issues[sig] = iss;
@@ -746,7 +756,8 @@ export class Reporter {
           if (this.s.mode === "off") break;
           const f = await this.search(x.repo, sig, null);
           if (!f.ok && f.limited) { this.s.backoffUntil = this.now() + BACKOFF_MS; break; }
-          if (f.ok && f.issue && this.s.opened[sig]) { delete this.s.opened[sig]; this.s.issues[sig] = f.issue; this.record(sig, { what: "issue", n: f.issue.n, url: f.issue.url }); }
+          // (a withdrawn one is not the issue the user submitted)
+          if (f.ok && f.issue && !withdrawn(f.issue) && this.s.opened[sig]) { delete this.s.opened[sig]; this.s.issues[sig] = f.issue; this.record(sig, { what: "issue", n: f.issue.n, url: f.issue.url }); }
         }
         this.save();
       }

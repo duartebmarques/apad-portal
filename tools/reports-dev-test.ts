@@ -124,6 +124,22 @@ try {
       r.every((x) => x.code === 1) && refusedWrites === 0 && half.code === 1 && reasons === 1 && na.code === 0 && i2.comments.some((x) => x.body === "Not APAD's problem: the disk of that computer was full\n") && i2.labels.includes("not-apad") && !i2.labels.includes("needs-triage") && i2.state === "closed" && i2.state_reason === "not_planned",
       JSON.stringify({ r: r.map((x) => x.out.trim()), na: na.out, labels: i2.labels, w: refusedWrites, half: half.out, reasons }));
   }
+  { // label withdrawn: a closing label with no effect downstream (a test report, or one taken down)
+    const r7 = report(2, { message: "cannot withdraw" });
+    const i7 = gh.issue(REPO, r7.title, r7.body, { labels: ["apad-report", "needs-triage", "confirmed", "cannot-reproduce"], user: "hal" });
+    const bad = [await cli(["label", String(i7.number), "withdrawn", "--close"], W), await cli(["label", String(i7.number), "withdrawn", "--reason", "see https://x.example"], W)];
+    gh.fail("POST", new RegExp(`/issues/${i7.number}/labels$`), 500, { message: "Server Error" }); // the first run stops after its comment
+    const half = await cli(["label", String(i7.number), "withdrawn", "--reason", "a test report"], W);
+    const wd = await cli(["label", String(i7.number), "withdrawn", "--reason", "a test report"], W), at = gh.seen.length, again = await cli(["label", String(i7.number), "withdrawn", "--reason", "a test report"], W);
+    const said = i7.comments.filter((x) => x.body.startsWith("Withdrawn by the maintainers:"));
+    check("label <n> withdrawn [--reason]: --close or a reason with a link refused; one fixed line (with the reason), labelled withdrawn, every other state label removed last, closed as not planned; a run that failed after its comment posts no second one; a rerun writes nothing",
+      bad.every((x) => x.code === 1) && half.code === 1 && wd.code === 0 && again.code === 0 && writes(at).length === 0 && said.length === 1
+        && said[0].body === "Withdrawn by the maintainers: this says nothing about the problem, and installs that see it again report it afresh. Reason: a test report\n"
+        && i7.labels.includes("withdrawn") && !["needs-triage", "confirmed", "cannot-reproduce"].some((l) => i7.labels.includes(l)) && i7.state === "closed" && i7.state_reason === "not_planned",
+      JSON.stringify({ bad: bad.map((x) => x.out.trim()), half: half.out, wd: wd.out, labels: i7.labels, said: said.length }));
+    // labels that would otherwise make it a fix or a suppression (set by hand later): the release lines below never name it
+    i7.labels.push("not-apad", "fixed-unreleased"); i7.comments.push({ body: `<!-- apad-fixed v1 sig=${r7.sig} commit=${FIX} -->\nFixed by ${FIX}.\n`, author_association: "OWNER", html_url: "w" } as any);
+  }
   const D = await import("./reports-dev");
   { // the release's lines
     const a = { token: TOKEN, from: "settings" as const };
@@ -135,7 +151,7 @@ try {
     const old = await D.fixedForRelease(C0, false, a), now = await D.fixedForRelease(FIX, false, a), sup = await D.suppressedSince("", a), supLater = await D.suppressedSince("2999-01-01T00:00:00Z", a);
     const fixes = now.ok ? now.v.fixed.map((f) => f.sig) : [], lines = D.machineLines(now.ok ? now.v.fixed : [], sup.ok ? sup.v : []);
     const notes = compose({ tag: "v2026.12.20-1234567", notes: "APAD gets better.\n\n### After updating\nNothing to do.", machine: lines }), back = reportLines(notes, "v2026.12.20-1234567");
-    check("release lines: a fixed-unreleased report whose maintainer's fixed comment names a commit in the release is listed (one released before its fix is not); a fixed comment by another account, or a fix not in the release, leaves the report out and says why; not-apad reports closed since the last release are suppressed (none closed after a later date); the lines sit below the page-only marker and read back exactly; What is new never shows them",
+    check("release lines: a fixed-unreleased report whose maintainer's fixed comment names a commit in the release is listed (one released before its fix is not); a fixed comment by another account, or a fix not in the release, leaves the report out and says why; not-apad reports closed since the last release are suppressed (none closed after a later date); a withdrawn report (also labelled not-apad and fixed-unreleased, with a fixed comment) is neither; the lines sit below the page-only marker and read back exactly; What is new never shows them",
       old.ok && old.v.fixed.length === 0 && now.ok && fixes.join() === r1.sig && now.v.skipped.some((x) => x.startsWith(`apad-test#${i5.number}: no fixed comment`)) && now.v.skipped.some((x) => x.startsWith(`apad-test#${i6.number}: its fix`))
         && sup.ok && sup.v.join() === r2.sig && supLater.ok && supLater.v.length === 0 && lines[0] === `Fixes reports: ${r1.sig}` && lines[1] === `Suppressed reports: ${r2.sig}`
         && notes.indexOf("Fixes reports:") > notes.indexOf("<!-- apad:page-only -->") && JSON.stringify(back.fixes) === JSON.stringify([{ sig: r1.sig, in: "v2026.12.20-1234567" }]) && back.suppressed.join() === r2.sig && !plain(notes).includes("reports:") && !plain(`x\n${lines.join("\n")}\n`).includes("reports:"),

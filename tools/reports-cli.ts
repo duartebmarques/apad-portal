@@ -5,7 +5,7 @@ import * as D from "./reports-dev";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
-const USAGE = "usage: ./apad reports list | show <ref> | label <ref> confirmed|cannot-reproduce|not-apad [--close] [--reason TEXT] | close <ref> --commit <sha>   (ref: 12, apad#12 or playbook#12)";
+const USAGE = "usage: ./apad reports list | show <ref> | label <ref> confirmed|cannot-reproduce|not-apad|withdrawn [--close] [--reason TEXT] | close <ref> --commit <sha>   (ref: 12, apad#12 or playbook#12)";
 const a = process.argv.slice(2), cmd = a[0];
 const usage = (why: string): never => { console.log(`reports: ${why}\n${USAGE}`); process.exit(2); };
 /** positional arguments, and the options each command takes (a value each, or a flag) */

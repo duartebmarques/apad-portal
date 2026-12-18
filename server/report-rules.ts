@@ -15,8 +15,10 @@ export type Block = "none" | "suppressed" | "dismissed" | "fixed" | "privacy" | 
  *  "held" and "unknown" change nothing here: the row follows what the issue's own state says after a search. */
 export type Listed = "no" | "ahead" | "held" | "unknown";
 /** The issue of the signature as known here: none, open, closed (its fix not in a release older than this
- *  version), closed-released (closed, its fix released in a version older than this one: a regression). */
-export type Known = "none" | "open" | "closed" | "closed-released";
+ *  version), closed-released (closed, its fix released in a version older than this one: a regression), withdrawn
+ *  (closed by the maintainers with the `withdrawn` label: taken down for a reason that says nothing about the problem,
+ *  such as a test report; it counts as no issue at all, and what this install did for it counts as not done). */
+export type Known = "none" | "open" | "closed" | "closed-released" | "withdrawn";
 /** The last thing this install did for the signature. */
 export type Did = "nothing" | "issue" | "comment" | "regression" | "private";
 export interface SigFacts {
@@ -46,7 +48,10 @@ export interface SigFacts {
  *  done (sent, commented or reported privately from this version) or fixed keeps its own state; a fix listed ahead of
  *  this version blocks the row as "fixed" (a developer's suppression comes first); a fix this version holds changes
  *  nothing. */
-const eff = (f0: SigFacts): SigFacts => {
+const eff = (fw: SigFacts): SigFacts => {
+  // a withdrawn issue never blocks, suppresses or marks fixed: as if there were no issue and nothing had been sent
+  // for it (a private security report is not an issue: it stays done)
+  const f0: SigFacts = fw.known !== "withdrawn" ? fw : { ...fw, known: "none", ...(fw.security ? {} : { did: "nothing" as const, own: false, newer: false }) };
   const f = f0.block === "dismissed" && (done(f0) || f0.listed === "ahead") ? { ...f0, block: "none" as const } : f0;
   return f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed" && f.block !== "fixed" ? { ...f, block: "fixed" } : f;
 };
@@ -88,6 +93,7 @@ function outcome(f: SigFacts, path: Path): Act {
     case "open": return own ? { do: "nothing" } : path === "api" ? { do: "post", kind: "comment" } : { do: "open-issue", lastSeen: false };
     case "closed": return { do: "nothing" };
     case "closed-released": return path === "api" ? { do: "post", kind: "regression" } : { do: "open-issue", lastSeen: false };
+    case "withdrawn": return path === "api" ? { do: "post", kind: "report" } : { do: "open-form", private: false }; // (eff makes it none first)
   }
 }
 const showOf = (a: Act): Show => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : "none");

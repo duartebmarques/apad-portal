@@ -15,7 +15,11 @@
 //    are release tags of this checkout; none otherwise); kind:/os:/version: labels the state does not justify are
 //    removed; needs-triage while it carries no state label;
 //  - one made valid again loses invalid-report; it is reopened only when the workflow itself closed it last and no
-//    closing state label (fixed-unreleased, released, not-apad, cannot-reproduce) is set: a maintainer's close stays;
+//    closing state label (fixed-unreleased, released, not-apad, cannot-reproduce, withdrawn) is set: a maintainer's
+//    close stays;
+//  - withdrawn (a maintainer's closing label that says nothing about the problem, such as a test report): a closing
+//    label like the others, never a merge target (an open withdrawn one neither), and the reports merged into it are
+//    released to be followed on their own; installs treat it as no issue (server/reports.ts);
 //  - closed by an account that is neither the workflow nor one with write permission (unknown = none), with no
 //    closing state label → reopened with a fixed comment, once per close (a stranger cannot bury a report);
 //  - an older OPEN report with the same signature → there a comment naming the other reporter's version and system
@@ -27,7 +31,8 @@
 //    (distinct logins, versions, systems: for ordering the work only; never `confirmed`); one summary is kept (the
 //    oldest; later ones from concurrent runs are deleted);
 //  - such a comment marked "seen again after the fix", made after the issue was closed with fixed-unreleased or
-//    released → labels regression and needs-triage only; reopening is the maintainers' triage decision.
+//    released (and not withdrawn) → labels regression and needs-triage only; reopening is the maintainers' triage
+//    decision; on a withdrawn one it does nothing (no fix was claimed).
 // Writes: in every step of several writes, the state that makes a run take that step again is removed last, so a run
 // that fails between two writes is finished by the next run of the issue or by the sweep (an open issue); only label
 // drift on a closed issue waits for that issue's next event.
@@ -64,10 +69,12 @@ export const LABELS: Record<string, [string, string]> = {
   "regression": ["b60205", "Seen again after the fix"],
   "fixed-unreleased": ["0e8a16", "Fixed on the main branch, not yet released"],
   "released": ["0e8a16", "The fix is in a release"],
+  "withdrawn": ["cccccc", "Taken down by the maintainers; says nothing about the problem"],
 };
-const STATES = ["needs-triage", "confirmed", "cannot-reproduce", "not-apad", "invalid-report", "fixed-unreleased", "released"];
+const STATES = ["needs-triage", "confirmed", "cannot-reproduce", "not-apad", "invalid-report", "fixed-unreleased", "released", "withdrawn"];
 /** State labels a maintainer closes a report with: a close carrying one is never undone by the workflow. */
-const CLOSING = ["fixed-unreleased", "released", "not-apad", "cannot-reproduce"];
+const CLOSING = ["fixed-unreleased", "released", "not-apad", "cannot-reproduce", "withdrawn"];
+export const WITHDRAWN = "withdrawn";
 const labelLook = (name: string): [string, string] => LABELS[name] ?? (name.startsWith("kind:") ? ["c5def5", "Report kind"] : name.startsWith("os:") ? ["bfdadc", "System of a reporter"] : ["ededed", "Newest release a reporter runs"]);
 
 export interface User { login: string; type: string }
@@ -223,8 +230,9 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
       await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: closed by an account that does not triage reports");
     }
   }
-  await release(sig);
-  for (const [m] of [...merged].filter(([, x]) => x.sig !== sig)) merged.delete(m);
+  const gone = have.has(WITHDRAWN); // withdrawn: nothing stays merged into it
+  await release(gone ? null : sig);
+  for (const [m] of [...merged].filter(([, x]) => gone || x.sig !== sig)) merged.delete(m);
   // later reporters: valid plus-comments of this signature, and the reports merged here
   const reporters: Reporter[] = [{ login: is.user.login, version: f.version, os: f.os }, ...[...merged.values()].map((x) => x.r)];
   let regressionAt = "";
@@ -237,7 +245,7 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
   }
   // a duplicate of an older open report: merged there, closed here
   if (is.state === "open") {
-    const older = (await gh.openReports()).filter((o) => o.number < n).sort((a, b) => a.number - b.number)
+    const older = (await gh.openReports()).filter((o) => o.number < n && !o.labels.includes(WITHDRAWN)).sort((a, b) => a.number - b.number)
       .find((o) => { const oc = judge(o.title, o.body, vocabs); return oc.ok && oc.sig === sig; });
     if (older) {
       const login = LOGIN_RE.test(is.user.login) ? is.user.login : "unknown";
@@ -253,7 +261,7 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
     }
   }
   // seen again after the fix: marked for triage (reopening is the maintainers' decision)
-  const regression = is.state === "closed" && !!regressionAt && !!is.closed_at && regressionAt > is.closed_at && (have.has("fixed-unreleased") || have.has("released"));
+  const regression = is.state === "closed" && !!regressionAt && !!is.closed_at && regressionAt > is.closed_at && (have.has("fixed-unreleased") || have.has("released")) && !have.has(WITHDRAWN); // (withdrawn: there was no fix)
   if (regression) await add(["regression", "needs-triage"]);
   const vNew = newest(reporters.map((r) => r.version), ctx.isTag), kinds = [`kind:${f.kind}`], oses = [...new Set(reporters.map((r) => `os:${r.os}`))].sort();
   await drop([...have].filter((x) => (x.startsWith("version:") && x !== `version:${vNew}`) || (x.startsWith("kind:") && !kinds.includes(x)) || (x.startsWith("os:") && !oses.includes(x))));

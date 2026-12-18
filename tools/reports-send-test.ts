@@ -91,16 +91,18 @@ const tokenElsewhere = () => gh.seen.some((s) => [TOKEN, TOKEN2].some((t) => (s.
 try {
   { // the rules table (server/report-rules.ts): every combination of the facts, the invariants (pure, about 2 s)
     const V = { mode: ["off", "ask", "auto"], confirmed: [false, true], block: ["none", "suppressed", "dismissed", "privacy", "waiting", "paused"], security: [false, true],
-      signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released"], fresh: [false, true],
+      signin: ["usable", "none", "refused"], backoff: [false, true], eligible: ["yes", "no", "unchecked", "held"], known: ["none", "open", "closed", "closed-released", "withdrawn"], fresh: [false, true],
       did: ["nothing", "issue", "comment", "regression", "private"], own: [false, true], newer: [false, true], pending: ["none", "opened", "queued"], listed: ["no", "ahead", "held", "unknown"] } as const;
     const keys = Object.keys(V) as (keyof typeof V)[];
     /** every combination, one at a time (about 2.7 million: none is kept) */
     const each = (visit: (f: SigFacts) => void) => (function rec(i: number, f: any) { if (i === keys.length) { if ((f.did !== "private" || f.security) && (!f.own || f.did !== "nothing")) visit({ ...f }); return; } /* private only for a security fault; own = an issue opened before */ for (const v of (V as any)[keys[i]]) { f[keys[i]] = v; rec(i + 1, f); } })(0, {});
     /** the table blocks the row as fixed: a fix listed ahead of this version, unless suppressed (the user's dismissal
      *  applies only to rows not done and not fixed) */
-    const doneRow = (f: SigFacts) => f.security ? f.did === "private" : ((f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer);
+    const doneRow = (f: SigFacts) => f.security ? f.did === "private" : f.known !== "withdrawn" && ((f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer); // (what was done for a withdrawn issue counts as not done)
     const fixedRow = (f: SigFacts) => f.listed === "ahead" && f.block !== "suppressed";
-    const ASKERS: Asker[] = ["user", "outbox-user", "auto", "outbox-auto"], PREFS = [null, "link"] as const, TRUTH: Known[] = ["none", "open", "closed", "closed-released"];
+    const ASKERS: Asker[] = ["user", "outbox-user", "auto", "outbox-auto"], PREFS = [null, "link"] as const, TRUTH: Known[] = ["none", "open", "closed", "closed-released"]; // (withdrawn: the invariant below shows it is none)
+    const sameAct = (a: any, b: any) => a.do === b.do && a.why === b.why && a.state === b.state && a.kind === b.kind && a.private === b.private && a.lastSeen === b.lastSeen;
+    const SOME_ASKERS: Asker[] = ["user", "auto"]; // (an outbox entry differs from its asker only in what it may refuse, not in the facts it reads)
     const kindOf = (a: any) => (a.do === "post" ? (a.kind === "private" ? "report" : a.kind) : a.do === "open-form" ? "report" : a.do === "open-issue" ? "existing" : null);
     /** a Send carried out on the table as reports.ts does: the user's click with the preview's text confirms; a search answers `truth` */
     const run = (f0: SigFacts, asker: Asker, prefer: "link" | null, truth: Known, shown: Show | null) => {
@@ -124,6 +126,17 @@ try {
       const st = rowState(f);
       if (st === "dismissed" && (doneRow(f) || f.listed === "ahead")) fail("a done or fixed row is never shown as dismissed", { f, st });
       if (f.block === "dismissed" && doneRow(f) && st !== rowState({ ...f, block: "none" })) fail("the user's don't-send leaves a done row's state as it was", { f, st });
+      // a withdrawn issue (closed by the maintainers as `withdrawn`) never blocks, suppresses or marks fixed: the row,
+      // its preview, every step of a Send and the round are those of no issue, with nothing done for it (a private
+      // report stays done). That combination is enumerated too, so the other invariants hold for it through this one,
+      // and a search answering withdrawn is a search answering none.
+      if (f.known === "withdrawn") {
+        const g: SigFacts = { ...f, known: "none", ...(f.security ? {} : { did: "nothing" as const, own: false, newer: false }) };
+        const same = st === rowState(g) && canSend(f) === canSend(g) && canSend(f, "link") === canSend(g, "link") && roundSends(f) === roundSends(g)
+          && PREFS.every((p) => previewOf(f, p).show === previewOf(g, p).show && SOME_ASKERS.every((k) => sameAct(sendStep(f, k, p, false), sendStep(g, k, p, false)) && sameAct(sendStep(f, k, p, true), sendStep(g, k, p, true))));
+        if (!same) fail("a withdrawn issue never blocks, suppresses or marks fixed", { f, st, g: rowState(g) });
+        return;
+      }
       if (f.signin === "refused" && !f.security && roundSends(f)) fail("a refused sign-in is never ready for the round", f);
       if (roundSends(f) && f.signin !== "usable") fail("the round sends only with a usable sign-in", f);
       if (f.eligible === "no" && canSend(f)) fail("no Send offered where the last check said not eligible", f);
@@ -184,9 +197,9 @@ try {
         }
       }
     });
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version holds, or one of the same day (order not decided), never blocks it"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version holds, or one of the same day (order not decided), never blocks it", "a withdrawn issue never blocks, suppresses or marks fixed"];
     check(`the rules table: ${combos} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
-      Object.keys(bad).length === 0 && combos > 2500000, JSON.stringify(bad));
+      Object.keys(bad).length === 0 && combos > 3200000, JSON.stringify(bad));
   }
   { // privacy: off, unconfirmed automatic mode (an unmodified install: eligible whatever the mode, so only these guards hold)
     const { r, sigs } = reporter({ deps: { apadDir: makeInstall(join(base, "install-off")) } }), at = gh.seen.length;
@@ -288,6 +301,22 @@ try {
     const vc = validateComment(last);
     check("closed and released: from a version older than the release → fix on its way, nothing posted; from a newer one → one regression comment (valid, seen again after the fix); a release comment by a non-member is ignored",
       old.ok && old.state === "fix-coming" && nw.ok && nw.state === "commented" && vc.ok && vc.fields.regression === true && iss?.comments.length === 3, JSON.stringify({ old, nw, last }));
+  }
+  { // D123 g: an issue closed as withdrawn (a test report taken down) counts as no issue: never suppresses, never a fix
+    const rw = () => rec({ frames: [fr("ensureNewRoot")], message: "cannot withdraw", errorClass: "URIError" });
+    const clock = { t: T0 }, a = reporter({ recs: [rw()], facts: { version: V_OLD }, clock }); a.r.setMode("ask");
+    const s0 = await usAgain(a.r, a.sigs[0]), sig = a.sigs[0], first = gh.issues.find((i) => i.body.includes(sig))!;
+    // the maintainers withdraw it; it also carries labels that would otherwise suppress it or mark it fixed
+    first.state = "closed"; first.labels = ["apad-report", "withdrawn", "not-apad", "released"]; first.comments.push({ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" } as any);
+    const b = reporter({ recs: [rw()] }); b.r.setMode("ask");
+    const pb = b.r.preview(sig), at = gh.seen.length, sb = await b.r.send(sig, us(b.r, sig));
+    const made = gh.issues.filter((i) => i.body.includes(sig)), second = made.find((i) => i !== first), rowB = ((await b.r.list()) as any).rows[0], postedB = posts(at).length;
+    // the install that sent the withdrawn one, from a newer version: its earlier send counts as not done; the new open issue is the one found
+    a.facts.version = V_NEW; clock.t += D; const sa = await usAgain(a.r, sig); // (its issue is looked at again after a day)
+    check("an issue closed as withdrawn (also labelled not-apad and released) counts as no issue: another install's preview is the full report and its Send opens a new issue (not suppressed, no fix on its way, no comment on the withdrawn one); the row links the new issue; the install that sent the withdrawn one comments on the new issue from a newer version",
+      s0.ok && s0.state === "sent" && pb.ok && pb.preview.show === "report" && sb.ok && sb.state === "sent" && made.length === 2 && !!second && second.state === "open" && first.comments.length === 1
+        && rowB.state === "sent" && rowB.issue?.n === second.number && !((b.r as any).s.suppressed as string[]).includes(sig) && postedB === 1 && sa.ok && sa.state === "commented" && second.comments.length === 1,
+      JSON.stringify({ s0, pb: pb.ok && pb.preview.show, sb, rowB, sa, made: made.map((i) => [i.number, i.state, i.comments.length]) }));
   }
   { // D123 h: the fix reaching the reporter — the update check's release notes list the signature as fixed or suppressed
     const V_FIX = "v2026.12.10-ccccccc", a = reporter({ recs: [uniq(), uniq(), uniq()], facts: { version: V_OLD } }); a.r.setMode("ask"); (a.r as any).s.firstSendConfirmed = true;

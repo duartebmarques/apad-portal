@@ -7,7 +7,9 @@
 //  show   one issue's validated fields only. Issue and comment text is hostile data: it is never executed, followed or
 //         printed; only what passes server/report-schema.ts's validator is printed, label names only of the label
 //         grammar, and comments are counted, never shown.
-//  label  confirmed | cannot-reproduce [--close] | not-apad --reason TEXT (closed with that one line).
+//  label  confirmed | cannot-reproduce [--close] | not-apad --reason TEXT (closed with that one line) |
+//         withdrawn [--reason TEXT] (closed with a fixed line: a test report, or one taken down for a reason that says
+//         nothing about the problem; installs treat it as no issue, the release lines never name it).
 //  close  `close <ref> --commit <sha>`: the fix commit must be on an origin branch of the component's own git folder;
 //         posts `<!-- apad-fixed v1 sig=… commit=… -->` "Fixed by <sha>.", labels `fixed-unreleased` and closes. Commits
 //         carry the trailer `Fixes-report: <repo>#<n>`, never a closing keyword.
@@ -211,28 +213,33 @@ async function relabel(repo: string, n: number, a: Auth, have: string[], add: st
   return null;
 }
 const closeIssue = (repo: string, n: number, a: Auth, reason: "completed" | "not_planned") => write("PATCH", `/repos/${repo}/issues/${n}`, a, { state: "closed", state_reason: reason }, `closing ${repo}#${n}`);
-export const LABEL_STATES = ["confirmed", "cannot-reproduce", "not-apad"] as const;
-const REASON = "Not APAD's problem:";
-/** `label <ref> confirmed | cannot-reproduce [--close] | not-apad --reason TEXT`. */
+export const LABEL_STATES = ["confirmed", "cannot-reproduce", "not-apad", "withdrawn"] as const;
+/** The closing label with no effect downstream (server/reports.ts WITHDRAWN): what it replaces is every state label. */
+export const WITHDRAWN = "withdrawn";
+const WITHDRAWN_DROPS = ["needs-triage", "confirmed", "cannot-reproduce", "not-apad", "fixed-unreleased", "released", "regression"];
+const REASON = "Not APAD's problem:", WITHDRAWN_TEXT = "Withdrawn by the maintainers: this says nothing about the problem, and installs that see it again report it afresh.";
+/** `label <ref> confirmed | cannot-reproduce [--close] | not-apad --reason TEXT | withdrawn [--reason TEXT]`. */
 export async function label(ref: string | undefined, state: string | undefined, o: { close?: boolean; reason?: string }): Promise<Out> {
   if (!(LABEL_STATES as readonly string[]).includes(state ?? "")) return fail([], `the state must be one of ${LABEL_STATES.join(", ")}`);
   if (state === "not-apad" && o.reason === undefined) return fail([], "not-apad closes the report with one reason line: give it with --reason TEXT");
   if (o.reason !== undefined && (o.reason.length > 200 || /[\r\n<>`@]|\]\(|https?:/i.test(o.reason) || !o.reason.trim())) return fail([], "--reason is one plain line of at most 200 characters (no links, mentions, angle brackets or backticks)");
-  if (o.reason !== undefined && state !== "not-apad") return fail([], "--reason goes with not-apad");
-  if (o.close && state !== "cannot-reproduce") return fail([], "--close goes with cannot-reproduce (not-apad always closes; confirmed stays open)");
+  if (o.reason !== undefined && state !== "not-apad" && state !== "withdrawn") return fail([], "--reason goes with not-apad or withdrawn");
+  if (o.close && state !== "cannot-reproduce") return fail([], "--close goes with cannot-reproduce (not-apad and withdrawn always close; confirmed stays open)");
   const l = await load(ref); if (!l.ok) return l.out;
   if (!l.s.valid) return fail([], `#${l.is.n} is not a valid report (${l.s.error}); the receiving workflow handles it`);
   const e0 = await mayWrite(l.repo, l.a); if (e0) return fail([], e0);
   const a = l.a!, n = l.is.n, lines: string[] = [];
   // in order, each step skipped when done already (a rerun after a partial failure repeats nothing): the one reason
   // comment (any maintainer's earlier one counts), the state label, the close, and the labels it replaces last
-  if (o.reason !== undefined && !l.cs.some((c) => MAINTAINER.includes(c.assoc) && c.body.startsWith(REASON))) {
-    const e = await write("POST", `/repos/${l.repo}/issues/${n}/comments`, a, { body: `${REASON} ${o.reason.trim()}\n` }, `a comment on ${l.repo}#${n}`); if (e) return fail(lines, e); lines.push(`#${n}: reason comment posted`);
+  const head = state === WITHDRAWN ? WITHDRAWN_TEXT.split(":")[0] + ":" : REASON;
+  if ((o.reason !== undefined || state === WITHDRAWN) && !l.cs.some((c) => MAINTAINER.includes(c.assoc) && c.body.startsWith(head))) {
+    const body = state === WITHDRAWN ? `${WITHDRAWN_TEXT}${o.reason !== undefined ? ` Reason: ${o.reason.trim()}` : ""}\n` : `${REASON} ${o.reason!.trim()}\n`;
+    const e = await write("POST", `/repos/${l.repo}/issues/${n}/comments`, a, { body }, `a comment on ${l.repo}#${n}`); if (e) return fail(lines, e); lines.push(`#${n}: ${state === WITHDRAWN ? "withdrawn" : "reason"} comment posted`);
   }
   const e1 = await relabel(l.repo, n, a, l.is.labels, [state!], []); if (e1) return fail(lines, e1);
   lines.push(`#${n}: labelled ${state}`);
-  if ((state === "not-apad" || o.close) && l.is.state === "open") { const e = await closeIssue(l.repo, n, a, "not_planned"); if (e) return fail(lines, e); lines.push(`#${n}: closed`); }
-  const e2 = await relabel(l.repo, n, a, l.is.labels, [], ["needs-triage", ...LABEL_STATES.filter((x) => x !== state)]); if (e2) return fail(lines, e2);
+  if ((state === "not-apad" || state === WITHDRAWN || o.close) && l.is.state === "open") { const e = await closeIssue(l.repo, n, a, "not_planned"); if (e) return fail(lines, e); lines.push(`#${n}: closed`); }
+  const e2 = await relabel(l.repo, n, a, l.is.labels, [], state === WITHDRAWN ? WITHDRAWN_DROPS : ["needs-triage", ...LABEL_STATES.filter((x) => x !== state && x !== WITHDRAWN)]); if (e2) return fail(lines, e2);
   return { lines: [...lines, `reports: OK — ${l.repo}#${n} ${state}`], code: 0 };
 }
 /** The fix commit in full, when it is on an origin branch of the component's git folder; else why not. */
@@ -288,7 +295,7 @@ export async function fixedForRelease(head: string, pre: boolean, a: Auth | null
     const repo = rp[c]; if (!repo) continue;
     const f = await issues(repo, a, { state: "closed", labels: "fixed-unreleased" }); if (!f.ok) return f;
     const rel = pre ? { ok: true as const, v: [] as GhIssue[] } : await issues(repo, a, { state: "closed", labels: "released" }); if (!rel.ok) return rel;
-    for (const is of [...f.v, ...rel.v.filter((x) => !x.labels.includes("fixed-unreleased"))]) {
+    for (const is of [...f.v, ...rel.v.filter((x) => !x.labels.includes("fixed-unreleased"))].filter((x) => !x.labels.includes(WITHDRAWN))) { // a withdrawn report is never a fix
       const cs = await comments(repo, is.n, a); if (!cs.ok) return cs;
       if (!is.labels.includes("fixed-unreleased")) { const m = lastBy(cs.v, RELEASED_RE); if (!m || !m[2]) continue; } // in a regular release already
       if ((vs ??= vsOf()) === null) return { ok: false, error: NO_VOCAB };
@@ -316,6 +323,7 @@ export async function suppressedSince(since: string, a: Auth | null, rp = repos(
   for (const repo of [rp.apad, rp.playbook].filter(Boolean)) for (const lb of ["not-apad", "cannot-reproduce"]) {
     const g = await issues(repo, a, { state: "closed", labels: lb, ...(since ? { since } : {}) }); if (!g.ok) return g;
     for (const is of g.v) {
+      if (is.labels.includes(WITHDRAWN)) continue; // a withdrawn report suppresses nothing
       if (since && !(Date.parse(is.closedAt) > Date.parse(since))) continue;
       if ((vs ??= vsOf()) === null) return { ok: false, error: NO_VOCAB };
       const c = judge(is.title, is.body, vs); if (c.ok && !out.includes(c.sig)) out.push(c.sig);

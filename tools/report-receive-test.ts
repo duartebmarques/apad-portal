@@ -196,6 +196,22 @@ try {
     check("a report with a merged duplicate changes signature: the merged one is released and followed on its own",
       issues.get(1)!.state === "open" && issues.get(2)!.state === "open" && !botSaid(1).some((b) => b.startsWith("<!-- apad-dup v1 ")), `${issues.get(2)!.state} ${botSaid(1).map((b) => b.split("\n")[0]).join(",")}`);
   }
+  { // withdrawn: a maintainer's closing label that says nothing about the problem
+    reset(); open(1, REPORT.title, REPORT.body); await run(1);
+    const r2 = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL);
+    open(2, r2.title, r2.body, person("bob")); await run(2); // merged into #1
+    const mergedFirst = issues.get(2)!.state === "closed";
+    issues.get(1)!.labels = issues.get(1)!.labels.filter((l) => l !== "needs-triage"); close(1, person("ghost"), "withdrawn"); await run(1);
+    const rel = issues.get(2)!.state, s1 = issues.get(1)!.state, l1 = labelsOf(1);
+    say(1, plus({ version: "v2026.12.20-7654321" }, true), person("frank")); await run(1); // (counted as a reporter, as on any report)
+    const quietRegression = issues.get(1)!.state === "closed" && !issues.get(1)!.labels.includes("regression") && !issues.get(1)!.labels.includes("needs-triage");
+    // a reopened withdrawn report is no merge target either
+    issues.get(1)!.state = "open"; const r3 = R.build(input({ os: "macos", arch: "arm64" }), V, PL); open(3, r3.title, r3.body, person("carol")); await run(3);
+    check("withdrawn: a closing label (the close stays even when the closer's permission cannot be read; no needs-triage); the reports merged into it are released and followed on their own; a regression comment on it does nothing; a later report is never merged into it",
+      mergedFirst && s1 === "closed" && !l1.includes("needs-triage") && l1.includes("withdrawn") && rel === "open" && botSaid(2).some((b) => b.startsWith(X.UNMERGED_MARK)) && quietRegression
+        && issues.get(3)!.state === "closed" && botSaid(3).some((b) => b.startsWith(X.DUP_MARK) && b.includes("#2")) && !botSaid(3).some((b) => b.includes("#1")),
+      `${mergedFirst} ${s1} ${l1} ${rel} ${quietRegression} ${issues.get(3)!.state} ${botSaid(3).join(" / ")}`);
+  }
   { // idempotence across interrupted runs and concurrent ones; the sweep
     reset(); open(1, REPORT.title, REPORT.body); await run(1);
     const r2 = R.build(input({ os: "windows", version: "v2026.12.10-abcdef1" }), V, PL);
