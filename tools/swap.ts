@@ -217,8 +217,8 @@ export async function run(apad: string): Promise<number> {
 
 /** The finish sequence (SPEC D60), from the new server answering alive to nothing left: one file-system call per
  *  step, each guarded. `done` failing → the new server is stopped and the previous version put back, the staged copy
- *  kept (Retry); any later step failing → a leftover the next stage removes. The portal never offers the version it
- *  runs as staged (status()), so nothing after `done` is needed for that. */
+ *  kept (Retry); any later step failing → a leftover the next stage removes. The portal never offers again the copy
+ *  a finished swap put in (status(), by the staging's id), so nothing after `done` is needed for that. */
 export const FINISH = ["done", "staged-record", "staging"] as const;
 async function finish(apad: string, j: Journal, fail: (msg: string, file?: string, cause?: Journal["cause"], errno?: string) => Promise<number>): Promise<number> {
   const U = upd(apad);

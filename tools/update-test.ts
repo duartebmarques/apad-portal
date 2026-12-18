@@ -289,7 +289,15 @@ try {
     const U1 = newer("plain one", "unknown", (d) => writeFileSync(join(d, "docs", "plain-one.txt"), "one\n")), U2 = newer("plain two", "unknown", (d) => writeFileSync(join(d, "docs", "plain-two.txt"), "two\n"));
     await offerAndApply("a plain copy reading \"unknown\"", U1, "plain-one.txt");
     await offerAndApply("a second plain copy also reading \"unknown\"", U2, "plain-two.txt");
-    check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\")", i6.length === 0, i6.join(" || "));
+    // I3 on the first update into this version: the previous release's update core writes staged.json without `id`
+    // and a journal without `stagedId`; a finish cut off before its deletes must still not offer the installed copy
+    { const nextO = version() === "test-X" ? Y : X; await api("/api/update/stage", "POST", { source: nextO }); writeFileSync(cutFile, "cut:done");
+      const okO = await restartVia("/api/update/apply", "done"); const cutO = await swapGone(); rmSync(cutFile, { force: true });
+      const sj = JSON.parse(read(join(U, "staged.json")) || "{}"); delete sj.id; writeFileSync(join(U, "staged.json"), JSON.stringify(sj, null, 1) + "\n");
+      const jj = journal(); delete jj.stagedId; writeFileSync(join(U, "journal.json"), JSON.stringify(jj, null, 1) + "\n");
+      const coreO = (await api("/api/update/core")).j;
+      if (!(okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
+    check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\"); I3 also for a record without an id (written by the previous release)", i6.length === 0, i6.join(" || "));
   }
 
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

@@ -108,14 +108,20 @@ export function status(dir = APAD_DIR) {
   const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
-    // I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off
-    // or failed; the next stage removes it); I6: anything staged after it is a new offer, whatever its version says
-    version, source, staged: staged && !(j?.kind === "update" && j.state === "done" && !!staged.id && j.stagedId === staged.id) && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
+    version, source, staged: staged && !leftover(staged, j, version) && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
     busy: !!j && ["swapping", "placed", "undoing"].includes(j.state) && (j.swapPid ? SW().alive(j.swapPid) : Date.now() - Date.parse(j.at) < 60_000),
   };
+}
+/** I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off or
+ *  failed; the next stage removes it). By identity (I6: anything staged after it is a new offer, whatever its version
+ *  says); a record without an id, written by an update core before ids, by its version: the one the journal says is
+ *  done and this folder runs. */
+function leftover(staged: Staged, j: Journal | null, running: string | null): boolean {
+  if (!j || j.kind !== "update" || j.state !== "done") return false;
+  return staged.id ? j.stagedId === staged.id : staged.version === j.version && staged.version === running;
 }
 export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen) { j.seen = true; saveJournal(dir, j); } }
 
