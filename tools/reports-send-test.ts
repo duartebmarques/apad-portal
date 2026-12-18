@@ -707,6 +707,15 @@ try {
       s0.ok && row(sigs[0]).state === "sent" && row(sigs[0]).dismissedBy === undefined && row(sigs[1]).state === "dismissed" && row(sigs[1]).dismissedBy === "kind",
       JSON.stringify({ s0, a: [row(sigs[0])?.state, row(sigs[0])?.dismissedBy], b: [row(sigs[1])?.state, row(sigs[1])?.dismissedBy] }));
   }
+  { // a rate-limit answer to a checkout's login lookup is a hold with a back-off, not a verdict; an outbox entry stays
+    const { r, sigs, clock } = reporter({ recs: [uniq()] }); r.setMode("ask"); (r as any).s.firstSendConfirmed = true;
+    gh.fail("GET", /^\/user$/, 403, { message: "API rate limit exceeded for user" });
+    const s1 = await r.send(sigs[0], us(r, sigs[0])), back = (r as any).s.backoffUntil > clock.t, cached = (r as any).login, kept = (r as any).s.verdict;
+    (r as any).queue(sigs[0], "user"); await r.tick({ outbox: true }); const stays = existsSync(join(r.outbox, `${sigs[0]}.json`));
+    clock.t += 2 * H; const at = gh.seen.length, s2 = await r.send(sigs[0], us(r, sigs[0])), asked = reqs(at).some((x) => x.path === "/user");
+    check("a rate-limit 403 at a checkout's login lookup: held (not 'owns APAD'), a back-off, no login or verdict kept, the outbox entry stays; after the back-off the next Send asks again and sends",
+      !s1.ok && s1.state === "held" && !/owns APAD/.test(s1.error) && back && !cached && kept === undefined && stays && asked && s2.ok, JSON.stringify({ s1, back, cached, kept, stays, s2, asked }));
+  }
   { // Undo of "Not this one" / "Never this kind"
     const recs = [uniq(), uniq({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
     const { r, sigs } = reporter({ recs }); r.setMode("ask");

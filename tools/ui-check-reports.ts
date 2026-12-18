@@ -264,6 +264,19 @@ setInterval(() => {}, 1000);
       f1 - f0 >= 1 && !!client && String(client.topFrame).startsWith("web/app.js") && inList && f2 === f1 && f3 - f0 === 10 && !!last && !/private words|secret=/.test(bodies.join("")) && /'…'/.test(last.message) && /https:\/\/example\.invalid\/x\b/.test(last.message),
       JSON.stringify({ f0, f1, f2, f3, client: client && { kind: client.kind, top: client.topFrame }, inList, last, page: await p.ev(`JSON.stringify({ href: location.pathname + location.hash, menu: document.getElementById("menu").open, ask: document.getElementById("ask").open, locked: document.body.classList.contains("locked"), stopped: !document.getElementById("stopped").hidden, calls: (window.__calls||[]).length })`) }));
 
+    // ---- automatic mode's state line: without any sign-in it says each report needs the user; a row refused in one
+    // repository (state signin) does not change it (the page's list answer is altered in the page: no sign-in to remove)
+    await p.ev(`(()=>{ if (!window.__repFw) { window.__repFw = 1; const f0 = window.fetch; window.fetch = async (...a) => { const res = await f0(...a), u = String((a[0] && a[0].url) || a[0]);
+      if (window.__repTweak && /\\/api\\/reports(\\?|$)/.test(u)) { const j = await res.clone().json(); window.__repTweak(j); return new Response(JSON.stringify(j), { status: res.status, headers: { "content-type": "application/json" } }); } return res; }; }
+      window.__repTweak = (j) => { j.signin = { kind: "none" }; }; const el = document.getElementById('rep-mode-auto'); el.checked = true; el.dispatchEvent(new Event('change')); return 1; })()`);
+    const autoNone = await p.waitFor(`/without a GitHub sign-in/.test(document.getElementById('rep-state').textContent)`, 5000);
+    await p.ev(`(()=>{ window.__repTweak = (j) => { if (j.rows[0]) j.rows[0].state = "signin"; }; const el = document.getElementById('rep-mode-auto'); el.dispatchEvent(new Event('change')); return 1; })()`);
+    const autoRow = await p.waitFor(`/sends them by itself/.test(document.getElementById('rep-state').textContent)`, 5000);
+    await p.ev(`(()=>{ window.__repTweak = null; const el = document.getElementById('rep-mode-ask'); el.checked = true; el.dispatchEvent(new Event('change')); return 1; })()`);
+    const backAsk = await p.waitFor(`/only when you choose Send/.test(document.getElementById('rep-state').textContent)`, 5000);
+    check("problem reports page: automatic mode without any GitHub sign-in says each report still needs you to open it on GitHub; with a sign-in, one row refused in one repository leaves it saying APAD sends them by itself",
+      autoNone && autoRow && backAsk, JSON.stringify({ autoNone, autoRow, backAsk, text: await p.ev(`document.getElementById('rep-state').textContent`) }));
+
     // ---- Stop reporting: asked first, then off; the choice to turn them on again ----
     await p.ev(`(()=>{document.getElementById('rep-stop').click();return 1})()`);
     const asked2 = await p.waitFor(`document.getElementById('ask').open && /Stop reporting/.test(document.getElementById('ask-yes').textContent)`, 4000);

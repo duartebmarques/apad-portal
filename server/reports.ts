@@ -211,12 +211,13 @@ export class Reporter {
   private login: { tok: string; login: string; at: number } | null = null;
   /** The signed-in login (asked of GitHub once per token and hour; only while reporting is on). "" = GitHub answered
    *  and named no login (refused the sign-in, or no usable answer to it); null = GitHub did not answer about it (not
-   *  reachable, a server error, a back-off): not known, nothing remembered, asked again next time. */
+   *  reachable, a server error, a rate limit or a back-off): not known, nothing remembered, asked again next time. */
   private async loginOf(a: Auth): Promise<string | null> {
     const key = createHash("sha256").update(a.token).digest("hex");
     if (this.login?.tok === key && this.now() - this.login.at < 3600_000) return this.login.login;
     if (this.s.backoffUntil > this.now()) return this.login?.tok === key ? this.login.login : null; // L4: nothing asked while GitHub asks APAD to wait
     const r = await api("GET", "/user", a);
+    if (this.limited(r)) { this.s.backoffUntil = this.now() + BACKOFF_MS; this.save(); return null; } // a rate limit is a hold (back-off), not a verdict
     if (!r.ok || (r.status !== 200 && r.status !== 401 && r.status !== 403)) return null; // no verdict: only GitHub's answer about the sign-in is one
     const l = r.status === 200 && typeof r.json?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(r.json.login) ? r.json.login : "";
     this.login = { tok: key, login: l, at: this.now() };
@@ -598,7 +599,7 @@ export class Reporter {
             if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" && e !== "dev-unreachable" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
             return this.refusal(act.why, act.state);
           }
-          case "hold": return { ok: false, status: 409, error: verified === "dev-unreachable" ? SAY.devUnreachable : f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
+          case "hold": return { ok: false, status: 409, error: verified === "dev-unreachable" ? (this.s.backoffUntil > this.now() ? SAY.laterCheck : SAY.devUnreachable) : f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
           case "verify": {
             const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off"); verified = e;
             if (e === "no-manifest" && installRelease(this.d.apadDir)) this.s.manifestHeld = true; else if (!e) this.s.manifestHeld = false;

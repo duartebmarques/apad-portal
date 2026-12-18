@@ -1783,7 +1783,7 @@
     $("rep-optin").hidden = on || repCardOff; $("rep-off").hidden = on || !repCardOff; $("rep-on").hidden = !on; $("rep-stop-end").hidden = !on;
     if (on) {
       $("rep-mode-ask").checked = r.mode === "ask"; $("rep-mode-auto").checked = r.mode === "auto";
-      const noSignin = s.kind === "none" || (r.rows || []).some((x) => x.state === "signin"); // automatic mode sends only with a usable sign-in
+      const noSignin = s.kind === "none"; // automatic mode sends only with a sign-in (a row refused in one repository says so itself)
       $("rep-state").textContent = r.mode === "ask" ? "Problem reports are on: you see each report, and it is sent only when you choose Send."
         : noSignin ? "Problem reports are on, set to send automatically, but without a GitHub sign-in APAD cannot post them: each report still needs you to open it on GitHub."
         : "Problem reports are on: APAD sends them by itself.";
