@@ -133,6 +133,17 @@ export function rowState(f0: SigFacts): RowState {
   if (f.eligible === "held") return "held";
   return "ready"; // (paused: ready, but no Send goes now)
 }
+/** D123 k: the background round looks the issue up again (one search; its answer decides the row). For a row whose
+ *  state rests on what an issue said: suppressed while an issue is known (a release line's suppression too), or sent
+ *  or commented from this version on a known issue, the knowledge older than a day. Never while off, before the first
+ *  confirmation, during a back-off, nor for a security fault (a private report is never searched for). The caller
+ *  adds the cost bound: only while the fault keeps occurring (seen since the issue was last looked at), at most once a
+ *  day per signature, a few a round. */
+export function relook(f0: SigFacts): boolean {
+  const f = eff(f0);
+  if (f.mode === "off" || !f.confirmed || f.backoff || f.security || f.fresh || f.known === "none") return false;
+  return f.block === "suppressed" || (f.block === "none" && f.pending === "none" && final(f));
+}
 /** May the automatic round send this row? Only a ready one, with a usable sign-in (the round never takes the link
  *  path), never a security fault. */
 export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && f.signin === "usable" && !f.security && eff(f).block === "none" && rowState(f) === "ready";

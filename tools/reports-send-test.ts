@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { FaultJournal, fromClient, places, reportVocab, type FaultRecord } from "../server/faults";
 import { installRelease, originRepo, Reporter, textHash, unmodified, type Deps, type Facts } from "../server/reports";
-import { canSend, confirms, didFrom, previewOf, roundSends, rowState, sendStep, type Asker, type Known, type Show, type SigFacts } from "../server/report-rules";
+import { canSend, confirms, didFrom, previewOf, relook, roundSends, rowState, sendStep, type Asker, type Known, type Show, type SigFacts } from "../server/report-rules";
 import { validate, validateComment, type Vocab } from "../server/report-schema";
 import { folderFiles, pack, releaseManifest } from "../server/release";
 import { githubStandIn } from "./github-standin";
@@ -124,6 +124,14 @@ try {
     let sends = 0, combos = 0; const t0 = performance.now();
     each((f) => { combos++;
       const st = rowState(f);
+      // D123 k: the round's re-look costs nothing while the knowledge is fresh, off, unconfirmed or backing off, and
+      // never for a private report; a state resting on what an issue said is never final for ever: once the knowledge
+      // is a day old, the round looks again, or the row no longer rests on it (a stale closed issue: ready again)
+      if (relook(f) && (f.fresh || f.mode === "off" || !f.confirmed || f.backoff || f.security)) fail("a re-look only on day-old knowledge, never while off, unconfirmed, backing off or for a private report", f);
+      if (f.mode !== "off" && f.confirmed && !f.backoff && !f.security && f.known !== "none" && f.known !== "withdrawn" && f.pending === "none" && ["none", "suppressed", "dismissed"].includes(f.block) && ["suppressed", "sent", "commented"].includes(st)) {
+        const old = { ...f, fresh: false };
+        if (!relook(old) && ["suppressed", "sent", "commented"].includes(rowState(old))) fail("a state resting on an issue is never final for ever", { f, st: rowState(old) });
+      }
       if (st === "dismissed" && (doneRow(f) || f.listed === "ahead")) fail("a done or fixed row is never shown as dismissed", { f, st });
       if (f.block === "dismissed" && doneRow(f) && st !== rowState({ ...f, block: "none" })) fail("the user's don't-send leaves a done row's state as it was", { f, st });
       // a withdrawn issue (closed by the maintainers as `withdrawn`) never blocks, suppresses or marks fixed: the row,
@@ -132,7 +140,7 @@ try {
       // and a search answering withdrawn is a search answering none.
       if (f.known === "withdrawn") {
         const g: SigFacts = { ...f, known: "none", ...(f.security ? {} : { did: "nothing" as const, own: false, newer: false }) };
-        const same = st === rowState(g) && canSend(f) === canSend(g) && canSend(f, "link") === canSend(g, "link") && roundSends(f) === roundSends(g)
+        const same = st === rowState(g) && relook(f) === relook(g) && canSend(f) === canSend(g) && canSend(f, "link") === canSend(g, "link") && roundSends(f) === roundSends(g)
           && PREFS.every((p) => previewOf(f, p).show === previewOf(g, p).show && SOME_ASKERS.every((k) => sameAct(sendStep(f, k, p, false), sendStep(g, k, p, false)) && sameAct(sendStep(f, k, p, true), sendStep(g, k, p, true))));
         if (!same) fail("a withdrawn issue never blocks, suppresses or marks fixed", { f, st, g: rowState(g) });
         return;
@@ -197,7 +205,7 @@ try {
         }
       }
     });
-    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version holds, or one of the same day (order not decided), never blocks it", "a withdrawn issue never blocks, suppresses or marks fixed"];
+    const ms = Math.round(performance.now() - t0), names = ["a refused sign-in is never ready for the round", "the round sends only with a usable sign-in", "no Send offered where the last check said not eligible", "Send offered exactly when it would do something", "only a Send that posts, opens or queues confirms", "nothing asked before a confirmation", "no work for a Send that cannot go", "no comment on its own issue", "no stuck state", "a waiting state ends by time alone", "no link path without the user", "nothing posts when it must not", "every Send ends", "a user Send is the confirmation", "posted = previewed", "changed at most once", "row state agrees with the answer", "nothing done: not ready", "a fixed row offers no Send on this version", "after updating past the fix a repeat is the regression path", "a fix this version holds, or one of the same day (order not decided), never blocks it", "a withdrawn issue never blocks, suppresses or marks fixed", "a re-look only on day-old knowledge, never while off, unconfirmed, backing off or for a private report", "a state resting on an issue is never final for ever"];
     check(`the rules table: ${combos} combinations of a signature's facts, ${sends} Sends (4 askers, 2 paths, 4 search answers) in ${ms} ms hold ${names.length} invariants (${names.join("; ")})`,
       Object.keys(bad).length === 0 && combos > 3200000, JSON.stringify(bad));
   }
@@ -318,27 +326,36 @@ try {
     const rw = () => rec({ frames: [fr("ensureNewRoot")], message: "cannot withdraw", errorClass: "URIError" });
     const clock = { t: T0 }, a = reporter({ recs: [rw()], facts: { version: V_OLD }, clock }); a.r.setMode("ask");
     const s0 = await usAgain(a.r, a.sigs[0]), sig = a.sigs[0], first = gh.issues.find((i) => i.body.includes(sig))!;
+    // an install that sees it closed as not APAD's: suppressed here
+    first.state = "closed"; first.labels = ["apad-report", "not-apad"];
+    const cclock = { t: T0 }, c = reporter({ recs: [rw()], facts: { version: V_OLD }, clock: cclock }), cs = (c.r as any).s; c.r.setMode("ask"); cs.firstSendConfirmed = true;
+    await usAgain(c.r, sig); const supC = cs.suppressed.includes(sig);
     // the maintainers withdraw it; it also carries labels that would otherwise suppress it or mark it fixed
-    first.state = "closed"; first.labels = ["apad-report", "withdrawn", "not-apad", "released"]; first.comments.push({ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" } as any);
-    // an install that had this signature suppressed (the issue was seen as not APAD's, or a release said so) learns it
-    // withdrawn: the suppression goes; while it is known withdrawn, a release line listing it suppressed adds nothing
-    const c = reporter({ recs: [rw()], facts: { version: V_OLD } }), cs = (c.r as any).s, wIss = { repo: first.repo, n: first.number, url: first.html_url, state: "closed", labels: [...first.labels], at: T0 };
-    cs.suppressed.push(sig); await (c.r as any).learn(sig, wIss, null);
-    const unsup = !cs.suppressed.includes(sig);
+    first.labels = ["apad-report", "withdrawn", "not-apad", "released"]; first.comments.push({ body: "Released in v2026.12.10-ccccccc.", author_association: "OWNER", html_url: "x" } as any);
+    // the round looks again only once the knowledge is a day old and the fault was seen since; once a day; never while off
+    const searchesOf = async (r: Reporter) => { const at = gh.seen.length; await r.tick(); return reqs(at).filter((x) => x.path.startsWith("/search/issues")).length; };
+    const n0 = await searchesOf(c.r); cclock.t += D; const n1 = await searchesOf(c.r);
+    c.j.add(rw(), "again", cclock.t); c.r.setMode("off"); const nOff = await searchesOf(c.r); c.r.setMode("ask"); cs.firstSendConfirmed = true;
+    const n2 = await searchesOf(c.r), n3 = await searchesOf(c.r), rowC = ((await c.r.list()) as any).rows[0];
+    // while it is known withdrawn, a release line listing it suppressed adds nothing
     c.r.learnRelease({ state: "available", tag: V_NEW, suppressed: [sig] });
-    const notAgain = !cs.suppressed.includes(sig), rowC = ((await c.r.list()) as any).rows[0];
-    cs.issues[sig] = { ...wIss, labels: ["apad-report", "not-apad"] }; c.r.learnRelease({ state: "available", tag: V_NEW, suppressed: [sig] });
-    const otherwise = cs.suppressed.includes(sig);
-    check("a signature suppressed here, then its issue learnt as withdrawn: no longer suppressed (the row is ready); a release line listing it suppressed adds nothing while the issue is known withdrawn, and suppresses it once the issue is known as not APAD's",
-      unsup && notAgain && rowC.state === "ready" && otherwise, JSON.stringify({ unsup, notAgain, rowC: rowC.state, otherwise }));
+    check("a signature suppressed by an issue seen as not APAD's: the round looks the issue up again once the knowledge is a day old and the fault was seen since (not before, not while off, once); found withdrawn, the suppression is lifted and the row is ready; a release line then listing it suppressed adds nothing",
+      supC && n0 === 0 && n1 === 0 && nOff === 0 && n2 === 1 && n3 === 0 && !cs.suppressed.includes(sig) && rowC.state === "ready", JSON.stringify({ supC, n0, n1, nOff, n2, n3, row: rowC.state, sup: cs.suppressed.includes(sig) }));
     const b = reporter({ recs: [rw()] }); b.r.setMode("ask");
     const pb = b.r.preview(sig), at = gh.seen.length, sb = await b.r.send(sig, us(b.r, sig));
     const made = gh.issues.filter((i) => i.body.includes(sig)), second = made.find((i) => i !== first), rowB = ((await b.r.list()) as any).rows[0], postedB = posts(at).length;
-    // the install that sent the withdrawn one, from the same version, once a search has found #first withdrawn (its
-    // answer set here as a search records it: from this version nothing else asks GitHub again): the record counts as
-    // never made, so the other install's open issue is commented on (not "sent" with nothing posted)
-    (a.r as any).s.issues[sig].withdrawnNs = [first.number];
-    clock.t += D; const sa = await usAgain(a.r, sig);
+    // the install that sent the withdrawn one, from the same version (its row "sent"): the round looks again a day
+    // later while the fault keeps occurring, finds it withdrawn, and the record counts as never made: the other
+    // install's open issue is commented on (not "sent" with nothing posted)
+    const rowA0 = ((await a.r.list()) as any).rows[0].state;
+    clock.t += D; a.j.add(rw(), "again", clock.t); const na = await searchesOf(a.r), rowA = ((await a.r.list()) as any).rows[0].state;
+    const sa = await usAgain(a.r, sig);
+    // the maintainers reinstate it: the next look counts the record again, so nothing goes on this install's own issue
+    first.state = "open"; first.labels = ["apad-report"]; const cFirst = first.comments.length;
+    clock.t += D; a.j.add(rw(), "third", clock.t); const nb = await searchesOf(a.r), rowA2 = ((await a.r.list()) as any).rows[0];
+    const again = await a.r.send(sig, { user: true }), postedOwn = first.comments.length !== cFirst;
+    check("the install that sent an issue later withdrawn, from the same version: a day later, with the fault seen again, the round looks again (one search), the row is ready to comment on the other install's open issue; once the maintainers reinstate the withdrawn one, the next look counts it as this install's again and nothing is posted on it",
+      rowA0 === "sent" && na === 1 && rowA === "ready" && nb === 1 && rowA2.state === "commented" && rowA2.issue?.n === first.number && !postedOwn, JSON.stringify({ rowA0, na, rowA, nb, rowA2: rowA2.state, n: rowA2.issue?.n, again, postedOwn }));
     check("an issue closed as withdrawn (also labelled not-apad and released) counts as no issue: another install's preview is the full report and its Send opens a new issue (not suppressed, no fix on its way, no comment on the withdrawn one); the row links the new issue; the install that sent the withdrawn one comments on the new issue, from the same version",
       s0.ok && s0.state === "sent" && pb.ok && pb.preview.show === "report" && sb.ok && sb.state === "sent" && made.length === 2 && !!second && second.state === "open" && first.comments.length === 1
         && rowB.state === "sent" && rowB.issue?.n === second.number && !((b.r as any).s.suppressed as string[]).includes(sig) && postedB === 1 && sa.ok && sa.state === "commented" && second.comments.length === 1,

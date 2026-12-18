@@ -35,6 +35,9 @@ import * as Rules from "./report-rules";
 
 export type Mode = "off" | "ask" | "auto";
 export const MODES: Mode[] = ["off", "ask", "auto"];
+/** D123 k: the most searches one background round makes (the link path's and the re-looks together): GitHub's search
+ *  allows 10 a minute without a sign-in, and the round runs once a minute. */
+const ROUND_SEARCHES = 5;
 export const DAY_ISSUES = 3, DAY_COMMENTS = 10, BACKOFF_MS = 3600_000, OUTBOX_MS = 15 * 60_000, LINK_SEARCH_MS = 60_000, LINK_KEEP_MS = 7 * 86400_000, LINK_BODY_MAX = 6000;
 /** A row's state (SPEC D123 e): the stable keys the page uses, with their words. */
 export const STATE_TEXT = {
@@ -742,6 +745,8 @@ export class Reporter {
   private lastLinkSearch = 0;
   private linkCursor = 0;
   private busy = false;
+  /** D123 k: when each signature was last looked up again by the round (at most once a day each, in this run) */
+  private relookAt = new Map<string, number>();
   /** One background round (the server calls it every minute, at start, and after a fault was kept): link-path issues
    *  found by search (5 a round, in turn), the outbox (at start and every 15 min while not empty), and the rows the
    *  table lets the automatic mode send (report-rules roundSends). Nothing while off. */
@@ -749,12 +754,13 @@ export class Reporter {
     if (this.busy || this.s.mode === "off") return;
     this.busy = true;
     try {
-      const now = this.now();
+      const now = this.now(); let searches = 0;
       for (const [sig, x] of Object.entries(this.s.opened)) if (now - x.at > LINK_KEEP_MS) delete this.s.opened[sig]; // L7: expired ones first
       const opened = Object.entries(this.s.opened).filter(([, x]) => !x.private && !x.existing);
       if (opened.length && now - this.lastLinkSearch >= LINK_SEARCH_MS && this.s.backoffUntil <= now) {
         this.lastLinkSearch = now;
-        const start = this.linkCursor % opened.length, take = [...opened.slice(start), ...opened.slice(0, start)].slice(0, 5); // L7: in turn
+        const start = this.linkCursor % opened.length, take = [...opened.slice(start), ...opened.slice(0, start)].slice(0, ROUND_SEARCHES); // L7: in turn
+        searches += take.length;
         this.linkCursor = start + take.length;
         for (const [sig, x] of take) {
           if (this.s.mode === "off") break;
@@ -770,6 +776,21 @@ export class Reporter {
         if (!this.faultRow(x.sig) || (x.by === "auto" && this.s.mode !== "auto")) { this.unqueue(x.sig); continue; } // C1
         await this.send(x.sig, { user: x.by === "user", outbox: true, ...(x.hash ? { hash: x.hash } : {}) });
       }
+      // D123 k: a row resting on what an issue said is looked at again once the knowledge is a day old, while the
+      // fault keeps occurring (seen since the last look): the search's answer decides (withdrawn: no issue, the
+      // suppression it gave lifted; still not APAD's: stays suppressed, known afresh)
+      for (const r of this.d.journal.rows(this.now())) {
+        if (searches >= ROUND_SEARCHES || this.s.mode === "off" || this.s.backoffUntil > this.now()) break;
+        const iss = this.s.issues[r.sig], last = this.relookAt.get(r.sig);
+        if (!iss || !(r.lastSeen > iss.at) || (last !== undefined && this.now() - last < REFRESH_MS) || !Rules.relook(this.factsOf(r, "yes" /* relook does not read it: nothing is asked for it */))) continue;
+        this.relookAt.set(r.sig, this.now()); searches++;
+        const a = this.signIn(), use = a && !this.refusedNow(a) ? a : null;
+        const found = await this.search(this.repoFor(r.component), r.sig, use);
+        if (this.s.mode === "off") break;
+        if (!found.ok) { if (found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS; continue; } // (asked again tomorrow)
+        await this.learn(r.sig, found.issue, use);
+      }
+      this.save();
       if (this.s.mode !== "auto") return;
       const ef = await this.eligibleFact();
       for (const r of this.d.journal.rows(this.now())) {
