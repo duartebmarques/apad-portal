@@ -270,6 +270,25 @@ try {
     check("cut off after done, before the deletes: the update is done, nothing offered as staged; the next stage removes the set-aside copy",
       okG && cut2 && version() === "test-G" && info4.update?.state === "done" && !core4.staged && left4 && sH.status === 200 && !existsSync(spent),
       JSON.stringify({ okG, cut2, v: version(), update: info4.update ?? null, staged: core4.staged ?? null, left4, sH: sH.status, spent: existsSync(spent) }));
+    // the staging folder cannot be set aside (another program holds a file in it): still nothing offered after done,
+    // and a cut-off before done still leaves the copy for Retry
+    const okH0 = await restartVia("/api/update/apply", "done"); // H (staged above) goes in: a clean start for these two
+    const I = newer("newer I", "test-I", (d) => writeFileSync(join(d, "docs", "added-by-i.txt"), "new in I\n"));
+    await api("/api/update/stage", "POST", { source: I }); writeFileSync(cutFile, "rename-fails\ndone");
+    const okI = await restartVia("/api/update/apply", "done"); const cut3 = await swapGone(); rmSync(cutFile, { force: true });
+    const core5 = (await api("/api/update/core")).j, inPlace = existsSync(join(U, "staging", "program-manifest.json"));
+    check("the staging folder cannot be set aside, cut off after done: the version just installed is not offered as staged",
+      okH0 && okI && cut3 && version() === "test-I" && inPlace && !core5.staged && core5.last?.state === "done", JSON.stringify({ okH0, okI, cut3, v: version(), inPlace, staged: core5.staged ?? null, last: core5.last?.state }));
+    const J = newer("newer J", "test-J", (d) => writeFileSync(join(d, "docs", "added-by-j.txt"), "new in J\n")), TI = tree(A);
+    const sJ = await api("/api/update/stage", "POST", { source: J }); writeFileSync(cutFile, "rename-fails\nset-aside");
+    const aJ = await api("/api/update/apply", "POST"); const cut4 = await swapGone(), j4 = journal()?.state;
+    cli("stop"); await until(() => !pidNow(), 10000); rmSync(cutFile, { force: true });
+    const st5 = cli("start", "-d"); pids.add(pidNow());
+    const core6 = (await api("/api/update/core")).j, back6 = diff(TI, tree(A), true);
+    const okJ = await restartVia("/api/update/apply", "done");
+    check("the staging folder cannot be set aside, cut off before done: the next start puts the previous version back, the staged copy is offered again and Retry puts it in",
+      sJ.status === 200 && aJ.status === 200 && cut4 && j4 === "placed" && st5.code === 0 && core6.last?.state === "rolledback" && core6.staged?.version === "test-J" && back6.length === 0 && okJ && version() === "test-J",
+      JSON.stringify({ sJ: sJ.status, aJ: aJ.status, cut4, j4, start: st5.out.slice(-200), last: core6.last?.state, staged: core6.staged ?? null, back6, okJ, v: version(), apply: lastApply }));
   }
 
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
