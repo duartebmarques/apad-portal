@@ -272,10 +272,12 @@ setInterval(() => {}, 1000);
     const autoNone = await p.waitFor(`/without a GitHub sign-in/.test(document.getElementById('rep-state').textContent)`, 5000);
     await p.ev(`(()=>{ window.__repTweak = (j) => { if (j.rows[0]) j.rows[0].state = "signin"; }; const el = document.getElementById('rep-mode-auto'); el.dispatchEvent(new Event('change')); return 1; })()`);
     const autoRow = await p.waitFor(`/sends them by itself/.test(document.getElementById('rep-state').textContent)`, 5000);
+    await p.ev(`(()=>{ window.__repTweak = (j) => { j.signin.refused = true; for (const x of j.rows) x.state = "signin"; }; const el = document.getElementById('rep-mode-auto'); el.dispatchEvent(new Event('change')); return 1; })()`);
+    const autoRefused = await p.waitFor(`/did not accept the saved sign-in/.test(document.getElementById('rep-state').textContent) && !/sends them by itself/.test(document.getElementById('rep-state').textContent) && /did not accept the saved sign-in/.test(document.getElementById('rep-signin').textContent) && !/posted under your GitHub account/.test(document.getElementById('rep-signin').textContent)`, 5000);
     await p.ev(`(()=>{ window.__repTweak = null; const el = document.getElementById('rep-mode-ask'); el.checked = true; el.dispatchEvent(new Event('change')); return 1; })()`);
     const backAsk = await p.waitFor(`/only when you choose Send/.test(document.getElementById('rep-state').textContent)`, 5000);
-    check("problem reports page: automatic mode without any GitHub sign-in says each report still needs you to open it on GitHub; with a sign-in, one row refused in one repository leaves it saying APAD sends them by itself",
-      autoNone && autoRow && backAsk, JSON.stringify({ autoNone, autoRow, backAsk, text: await p.ev(`document.getElementById('rep-state').textContent`) }));
+    check("problem reports page: automatic mode without any GitHub sign-in says each report still needs you to open it on GitHub; with a sign-in, one row refused in one repository leaves it saying APAD sends them by itself; a sign-in GitHub refused everywhere (signin.refused) says so in the state line and the account line",
+      autoNone && autoRow && autoRefused && backAsk, JSON.stringify({ autoNone, autoRow, autoRefused, backAsk, text: await p.ev(`document.getElementById('rep-state').textContent`) }));
 
     // ---- Stop reporting: asked first, then off; the choice to turn them on again ----
     await p.ev(`(()=>{document.getElementById('rep-stop').click();return 1})()`);

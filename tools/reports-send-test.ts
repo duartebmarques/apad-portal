@@ -716,6 +716,20 @@ try {
     check("a rate-limit 403 at a checkout's login lookup: held (not 'owns APAD'), a back-off, no login or verdict kept, the outbox entry stays; after the back-off the next Send asks again and sends",
       !s1.ok && s1.state === "held" && !/owns APAD/.test(s1.error) && back && !cached && kept === undefined && stays && asked && s2.ok, JSON.stringify({ s1, back, cached, kept, stays, s2, asked }));
   }
+  { // a list whose login lookup is answered with a rate limit: the back-off it starts is in that very answer (header and rows)
+    const { r, clock } = reporter({ recs: [uniq()], deps: { apadDir: makeInstall(join(base, "install-l1")) } }); r.setMode("ask"); (r as any).s.firstSendConfirmed = true;
+    gh.fail("GET", /^\/user$/, 403, { message: "API rate limit exceeded for user" });
+    const l: any = await r.list(), bo = (r as any).s.backoffUntil;
+    check("L1: a list whose login lookup meets a rate limit carries pausedUntil = the back-off it started, and its rows were judged with that back-off (same snapshot)",
+      bo > clock.t && l.pausedUntil === bo && l.rows.length === 1, JSON.stringify({ bo, p: l.pausedUntil, rows: l.rows.map((x: any) => x.state) }));
+  }
+  { // a sign-in GitHub refused (401) as a whole: GET /api/reports says so; one repository's cannot-file mark does not
+    const { r, sigs } = reporter({ recs: [uniq()] }); r.setMode("ask"); (r as any).s.firstSendConfirmed = true;
+    const l0: any = await r.list();
+    (r as any).refused401.add(createHash("sha256").update(TOKEN).digest("hex"));
+    const l1: any = await r.list();
+    check("L2: signin.refused only while the sign-in as a whole is refused (401); absent before", l0.signin.refused === undefined && l1.signin.refused === true && sigs.length === 1, JSON.stringify({ s0: l0.signin, s1: l1.signin }));
+  }
   { // Undo of "Not this one" / "Never this kind"
     const recs = [uniq(), uniq({ kind: "update", frames: [], message: "cannot swap", errorClass: "Unknown" })];
     const { r, sigs } = reporter({ recs }); r.setMode("ask");

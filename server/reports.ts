@@ -396,9 +396,11 @@ export class Reporter {
   }
   /** GET /api/reports */
   async list(): Promise<object> {
-    const now = this.now(), e0 = await this.eligible(), notE = e0 === "unchecked" ? null : e0, a = this.signIn(), paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
+    const now = this.now(), a = this.signIn();
     const login = a && this.s.mode !== "off" && this.s.firstSendConfirmed ? await this.loginOf(a) : ""; // C4: never before the first confirmation
-    const ef = await this.eligibleFact();
+    const e0 = await this.eligible(), notE = e0 === "unchecked" ? null : e0, ef = await this.eligibleFact();
+    // after the last call that can start a back-off (the login lookup): the header and the rows see the same back-off
+    const paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
     const rows: ReportRow[] = this.d.journal.rows(now).map((r) => {
       const f = this.factsOf(r, ef), state = this.stateFrom(r, f), iss = this.s.issues[r.sig];
       // a user's Send could do something now (their click is the confirmation)
@@ -407,7 +409,7 @@ export class Reporter {
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
         ...(iss ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
-    return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}) },
+    return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}), ...(this.refusedNow(a) ? { refused: true } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
       ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
       rows, sent: this.s.sent.slice(-200).reverse() };

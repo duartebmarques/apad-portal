@@ -1783,12 +1783,14 @@
     $("rep-optin").hidden = on || repCardOff; $("rep-off").hidden = on || !repCardOff; $("rep-on").hidden = !on; $("rep-stop-end").hidden = !on;
     if (on) {
       $("rep-mode-ask").checked = r.mode === "ask"; $("rep-mode-auto").checked = r.mode === "auto";
+      const REFUSED = "GitHub did not accept the saved sign-in: each report needs you to open it on GitHub, or sign in again in Sign-in & secrets.";
       const noSignin = s.kind === "none"; // automatic mode sends only with a sign-in (a row refused in one repository says so itself)
       $("rep-state").textContent = r.mode === "ask" ? "Problem reports are on: you see each report, and it is sent only when you choose Send."
+        : s.refused ? `Problem reports are on, set to send automatically, but ${REFUSED}` // the sign-in as a whole was refused (401)
         : noSignin ? "Problem reports are on, set to send automatically, but without a GitHub sign-in APAD cannot post them: each report still needs you to open it on GitHub."
         : "Problem reports are on: APAD sends them by itself.";
       $("rep-first").hidden = r.mode !== "auto" || r.firstSendConfirmed;
-      $("rep-signin").textContent = s.kind === "settings" ? `Reports are posted under your GitHub account (${s.login || "the one saved in Sign-in & secrets"}).`
+      $("rep-signin").textContent = s.refused ? REFUSED : s.kind === "settings" ? `Reports are posted under your GitHub account (${s.login || "the one saved in Sign-in & secrets"}).`
         : s.kind === "cli" ? `Reports are posted under your GitHub account (${s.login || "the one this computer is signed in to GitHub with"}).`
         : "Reports are posted under your GitHub account: there is no GitHub sign-in here, so each report opens on GitHub in your browser, already filled in, for you to post there.";
       const u = r.unchecked || {};
