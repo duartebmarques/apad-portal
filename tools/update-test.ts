@@ -74,7 +74,7 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
   APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
   APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
-const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
 const api = async (p: string, method = "GET", b?: unknown) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
@@ -105,7 +105,8 @@ try {
   writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: fake-update-test-token-${Date.now()}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
   writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
   const st = cli("start", "-d"); pids.add(pidNow());
-  if (st.code !== 0) throw new Error(`the install did not start: ${st.out}`);
+  // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
+  if (st.code !== 0) throw new Error(`the install did not start (${st.ms} ms): ${st.out} | server.log: ${read(join(STATE, "server.log")).slice(-1500) || "(empty)"}`);
   const P0 = personalTree(), T0 = tree(A);
 
   // ---- newer versions ----
