@@ -35,7 +35,9 @@ const reset = () => { issues = new Map(); comments = new Map(); labels = new Map
 const open = (n: number, title: string, body: string, user = person("alice"), extra: Partial<SIssue> = {}) => { issues.set(n, { number: n, title, body, state: "open", state_reason: null, user, labels: [], closed_at: null, closed_by: null, ...extra }); comments.set(n, []); };
 const say = (n: number, body: string, user: any = person("carol")) => comments.get(n)!.push({ id: nextComment++, body, user, created_at: now() });
 const close = (n: number, by: any, ...ls: string[]) => { const i = issues.get(n)!; i.state = "closed"; i.closed_at = now(); i.closed_by = by; i.labels.push(...ls); };
-const PERMS: Record<string, string> = { maint: "write", owner: "admin", reader: "read" };
+const PERMS: Record<string, string> = { maint: "write", owner: "admin", reader: "read", mallory: "read", nobody: "none" };
+/** the permission read refused or answered oddly for these logins (status, answer) */
+const PERM_FAIL: Record<string, [number, unknown]> = { ghost: [404, { message: "Not Found" }], forbid: [403, { message: "Resource not accessible by integration" }], broken: [500, { message: "Server Error" }], odd: [200, { role_name: "write" }] };
 const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   const u = new URL(req.url), p = u.pathname.replace(/^\/repos\/test-owner\/demo/, ""), page = Number(u.searchParams.get("page") ?? "1");
   auth.add(req.headers.get("authorization") ?? "-");
@@ -49,6 +51,7 @@ const api = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   if (req.method === "GET" && p === "/issues") return j(pageOf([...issues.values()].filter((i) => i.state === u.searchParams.get("state") && (!u.searchParams.get("labels") || i.labels.includes(u.searchParams.get("labels")!))).map(view)));
   if (req.method === "GET" && p === "/labels") return j(pageOf([...labels.keys()].map((name) => ({ name }))));
   if (req.method === "POST" && p === "/labels") { if (labels.has(body.name)) return j({ message: "exists" }, 422); labels.set(body.name, body.color); return j({ name: body.name }, 201); }
+  if ((m = p.match(/^\/collaborators\/([^/]+)\/permission$/)) && req.method === "GET" && PERM_FAIL[m[1]]) return j(PERM_FAIL[m[1]][1], PERM_FAIL[m[1]][0]);
   if ((m = p.match(/^\/collaborators\/([^/]+)\/permission$/)) && req.method === "GET") return PERMS[m[1]] ? j({ permission: PERMS[m[1]] }) : j({ message: "Not Found" }, 404);
   if ((m = p.match(/^\/issues\/comments\/(\d+)$/)) && req.method === "DELETE") { for (const cs of comments.values()) { const k = cs.findIndex((c) => c.id === Number(m![1])); if (k >= 0) { cs.splice(k, 1); return j(null, 204); } } return j({}, 404); }
   if ((m = p.match(/^\/issues\/comments\/(\d+)$/)) && req.method === "PATCH") { for (const cs of comments.values()) for (const c of cs) if (c.id === Number(m[1])) { c.body = body.body; return j(c); } return j({}, 404); }
@@ -195,6 +198,21 @@ try {
     const other = R.build(input({ errorClass: "RangeError" }), V, PL); issues.get(1)!.title = other.title; issues.get(1)!.body = other.body; await run(1);
     check("a report with a merged duplicate changes signature: the merged one is released and followed on its own",
       issues.get(1)!.state === "open" && issues.get(2)!.state === "open" && !botSaid(1).some((b) => b.startsWith("<!-- apad-dup v1 ")), `${issues.get(2)!.state} ${botSaid(1).map((b) => b.split("\n")[0]).join(",")}`);
+  }
+  { // the closer's permission cannot be read: nothing is done to the issue; a clear answer later reopens it
+    const out: string[] = [];
+    for (const who of Object.keys(PERM_FAIL)) {
+      reset(); open(1, REPORT.title, REPORT.body); await run(1); close(1, person(who)); const w = writes.length, did = await run(1);
+      out.push(`${who}:${issues.get(1)!.state}:${writes.length - w}:${did.some((l) => l.includes("the closer's permission could not be read"))}`);
+    }
+    reset(); open(1, REPORT.title, REPORT.body); await run(1); close(1, person("ghost")); await run(1);
+    const still = issues.get(1)!.state;
+    PERMS.ghost = "read"; delete PERM_FAIL.ghost; await sweep(); // the sweep visits the closed report again and now has an answer
+    const swept = issues.get(1)!.state, said = botSaid(1).filter((b) => b.startsWith(X.REOPEN_MARK)).length;
+    PERM_FAIL.ghost = [404, { message: "Not Found" }]; delete PERMS.ghost;
+    reset(); open(1, REPORT.title, REPORT.body); await run(1); close(1, person("nobody")); await run(1);
+    check("a stranger's close whose permission cannot be read (404, 403, 500, an answer without a permission): left closed, nothing written, one fixed line; the sweep asks again and a clear read reopens it with the comment once; a clear none reopens too",
+      out.every((x) => x.endsWith(":closed:0:true")) && still === "closed" && swept === "open" && said === 1 && issues.get(1)!.state === "open", `${out.join(" ")} ${still} ${swept} ${said}`);
   }
   { // withdrawn: a maintainer's closing label that says nothing about the problem
     reset(); open(1, REPORT.title, REPORT.body); await run(1);

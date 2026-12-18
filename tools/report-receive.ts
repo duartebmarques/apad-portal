@@ -20,8 +20,11 @@
 //  - withdrawn (a maintainer's closing label that says nothing about the problem, such as a test report): a closing
 //    label like the others, never a merge target (an open withdrawn one neither), and the reports merged into it are
 //    released to be followed on their own; installs treat it as no issue (server/reports.ts);
-//  - closed by an account that is neither the workflow nor one with write permission (unknown = none), with no
-//    closing state label → reopened with a fixed comment, once per close (a stranger cannot bury a report);
+//  - closed by an account that is neither the workflow nor one with write permission, with no closing state label →
+//    reopened with a fixed comment, once per close (a stranger cannot bury a report). Only a clear answer reopens
+//    (GitHub gives the closer's permission as read or none); when the permission cannot be read (an error, a refusal,
+//    an answer of another shape) nothing is done and one fixed line says so: the issue's next event, or the sweep
+//    (which also visits closed reports with no closing label), asks again;
 //  - an older OPEN report with the same signature → there a comment naming the other reporter's version and system
 //    (once per issue), here a fixed comment linking it, and this one closed;
 //  - merged reports stay merged only while the issue they went to holds a valid report of their signature: when it
@@ -88,6 +91,8 @@ export interface Gh {
   openReports(): Promise<Issue[]>;
   /** every open issue (the sweep) */
   openIssues(): Promise<Issue[]>;
+  /** closed issues labelled apad-report (the sweep looks again at those closed without a closing label) */
+  closedReports(): Promise<Issue[]>;
   labels(): Promise<Set<string>>;
   createLabel(name: string, color: string, description: string): Promise<void>;
   addLabels(n: number, names: string[]): Promise<void>;
@@ -96,8 +101,8 @@ export interface Gh {
   editComment(id: number, body: string): Promise<void>;
   deleteComment(id: number): Promise<void>;
   setState(n: number, state: "open" | "closed", reason: "not_planned" | "reopened"): Promise<void>;
-  /** may this login write to the repository? false when it cannot be told */
-  canWrite(login: string): Promise<boolean>;
+  /** may this login write to the repository? null when it cannot be told (an error or an answer of another shape) */
+  canWrite(login: string): Promise<boolean | null>;
 }
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
@@ -121,6 +126,7 @@ export function restGh(base: string, repo: string, token: string): Gh {
     comments: async (n) => (await pages(`/issues/${n}/comments`)).map((c) => ({ id: Number(c.id), body: String(c.body ?? ""), user: user(c.user), created_at: String(c.created_at ?? "") })),
     openReports: async () => (await pages(`/issues?state=open&labels=apad-report`)).map(toIssue).filter((i) => !i.pull_request),
     openIssues: async () => (await pages(`/issues?state=open`)).map(toIssue).filter((i) => !i.pull_request),
+    closedReports: async () => (await pages(`/issues?state=closed&labels=apad-report`)).map(toIssue).filter((i) => !i.pull_request),
     labels: async () => new Set((await pages(`/labels`)).map((l) => String(l.name))),
     createLabel: async (name, color, description) => { await call("POST", `/labels`, { name, color, description }, true); }, // 422: made meanwhile
     addLabels: async (n, names) => { await call("POST", `/issues/${n}/labels`, { labels: names }); },
@@ -130,8 +136,10 @@ export function restGh(base: string, repo: string, token: string): Gh {
     deleteComment: async (id) => { await call("DELETE", `/issues/comments/${id}`, undefined, true); },
     setState: async (n, state, reason) => { await call("PATCH", `/issues/${n}`, { state, state_reason: reason }); },
     canWrite: async (login) => {
-      if (!LOGIN_RE.test(login)) return false;
-      try { const j = await call("GET", `/collaborators/${login}/permission`, undefined, true); return j?.permission === "admin" || j?.permission === "write"; } catch { return false; }
+      if (!LOGIN_RE.test(login)) return null; // (GitHub gives no login of another shape: not an answer)
+      let j: any; try { j = await call("GET", `/collaborators/${login}/permission`); } catch { return null; } // a refusal (403, 404), an error, no answer
+      const p = j?.permission; // the legacy base roles: admin, write (maintain too), read (triage too), none
+      return p === "admin" || p === "write" ? true : p === "read" || p === "none" ? false : null;
     },
   };
 }
@@ -225,7 +233,9 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
     const mark = `${REOPEN_MARK} closed_at=${String(is.closed_at).replace(/[^0-9TZ:.-]/g, "")} -->`;
     // the comment records the decision for this close; a run that stopped after it finishes the reopening
     const decided = ours(mark).length > 0;
-    if (decided || !(is.closed_by && await gh.canWrite(is.closed_by.login))) {
+    const may = decided ? false : is.closed_by ? await gh.canWrite(is.closed_by.login) : null;
+    if (may === null) say("left closed: the closer's permission could not be read; asked again at the next run");
+    else if (!may) {
       if (!decided) await gh.comment(n, `${mark}\n${REOPEN_TEXT}\n`);
       await gh.setState(n, "open", "reopened"); is.state = "open"; say("reopened: closed by an account that does not triage reports");
     }
@@ -280,10 +290,13 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
   return did;
 }
 
-/** The sweep: every open issue whose body starts with the report marker, reconciled in number order. */
+/** The sweep: every open issue whose body starts with the report marker, then the closed reports closed by someone
+ *  other than the workflow with no closing label (a close whose closer's permission could not be read before),
+ *  reconciled in number order. */
 export async function sweep(ctx: Ctx): Promise<string[]> {
   const did: string[] = [];
   for (const i of (await ctx.gh.openIssues()).filter((x) => isReport(x.body)).sort((a, b) => a.number - b.number)) did.push(...await reconcile(i.number, ctx));
+  for (const i of (await ctx.gh.closedReports()).filter((x) => isReport(x.body) && !isBot(x.closed_by) && !CLOSING.some((s) => x.labels.includes(s)) && !x.labels.includes("invalid-report")).sort((a, b) => a.number - b.number)) did.push(...await reconcile(i.number, ctx));
   return did;
 }
 
