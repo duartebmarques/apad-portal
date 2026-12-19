@@ -71,7 +71,7 @@ function testSet(): string[] {
   const f = process.env.APAD_TEST === "1" ? process.env.APAD_TEST_SWAP_CUTFILE : ""; if (!f) return [];
   try { return readFileSync(f, "utf8").split(/\s+/).filter(Boolean); } catch { return []; }
 }
-function testCut(step: string) { if (testSet().includes(`cut:${step}`)) process.exit(9); }
+function testCut(step: string) { if (testSet().includes(`cut:${step}`)) { log(`exit 9: the test cut it after ${step}`); process.exit(9); } }
 function testFail(step: string) { if (testSet().includes(`fail:${step}`)) throw Object.assign(new Error(`test: ${step} fails`), { code: "EIO" }); }
 function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
@@ -257,4 +257,5 @@ async function crashed(apad: string, e: unknown): Promise<number> {
   return 1;
 }
 
-if (import.meta.main) { const apad = process.argv[2] ?? join(import.meta.dir, "..", ".."); void run(apad).catch((e) => crashed(apad, e)).then((c) => process.exit(c)); } // no top-level await: update-core.ts require()s this file
+// every exit says its code and the journal's state in swap.log: a later start can tell how the swapper ended
+if (import.meta.main) { const apad = process.argv[2] ?? join(import.meta.dir, "..", ".."); void run(apad).catch((e) => crashed(apad, e)).then((c) => { log(`exit ${c}: journal ${readJournal(apad)?.state ?? "unreadable"}${readJournal(apad)?.error ? ` (${readJournal(apad)!.error})` : ""}`); process.exit(c); }); } // no top-level await: update-core.ts require()s this file

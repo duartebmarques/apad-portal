@@ -94,7 +94,9 @@ let lastApply: unknown = null; // the answer of the last apply/undo, named in a 
 async function restartVia(path: string, want: string): Promise<boolean> {
   const before = pidNow(), r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
-  const ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 150000 : 60000);
+  const t0 = Date.now(), ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 150000 : 60000);
+  // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
+  if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
   pids.add(pidNow()); return ok;
 }
 
@@ -266,6 +268,7 @@ try {
       const ap = await api("/api/update/apply", "POST"); const gone = await swapGone();
       const jAfter = journal()?.state; let busyDead = false; try { busyDead = (await api("/api/update/core")).j.busy === true; } catch {}
       rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
+      const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
       const st = cli("start", "-d"); pids.add(pidNow());
       const core = (await api("/api/update/core")).j, v = version();
       const rolled = c === "fail:done" || c === "cut:alive"; // not recorded as done: put back (I2 then applies)
@@ -277,7 +280,7 @@ try {
       if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
       if (busyDead || core.busy) why.push(`I5: busy ${busyDead}/${core.busy}`);
       if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
-      if (why.length) bad.push(`${c}: ${why.join("; ")} | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-200))}`);
+      if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
     }
     check(`finish sequence: each of its ${SWm.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
     // I6: what is staged after a finished update is a new offer, whatever its version string says
@@ -285,7 +288,7 @@ try {
     const offerAndApply = async (label: string, src: string, mark: string) => {
       const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
       const has = existsSync(join(A, "docs", mark));
-      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${said(sg)} at the stage call ${atStage}; offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)}`);
+      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${said(sg)} at the stage call ${atStage}; offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)} swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-300))}`);
     };
     const cur = version() === "test-X" ? X : Y; writeFileSync(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt"), "damaged\n");
     await offerAndApply("the installed release staged again (to repair a damaged file)", cur, "added-by-" + (cur === X ? "x" : "y") + ".txt");
