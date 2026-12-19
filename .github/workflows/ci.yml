@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: the playbook at the commit this branch points at (public; the rules-update test compares its fixtures)
+        run: git submodule update --init --quiet
       - name: Bun (official installer)
         run: |
           curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
@@ -62,6 +64,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: the playbook at the commit this branch points at (public; the rules-update test compares its fixtures)
+        run: git submodule update --init --quiet
       - name: Bun (official installer)
         shell: pwsh
         run: |

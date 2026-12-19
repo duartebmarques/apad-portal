@@ -53,7 +53,7 @@ function handmade(gitRepo = true): string {
 }
 const fixture = (name: string, gitRepo = true) => (HAVE_SUB ? age(name, gitRepo) : handmade(gitRepo));
 const AGES = HAVE_SUB ? ["before-history", "v1", "v2", "v4"] : ["handmade"];
-const mk = () => new ProjectUpdates({ state: join(base, "state"), backups: join(base, "backups"), pb: () => PB, busy: (d) => busyFor === d ? "Session 1" : null });
+const mk = (retryMs = 0) => new ProjectUpdates({ state: join(base, "state"), backups: join(base, "backups"), pb: () => PB, busy: (d) => busyFor === d ? "Session 1" : null, retryMs });
 let busyFor = "";
 const proj = (d: string) => ({ name: basename(d), path: d });
 const head = (d: string) => g(d, "rev-parse", "HEAD").out;
@@ -70,7 +70,10 @@ try {
     check("Python 3 is needed for the rest of this test", false, "not found");
     throw "done";
   }
-  check(`the age fixtures come from the playbook's own tests/fixtures/ages (${HAVE_SUB ? "submodule present" : "no submodule here: projects made by this test"})`, true);
+  // a development checkout or a hosted run must compare the four ages byte for byte: their absence is a failure there;
+  // only a plain copy of APAD (no .git, no playbook) falls back to projects made by this test
+  const devCheckout = existsSync(join(APAD_DIR, ".git"));
+  check(`the four ages of the playbook's tests/fixtures/ages are compared (${HAVE_SUB ? "submodule present" : devCheckout ? "MISSING: check the playbook submodule out (git submodule update --init)" : "a plain copy without the playbook: projects made by this test"})`, HAVE_SUB || !devCheckout);
 
   // ---- 1. each age: brought up to date by itself, nothing of the user's changed ----
   for (const a of AGES) {
@@ -183,6 +186,65 @@ try {
     await wait(d11, () => writeFileSync(lockF, `pid=${process.pid} start=${Math.floor(Date.now() / 1000)} limit=30 owner=test\n`), /Another update .* is running/, "another update holds the project's lock: waiting (retry later, not a failure)");
     rmSync(lockF, { force: true });
     check("... and once the lock is gone the next scan updates it", (await pu.refresh(proj(d11), { auto: true })).state === "up-to-date");
+  }
+
+  // ---- a project two levels inside its repository; other staged work in that repository; a held index.lock ----
+  {
+    const pu = mk(), repo = join(base, "p", `mono-${++n}`); mkdirSync(repo, { recursive: true });
+    g(repo, "init", "-q"); writeFileSync(join(repo, "top.txt"), "top\n"); writeFileSync(join(repo, "other.txt"), "other\n");
+    const sub = join(repo, "apps", "web"); mkdirSync(join(sub, ".."), { recursive: true });
+    require("node:fs").renameSync(fixture(AGES[0], false), sub);
+    g(repo, "add", "-A"); g(repo, "commit", "-qm", "mono");
+    writeFileSync(join(repo, "other.txt"), "other, staged\n"); g(repo, "add", "other.txt"); // the user's own staged work elsewhere
+    const clean = () => g(repo, "status", "--porcelain", "--", "apps/web").out === "";
+    const stagedOther = () => g(repo, "diff", "--cached", "--name-only").out === "other.txt";
+    const h0 = head(repo), e1 = await pu.refresh(proj(sub), { auto: true });
+    const added = e1.last?.files.find((f) => !f.existed)?.path ?? "";
+    const inHead = (p: string) => g(repo, "ls-tree", "--name-only", "HEAD", "--", `apps/web/${p}`).out !== "";
+    const c1 = g(repo, "show", "--name-only", "--format=", "HEAD").out.split("\n").filter(Boolean);
+    check("a project two levels inside its repository: updated in one commit of only its own paths, the user's staged work elsewhere neither swept in nor unstaged, its paths clean",
+      e1.state === "up-to-date" && !!e1.last?.commit && g(repo, "rev-parse", "HEAD~1").out === h0 && c1.every((f) => f.startsWith("apps/web/")) && !!added && inHead(added) && clean() && stagedOther(), { e1: e1.state, c1, st: g(repo, "status", "--porcelain").out });
+    const u = await pu.undo(proj(sub));
+    check("... undo there removes the file it added from the history too (one new commit), its paths clean, the staged work still staged",
+      "ok" in u && u.restored.includes(added) && !inHead(added) && !existsSync(join(sub, added)) && clean() && stagedOther() && g(repo, "rev-list", "--count", "HEAD").out === "3", { u, st: g(repo, "status", "--porcelain").out });
+    const e2 = await pu.refresh(proj(sub), { force: true, auto: false });
+    const a2 = await pu.apply(proj(sub), e2.hash!, []);
+    check("... and updating again after the undo works the same way", "ok" in a2 && a2.entry.state === "up-to-date" && inHead(added) && clean() && stagedOther(), { a2, st: g(repo, "status", "--porcelain").out });
+
+    const d = fixture(AGES[0]), lock = join(d, ".git", "index.lock"), hd = head(d), idx0 = g(d, "ls-files", "-s", "--", "CLAUDE.md").out;
+    writeFileSync(lock, ""); // another git program holds the index for longer than APAD waits
+    const e3 = await pu.refresh(proj(d), { auto: true });
+    rmSync(lock, { force: true });
+    check("a held index.lock: HEAD is not moved and the index keeps its entries (a plain commit later cannot revert anything); nothing is recorded as committed, the reason is said",
+      head(d) === hd && g(d, "ls-files", "-s", "--", "CLAUDE.md").out === idx0 && e3.last?.commit === null && /index is in use by another git program/.test(e3.last?.note ?? "") && g(d, "diff", "--cached", "--name-only").out === "", { e3: e3.last, idx: g(d, "ls-files", "-s", "--", "CLAUDE.md").out });
+    const d2 = fixture(AGES[0]), lock2 = join(d2, ".git", "index.lock"); writeFileSync(lock2, "");
+    setTimeout(() => rmSync(lock2, { force: true }), 1200); // released while APAD waits for it
+    const e4 = await pu.refresh(proj(d2), { auto: true });
+    const agree = (e4.last?.files ?? []).filter((f) => g(d2, "check-ignore", "-q", f.path).code !== 0).every((f) => g(d2, "rev-parse", `HEAD:${f.path}`).out === g(d2, "ls-files", "-s", "--", f.path).out.split(/\s/)[1]);
+    check("an index.lock released while APAD waits: committed, HEAD and the index agree for every file", !!e4.last?.commit && agree && g(d2, "status", "--porcelain").out === "", { e4: e4.last, st: g(d2, "status", "--porcelain").out });
+  }
+
+  // ---- a run stopped between a write and the manifest's save; a lock that goes stale ----
+  {
+    const pu = mk(), d = fixture(AGES[0]), b = snap(d), hd = head(d);
+    process.env.UPDATE_PROJECT_TEST_EXIT_AFTER = "1"; // the tool's own self-test switch: it exits hard after one file is written
+    const e = await pu.refresh(proj(d), { auto: true });
+    delete process.env.UPDATE_PROJECT_TEST_EXIT_AFTER;
+    const a = snap(d), bk = readdirSync(join(base, "backups")).flatMap((x) => readdirSync(join(base, "backups", x)).map((y) => join(base, "backups", x, y))).filter((x) => existsSync(join(x, "update.json")) && txt(join(x, "update.json")).includes(JSON.stringify(d).slice(1, -1).split("\\").join("\\\\")));
+    check("an update stopped between a write and its record: nothing recorded as done, the backup with the only old copy kept, the state says the files go back once the stopped run's lock is free; no commit",
+      e.state === "waiting" && /stopped part-way; APAD puts its files back/.test(e.sentence ?? "") && [...b.keys()].some((f) => a.get(f) !== b.get(f)) && head(d) === hd && bk.length >= 1 && !!pu.record(d).pendingUndo, { e, bk });
+    const lk = join(d, "agent", ".update-backup", "update.lock"); // the stopped run's lock, as it reads 31 s later
+    writeFileSync(lk, txt(lk).replace(/start=\d+/, `start=${Math.floor(Date.now() / 1000) - 31}`));
+    const e2 = await pu.refresh(proj(d), { auto: true });
+    check("... once that lock is free the files go back from the backup (judged by bytes) and the whole update is made and recorded", e2.state === "up-to-date" && !pu.record(d).pendingUndo && (e2.last?.files ?? []).some((f) => f.path === "CLAUDE.md") && g(d, "status", "--porcelain").out === "", { e2: e2.last, st: g(d, "status", "--porcelain").out });
+    const pr = mk(300), d3 = fixture(AGES[0]); mkdirSync(join(d3, "agent", ".update-backup"), { recursive: true });
+    const lf = join(d3, "agent", ".update-backup", "update.lock");
+    writeFileSync(lf, `pid=${process.pid} start=${Math.floor(Date.now() / 1000)} limit=30 owner=test\n`);
+    const w = await pr.refresh(proj(d3), { auto: true });
+    const s0 = stats.spawns; await pr.refresh(proj(d3), { auto: true }); const again = stats.spawns - s0;
+    rmSync(lf, { force: true });
+    const by = await (async () => { for (let i = 0; i < 40; i++) { if (pr.entry(d3)?.state === "up-to-date") return true; await Bun.sleep(100); } return false; })();
+    check("a plan that waits on the lock is not kept (each look checks again), and APAD checks again by itself: up to date without anyone asking", w.state === "waiting" && again >= 1 && by, { w, again, now: pr.entry(d3) });
   }
 
   // ---- automatic updating off; no git; the cache; two projects at once ----
