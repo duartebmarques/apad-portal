@@ -341,7 +341,7 @@ export class Reporter {
     const body = this.d.tamper ? this.d.tamper(b.body) : b.body;
     const ok = validate(body, v);
     if (!ok.ok || ok.sig !== sig || b.sig !== sig || !validTitle(b.title, ok.fields) || !this.leakFree(b.title, body)) return { ok: false, why: "privacy", held: true };
-    return { ok: true, title: b.title, body, repo, security: securitySite(ok.fields.frames ?? []), component: e.component };
+    return { ok: true, title: b.title, body, repo, security: securitySite(ok.fields.frames ?? [], ok.fields.where ?? ""), component: e.component };
   }
   /** The leak check's content rules (secret shapes, this computer's secret values and home folder) find nothing. */
   private leakFree(...texts: string[]): boolean {
@@ -467,7 +467,7 @@ export class Reporter {
     const mine = new Set(this.d.journal.rows(this.now()).map((r) => r.sig));
     return fixes.some((x) => mine.has(x.sig) && !this.s.suppressed.includes(x.sig) && this.judge(c.tag!, x.first) === "ahead");
   }
-  private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames); }
+  private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames, e.where); }
 
   // ---------------- the user's choices ----------------
   /** POST /api/reports/mode. "off" = Stop reporting: nothing more leaves, the queue is emptied. */

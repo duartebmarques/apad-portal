@@ -240,7 +240,7 @@ try {
     const c1 = R.validateComment(cm), c2 = R.validateComment(rg);
     check("a later reporter's comment and a regression comment: built and parsed back; an extra line refused",
       c1.ok && c1.sig === ok.sig && !c1.fields.regression && c2.ok && c2.fields.regression && !R.validateComment(cm + word + "\n").ok && !R.validateComment(rg.replace("seen again after the fix", word)).ok, cm + rg);
-    check("security-relevant sites (section 9): a frame in main.ts tokenOk or in redact.ts is one, main.ts api is not", R.securitySite(["server/main.ts:tokenOk"]) && R.securitySite(["server/x.ts:a", "server/redact.ts:<other>"]) && !R.securitySite(["server/main.ts:api"]));
+    check("security-relevant sites (section 9): a frame in main.ts tokenOk or in redact.ts is one, main.ts api is not; an agent's report about a listed file is one, about another file or a rule is not", R.securitySite([], "server/redact.ts") && R.securitySite([], "server/main.ts") && !R.securitySite([], "server/projects.ts") && !R.securitySite([], "TE4") && !R.securitySite([], "") && R.securitySite(["server/main.ts:tokenOk"]) && R.securitySite(["server/x.ts:a", "server/redact.ts:<other>"]) && !R.securitySite(["server/main.ts:api"]));
     // one signature from the journal to the report
     const st = join(base, "st"); const j = new FaultJournal(st, REAL, V);
     const sig = j.add({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: `undefined is not an object (evaluating '${word}.x')`, frames: [`${join(APAD_DIR, "server", "main.ts")}:api`], where: "", time: Date.now() }, "run-1");

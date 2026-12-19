@@ -410,6 +410,15 @@ try {
     check("a fault at a security-relevant site: never sent automatically; on Send it goes only as a private vulnerability report with the same checked title and body, never a public issue",
       auto === 0 && pv.ok && pv.preview.private && s.ok && s.state === "private" && !!adv && adv.summary === (pv.ok ? pv.preview.title : "") && !gh.issues.some((i) => i.body.includes(sigs[0])), JSON.stringify({ auto, s, adv: !!adv }));
   }
+  { // the same for an agent's report, which names a file (`where`) and has no frames
+    const ag = { source: "agent" as const, kind: "agent-report" as const, errorClass: "", message: "", frames: [], component: "apad" as const, defect: "tool-bug" as const, where: "server/redact.ts" };
+    const { r, sigs } = reporter({ recs: [rec(ag)] });
+    r.setMode("auto"); (r as any).s.firstSendConfirmed = true;
+    const at = gh.seen.length; await r.tick(); const auto = posts(at).length, row = ((await r.list()) as any).rows[0];
+    const pv = r.preview(sigs[0]), s = await r.send(sigs[0], us(r, sigs[0])), adv = gh.advisories.find((x) => x.description.includes(sigs[0]));
+    check("an agent's report about a security-relevant file: never sent automatically; on Send it goes only as a private vulnerability report, never a public issue",
+      row?.state === "ready" && row.security === true && auto === 0 && pv.ok && pv.preview.private && s.ok && s.state === "private" && !!adv && !gh.issues.some((i) => i.body.includes(sigs[0])), JSON.stringify({ auto, row, s, adv: !!adv }));
+  }
   { // a body that fails the check is never sent; the leak gate holds one back
     const t = reporter({ recs: [rec({ frames: [fr("integrationView")], message: "cannot close", errorClass: "TypeError" })], deps: { tamper: (b) => b + "| extra | /home/someone/secret-project |\n" } }); t.r.setMode("ask");
     const at = gh.seen.length, s = await t.r.send(t.sigs[0], us(t.r, t.sigs[0])), row = ((await t.r.list()) as any).rows[0];

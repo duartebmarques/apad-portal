@@ -31,7 +31,7 @@ export const COUNT_BUCKETS = ["1", "2-5", "6-20", "20+"] as const, DAY_BUCKETS =
 export const VERSION_RE = /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/, TOOL_VERSION_RE = /^\d+\.\d+\.\d+$/, CLASS_RE = /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/;
 export const IDENT_RE = /^[A-Za-z_$][\w$]{0,60}$/, RULE_RE = /^[A-Z]{2,3}\d{1,3}$/, SIG_RE = /^v1-[0-9a-f]{12}$/;
 export const MAX_FRAMES = 8, MAX_MESSAGE = 160;
-/** Q2: a fault with any frame here goes only as a private vulnerability report (`fns` absent = the whole file). The
+/** Q2: a fault with any frame here, or an agent's report about one of these files, goes only as a private vulnerability report (`fns` absent = the whole file). The
  *  secrets form's handler is inline in main.ts `api` and is covered only through config.ts setConfigValues. */
 export const SECURITY_SITES: { file: string; fns?: string[] }[] = [
   { file: "server/main.ts", fns: ["tokenOk", "originOk", "hostOk", "serveView", "loadToken", "headerToken"] },
@@ -285,9 +285,10 @@ export function errorClassOf(errorClass: string, errno: string, v: Vocab): strin
 export const countBucket = (n: number) => (n <= 1 ? "1" : n <= 5 ? "2-5" : n <= 20 ? "6-20" : "20+");
 export const dayBucket = (d: number) => (d < 1 ? "0" : d <= 7 ? "1-7" : d <= 30 ? "8-30" : "30+");
 export function signature(parts: string[]): string { return "v1-" + createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 12); }
-/** Is any of these (mapped) frames at a security-relevant site (SPEC D123 section 9)? */
-export function securitySite(frames: string[]): boolean {
-  return frames.some((f) => { const i = f.lastIndexOf(":"), file = f.slice(0, i), fn = f.slice(i + 1); return SECURITY_SITES.some((s) => s.file === file && (!s.fns || s.fns.includes(fn))); });
+/** Is any of these (mapped) frames at a security-relevant site (SPEC D123 section 9), or is the file an agent's report
+ *  names (`where`: no function, so any listed file counts as a whole)? */
+export function securitySite(frames: string[], where = ""): boolean {
+  return SECURITY_SITES.some((s) => s.file === where) || frames.some((f) => { const i = f.lastIndexOf(":"), file = f.slice(0, i), fn = f.slice(i + 1); return SECURITY_SITES.some((s) => s.file === file && (!s.fns || s.fns.includes(fn))); });
 }
 
 // ---------------- building ----------------
