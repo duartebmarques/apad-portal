@@ -1036,8 +1036,9 @@ async function api(req: Request, url: URL): Promise<Response> {
         }
         return json({ argv, line: argv.map((x, i) => (argv[i - 1] === "--settings" ? "'<APAD status-line settings>'" : shellQuote(x))).join(" "), short: short.join(" ") });
       }
-      // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; at most 3 s)
-      if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(3000)]);
+      // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that
+      // takes longer than 15 s goes on while the session starts)
+      if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]);
       const s = sessions.create(opts);
       return json({ session: s.info() }, 201);
     } catch (e) {
