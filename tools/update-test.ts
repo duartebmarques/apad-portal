@@ -81,6 +81,10 @@ const api = async (p: string, method = "GET", b?: unknown) => {
   const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(60000) });
   return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
 };
+/** a route's answer for a failed check's detail: its status and error text (else its body) */
+const said = (r: { status: number; j: any }) => `${r.status} ${JSON.stringify(r.j?.error ?? r.j ?? null).slice(0, 300)}`;
+/** the swapper the journal names, at this moment: its pid and whether it still runs (I6: does a stage race its finish?) */
+const swapper = () => { const j = journal(), p = Number(j?.swapPid) || 0; return p ? `swapper ${p} ${alive(p) ? "alive" : "gone"} (journal ${j?.state})` : `no swapper recorded (journal ${j?.state ?? "none"})`; };
 const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(5000) })).text(); } catch { return ""; } };
 /** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
@@ -122,22 +126,22 @@ try {
 
   // ---- refusals ----
   const r1 = await api("/api/update/stage", "POST", { source: home }), r2 = await api("/api/update/stage", "POST", { source: A });
-  check("a folder that is not an APAD folder, and this folder itself, are refused in plain words", r1.status === 400 && /not an APAD folder/.test(r1.j.error) && r2.status === 400 && /this APAD folder itself/.test(r2.j.error), JSON.stringify([r1.j, r2.j]));
+  check("a folder that is not an APAD folder, and this folder itself, are refused in plain words", r1.status === 400 && /not an APAD folder/.test(r1.j.error) && r2.status === 400 && /this APAD folder itself/.test(r2.j.error), `${said(r1)} | ${said(r2)}`);
   const D = newer("tampered D", "test-D", () => {}); writeFileSync(join(D, "web", "app.css"), read(join(D, "web", "app.css")) + "/* changed after its list was made */\n");
   const r4 = await api("/api/update/stage", "POST", { source: D });
-  check("a folder whose files do not match its own list is refused, nothing staged", r4.status === 400 && /do not match its own list \(web\/app\.css differs\)/.test(r4.j.error) && !existsSync(join(U, "staging")), JSON.stringify(r4.j));
+  check("a folder whose files do not match its own list is refused, nothing staged", r4.status === 400 && /do not match its own list \(web\/app\.css differs\)/.test(r4.j.error) && !existsSync(join(U, "staging")), said(r4));
   if (!WIN) { // QJ-05: a program file that is a link to a file outside the source is never brought in
     const secret = join(home, "outside-the-source.txt"); writeFileSync(secret, "not part of any APAD\n");
     const E = newer("linked E", "test-E", (d) => { rmSync(join(d, "docs", "SPEC.md")); require("node:fs").symlinkSync(secret, join(d, "docs", "SPEC.md")); });
     const r5 = await api("/api/update/stage", "POST", { source: E });
-    check("a folder with a program file that is a link to a place outside it is refused, nothing staged", r5.status === 400 && /docs\/SPEC\.md is a link to a place outside/.test(r5.j.error) && !existsSync(join(U, "staging")), JSON.stringify(r5.j));
+    check("a folder with a program file that is a link to a place outside it is refused, nothing staged", r5.status === 400 && /docs\/SPEC\.md is a link to a place outside/.test(r5.j.error) && !existsSync(join(U, "staging")), said(r5));
   }
   const r3 = await api("/api/update/apply", "POST");
-  check("Restart to update without a staged version is refused", r3.status === 409, JSON.stringify(r3.j));
+  check("Restart to update without a staged version is refused", r3.status === 409, said(r3));
 
   // ---- stage + verify ----
   const s1 = await api("/api/update/stage", "POST", { source: B });
-  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, JSON.stringify(s1.j));
+  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
   check("stage: nothing of the install changed yet", diff(T0, tree(A)).length === 0, diff(T0, tree(A)).join(", "));
   if (WIN) check("windows: the staged files carry no mark of the web (byte copy)", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(U, "staging", ...f.split("/")))));
 
@@ -157,12 +161,12 @@ try {
   if (WIN) check("windows: the installed files carry no mark of the web", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(A, ...f.split("/")))));
   else check("linux: the launcher keeps its exec bit", (statSync(join(A, "apad")).mode & 0o111) !== 0);
   await api("/api/update/seen", "POST");
-  check("the update note is said once (OK)", !(await api("/api/info")).j.update);
+  { const i = await api("/api/info"); check("the update note is said once (OK)", !i.j.update, `${i.status} ${JSON.stringify(i.j.update ?? null)}`); }
 
   // ---- undo ----
   const ok2 = await restartVia("/api/update/undo", "undone");
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
-  check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && (await api("/api/update/core")).j.canUndo === false);
+  { const c = await api("/api/update/core"); check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && c.j.canUndo === false, `${diff(P0, personalTree()).join(", ")} | core ${c.status} canUndo ${c.j.canUndo} ${JSON.stringify(c.j.error ?? null)}`); }
 
   // ---- D68: the latest GitHub release → Check for updates → Download and check → Restart to update → Undo ----
   {
@@ -178,7 +182,7 @@ try {
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 2099-01-01 abcdef1 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
-    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 2099-01-01 abcdef1 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, JSON.stringify(d1.j));
+    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 2099-01-01 abcdef1 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
     const okG = await restartVia("/api/update/apply", "done");
     check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "2099-01-01 abcdef1" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
     const a2 = await api("/api/update?auto=1"); said.push(a2.j);
@@ -187,7 +191,7 @@ try {
     check("github: afterwards the same release is up to date, nothing offered", c2.j.release?.state === "current" && /up to date/.test(c2.j.text), JSON.stringify(c2.j));
     await api("/api/update/seen", "POST");
     const okU = await restartVia("/api/update/undo", "undone");
-    check("github: Undo last update brings the previous version back, byte for byte", okU && diff(T0, tree(A), true).length === 0 && !(await page()).includes(GMARK));
+    check("github: Undo last update brings the previous version back, byte for byte", okU && diff(T0, tree(A), true).length === 0 && !(await page()).includes(GMARK), JSON.stringify({ okU, apply: lastApply, diff: diff(T0, tree(A), true) }).slice(0, 900));
     const seenApi = gh.seen.filter((x) => x.host === "api"), seenObj = gh.seen.filter((x) => x.host === "objects");
     const cfgFile = join(A, "PERSONAL", "APAD.config.md"), inFiles: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (p === cfgFile) continue; if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(GH_TOKEN)) inFiles.push(p.slice(base.length)); } }; walk(base);
@@ -199,7 +203,7 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === "Update failed; the previous version is back.", JSON.stringify([s2.j, info3, diff(T0, tree(A))]));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === "Update failed; the previous version is back.", JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
   check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
 
   // ---- a program file held by another program → rolled back, named; Retry once it is free ----
@@ -258,7 +262,7 @@ try {
     const bad: string[] = [];
     for (const c of cases) {
       const before = version(), next = before === "test-X" ? Y : X, want = before === "test-X" ? "test-Y" : "test-X";
-      const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, c);
+      const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, c);
       const ap = await api("/api/update/apply", "POST"); const gone = await swapGone();
       const jAfter = journal()?.state; let busyDead = false; try { busyDead = (await api("/api/update/core")).j.busy === true; } catch {}
       rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
@@ -266,7 +270,7 @@ try {
       const core = (await api("/api/update/core")).j, v = version();
       const rolled = c === "fail:done" || c === "cut:alive"; // not recorded as done: put back (I2 then applies)
       const why: string[] = [];
-      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${sg.status} apply ${ap.status} gone ${gone} start ${st.code}`);
+      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)} gone ${gone} start ${st.code}`);
       if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
       if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
       if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
@@ -279,9 +283,9 @@ try {
     // I6: what is staged after a finished update is a new offer, whatever its version string says
     const i6: string[] = [];
     const offerAndApply = async (label: string, src: string, mark: string) => {
-      const sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
+      const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
       const has = existsSync(join(A, "docs", mark));
-      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${sg.status} offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)}`);
+      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${said(sg)} at the stage call ${atStage}; offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)}`);
     };
     const cur = version() === "test-X" ? X : Y; writeFileSync(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt"), "damaged\n");
     await offerAndApply("the installed release staged again (to repair a damaged file)", cur, "added-by-" + (cur === X ? "x" : "y") + ".txt");
