@@ -10,6 +10,7 @@ import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
 import { pythonArgv, replaceFile } from "./os";
 import { repoGuard } from "./gitsafe";
+import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
 
 export const playbookDir = () => process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook");
@@ -112,7 +113,7 @@ async function candidateFiles(p: string): Promise<string[]> {
 
 /** D112: an APAD program folder or a playbook carries pointer-like paths as its own test data and documentation;
  *  its playbook is its own (a submodule), so it is neither reported nor rewritten. */
-const holdsOwnPointers = (p: string) => (existsSync(join(p, "server", "main.ts")) && existsSync(join(p, "PROGRAM.files"))) || isPlaybookAt(p);
+export const holdsOwnPointers = (p: string) => (existsSync(join(p, "server", "main.ts")) && existsSync(join(p, "PROGRAM.files"))) || isPlaybookAt(p);
 export interface ProjectPointers { name: string; path: string; pointers: Pointer[] }
 export async function scanPointers(cfg: Config, pb = playbookDir()): Promise<ProjectPointers[]> {
   const out: ProjectPointers[] = [];
@@ -489,6 +490,18 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false):
     for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/")); }
     for (const rel of [...dirs].sort()) if (kind(rel) === "file") return { ok: false, out: `new-project: ${rel} is a file where a folder is needed; nothing written`, wrongKind: { path: rel, want: "folder" } };
     if (adopt && files.includes("CLAUDE.md") && kind("CLAUDE.md") === "dir") return { ok: false, out: "new-project: CLAUDE.md is a folder where a file is needed; nothing written", wrongKind: { path: "CLAUDE.md", want: "file" } };
+    // contract step 7 (adopt; after APAD's own refusals above, which name the path in plain words): a project already set up goes to the playbook's bin/update-project, the one owner of the
+    // block merge for it (it takes no choice: a line the user edited stays theirs); its output and exit code are the run's
+    const upd = join(pb, "bin", "update-project");
+    if (adopt && existsSync(upd)) {
+      const py = pythonArgv();
+      if (py) {
+        const run = (...a: string[]) => { const r = Bun.spawnSync([...py, upd, dir, ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() }; };
+        const chk = run("--check");
+        if (chk.code !== 2) { const a = run("--apply"); return { ok: a.code === 0 || a.code === 1, out: ["new-project: this project is already set up with the playbook: bin/update-project updates it", a.out].filter(Boolean).join("\n") }; }
+        if (!/not set up with the playbook/.test(chk.out)) return { ok: false, out: chk.out };
+      } else if (setUpHint(dir)) return { ok: false, out: "new-project: --adopt needs a working Python (set PYTHON, or put python3 on PATH)" };
+    }
     for (const d of ["tasks", "experiments", "ideas", "review"]) fs.mkdirSync(join(dir, "agent", d), { recursive: true });
     const d0 = new Date(), today = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`;
     for (const rel of files) {
@@ -527,8 +540,7 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false):
 /** templates/README.md contract steps 7-9 (adopt mode, CLAUDE.md existed): the playbook block replaces the old block
  *  lines (and the retired stamp lines) where the first of them stood, or goes after the last line; no other line
  *  changes; line ends and a missing final newline kept. Returns "merge" (file changed) or "skip". */
-const RETIRED = ["Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`."];
-const RETIRED_PREFIX = ["Reusable lessons (rules, workflows, tools another project could use)"];
+const RETIRED = ["Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.", "Reusable lessons (rules, workflows, tools another project could use) go to the playbook."];
 function mergeBlock(file: string, tplFile: string, pb: string, today: string): "merge" | "skip" {
   const lines = (t: string) => { const p = t.split("\n"); if (t === "" || t.endsWith("\n")) p.pop(); return p; };
   const block: string[] = [], labels: string[] = [];
@@ -538,13 +550,15 @@ function mergeBlock(file: string, tplFile: string, pb: string, today: string): "
     block.push(f); if (f.includes(":")) labels.push(f.slice(0, f.indexOf(":") + 1));
   }
   const isBlock = (l: string) => ["Playbook (defaults):", "Playbook state:", "Playbook missing:", ...labels].some((p) => l.startsWith(p))
-    || RETIRED.includes(l) || RETIRED_PREFIX.some((p) => l.startsWith(p));
+    || RETIRED.includes(l);
   const cur = readFileSync(file, "utf8");
   const src = lines(cur), eol = src[0]?.endsWith("\r") ? "\r" : "", endnl = cur === "" || cur.endsWith("\n");
-  const out: string[] = []; let placed = false, lastorig = false;
+  const out: string[] = []; let placed = false, lastorig = false, fence = "";
   for (const line of src) {
     lastorig = false;
-    if (isBlock(line.replace(/\r$/, ""))) { if (!placed) { out.push(...block.map((b) => b + eol)); placed = true; } continue; }
+    const l = line.replace(/\r$/, ""), f = l.match(/^ {0,3}(```|~~~)/); // a fenced code block is the user's text: never merged into
+    if (f) fence = !fence ? f[1] : f[1] === fence ? "" : fence;
+    if (!fence && !f && isBlock(l)) { if (!placed) { out.push(...block.map((b) => b + eol)); placed = true; } continue; }
     out.push(line); lastorig = true;
   }
   if (!placed) { if (!endnl && out.length) out[out.length - 1] += eol; out.push(...block.map((b) => b + eol)); lastorig = false; }
