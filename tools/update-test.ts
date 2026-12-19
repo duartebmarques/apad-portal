@@ -94,7 +94,7 @@ let lastApply: unknown = null; // the answer of the last apply/undo, named in a 
 async function restartVia(path: string, want: string): Promise<boolean> {
   const before = pidNow(), r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
-  const t0 = Date.now(), ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 150000 : 60000);
+  const t0 = Date.now(), ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); // the swapper's own bounds: 60 s for the old server, 10 s per held file, 120 s for the new one
   // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
   if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
   pids.add(pidNow()); return ok;
@@ -244,6 +244,14 @@ try {
   const j: any = { state: "swapping", kind: "update", version: "test-B", fromVersion: "x", pid: 0, argv: [], bun: process.execPath, stateDir: STATE, steps: [], at: new Date().toISOString() };
   SW.saveJournal(A, j); SW.place(A, j); j.state = "swapping"; SW.saveJournal(A, j); // all files placed, then the swapper "died"
   const mid = diff(T0, tree(A)).length;
+  { // a program file held while the start puts the update back: said in one sentence, retried, left for the next start
+    writeFileSync(lockFile, "web/index.html");
+    const sh = cli("start", "-d"); pids.add(pidNow()); const jh = journal()?.state;
+    rmSync(lockFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
+    check("a held file while the start puts an interrupted update back: the start says so in one sentence, the update stays recoverable for the next start",
+      sh.out.includes("web/index.html is in use by another program, so the previous version could not be put back yet. Close that program and start APAD again.") && jh === "swapping",
+      JSON.stringify({ said: sh.out.replace(/token=[^\s"]+/g, "token=…").slice(-400), journal: jh, ms: sh.ms }));
+  }
   const st2 = cli("start", "-d"); pids.add(pidNow());
   check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state, ok6 ? null : lastApply]));
 
@@ -260,25 +268,28 @@ try {
   { const cutFile = join(base, "cut.txt"), SWm = await import("./swap");
     const X = newer("newer X", "test-X", (d) => writeFileSync(join(d, "docs", "added-by-x.txt"), "new in X\n")), Y = newer("newer Y", "test-Y", (d) => writeFileSync(join(d, "docs", "added-by-y.txt"), "new in Y\n"));
     const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !alive(j.swapPid); }, WIN ? 150000 : 60000);
-    const cases = [...SWm.FINISH.map((st) => `fail:${st}`), "cut:alive", ...SWm.FINISH.map((st) => `cut:${st}`)];
+    // cut:alive-now: the same cut, but the swapper takes 15 s to end and the restart follows at once (recover waits for it)
+    const cases = [...SWm.FINISH.map((st) => `fail:${st}`), "cut:alive", "cut:alive-now", ...SWm.FINISH.map((st) => `cut:${st}`)];
     const bad: string[] = [];
     for (const c of cases) {
       const before = version(), next = before === "test-X" ? Y : X, want = before === "test-X" ? "test-Y" : "test-X";
-      const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, c);
-      const ap = await api("/api/update/apply", "POST"); const gone = await swapGone();
+      const cutsSaid = () => read(join(U, "swap.log")).split("the test cut it after alive").length - 1, cuts0 = cutsSaid(); // the swapper says so just before its exit
+      const now = c === "cut:alive-now", atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, now ? "cut:alive linger" : c);
+      // a planted cut is waited out (a user's restart comes later), except in cut:alive-now: there only until the swapper says it ends
+      const ap = await api("/api/update/apply", "POST"); const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
       const jAfter = journal()?.state; let busyDead = false; try { busyDead = (await api("/api/update/core")).j.busy === true; } catch {}
       rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
       const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
       const st = cli("start", "-d"); pids.add(pidNow());
       const core = (await api("/api/update/core")).j, v = version();
-      const rolled = c === "fail:done" || c === "cut:alive"; // not recorded as done: put back (I2 then applies)
+      const rolled = c === "fail:done" || c === "cut:alive" || c === "cut:alive-now"; // not recorded as done: put back (I2 then applies)
       const why: string[] = [];
       if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)} gone ${gone} start ${st.code}`);
       if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
       if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
       if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
       if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
-      if (busyDead || core.busy) why.push(`I5: busy ${busyDead}/${core.busy}`);
+      if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy}`); // cut:alive-now asks while its swapper still ends: busy is right then
       if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
       if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
     }
@@ -304,6 +315,14 @@ try {
       const jj = journal(); delete jj.stagedId; writeFileSync(join(U, "journal.json"), JSON.stringify(jj, null, 1) + "\n");
       const coreO = (await api("/api/update/core")).j;
       if (!(okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
+    { // a journal in mid-swap whose swapper has ended (the next start puts it back): stage says so, the portal is told
+      const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+      writeFileSync(join(U, "journal.json"), JSON.stringify({ ...jj, state: "placed", swapPid: dead }, null, 1) + "\n");
+      const si = await api("/api/update/stage", "POST", { source: X }), ci = await api("/api/update/core");
+      writeFileSync(join(U, "journal.json"), keep);
+      check("an interrupted update (journal in mid-swap, its swapper ended): stage answers that a start puts the previous version back; the portal is told (interrupted), nothing busy",
+        si.status === 400 && si.j.error === "The last update was interrupted. Start APAD again: it puts the previous version back first." && ci.j.interrupted === si.j.error && ci.j.busy === false, `${said(si)} | core ${ci.status} ${JSON.stringify({ interrupted: ci.j.interrupted, busy: ci.j.busy })}`);
+    }
     check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\"); I3 also for a record without an id (written by the previous release)", i6.length === 0, i6.join(" || "));
   }
 

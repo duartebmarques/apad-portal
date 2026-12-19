@@ -71,7 +71,8 @@ function testSet(): string[] {
   const f = process.env.APAD_TEST === "1" ? process.env.APAD_TEST_SWAP_CUTFILE : ""; if (!f) return [];
   try { return readFileSync(f, "utf8").split(/\s+/).filter(Boolean); } catch { return []; }
 }
-function testCut(step: string) { if (testSet().includes(`cut:${step}`)) { log(`exit 9: the test cut it after ${step}`); process.exit(9); } }
+// `linger` beside the cut: the cut swapper takes 15 s to end, as an ending process may on a loaded Windows machine
+function testCut(step: string) { if (testSet().includes(`cut:${step}`)) { log(`exit 9: the test cut it after ${step}`); if (testSet().includes("linger")) sleep(15000); process.exit(9); } }
 function testFail(step: string) { if (testSet().includes(`fail:${step}`)) throw Object.assign(new Error(`test: ${step} fails`), { code: "EIO" }); }
 function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
@@ -170,11 +171,34 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
   return false;
 }
 
-/** The launcher, before it starts anything: an update that was cut off (no swapper runs) is reversed. */
+/** Whether `pid` is this folder's swapper still running, not merely a live pid: an ended swapper's pid can be reused.
+ *  Linux: its command line from /proc; Windows: from the process table (PowerShell, about a second: asked only for an
+ *  update in mid-swap); elsewhere, or when the command line cannot be read, a live pid counts as the swapper. */
+export function swapperRuns(pid: number): boolean {
+  if (!alive(pid)) return false;
+  let cmd: string | null = null;
+  try {
+    if (process.platform === "linux") cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+    else if (WIN) { const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15000 }); cmd = r.status === 0 ? String(r.stdout).trim() : null; if (cmd === "") return false; }
+  } catch { cmd = null; }
+  return cmd === null || /swap\.ts/.test(cmd);
+}
+/** waits until `pid` has ended, at most `ms` (an exit is not immediate on Windows; a start may follow the swapper's
+ *  end closely) */
+function waitGone(pid: number, ms: number): boolean { for (const t = Date.now(); swapperRuns(pid);) { if (Date.now() - t >= ms) return false; sleep(250); } return true; }
+
+/** The launcher, before it starts anything: an update that was cut off (no swapper runs) is reversed. A swapper that
+ *  is still ending is waited for (at most 20 s); a file another program holds is retried once, then named, and the
+ *  journal is left as it is, so the next start tries again. */
 export function recover(apad: string): string | null {
   const j = readJournal(apad);
-  if (!j || !["swapping", "placed", "undoing"].includes(j.state) || alive(j.swapPid ?? 0)) return null;
-  try { reverse(apad, j); } catch (e) { return `the interrupted update could not be put back yet (${(e as Error).message}); APAD tries again at the next start`; }
+  if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return null;
+  if (j.swapPid && !waitGone(j.swapPid, 20000)) return null; // a swapper that runs finishes its own work
+  const back = () => { try { reverse(apad, j); return null; } catch (e) { return e; } };
+  let err = back(); if (err) { sleep(2000); err = back(); }
+  if (err) return err instanceof Locked
+    ? `${err.rel} is in use by another program, so the previous version could not be put back yet. Close that program and start APAD again.`
+    : `the interrupted update could not be put back yet (${(err as Error).message}); APAD tries again at the next start`;
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
   else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
