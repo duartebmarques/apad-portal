@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Write templates/history.txt: the fingerprints of templates/project in every version of this playbook.
+
+usage: python3 stamp-history [--check]
+Without options it reads the git history of templates/project and the working tree, and writes
+templates/history.txt. It writes only from the playbook's own full history: refused (ERROR, the file left as it is)
+without git, when this folder is not the top of its own git repository (a packaged or vendored copy), in a shallow
+clone, and when the result would hold fewer versions than the file it replaces. One `version <n> <subject>` line per distinct state of the templates,
+oldest first, with the subject of the commit that made it; the newest is `version <n> current` (the templates this
+copy ships), so the file does not change when that state is committed. Under each version only what changed since the one before:
+  file <path> <hash>     a file of templates/project other than CLAUDE.md
+  first <path> <hash>    its first line
+  block <label> <hash>   a `Playbook ` line of the block bin/new-project writes into a project's CLAUDE.md
+  gone <path>            a file no longer in the templates
+and at the top the retired stamp lines bin/adoption-check knows, each exactly as written (`retired-line <text>`).
+hash = the first 10 bytes of sha256, lower-case base32, over the text as norm_text() below normalises it, and only
+so: CRLF becomes LF; trailing line ends are cut to one final newline (so trailing blank lines do not count); each
+path to a folder named agentic-pipeline-playbook (or one of the given paths), followed by `/`, a backslash or ` —`, becomes
+{{PLAYBOOK}}; each date YYYY-MM-DD becomes {{TODAY}}. A line (norm_line) also loses its trailing white space. update-project (in bin/) reads the file and
+loads these functions from here, so the writer and the reader of a fingerprint are one code.
+--check needs no git: it fails when the newest version in the file is not the templates of this tree.
+Last line, always exactly one:
+  stamp-history: OK — <n> versions; templates/history.txt is current       exit 0
+  stamp-history: WROTE — <n> versions in templates/history.txt              exit 0
+  stamp-history: STALE — <what differs>; run python3 bin/stamp-history      exit 1 (--check)
+  stamp-history: ERROR — <why>                                             exit 2
+Standard library only; Linux and Windows.
+"""
+import base64
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PB = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TPL = os.path.join(PB, "templates", "project")
+OUT = os.path.join(PB, "templates", "history.txt")
+INSTR = "CLAUDE.md"
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# a path ending in the playbook's folder name, followed by "/" or " —" as {{PLAYBOOK}} always is in the templates
+PB_PATH = re.compile(r"(?<![^\s(`'\"])(?:[^\s(@`'\"<>]*[/\\])?agentic-pipeline-playbook(?=[/\\]| —)")
+HEAD = ("# history.txt — fingerprints of templates/project in every playbook version, oldest first; written by "
+        "bin/stamp-history (do not edit), read by update-project (in bin/)\n")
+
+
+class Error(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- fingerprints (update-project (in bin/) loads these)
+def norm_text(text, paths=()):
+    """Text as fingerprinted: LF line ends, one final newline, playbook paths and dates as their placeholders."""
+    t = text.replace("\r\n", "\n")
+    t = PB_PATH.sub("{{PLAYBOOK}}", t)
+    for p in sorted({p for p in paths if p}, key=len, reverse=True):
+        t = re.sub(r"(?<![^\s(@`'\"])" + re.escape(p) + r"(?=[/\\]| —)", "{{PLAYBOOK}}", t)
+    t = DATE.sub("{{TODAY}}", t)
+    return t.rstrip("\n") + "\n"
+
+
+def norm_line(line, paths=()):
+    return norm_text(line, paths).rstrip("\n").rstrip()
+
+
+def fp(s):
+    """A fingerprint: sha256, its first 10 bytes in lower-case base32 (16 letters and digits)."""
+    return base64.b32encode(hashlib.sha256(s.encode("utf-8")).digest()[:10]).decode("ascii").lower()
+
+
+def label_of(line):
+    return line[:line.index(":") + 1] if ":" in line else None
+
+
+def template_fingerprints(files):
+    """{rel: text} of templates/project -> (file hashes, first-line hashes, block-line hashes by label)."""
+    fhash, first, block = {}, {}, {}
+    for rel, text in files.items():
+        if rel == INSTR:
+            for line in text.replace("\r\n", "\n").split("\n")[1:]:
+                if line.strip() and label_of(line):
+                    block[label_of(line)] = fp(norm_line(line))
+            continue
+        fhash[rel] = fp(norm_text(text))
+        first[rel] = fp(norm_line(text.replace("\r\n", "\n").split("\n")[0]))
+    return fhash, first, block
+
+
+def read_templates(root=TPL):
+    out = {}
+    for dp, dns, fns in os.walk(root):
+        dns.sort()
+        for f in sorted(fns):
+            p = os.path.join(dp, f)
+            with open(p, "rb") as fh:
+                out[os.path.relpath(p, root).replace(os.sep, "/")] = fh.read().decode("utf-8")
+    if INSTR not in out:
+        raise Error("templates missing at %s" % root)
+    return out
+
+
+def load_history(path=OUT):
+    """templates/history.txt -> (versions oldest first, retired stamp lines as written)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError as e:
+        raise Error("cannot read %s: %s" % (path, e.strerror or e))
+    versions, exact, cur = [], [], None
+    for n, line in enumerate(lines, 1):
+        if not line or line.startswith("#"):
+            continue
+        kind, _, rest = line.partition(" ")
+        if kind == "retired-line":
+            exact.append(rest)
+        elif kind == "version":
+            num, _, change = rest.partition(" ")
+            old = versions[-1] if versions else {"files": {}, "first": {}, "block": {}}
+            cur = {"number": int(num), "change": None if change == "current" else change,
+                   "files": dict(old["files"]), "first": dict(old["first"]), "block": dict(old["block"])}
+            versions.append(cur)
+        elif kind in ("file", "first", "block") and cur is not None:
+            key, _, h = rest.rpartition(" ")
+            cur[kind if kind != "file" else "files"][key] = h
+        elif kind == "gone" and cur is not None:
+            cur["files"].pop(rest, None)
+            cur["first"].pop(rest, None)
+        else:
+            raise Error("%s line %d is not a history line: %s" % (path, n, line[:60]))
+    if not versions:
+        raise Error("%s holds no version" % path)
+    return versions, exact
+
+
+def load(name, mod):
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader(mod, os.path.join(PB, "bin", name))
+    m = module_from_spec(spec_from_loader(mod, loader))
+    loader.exec_module(m)
+    return m
+
+
+def git(*args, data=None):
+    exe = shutil.which("git")
+    if not exe:
+        raise Error("git not found: writing the file reads the history, so it is left as it is (--check needs "
+                    "no git)")
+    r = subprocess.run([exe, "-c", "core.quotepath=off", "-C", PB, *args], input=data, capture_output=True,
+                       timeout=300)
+    if r.returncode != 0:
+        raise Error("git %s failed: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()[:200]))
+    return r.stdout
+
+
+def same_path(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def states():
+    """[(subject, {rel: text})] for each commit that touched templates/project, then the working tree."""
+    try:
+        top = git("rev-parse", "--show-toplevel").decode("utf-8", "replace").strip()
+    except Error as e:
+        raise Error("no git history here (%s): templates/history.txt is left as it is" % e)
+    if not same_path(top, PB):
+        raise Error("this playbook is not the top of its own git repository (a packaged or vendored copy): its "
+                    "history is not here, so templates/history.txt is left as it is")
+    if git("rev-parse", "--is-shallow-repository").strip() == b"true":
+        raise Error("this clone is shallow: fetch the full history first (git fetch --unshallow)")
+    out = []
+    log = git("log", "--reverse", "--format=%H %s", "--", "templates/project").decode("utf-8")
+    for line in log.splitlines():
+        commit, _, subject = line.partition(" ")
+        tree = git("ls-tree", "-r", "-z", commit, "--", "templates/project").decode("utf-8").split("\0")
+        blobs = [(e.split("\t", 1)[1], e.split(" ")[2].split("\t")[0]) for e in tree if e]
+        files = {}
+        if blobs:
+            raw = git("cat-file", "--batch", data="".join(b + "\n" for _, b in blobs).encode())
+            pos = 0
+            for path, _ in blobs:
+                header_end = raw.index(b"\n", pos)
+                size = int(raw[pos:header_end].split(b" ")[2])
+                files[path[len("templates/project/"):]] = raw[header_end + 1:header_end + 1 + size].decode("utf-8")
+                pos = header_end + 1 + size + 1
+        out.append((subject.strip() or "(no subject)", files))
+    out.append((None, read_templates()))
+    return out
+
+
+def fingerprints(files):
+    fh, first, block = template_fingerprints(files)
+    return {"file": fh, "first": first, "block": block}
+
+
+def render():
+    ac = load("adoption-check", "adoption_check")
+    lines = [HEAD]
+    lines += ["retired-line %s\n" % r for r in ac.RETIRED]
+    seq = []
+    for subject, files in states():
+        f = fingerprints(files)
+        if seq and seq[-1][1] == f:
+            continue  # no change to the fingerprints (the working tree as committed, or a change elsewhere)
+        seq.append((subject, f))
+    prev = {"file": {}, "first": {}, "block": {}}
+    for n, (subject, f) in enumerate(seq, 1):
+        last = n == len(seq)
+        lines.append("version %d current\n" % n if last else "version %d %s\n" % (n, subject))
+        for rel in sorted(set(prev["file"]) - set(f["file"])):
+            lines.append("gone %s\n" % rel)
+        for kind in ("file", "first", "block"):
+            for key in sorted(f[kind]):
+                if prev[kind].get(key) != f[kind][key]:
+                    lines.append("%s %s %s\n" % (kind, key, f[kind][key]))
+        prev = f
+    return "".join(lines), len(seq)
+
+
+def check():
+    versions, _ = load_history(OUT)
+    newest = versions[-1]
+    if newest["change"] is not None:
+        raise Error("%s: the newest version is not marked current" % OUT)
+    f = fingerprints(read_templates())
+    for kind, key in (("file", "files"), ("first", "first"), ("block", "block")):
+        if f[kind] != newest[key]:
+            diff = sorted(k for k in set(f[kind]) | set(newest[key]) if f[kind].get(k) != newest[key].get(k))
+            return "STALE — templates/history.txt does not hold the shipped %s of %s; run python3 bin/stamp-history" \
+                % ("first line" if kind == "first" else kind, ", ".join(diff)), 1
+    return "OK — %d versions; templates/history.txt is current" % len(versions), 0
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    if argv not in ([], ["--check"]):
+        return verdict("ERROR — usage: stamp-history [--check]", 2)
+    if argv == ["--check"]:
+        return verdict(*check())
+    text, n = render()
+    if os.path.exists(OUT):
+        with open(OUT, encoding="utf-8") as fh:
+            old = sum(1 for line in fh if line.startswith("version "))
+        if n < old:
+            raise Error("the history read here has %d versions, templates/history.txt %d: it is left as it is"
+                        % (n, old))
+    try:
+        with open(OUT, encoding="utf-8", newline="") as fh:
+            if fh.read() == text:
+                return verdict("OK — %d versions; templates/history.txt is current" % n, 0)
+    except OSError:
+        pass
+    with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return verdict("WROTE — %d versions in templates/history.txt" % n, 0)
+
+
+def verdict(text, code):
+    print("stamp-history: " + text)
+    return code
+
+
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        code = main(sys.argv[1:])
+    except Error as e:
+        code = verdict("ERROR — %s" % e, 2)
+    except Exception as e:  # a crash must never look like a verdict
+        fault_record(e)
+        sys.stdout.flush()
+        code = verdict("ERROR — %s: %s" % (type(e).__name__, e), 2)
+    sys.exit(code)

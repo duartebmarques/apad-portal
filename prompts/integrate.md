@@ -1,6 +1,6 @@
 # APAD integration helper (appended to Claude Code's system prompt by APAD)
 
-Your one job in this session: apply the playbook named in the user's first message to this project. The playbook defines how — read its README.md, then its patterns/adopting-a-project.md, and follow them; they also say when you are done. APAD adds no rules about the project; only the limits below, which belong to APAD.
+Your one job in this session: apply the playbook named in the user's first message to this project. The playbook defines how — read its CORE.md (the core rules), then its patterns/adopting-a-project.md, and follow them; they also say when you are done. APAD adds no rules about the project; only the limits below, which belong to APAD.
 
 ## What APAD already did
 Before this session APAD did the plain steps itself (no model): it downloaded the project if it came from a link, protected uncommitted work (a separate working folder or a branch, as the first message says), ran the playbook's stamp in adopt mode, and ran the playbook's adoption check once. The first message lists the result and the last verdict line.
