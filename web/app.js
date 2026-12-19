@@ -1319,7 +1319,7 @@
   const CAT = {
     choice: { chip: "needs your choice", cls: "need", need: true, line: "Need your choice", word: "Needs your choice" },
     off: { chip: "update ready", cls: "need", need: true, line: "Update ready, automatic updating is off", word: "Update ready (automatic updating is off)" },
-    error: { chip: "could not check", cls: "need", need: true, line: "Could not be checked", word: "Could not check" },
+    error: { chip: "could not check", cls: "need", need: true, line: "Could not be checked or updated", word: "Could not check" },
     undone: { chip: "not redone after your Undo", cls: "calm", line: "Not redone after your Undo", word: "Not redone after your Undo" },
     waiting: { chip: "waiting", cls: "wait", line: "Waiting, nothing to do", word: "Waiting" },
     auto: { chip: "will update by itself", cls: "calm", line: "Will update by itself", word: "Will update by itself" },
@@ -1328,7 +1328,10 @@
     other: { line: "Use another playbook", word: "Uses another playbook" },
   };
   // Check all now's answer, in the page's own words
-  const CAT_SHORT = { choice: "need your choice", off: "ready, automatic updating off", error: "could not be checked", undone: "not redone after your Undo", waiting: "waiting", auto: "will update by itself", updating: "updating", ok: "up to date", other: "use another playbook" };
+  const CAT_SHORT = { choice: "need your choice", off: "ready, automatic updating off", error: "could not be checked or updated", undone: "not redone after your Undo", waiting: "waiting", auto: "will update by itself", updating: "updating", ok: "up to date", other: "use another playbook" };
+  // the chip of a failure says which step failed: the check, or an update
+  const updFailed = (e) => e.state === "error" && !!e.sentence && !/^(APAD could not check|Checking )/.test(e.sentence);
+  const chipOf = (e) => (updFailed(e) ? "update failed" : CAT[rulesCat(e)].chip);
   const CAT_ORDER = ["choice", "off", "error", "undone", "waiting", "auto", "updating", "ok", "other"];
   const rulesNeed = () => [...rulesBy.values()].filter((e) => CAT[rulesCat(e)].need).sort((a, b) => a.name.localeCompare(b.name));
   const RULES_DAY = 86400e3;
@@ -1371,7 +1374,7 @@
     if (e.last && !e.last.undone && (!before || !before.last || before.last.at !== e.last.at)) return "Updated";
     const c = rulesCat(e);
     if (c === "waiting") return `Waiting: ${String(e.sentence || "").split(/; |\. /)[0].replace(/\.$/, "")}`;
-    return CAT[c].word;
+    return updFailed(e) ? "Could not update" : CAT[c].word;
   }
   const plainFail = (e) => (/^(Failed to fetch|NetworkError|Load failed|network)/i.test(e.message || "") ? "APAD did not answer; it may be restarting." : e.message || "APAD could not do that.");
   async function rulesCheck(path) {
@@ -1395,7 +1398,7 @@
     const c = rulesCat(e), k = CAT[c];
     if (k.chip) {
       const why = c === "auto" || c === "updating" ? "" : c === "error" ? rulesWhy(e).replace(/^APAD could not check .*? rules files: /, "").replace(/^./, (x) => x.toUpperCase()) : rulesWhy(e); // the chip says it failed: the row has room for the cause
-      const b = btn("rules-due rd-" + k.cls, `<span class="rd-in"><span class="rd-chip">${k.chip}</span>${why ? ` <span class="rd-why">${esc(why)}</span>` : ""}</span>`, `${p.name}: rules files ${k.chip}. ${why} Opens Update rules.`, () => openRules(p.path));
+      const b = btn("rules-due rd-" + k.cls, `<span class="rd-in"><span class="rd-chip">${chipOf(e)}</span>${why ? ` <span class="rd-why">${esc(why)}</span>` : ""}</span>`, `${p.name}: rules files ${chipOf(e)}. ${why} Opens Update rules.`, () => openRules(p.path));
       l.append(b); return k.need;
     }
     if (recentAuto(e)) {
@@ -1427,7 +1430,7 @@
     if (c === "ok") { t.textContent = `Rules files: up to date${e.checkedAt ? ` (checked ${agoText(e.checkedAt)})` : ""}.`; row.append(check("Check now")); }
     else if (c === "other") t.textContent = e.sentence || "";
     else {
-      t.innerHTML = `<span class="rd-chip rd-${k.cls}">${k.chip}</span> ${esc(rulesWhy(e))}`;
+      t.innerHTML = `<span class="rd-chip rd-${k.cls}">${chipOf(e)}</span> ${esc(rulesWhy(e))}`;
       if (c === "choice" || c === "off" || c === "undone") row.append(btn("lr-go", "Update rules…", "Shows what would change, and asks what needs your choice", () => openRules(p.path)));
       const a = rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
       if (c !== "updating") row.append(check(c === "error" ? "Try again" : "Check now"));
