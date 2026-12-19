@@ -156,7 +156,7 @@ const NO_ID = "Git has no name and e-mail for this project yet, so APAD cannot r
 
 /** One commit on the current branch (HEAD) of exactly `paths` (relative to `dir`, `/`-separated), built from HEAD in a
  *  throwaway index so nothing else staged or changed is swept in; no hook runs. Paths git ignores are left out. */
-async function commitPaths(dir: string, paths: string[], msg: string): Promise<{ commit: string | null; note: string | null }> {
+async function commitPaths(dir: string, paths: string[], msg: string, scratch: string): Promise<{ commit: string | null; note: string | null }> {
   const take: string[] = [];
   for (const p of paths) if ((await git(dir, ["check-ignore", "-q", "--", p])).code !== 0) take.push(p);
   if (!take.length) return { commit: null, note: null };
@@ -164,7 +164,10 @@ async function commitPaths(dir: string, paths: string[], msg: string): Promise<{
   if (staged.length) return { commit: null, note: `Not recorded in the project's history: ${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes.` };
   const prefix = (await git(dir, ["rev-parse", "--show-prefix"])).out.trim();
   const head = (await git(dir, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])).out.trim();
-  const idx = join(tmpdir(), `apad-rules-${process.pid}-${randomBytes(4).toString("hex")}.idx`), env = { GIT_INDEX_FILE: idx };
+  // the throwaway index lives in APAD's own state folder; one a stopped run left there is removed after 10 minutes
+  mkdirSync(scratch, { recursive: true, mode: 0o700 });
+  try { for (const n of readdirSync(scratch)) { const f = join(scratch, n); if (/^rules-.*\.idx(\.lock)?$/.test(n) && Date.now() - statSync(f).mtimeMs > 600_000) rmSync(f, { force: true }); } } catch {}
+  const idx = join(scratch, `rules-${process.pid}-${randomBytes(4).toString("hex")}.idx`), env = { GIT_INDEX_FILE: idx };
   try {
     if ((await git(dir, head ? ["read-tree", head] : ["read-tree", "--empty"], env)).code !== 0) return { commit: null, note: "Not recorded in the project's history: git could not read its current commit." };
     const entries: { path: string; mode: string; blob: string | null }[] = [];
@@ -191,7 +194,7 @@ async function commitPaths(dir: string, paths: string[], msg: string): Promise<{
       for (const r of refs.slice(0, Math.max(0, refs.length - 20))) await git(dir, ["update-ref", "-d", r]);
     }
     return { commit, note: null };
-  } finally { rmSync(idx, { force: true }); }
+  } finally { rmSync(idx, { force: true }); rmSync(`${idx}.lock`, { force: true }); }
 }
 
 // ---------------- the change key (D107's idea): a check runs again only when what it reads changed ----------------
@@ -231,6 +234,7 @@ export class ProjectUpdates {
   private queue = new Map<string, Promise<unknown>>();
   constructor(private o: Opts) {}
   private get recFile() { return join(this.o.state, "project-updates.json"); }
+  private get scratch() { return join(this.o.state, "project-updates.tmp"); }
   record(dir: string): ProjRec { return loadRecs(this.recFile).projects[dir] ?? {}; }
   private setRec(dir: string, f: (r: ProjRec) => void) { const all = loadRecs(this.recFile); const r = all.projects[dir] ?? {}; f(r); all.projects[dir] = r; saveRecs(this.recFile, all); }
   /** One operation at a time per project; two projects run side by side. */
@@ -399,7 +403,7 @@ export class ProjectUpdates {
       reason: (plan.items ?? []).filter((i) => i.path === f.path && (i.safe || (o.take ?? []).includes(i.id))).map((i) => i.reason).join("; ") }));
     let commit: string | null = null, note: string | null = null;
     if (gitDir(dir) !== null) {
-      const c = await commitPaths(dir, written.map((f) => f.path), `chore: update the playbook rules files\n\nUpdated by APAD (${o.how === "automatic" ? "automatic update" : "the user's choice"}) with the playbook's bin/update-project; only these files: ${written.map((f) => f.path).join(", ")}`);
+      const c = await commitPaths(dir, written.map((f) => f.path), `chore: update the playbook rules files\n\nUpdated by APAD (${o.how === "automatic" ? "automatic update" : "the user's choice"}) with the playbook's bin/update-project; only these files: ${written.map((f) => f.path).join(", ")}`, this.scratch);
       commit = c.commit; note = c.note;
     }
     this.setRec(dir, (rec) => { rec.last = { at, how: o.how, backup: bdir, files, commit, note, planHash: plan.plan_hash ?? "" }; delete rec.hold; });
@@ -436,7 +440,7 @@ export class ProjectUpdates {
       const restored = last.files.filter((f) => pre.get(f.path) !== now(f) && now(f) === f.before).map((f) => f.path);
       const left = last.files.filter((f) => now(f) !== f.before).map((f) => f.path);
       let commit: string | null = null, note: string | null = null;
-      if (isGit && restored.length) ({ commit, note } = await commitPaths(p.path, restored, `chore: put back the rules files from before an update\n\nAPAD's Undo of the update of ${last.at}; only these files: ${restored.join(", ")}`));
+      if (isGit && restored.length) ({ commit, note } = await commitPaths(p.path, restored, `chore: put back the rules files from before an update\n\nAPAD's Undo of the update of ${last.at}; only these files: ${restored.join(", ")}`, this.scratch));
       const plan = ch.pb ? await this.plan(p.path, ch.pb, true) : null;
       this.setRec(p.path, (rec) => { if (rec.last) rec.last.undone = { at: new Date().toISOString(), restored, left, commit, note }; if (plan?.plan_hash) rec.hold = plan.plan_hash; });
       const entry = this.publish(ch.pb && plan ? this.judge(p, ch.pb, plan) : { ...(this.entries.get(p.path) ?? this.judge(p, pb, { state: "up-to-date" })), last: this.record(p.path).last ?? null });

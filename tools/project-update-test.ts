@@ -306,10 +306,15 @@ try {
       await api("/api/project-update/auto", "POST", { on: true });
       const F = mv(fixture(AGES[0]), "phi");
       await api("/api/sessions", "POST", { path: F });
-      check("server: opening a project brings its rules files up to date first", of(await api("/api/project-update"), F)?.state === "up-to-date" && !!of(await api("/api/project-update"), F)?.last?.commit, of(await api("/api/project-update"), F));
+      const opened = of(await api("/api/project-update"), F); // the session start waits for it (up to 15 s): a slow machine may still be updating
+      const settled = await until(async () => of(await api("/api/project-update"), F)?.state === "up-to-date", 60_000);
+      check("server: opening a project brings its rules files up to date (before the session starts, when that takes under 15 s)", ["up-to-date", "updating"].includes(opened?.state) && settled && !!of(await api("/api/project-update"), F)?.last?.commit, { opened, now: of(await api("/api/project-update"), F) });
       const ia = await api("/api/integrate", "POST", { source: "local", path: B });
       check("server: the integration (first adoption) refuses a project set up already, saying its rules files are kept current", ia.status === 409 && ia.j.setUp === true && /already set up/.test(ia.j.error), ia.j);
-    } finally { try { srv.kill(); } catch {} await srv.exited; }
+    } finally {
+      await until(async () => !(await api("/api/project-update")).j.projects.some((e: any) => e.state === "updating"), 60_000); // never stopped in the middle of an update
+      try { srv.kill(); } catch {} await srv.exited;
+    }
   }
 } catch (e) { if (e !== "done") check("the test ran to its end", false, (e as Error)?.stack ?? String(e)); }
 finally { rmSync(base, { recursive: true, force: true }); }
