@@ -1020,6 +1020,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
+  await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
 
   // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the
   // password field, the Stop confirmation names the computer and this system's start item)
