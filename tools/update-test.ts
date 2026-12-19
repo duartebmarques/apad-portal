@@ -312,7 +312,7 @@ finally {
   for (const p of [...pids, pidNow()]) if (alive(p)) try { process.kill(p, "SIGKILL"); } catch {}
   await Bun.sleep(300);
   // APAD_TEST_KEEP_DIR (tools/repeat-run.ts): a failed run keeps its server logs, journal and records, bounded
-  if (results.some((x) => !x) && process.env.APAD_TEST_KEEP_DIR) try { (await import("./keep-tree")).keepTree(base, join(process.env.APAD_TEST_KEEP_DIR, "update-test")); } catch {}
+  if (results.some((x) => !x)) try { (await import("./keep-tree")).keepForFailure(base, "update-test"); } catch {}
   for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
 }
 const bad = results.filter((x) => !x).length;

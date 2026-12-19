@@ -17,8 +17,6 @@ if (!process.env.APAD_SELFTEST_TMP) {
   // exit 2 is the run's own refusal of its arguments: it started nothing. A run stopped from outside (a signal, a
   // timeout) can leave servers running in this folder, and a server whose
   // folder is deleted under it keeps running without it: then the folder stays, and its path is printed
-  // APAD_TEST_KEEP_DIR (tools/repeat-run.ts): a failed run keeps a bounded copy of its temp folder there first
-  if (code === 1 && process.env.APAD_TEST_KEEP_DIR) { const k = (await import("../tools/keep-tree")).keepTree(runTmp, join(process.env.APAD_TEST_KEEP_DIR, "selftest-temp")); console.log(`apad selftest: a bounded copy of its temp folder is kept (${k.files} file(s), ${k.bytes} bytes${k.left.length ? `, ${k.left.length} left out` : ""}) in ${process.env.APAD_TEST_KEEP_DIR}`); }
   if (p.signalCode || (code !== 0 && code !== 1 && code !== 2)) console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); its temp folder is left for programs that may still use it: ${runTmp}`);
   else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);

@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, waitExit } from "../server/os";
 import { keepTree } from "./keep-tree";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
 import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, trimCache, type Job, type Run } from "./ci-ledger";
@@ -80,7 +80,12 @@ try {
 const c = join(${JSON.stringify(base)}, "count.txt"), n = (existsSync(c) ? Number(readFileSync(c, "utf8")) : 0) + 1; writeFileSync(c, String(n));
 if (process.argv.includes("refuse")) { console.log("apad selftest: --only needs phase names from --list; unknown: refuse"); process.exit(2); }
 console.log("ok   a: passes " + process.argv.slice(2).join(" "));
-if (n === 2 || n === 4) { const k = process.env.APAD_TEST_KEEP_DIR; mkdirSync(join(k, "selftest-temp"), { recursive: true }); writeFileSync(join(k, "selftest-temp", "server.log"), "the server's log " + n);
+if (process.argv.includes("hang")) { // a hung run whose grandchild holds the output pipes
+  const g = Bun.spawn([process.execPath, "-e", "await Bun.sleep(600000)"], { stdio: ["ignore", "inherit", "inherit"] });
+  writeFileSync(join(${JSON.stringify(base)}, "hang-pids.txt"), process.pid + " " + g.pid); writeFileSync(join(process.env.APAD_SELFTEST_TMP, "hang.log"), "hung");
+  console.log("FAIL hang: never ends"); await Bun.sleep(600000); }
+if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "server.log"), "the server's log " + n); // the run's own temp folder
+  const k = process.env.APAD_TEST_KEEP_DIR; mkdirSync(join(k, "update-test"), { recursive: true }); writeFileSync(join(k, "update-test", "swap.log"), "kept by the test itself");
   console.error("\\x1b[31;1mFAIL update: I6: planted — stage 400 " + n + "\\x1b[0m"); console.log("leak-check: FAIL — 1 finding(s) (staged)"); process.exit(1); }
 `);
   const out = join(base, "rep"), lines: string[] = [];
@@ -90,12 +95,27 @@ if (n === 2 || n === 4) { const k = process.env.APAD_TEST_KEEP_DIR; mkdirSync(jo
   check("repeat: all N iterations run past the first failure; `repeat: 2/5 failed`, exit 1; each failing iteration keeps its whole output and its kept files, a passing one nothing",
     rc === 1 && readFileSync(count, "utf8") === "5" && lines[lines.length - 1] === "repeat: 2/5 failed — --only update" && JSON.stringify(dirs) === JSON.stringify(["iter-02", "iter-04", "summary.txt"])
     && /FAIL update: I6: planted — stage 400 2/.test(readFileSync(join(out, "iter-02", "output.log"), "utf8")) && /--only update/.test(readFileSync(join(out, "iter-02", "output.log"), "utf8"))
-    && readFileSync(join(out, "iter-04", "kept", "selftest-temp", "server.log"), "utf8") === "the server's log 4" && /iteration 2: FAIL \(exit 1, \d+ s\) — update: I6: planted$/m.test(readFileSync(join(out, "summary.txt"), "utf8")),
+    && readFileSync(join(out, "iter-04", "kept", "selftest-temp", "server.log"), "utf8") === "the server's log 4" && existsSync(join(out, "iter-04", "kept", "update-test", "swap.log")) && /iteration 2: FAIL \(exit 1, \d+ s\) — update: I6: planted$/m.test(readFileSync(join(out, "summary.txt"), "utf8")),
     JSON.stringify({ rc, dirs, lines }));
   rmSync(count, { force: true });
   const lr: string[] = [], rr = repeatArgs(["--only", "refuse", "-n", "3", "--out", join(base, "rep2"), "--selftest", fake]);
   const rc2 = typeof rr === "string" ? -1 : await repeat(rr, (l) => lr.push(l));
   check("repeat: a selection the selftest refuses stops at once with its words, exit 2 (not counted as runs)", rc2 === 2 && readFileSync(count, "utf8") === "1" && /refused the selection: apad selftest: --only needs phase names/.test(lr.join("\n")), JSON.stringify([rc2, lr]));
+  { // a hung iteration whose grandchild holds the pipes: ended with its tree, counted, the loop goes on, no process left
+    const lh: string[] = [], rh = repeatArgs(["--only", "hang", "-n", "1", "--iteration-s", "2", "--out", join(base, "rep3"), "--selftest", fake]);
+    const th = Date.now(), rch = typeof rh === "string" ? -1 : await repeat(rh, (l) => lh.push(l)), secs = (Date.now() - th) / 1000;
+    const pids = (existsSync(join(base, "hang-pids.txt")) ? readFileSync(join(base, "hang-pids.txt"), "utf8") : "").split(" ").map(Number).filter(Boolean);
+    const gone = await Promise.all(pids.map((p) => waitExit(p, 10000)));
+    check("repeat: a hung iteration (its grandchild holding the output pipes) is ended with everything it started, counted as timed out, its temp folder kept; the loop finishes; no process left",
+      rch === 1 && secs < 30 && pids.length === 2 && gone.every(Boolean) && /iteration 1: FAIL \(timed out after 2 s, \d+ s\) — hang: never ends/.test(lh.join("\n")) && lh[lh.length - 1] === "repeat: 1/1 failed — --only hang"
+      && existsSync(join(base, "rep3", "iter-01", "kept", "selftest-temp", "hang.log")), JSON.stringify({ rch, secs, pids, gone, lh }));
+    for (const p of pids) try { process.kill(p, "SIGKILL"); } catch {}
+  }
+  { // one budget per iteration: what its kept folder already holds counts against the cap
+    const root = join(base, "kept-budget"); require("node:fs").mkdirSync(join(root, "update-test"), { recursive: true }); writeFileSync(join(root, "update-test", "a.log"), "x".repeat(600));
+    const kb = keepTree(src, join(root, "selftest-temp"), { cap: 1000, fileCap: 4000, budgetRoot: root });
+    check("keep-tree: copies into one iteration's kept folder share its one budget (600 bytes held, cap 1000: the 350 bytes of records fit, a further 100-byte file does not)", kb.bytes === 350 && !existsSync(join(root, "selftest-temp", "a", "b", "small.bin")), JSON.stringify(kb));
+  }
   const rbad = [["-n", "0"], ["-n", "51"], ["-n"], ["--only", "a b"], ["--only", "x;rm"], ["--count", "3"], ["--cap-mb", "-1"]].map((a) => repeatArgs(a));
   check("repeat: a count outside 1-50, an option without its value, a selection that is not phase names and an unknown argument are refused by name",
     rbad.every((r) => typeof r === "string") && /-n must be a whole number from 1 to 50/.test(String(rbad[0])) && /unknown argument "--count"/.test(String(rbad[5])), JSON.stringify(rbad));

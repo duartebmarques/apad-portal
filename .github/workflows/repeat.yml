@@ -3,6 +3,8 @@ name: repeat
 # at the first failure, so a 1-in-6 failure becomes a number in one run. Every failing iteration keeps its whole output,
 # the server logs and a bounded copy of its temp folders (tools/repeat-run.ts, tools/keep-tree.ts), uploaded as the
 # run's artifact. Read-only token, no secrets; the inputs reach the run lines only through env:.
+# Time: an iteration is ended (with all it started) after 15 min; none starts after 170 min; the job's limit is
+# 200 min. A count that does not fit says how many ran (windows update phase: about 3-5 min per iteration).
 on:
   workflow_dispatch:
     inputs:
@@ -31,7 +33,7 @@ jobs:
   linux:
     if: inputs.os == 'linux' || inputs.os == 'both'
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,7 +48,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           COUNT: ${{ inputs.count }}
-        run: bun tools/repeat-run.ts ${ONLY:+--only "$ONLY"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --deadline-min 300
+        run: bun tools/repeat-run.ts ${ONLY:+--only "$ONLY"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --iteration-s 900 --deadline-min 170
       - name: failing iterations (output, server logs, temp folders)
         if: always()
         uses: actions/upload-artifact@v7
@@ -58,7 +60,7 @@ jobs:
   windows:
     if: inputs.os == 'windows' || inputs.os == 'both'
     runs-on: windows-2022
-    timeout-minutes: 330
+    timeout-minutes: 200
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -78,7 +80,7 @@ jobs:
           COUNT: ${{ inputs.count }}
         run: |
           $sel = @(); if ($env:ONLY) { $sel = @("--only", $env:ONLY) }
-          bun tools/repeat-run.ts @sel -n $env:COUNT --out "$env:RUNNER_TEMP\repeat" --deadline-min 300
+          bun tools/repeat-run.ts @sel -n $env:COUNT --out "$env:RUNNER_TEMP\repeat" --iteration-s 900 --deadline-min 170
           exit $LASTEXITCODE
       - name: failing iterations (output, server logs, temp folders)
         if: always()

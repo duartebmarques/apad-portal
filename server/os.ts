@@ -81,6 +81,15 @@ export function descendants(pid: number): number[] {
   return out;
 }
 
+/** Wait until `pid` has ended, at most `ms`; true once it has. A kill does not end a process at once: Windows'
+ *  TerminateProcess returns before the process is gone, and a signal is delivered later; check after this, not
+ *  right after the kill. */
+export async function waitExit(pid: number, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (alive(pid)) { if (Date.now() >= end) return false; await Bun.sleep(50); }
+  return true;
+}
+
 /** killTree(pid, true) without blocking: the server keeps answering while Windows ends the tree (taskkill
  *  takes a noticeable moment each; a Stop with many sessions ran them one after another, synchronously). */
 export async function killTreeAsync(pid: number): Promise<void> {

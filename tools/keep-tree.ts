@@ -1,16 +1,20 @@
 // keepTree(src, dest, opts) — a bounded copy of a test's temp folder, kept for a failure (APAD_TEST_KEEP_DIR, set by
 // tools/repeat-run.ts): logs and records first (*.log, *.json, *.jsonl, *.txt, *.md), then the other files smallest
 // first, until `cap` bytes; a file over `fileCap`, a link and a file that cannot be read (Windows: still held open) are
-// left out. dest/KEPT.txt lists every file left out and why. Never follows a link; never throws.
+// left out. dest/KEPT.txt lists every file left out and why. Never follows a link; never throws. `budgetRoot`: the
+// folder the cap is for (one iteration's kept/): what it already holds counts against the cap, so several copies into
+// it share one budget.
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const KEEP_CAP = 64 * 1024 * 1024, KEEP_FILE_CAP = 8 * 1024 * 1024;
 const RECORD = /\.(log|json|jsonl|txt|md)$/i;
-/** the cap a caller should use: APAD_TEST_KEEP_CAP_MB (what repeat-run has left of its total) or KEEP_CAP */
+/** bytes in a folder, its links not followed */
+export function duOf(d: string): number { let n = 0; try { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); n += e.isDirectory() ? duOf(p) : lstatSync(p).size; } } catch {} return n; }
+/** the budget of the whole APAD_TEST_KEEP_DIR: APAD_TEST_KEEP_CAP_MB (what repeat-run gives an iteration) or KEEP_CAP */
 export const keepCap = () => { const v = Number(process.env.APAD_TEST_KEEP_CAP_MB); return Number.isFinite(v) && v >= 0 && process.env.APAD_TEST_KEEP_CAP_MB ? v * 1024 * 1024 : KEEP_CAP; };
-export function keepTree(src: string, dest: string, opts: { cap?: number; fileCap?: number } = {}): { files: number; bytes: number; left: string[] } {
-  const cap = opts.cap ?? keepCap(), fileCap = opts.fileCap ?? KEEP_FILE_CAP;
+export function keepTree(src: string, dest: string, opts: { cap?: number; fileCap?: number; budgetRoot?: string } = {}): { files: number; bytes: number; left: string[] } {
+  const cap = Math.max(0, (opts.cap ?? keepCap()) - (opts.budgetRoot ? duOf(opts.budgetRoot) : 0)), fileCap = opts.fileCap ?? KEEP_FILE_CAP;
   const found: { rel: string; size: number }[] = [], left: string[] = [];
   const walk = (rel: string) => {
     let names: string[] = []; try { names = readdirSync(join(src, rel)); } catch (e) { left.push(`${rel || "."}/ (not listed: ${(e as any)?.code ?? e})`); return; }
@@ -32,4 +36,9 @@ export function keepTree(src: string, dest: string, opts: { cap?: number; fileCa
   }
   try { mkdirSync(dest, { recursive: true }); writeFileSync(join(dest, "KEPT.txt"), `kept ${files} file(s), ${bytes} bytes, of ${src}\n${left.length ? `left out:\n${left.join("\n")}\n` : "nothing left out\n"}`); } catch {}
   return { files, bytes, left };
+}
+/** a failed test's own folder, kept under APAD_TEST_KEEP_DIR/<name> within that folder's one budget; nothing when unset */
+export function keepForFailure(src: string, name: string): void {
+  const k = process.env.APAD_TEST_KEEP_DIR; if (!k) return;
+  keepTree(src, join(k, name), { cap: keepCap(), budgetRoot: k });
 }
