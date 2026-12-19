@@ -57,7 +57,7 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
   const U = upd(dir), S = join(U, "staging");
-  const j = readJournal(dir); if (j && ["swapping", "placed", "undoing"].includes(j.state)) return { ok: false, error: "An update is being put in place right now. Wait until APAD has restarted." };
+  const j = readJournal(dir); if (j && ["swapping", "placed", "undoing"].includes(j.state)) return { ok: false, error: swapBusy(j) ? "An update is being put in place right now. Wait until APAD has restarted." : INTERRUPTED };
   const fail = (error: string) => { rmSync(S, { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true }); return { ok: false, error }; };
   let files: string[]; try { files = programFiles(src, "install"); } catch (e) { return { ok: false, error: `That APAD folder's program list cannot be read (${(e as Error).message}).` }; }
   const odd = files.find((f) => FORBIDDEN.test(f) || f.split("/").includes("..")); if (odd) return { ok: false, error: `That folder's program list names ${odd}, which is never part of the program. Nothing was changed.` };
@@ -103,6 +103,10 @@ export function verify(dir = APAD_DIR): string | null {
 /** Windows: a downloaded file's "came from the internet" mark (an alternate stream); bytes written here have none, removed anyway. */
 export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
 
+/** I5 (D60): a swapper runs (or is still being started) for this journal; one that ended leaves it to the next start */
+const swapBusy = (j: Journal) => j.swapPid ? SW().alive(j.swapPid) : Date.now() - Date.parse(j.at) < 60_000; // cheap: asked on every status
+/** an update in mid-swap whose swapper has ended: only the next start puts the previous version back (recover) */
+export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
   const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
@@ -112,7 +116,9 @@ export function status(dir = APAD_DIR) {
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
-    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state) && (j.swapPid ? SW().alive(j.swapPid) : Date.now() - Date.parse(j.at) < 60_000),
+    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j),
+    // the same journal with no swapper: nothing can be staged until a start has put the previous version back
+    interrupted: !!j && ["swapping", "placed", "undoing"].includes(j.state) && !swapBusy(j) ? INTERRUPTED : null,
   };
 }
 /** I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off or

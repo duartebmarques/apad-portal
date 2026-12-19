@@ -2224,6 +2224,7 @@
       if (c.source && !$("updf-source").value) $("updf-source").value = c.source;
       $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = `Version ${c.staged.version} is ready (${c.staged.changed} changed, ${c.staged.added} new, ${c.staged.removed} removed files). Restart to update.`;
       $("upd-undo").hidden = !c.canUndo; $("upd-apply").hidden = !c.staged;
+      $("updf-check").disabled = !!c.interrupted; if (c.interrupted) $("updf-msg").textContent = c.interrupted; // nothing can be staged until a start puts the previous version back
     } catch {}
   }
   $("upd-folder").onclick = () => { $("updf-form").hidden = false; $("updf-msg").textContent = ""; loadUpdateCore(); $("updf-form").scrollIntoView({ block: "nearest" }); };
