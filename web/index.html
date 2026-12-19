@@ -28,7 +28,7 @@
     <ul id="sessions"><li class="empty">none yet</li></ul>
   </section>
   <section>
-    <h2>Projects <span><button id="new-project" type="button" title="Create a new project (stamped from the playbook)">+ new</button> <button id="integrate-project" type="button" title="Add a project you already have (a folder or a GitHub link) and bring it up to the playbook">+ existing</button> <button id="refresh" type="button" title="Refresh projects, git status and sessions" aria-label="Refresh projects">&#8635;</button></span></h2>
+    <h2>Projects <span><button id="new-project" type="button" title="Create a new project: it starts with the newest rules">+ new</button> <button id="integrate-project" type="button" title="Add a project you already have (a folder or a GitHub link) and set it up with the playbook">Add a project</button> <button id="refresh" type="button" title="Refresh projects, git status and sessions" aria-label="Refresh projects">&#8635;</button></span></h2>
     <input id="filter" type="search" placeholder="filter projects" aria-label="Filter projects" autocomplete="off">
     <ul id="projects"><li class="empty">loading…</li></ul>
   </section>
@@ -91,7 +91,7 @@
     <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
     <p id="launch-brain-msg" class="dim"></p></div>
   <details class="adv" id="launch-adv"><summary>Advanced</summary>
-  <p class="dim"><button id="launch-integrate" type="button">Bring up to the playbook…</button> a Claude Code helper applies the playbook to this project, step by step, with your approval.</p>
+  <p class="dim" id="launch-integrate-wrap"><button id="launch-integrate" type="button">Set it up with the playbook…</button> a Claude Code helper sets this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p>
   <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
   <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>
   <details><summary>Show details</summary><p class="dim cmd-label">How Claude Code is started in this project, with your options in it (a word without a leading <code>-</code> becomes Claude's first message):</p>
@@ -106,7 +106,7 @@
     <p class="dim" id="newproj-hint">One word: letters, digits, dots, dashes or underscores (no spaces).</p>
     <label id="newproj-root-wrap">Create in <select id="newproj-root"></select></label>
     <p class="dim where-line" id="newproj-where"></p>
-    <p class="dim">APAD makes the folder, sets it up with the playbook, starts a history of its changes, and opens a Claude Code session in it.</p>
+    <p class="dim">APAD makes the folder, sets it up with the playbook (APAD's working rules for a project), starts a history of its changes, and opens a Claude Code session in it. It starts with the newest rules; APAD tells you when they change.</p>
     <p id="newproj-error" class="err"></p>
     <div class="row end"><button id="newproj-cancel" type="button">Cancel</button> <button id="newproj-create" type="submit" class="primary">Create</button></div>
   </form>

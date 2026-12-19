@@ -490,7 +490,7 @@ try {
     rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
   }
 
-  // ---- D96: the project against its git server — the launch dialog's line, the chip, Bring up to date ----
+  // ---- D96: the project against its git server — the launch dialog's line, the chip, Get newer code ----
   {
     await p1.waitFor(`[...document.querySelectorAll('#projects button.item')].some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
     await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='gitproj').click(); 0`);
@@ -498,7 +498,7 @@ try {
     await shot(p1, "launch-git-behind");
     await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
     const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
-    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Bring up to date fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
+    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get newer code fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
       JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
     await p1.ev(`document.getElementById('launch').close(); 0`);
     pushOther("second from the other device");
@@ -507,12 +507,12 @@ try {
     const chipBehind = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='↓1' && c.classList.contains('warn')})()`, 15000);
     await shot(p1, "session-git-behind");
     await p1.ev(`document.getElementById('git-chip').click(); 0`);
-    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Bring up to date')`, 5000);
-    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Bring up to date').click(); 0`);
+    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
+    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
     const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
     const chipOk = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='✓ git' && c.classList.contains('ok')})()`, 15000);
-    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Bring up to date, which asks first while Claude works there, then fast-forwards (D96)",
+    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
       chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, t: await p1.ev(`document.getElementById('topnote').textContent`) }));
     await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
     await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });

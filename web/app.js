@@ -545,7 +545,7 @@
   const pkey = (p) => String(p || "").replace(/[\\/]+$/, "");
   function setGit(g) { if (!g || !g.path) return; gitStates.set(pkey(g.path), g); renderGitChips(); renderParallel(); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(g.path)) renderLaunchGit(g); }
   function gitActions(g, after) {
-    const a = []; if (g.canUpdate) a.push({ label: "Bring up to date", run: () => gitUpdate(g.path, false, after) });
+    const a = []; if (g.canUpdate) a.push({ label: "Get newer code", run: () => gitUpdate(g.path, false, after) });
     a.push({ label: "Check again", quiet: true, run: () => gitRecheck(g.path) }); return a;
   }
   async function gitRecheck(path) { // the fresh answer arrives as a `git` event (the chip updates)
@@ -554,10 +554,10 @@
   async function gitUpdate(path, confirm = false, after) {
     try {
       const r = await api("/api/git/update", { method: "POST", body: JSON.stringify({ path, confirm }) });
-      if (r.git) setGit(r.git); if (after) after(r.git); else actionTopnote("Brought up to date. " + esc(r.git ? r.git.text : ""), []);
+      if (r.git) setGit(r.git); if (after) after(r.git); else actionTopnote("Newer code is here. " + esc(r.git ? r.git.text : ""), []);
     } catch (e) {
       if (e.message === "unauthorized") return;
-      if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Bring up to date anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
+      if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Get newer code anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
       if (e.body && e.body.git) setGit(e.body.git);
       actionTopnote(esc(e.message), []);
     }
@@ -571,7 +571,7 @@
     const el = $("launch-gitstate");
     if (!g || !g.text || g.state === "not-git") { el.hidden = true; return; }
     el.hidden = false; el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + g.text; el.append(t);
-    if (g.canUpdate) el.append(" ", btn("banner-act", "Bring up to date", "Fast-forward this folder to the server's version (only when nothing here is uncommitted)", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
+    if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
   // start, and another device or person (the project's git server moved, not by a push from here)
@@ -594,7 +594,7 @@
     const s = current && current.running && current.mode !== "task" ? current : null, o = s ? othersFor(s.path, s.id) : null, L = o ? othersLines(o) : [];
     chip("par-chip", !!o && o.n > 0, o ? `⚠ ${o.n}` : "", "warn", L.map((x) => x.text).join(" "), () => {
       const first = L.find((x) => x.open);
-      actionTopnote(L.map((x) => esc(x.text)).join("<br>"), [...(first ? [{ label: "Open it", run: () => attach(first.open) }] : []), ...(o.moved ? gitActions(gitStates.get(pkey(s.path))).filter((a) => a.label === "Bring up to date") : [])]);
+      actionTopnote(L.map((x) => esc(x.text)).join("<br>"), [...(first ? [{ label: "Open it", run: () => attach(first.open) }] : []), ...(o.moved ? gitActions(gitStates.get(pkey(s.path))).filter((a) => a.label === "Get newer code") : [])]);
     });
     if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
   }
@@ -1300,7 +1300,7 @@
     for (const x of r.integrations) {
       const l = li("integ"), s = x.steps || {};
       const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : "ready for the helper";
-      const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `playbook stamp ${s.stamp.committed ? "committed" : "done"}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
+      const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `rules files added${s.stamp.committed ? " (a restore point was saved)" : ""}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
         s.check && (s.check.line || s.check.why), x.state === "failed" && x.error].filter(Boolean);
       l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("");
       const row = document.createElement("div"); row.className = "row";
@@ -1308,7 +1308,7 @@
       if (x.task && x.task.running) add("Watch", () => { const t = lastSessions.find((q) => q.id === x.task.id); if (t) { $("integ").close(); attach(t); } }, true);
       if (x.state === "ready" && x.helper && x.helper.running) add("Open the helper", () => { const t = lastSessions.find((q) => q.id === x.helper.id); if (t) { $("integ").close(); attach(t); } }, true);
       else if (x.state === "ready" && x.helper && x.helper.canResume) add("Continue the helper", () => integAct(`/api/sessions/${x.helper.id}/resume`, {}), !x.done);
-      if (x.state === "ready" && !(x.helper && x.helper.running)) add(x.helper ? "New helper session" : "Start the integration helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done);
+      if (x.state === "ready" && !(x.helper && x.helper.running)) add(x.helper ? "New helper session" : "Start the set-up helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done);
       if (x.state === "ready") add("Check again", () => integAct("/api/integrate/check", { id: x.id }));
       if (!(x.task && x.task.running)) add("Remove from this list", () => integAct("/api/integrate/forget", { id: x.id }));
       l.append(row); ul.append(l);
@@ -1462,7 +1462,7 @@
     try {
       const r = await api("/api/playbook/repoint", { method: "POST", body: JSON.stringify({ dryRun: false, adopt: repointAdopt }) });
       renderRepoint(r);
-      $("repoint-msg").textContent = `Done: ${r.files.filter((f) => f.status === "changed").length} file(s) changed${r.commits.length ? ", commits: " + r.commits.map((c) => `${c.project} ${c.commit}`).join(", ") : ""}${r.files.some((f) => f.status === "skipped") ? `; ${r.files.filter((f) => f.status === "skipped").length} skipped (reasons above)` : ""}.`;
+      $("repoint-msg").textContent = `Done: ${r.files.filter((f) => f.status === "changed").length} file(s) changed${r.commits.length ? `; recorded in the history of ${[...new Set(r.commits.map((c) => c.project))].join(", ")}` : ""}${r.files.some((f) => f.status === "skipped") ? `; ${r.files.filter((f) => f.status === "skipped").length} skipped (reasons above)` : ""}.`;
     } catch (e) { $("repoint-msg").textContent = e.message; }
   };
   $("repoint-cancel").onclick = () => $("repoint").close();
@@ -1511,7 +1511,7 @@
   }
   $("launch-addbrain").onclick = async () => {
     const p = launchProject;
-    $("launch-brain-msg").textContent = "stamping…";
+    $("launch-brain-msg").textContent = "setting it up…";
     try {
       const r = await api("/api/projects/brain", { method: "POST", body: JSON.stringify({ path: p.path, git: $("launch-git").checked, appendClaudeMd: $("launch-append").checked }) });
       $("launch-brain-text").textContent = "Set up: sessions in this project now keep its status and lessons."; // QC-07: the dialog no longer claims there is none

@@ -975,7 +975,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!fresh) void gitc.check(proj.path, { fetch: true }).then(gitPush, () => {});
     return json({ git: known, checking: !fresh });
   }
-  if (p === "/api/git/update" && req.method === "POST") { // D96 "Bring up to date": a fast-forward of a clean folder only
+  if (p === "/api/git/update" && req.method === "POST") { // D96 "Get newer code": a fast-forward of a clean folder only
     const b = await body(req);
     const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
     if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
