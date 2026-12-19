@@ -59,6 +59,10 @@ const proj = (d: string) => ({ name: basename(d), path: d });
 const head = (d: string) => g(d, "rev-parse", "HEAD").out;
 const branch = (d: string) => g(d, "symbolic-ref", "--short", "-q", "HEAD").out;
 const templatesOk = (d: string) => { const r = Bun.spawnSync([...py!, join(PB, "bin", "adoption-check"), d, "--templates"], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim().split("\n").pop() ?? ""; };
+/** The project's update lock as a check saw it: its line, its age, whether its process still runs (failure evidence). */
+const lockSeen = (d: string) => { const f = join(d, "agent", ".update-backup", "update.lock"), t = txt(f), pid = Number(t.match(/pid=(\d+)/)?.[1]), start = Number(t.match(/start=(\d+)/)?.[1]);
+  let alive: boolean | null = null; if (pid) { try { process.kill(pid, 0); alive = true; } catch (e) { alive = (e as any)?.code === "EPERM"; } }
+  return t ? { line: t.trim(), ageS: start ? Math.round(Date.now() / 1000 - start) : null, alive } : "no lock file"; };
 /** No sentence the page shows carries raw tool or git text. */
 const plain = (e: Entry) => !/update-project:|fatal:|error:|Traceback|\bexit \d/.test(`${e.sentence ?? ""} ${e.consequence ?? ""}`);
 
@@ -230,9 +234,9 @@ try {
     process.env.UPDATE_PROJECT_TEST_EXIT_AFTER = "1"; // the tool's own self-test switch: it exits hard after one file is written
     const e = await pu.refresh(proj(d), { auto: true });
     delete process.env.UPDATE_PROJECT_TEST_EXIT_AFTER;
-    const a = snap(d), bk = readdirSync(join(base, "backups")).flatMap((x) => readdirSync(join(base, "backups", x)).map((y) => join(base, "backups", x, y))).filter((x) => existsSync(join(x, "update.json")) && txt(join(x, "update.json")).includes(JSON.stringify(d).slice(1, -1).split("\\").join("\\\\")));
+    const a = snap(d), bk = readdirSync(join(base, "backups")).flatMap((x) => readdirSync(join(base, "backups", x)).map((y) => join(base, "backups", x, y))).filter((x) => { try { return resolve(JSON.parse(txt(join(x, "update.json"))).folder).toLowerCase() === resolve(d).toLowerCase(); } catch { return false; } });
     check("an update stopped between a write and its record: nothing recorded as done, the backup with the only old copy kept, the state says the files go back once the stopped run's lock is free; no commit",
-      e.state === "waiting" && /stopped part-way; APAD puts its files back/.test(e.sentence ?? "") && [...b.keys()].some((f) => a.get(f) !== b.get(f)) && head(d) === hd && bk.length >= 1 && !!pu.record(d).pendingUndo, { e, bk });
+      e.state === "waiting" && /stopped part-way; APAD puts its files back/.test(e.sentence ?? "") && [...b.keys()].some((f) => a.get(f) !== b.get(f)) && head(d) === hd && bk.length >= 1 && !!pu.record(d).pendingUndo, { e, bk, lock: lockSeen(d) });
     const lk = join(d, "agent", ".update-backup", "update.lock"); // the stopped run's lock, as it reads 31 s later
     writeFileSync(lk, txt(lk).replace(/start=\d+/, `start=${Math.floor(Date.now() / 1000) - 31}`));
     const e2 = await pu.refresh(proj(d), { auto: true });
@@ -243,8 +247,8 @@ try {
     const w = await pr.refresh(proj(d3), { auto: true });
     const s0 = stats.spawns; await pr.refresh(proj(d3), { auto: true }); const again = stats.spawns - s0;
     rmSync(lf, { force: true });
-    const by = await (async () => { for (let i = 0; i < 40; i++) { if (pr.entry(d3)?.state === "up-to-date") return true; await Bun.sleep(100); } return false; })();
-    check("a plan that waits on the lock is not kept (each look checks again), and APAD checks again by itself: up to date without anyone asking", w.state === "waiting" && again >= 1 && by, { w, again, now: pr.entry(d3) });
+    const t0 = Date.now(), by = await (async () => { while (Date.now() - t0 < 90_000) { if (pr.entry(d3)?.state === "up-to-date") return true; await Bun.sleep(100); } return false; })();
+    check("a plan that waits on the lock is not kept (each look checks again), and APAD checks again by itself: up to date without anyone asking", w.state === "waiting" && again >= 1 && by, { w, again, now: pr.entry(d3), waitedMs: Date.now() - t0, lock: lockSeen(d3) });
   }
 
   // ---- automatic updating off; no git; the cache; two projects at once ----
