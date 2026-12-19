@@ -270,6 +270,12 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await pg.ev(fake({ "/api/update/core": { version: "2026.01.20-0a1b2c3", staged: { version: rel.version, changed: 12, added: 2, removed: 0 } } }));
     await menuAt("update", true, "document.getElementById('upd-folder').click()")(pg); await Bun.sleep(600); }, PAGES);
   await p.ev(unfake);
+  // D125: the card only Android's Linux terminal shows, in each state, staged from the server's own sentences
+  const { SENTENCE } = await import("../server/portfilter");
+  for (const [state, what] of [["off", "off (the default)"], ["working", "right after a click, while it switches"], ["on", "on"], ["waiting", "waiting for another program to close its port"], ["needs-admin", "on a device that wants an administrator password"], ["ineffective", "after it did not work and was put back"], ["differs", "with another APAD's list in effect"]] as const)
+    await shoot(p, `menu-port-requests-${state}`, `APAD menu → This computer in Android's Linux terminal: Port requests on this device, ${what}`, async (pg) => {
+      await pg.ev(fake({ "/api/port-filter": { state, ports: [7717], sentence: SENTENCE[state] } })); await menuAt("computer")(pg); await pg.waitFor(`!document.getElementById('pf-box').hidden && document.getElementById('pf-state').textContent === ${J(SENTENCE[state])}`, 5000); }, PAGES);
+  await p.ev(unfake);
   await shoot(p, "menu-health-log", "APAD menu → Health → Advanced → Show the log", async (pg) => { await menuAt("health", true)(pg); await pg.ev(`document.getElementById('menu-log').click(); 1`); await pg.waitFor(`!document.getElementById('log-box').hidden`, 8000); await pg.ev(`document.getElementById('log-box').scrollIntoView({block:'end'}); 1`); }, PAGES);
   // every kind of fix Health can offer, on sample rows (the real failures are shot on their own: menu-health-broken)
   const fixRows = [{ ok: false, name: "claude", detail: `Claude Code was found at ${join(home, ".local", "bin", "claude")}, but APAD's command does not reach it`, fix: `claude-use:${join(home, ".local", "bin", "claude")}` },

@@ -773,6 +773,26 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const removed = await until(() => !existsSync(unitDir) || !require("node:fs").readdirSync(unitDir).some((n: string) => n.toLowerCase().startsWith("apad-")), WINU ? 20000 : 4000);
   const sl = existsSync(shimLog) ? readFileSync(shimLog, "utf8") : "";
   check("APAD menu: start-with-this-computer toggle installs + removes a user service (redirected home, shimmed systemctl)", enabled && removed && (WINU || (/--user enable apad-/.test(sl) && /--user disable apad-/.test(sl))), sl.slice(-200));
+  { // D125 Port requests on this device: hidden on this stand-in computer; staged answers for Android's Linux terminal's
+    const PF = await import("../server/portfilter"), J = JSON.stringify;
+    const hidden = await p1.ev(`document.getElementById('pf-box').hidden`);
+    await p1.ev(`(()=>{const f=window.__pfFetch=window.fetch;window.__pf=${J({ state: "off", ports: [7717], sentence: PF.SENTENCE.off })};window.__pfSent=[];window.__pfDrop=0;
+      window.fetch=(u,o)=>{if(String(u)!=='/api/port-filter')return f(u,o);if(o&&o.method==='POST')window.__pfSent.push(o.body);else if(window.__pfDrop){window.__pfDrop--;return Promise.reject(new TypeError('Failed to fetch'))}
+        return Promise.resolve(new Response(JSON.stringify(window.__pf),{status:200,headers:{'content-type':'application/json'}}))};return 1})()`);
+    const stage = (state: keyof typeof PF.SENTENCE) => p1.ev(`window.__pf=${J({ state, ports: [7717], sentence: PF.SENTENCE[state] })}; 1`);
+    const open = async () => { await p1.ev(`(()=>{const m=document.getElementById('menu');if(m.open)m.close();document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=computer]').click();return 1})()`); };
+    const card = async () => JSON.parse(String(await p1.ev(`(()=>{const b=document.getElementById('pf-go'),x=document.getElementById('pf-box');return JSON.stringify({shown:!!x.getClientRects().length,text:document.getElementById('pf-state').textContent,button:b.textContent,off:b.disabled,all:x.textContent})})()`)));
+    const want = { off: "Ask only for APAD", on: "Turn off", waiting: "Turn off", "needs-admin": "Ask only for APAD", ineffective: "Ask only for APAD", differs: "Ask only for APAD" } as const, wrong: unknown[] = [];
+    for (const [state, label] of Object.entries(want) as [keyof typeof want, string][]) { await stage(state); await open(); await p1.waitFor(`document.getElementById('pf-state').textContent===${J(PF.SENTENCE[state])}`, 4000); const c = await card();
+      if (!c.shown || c.text !== PF.SENTENCE[state] || c.button !== label || c.off || !/^Port requests on this device/.test(c.all.trim()) || /\d{4}|systemd|sudo|service|wrapper/i.test(c.all)) wrong.push({ state, c }); await shot(p1, `port-requests-${state}`); }
+    check("Port requests on this device (D125): no card on another machine; each state with its sentence and one button, in plain words", hidden === true && !wrong.length, J({ hidden, wrong }));
+    await stage("off"); await open(); await p1.waitFor(`document.getElementById('pf-state').textContent===${J(PF.SENTENCE.off)}`, 4000);
+    await stage("working"); await p1.click("#pf-go"); await p1.waitFor(`document.getElementById('pf-go').disabled && document.getElementById('pf-state').textContent===${J(PF.SENTENCE.working)}`, 4000); const busy = await card();
+    await p1.ev(`window.__pfDrop=2; 1`); await stage("on"); await p1.waitFor(`document.getElementById('pf-go').textContent==='Turn off' && !document.getElementById('pf-go').disabled`, 8000); const on = await card();
+    await stage("off"); await p1.click("#pf-go"); await p1.waitFor(`document.getElementById('pf-go').textContent==='Ask only for APAD'`, 4000); const sent = await p1.ev(`window.__pfSent.join(' ')+' '+window.__pfDrop`);
+    check("Port requests on this device (D125): the button switches it on and off; while it works the button is off, and the page finds the end by itself although its connection was cut meanwhile", busy.off && on.text === PF.SENTENCE.on && sent === '{"on":true} {"on":false} 0', J({ busy: busy.text, on: on.text, sent }));
+    await stage("unavailable"); await open(); const gone = await p1.waitFor(`document.getElementById('pf-box').hidden`, 4000); await p1.ev(`window.fetch=window.__pfFetch; 1`);
+    check("Port requests on this device (D125): the card goes when the answer is that it is not needed here", gone === true, String(gone)); }
   // the doctor task ended → task wording + "Check again" (QE-05/14)
   await p1.ev(`document.getElementById('menu').close(); 0`);
   const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);

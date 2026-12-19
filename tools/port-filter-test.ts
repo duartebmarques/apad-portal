@@ -1,0 +1,158 @@
+// bun tools/port-filter-test.ts [-v] — D125 "Port requests on this device" (selftest phase `port-filter`): files, modes
+// and the real wrapper script, the service's restart, undo, once per boot, the routes and the setting. Everything is a
+// stand-in folder (files, /proc, sudo, systemctl): no test ever reaches this machine's own service, /run or sudo.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
+process.env.APAD_TEST = "1"; delete process.env.APAD_TEST_PORT_FILTER;
+
+const WIN = process.platform === "win32", verbose = process.argv.includes("-v"), APAD_DIR = resolve(import.meta.dir, "..");
+const F = await import("../server/portfilter");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} port-filter: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).replace(/\n/g, "⏎").slice(0, 900)}` : ""}`); };
+const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pf-")));
+const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+
+/** A stand-in machine: `mode` says how its service behaves with the filter in place: ok | dead (never comes back) |
+ *  deaf (starts the watcher without the PATH, so without -L) */
+let n = 0;
+function machine() {
+  const root = join(base, `m${++n}`), p = (...x: string[]) => join(root, ...x);
+  for (const d of ["bin", "run/systemd/system", "proc/net", "proc/sys/kernel/random", "ctl"]) mkdirSync(p(d), { recursive: true });
+  const sh = (f: string, t: string) => { writeFileSync(p("bin", f), `#!/bin/sh\nD='${root}'\n${t}`); chmodSync(p("bin", f), 0o755); };
+  // sudo: logs, refuses on request, drops the owner options (a test is not root) and runs the rest for real
+  sh("sudo", `printf '%s\\n' "$*" >> "$D/ctl/log"
+[ -f "$D/ctl/refuse" ] && exit 1
+[ "$1" = -n ] || exit 9; shift; c=$1; shift
+case "$c" in
+  /usr/bin/install) [ "$1" = -d ] && { shift 5; exec "$c" -d "$@"; }; shift 4; exec "$c" "$@";;
+  /usr/bin/systemctl) exec "$D/bin/systemctl" "$@";;
+  /usr/bin/rm|/usr/bin/rmdir|/usr/bin/true) exec "$c" "$@";;
+esac
+exit 9
+`);
+  sh("stdbuf", `shift; printf '%s\\0' "$@"`); // what the real one would start, as /proc shows it
+  // systemctl: a restart starts the watcher as the agent does, through the real wrapper's text when the drop-in names it
+  sh("systemctl", `case "$1" in
+  is-active) [ -f "$D/ctl/active" ]; exit;;
+  restart) ;;
+  *) exit 0;;
+esac
+rm -rf "$D"/proc/[0-9]*; mode=$(cat "$D/ctl/mode"); i=$(($(cat "$D/ctl/n")+1)); echo $i > "$D/ctl/n"; rm -f "$D/ctl/active"
+conf="$D${F.DROPIN}"
+[ -f "$conf" ] && [ "$mode" = dead ] && exit 0
+mkdir "$D/proc/$i"; echo "0::/system.slice/linux_vm_manager.service" > "$D/proc/$i/cgroup"; touch "$D/ctl/active"
+if [ -f "$conf" ] && [ "$mode" = ok ]; then sed "s#/usr/bin/stdbuf#$D/bin/stdbuf#g" "$D${F.WRAPPER}" > "$D/ctl/wrapper"; sh "$D/ctl/wrapper" -oL /usr/sbin/tcpstates-libbpf > "$D/proc/$i/cmdline"
+else printf '/usr/sbin/tcpstates-libbpf\\0' > "$D/proc/$i/cmdline"; fi
+`);
+  writeFileSync(p("ctl/n"), "100\n"); writeFileSync(p("ctl/log"), "");
+  const m = { root, p, w: { android: true, root, sudo: [p("bin", "sudo")], uid: process.getuid?.() ?? 0, waitMs: 600, stepMs: 20 },
+    mode: (x: string) => writeFileSync(p("ctl/mode"), x), boot: (id: string) => writeFileSync(p("proc/sys/kernel/random/boot_id"), id + "\n"),
+    refuse: (on: boolean) => on ? writeFileSync(p("ctl/refuse"), "") : rmSync(p("ctl/refuse"), { force: true }),
+    // hex "local address:port", state 0A = listening, 01 = connected
+    listen: (...ports: number[]) => { if (ports[0] === -1) { writeFileSync(p("proc/net/tcp"), "head\n"); return; } // -1: nothing at all
+      const l = (x: number, st: string) => `   0: 0100007F:${x.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 ${st} 00000000:00000000`;
+      writeFileSync(p("proc/net/tcp"), ["  sl  local_address rem_address   st", l(7717, "0A"), l(53, "0A"), l(45000, "01"), ...ports.map((x) => l(x, "0A"))].join("\n") + "\n"); writeFileSync(p("proc/net/tcp6"), "head\n"); },
+    log: () => read(p("ctl/log")).split("\n").filter(Boolean), restarts: () => m.log().filter((l) => / restart /.test(l)).length,
+    files: () => [F.WRAPPER, F.DROPIN].filter((f) => existsSync(root + f)).length, clean: () => !existsSync(p("run/apad-port-filter")) && !existsSync(p("run/systemd/system/linux_vm_manager.service.d")),
+    watcher: () => { for (let i = 100; i < 200; i++) { const t = read(p("proc", String(i), "cmdline")); if (t) return t.split("\0").filter(Boolean).slice(1).join(" "); } return null; } };
+  m.mode("ok"); m.boot("boot-1"); m.listen(); Bun.spawnSync([p("bin", "systemctl"), "restart"]); // as after the machine's own start
+  return m;
+}
+
+const servers: Bun.Subprocess[] = [];
+try {
+  check("only plain digits from 1 to 65535 are a port; a list with anything else is refused whole", [1, 65535, "8000"].every((x) => F.parsePort(x) !== null)
+    && [0, 65536, 1.5, NaN, "", " 80", "80 ", "0x50", "80,81", "8000;id", "$(id)", "-1", "1e3", null, undefined, [80], "123456"].every((x) => F.parsePort(x) === null)
+    && throws(() => F.allowList([7717, "1;id"])) && throws(() => F.allowList([])) && F.allowList([8000, "7717", 8000]) === "7717,8000");
+  check("a test run with no stand-in is another machine: unavailable, nothing to undo", F.status([7717]) === "unavailable" && F.world().android === false && await F.remove());
+
+  if (!WIN) {
+    const mode = (f: string) => (statSync(f).mode & 0o7777).toString(8);
+    { // the real wrapper, against a stand-in for the program it wraps
+      const d = join(base, "wrap"); mkdirSync(d); writeFileSync(join(d, "real"), `#!/bin/sh\nfor a in "$@"; do printf '[%s]' "$a"; done\n`); chmodSync(join(d, "real"), 0o755);
+      writeFileSync(join(d, "stdbuf"), F.wrapperText("7717,8000").replaceAll("/usr/bin/stdbuf", join(d, "real"))); chmodSync(join(d, "stdbuf"), 0o755);
+      const run = (...a: string[]) => Bun.spawnSync([join(d, "stdbuf"), ...a]).stdout.toString(), same = (...a: string[]) => run(...a) === a.map((x) => `[${x}]`).join("");
+      check("the wrapper adds the list to exactly the agent's command", run("-oL", "/usr/sbin/tcpstates-libbpf") === "[-oL][/usr/sbin/tcpstates-libbpf][-L][7717,8000]", run("-oL", "/usr/sbin/tcpstates-libbpf"));
+      check("the wrapper passes every other call on unchanged", same("-oL", "/usr/sbin/tcpstates-libbpf", "-T") && same("-o0", "/usr/sbin/tcpstates-libbpf") && same("-oL", "/usr/sbin/other") && same("-oL", "tcpstates-libbpf") && same("--version") && same("-i0", "-oL", "cat", "a b", "*", ""));
+    }
+    { const m = machine(); let before = "";
+      const r = await F.apply([7717, 8000], m.w, () => { before = `${m.files()} files, ${m.restarts()} restarts`; });
+      check("switched on: the files are in place before the one restart, the watcher then has the list, the state is on", r === "on" && before === "2 files, 0 restarts" && m.restarts() === 1 && m.watcher() === "-L 7717,8000" && F.status([8000, 7717], m.w) === "on", { r, before, w: m.watcher(), log: m.log() });
+      check("the files: the wrapper 755 and the drop-in 644, in folders only root writes, with the text meant", mode(m.root + F.WRAPPER) === "755" && mode(m.root + F.DROPIN) === "644" && mode(m.p("run/apad-port-filter")) === "755"
+        && read(m.root + F.WRAPPER) === F.wrapperText("7717,8000") && /^Environment="PATH=\/run\/apad-port-filter:\/usr\/local\/sbin:\/usr\/local\/bin:\/usr\/sbin:\/usr\/bin"$/m.test(read(m.root + F.DROPIN)));
+      check("root writes them from its input, owner and mode set, never from a file of the user's; every root command is without a prompt", m.log().filter((l) => /install .*\/dev\/stdin/.test(l)).length === 2 && m.log().filter((l) => /\/usr\/bin\/install/.test(l)).every((l) => / -o root -g root -m 0(755|644) /.test(l)) && m.log().every((l) => l.startsWith("-n /usr/bin/")), m.log());
+      check("another list in effect is seen as that", F.status([7717], m.w) === "differs");
+      check("on already: applying again does nothing", await F.apply([7717, 8000], m.w) === "on" && m.restarts() === 1);
+      const off = await F.remove(m.w); check("switched off: files and folders gone, restarted once more, the watcher as before", off && m.clean() && m.restarts() === 2 && m.watcher() === "" && F.status([7717], m.w) === "off", { off, w: m.watcher() });
+    }
+    { const m = machine(); m.listen(8123);
+      check("another program's open port: waiting, nothing written, no restart, no root command", await F.apply([7717], m.w) === "waiting" && m.files() === 0 && !m.log().length, m.log());
+      check("the same port in the list is no obstacle", await F.apply([7717, 8123], m.w) === "on");
+    }
+    { const m = machine(); m.refuse(true); check("no administrator rights: said so, nothing written", await F.apply([7717], m.w) === "needs-admin" && m.files() === 0 && m.watcher() === ""); }
+    for (const [x, why] of [["dead", "does not come back"], ["deaf", "comes back without the list"]]) { const m = machine(); m.mode(x);
+      const r = await F.apply([7717], m.w); check(`a service that ${why}: the filter is taken out again by itself and the service runs as before`, r === "ineffective" && m.clean() && existsSync(m.p("ctl/active")) && m.watcher() === "" && m.restarts() === 2, { r, w: m.watcher(), log: m.log() }); }
+    { const m = machine(); await F.apply([7717], m.w); m.mode("deaf"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]);
+      check("files there, watcher without the list: ineffective", F.status([7717], m.w) === "ineffective"); }
+
+    // the setting and its life over starts
+    const filter = (m: ReturnType<typeof machine>, file = m.p("rec.json"), port = 7717) => new F.PortFilter(file, () => port, () => {}, m.w, 60, 0);
+    { const m = machine(), a = filter(m); await a.start();
+      check("off until the user turns it on: a start changes nothing", (await a.view()).state === "off" && m.files() === 0 && m.restarts() === 0, await a.view());
+      a.set(true); const w = (await a.view()).state, second = a.set(false); await a.idle();
+      check("the click: working at first (a second one is refused meanwhile), then on", w === "working" && !second && (await a.view()).state === "on" && m.restarts() === 1, { w, second, v: await a.view() });
+      await filter(m).start(); check("the next start in the same boot: no restart", m.restarts() === 1);
+      rmSync(m.p("run/apad-port-filter"), { recursive: true }); rmSync(m.p("run/systemd/system/linux_vm_manager.service.d"), { recursive: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]);
+      const b = filter(m); await b.start(); await filter(m).start(); check("after a restart of the machine: put back once at APAD's start", (await b.view()).state === "on" && m.restarts() === 2, { v: await b.view(), r: m.restarts() });
+      await F.remove(m.w); const r0 = m.restarts(); await filter(m).start(); check("taken off since in the same boot: not put back by itself (one restart per boot)", m.restarts() === r0 && m.files() === 0);
+      b.set(true); await b.idle(); check("the list follows a port opened on purpose, and closed again", b.expose(8000, true) && (await b.idle(), m.watcher()) === "-L 7717,8000" && b.expose(8000, false) && (await b.idle(), m.watcher()) === "-L 7717", m.watcher());
+      b.set(false); await b.idle(); const r1 = m.restarts(); await filter(m).start(); check("turned off: undone, and the next start leaves it so", m.clean() && m.restarts() === r1 && (await b.view()).state === "off");
+    }
+    { const m = machine(), a = filter(m); m.listen(8123); a.set(true); await a.idle(); const s = (await a.view()).state; await Bun.sleep(150); await a.idle(); const still = m.restarts(); m.listen();
+      for (let i = 0; i < 100 && !m.restarts(); i++) await Bun.sleep(20); await a.idle();
+      check("another program's port open: waiting, then on by itself once it has closed", s === "waiting" && still === 0 && (await a.view()).state === "on" && m.restarts() === 1, { s, still, v: await a.view() }); }
+    { const m = machine(), a = filter(m); m.mode("dead"); a.set(true); await a.idle(); const v = await a.view(), r = m.restarts(); await filter(m).start(); m.boot("boot-2"); await filter(m).start();
+      check("it did not work: said so, and no start tries again by itself", v.state === "ineffective" && r === 2 && m.restarts() === 2, { v, n: m.restarts() });
+      m.mode("ok"); a.set(true); await a.idle(); check("the user's next click tries again", (await a.view()).state === "on"); }
+    { // an APAD stopped in the middle: files there, service restarted without effect, recorded as tried
+      const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("deaf"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r = m.restarts(); await filter(m).start();
+      check("tried in this boot and without effect: the next start takes the files away, no restart", m.clean() && m.restarts() === r && (await a.view()).state === "ineffective", await a.view()); }
+    { const m = machine(), a = filter(m); m.refuse(true); check("no administrator rights are told before any click", (await a.view()).state === "needs-admin"); }
+
+    // the routes, with a real server
+    const serve = async (name: string, more: Record<string, string>) => {
+      const st = join(base, name); mkdirSync(st, { recursive: true }); const cfg = join(base, `${name}.md`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${base}\n## Claude\n- command: /bin/false\n`);
+      const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", cfg, "--state", st], { stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", ...more } });
+      servers.push(proc); for (let i = 0; i < 300 && !read(join(st, "url")); i++) await Bun.sleep(50);
+      const u = new URL(read(join(st, "url")).trim()), tok = u.searchParams.get("token")!;
+      const call = async (body?: unknown, h: Record<string, string> = { authorization: `Bearer ${tok}` }) => { const r = await fetch(`${u.origin}/api/port-filter`, { ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }), headers: h }); return { status: r.status, ...(await r.json() as any) }; };
+      return { port: Number(u.port), call, stop: async () => { proc.kill("SIGTERM"); await proc.exited; }, auth: { authorization: `Bearer ${tok}` } };
+    };
+    { const m = machine(), s = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); m.listen(-1);
+      const g = await s.call(), no = [await s.call({ on: true }, {}), await s.call({ on: true }, { ...s.auth, origin: "http://evil.example" })].map((x) => x.status), bad = [await s.call({}), await s.call({ on: "yes" }), await s.call({ expose: "80;id" }), await s.call({ expose: 70000 })].map((x) => x.status);
+      check("the routes: state, ports and a sentence; no token, a foreign origin and a wrong body are refused and change nothing", g.state === "off" && JSON.stringify(g.ports) === `[${s.port}]` && /^Off: /.test(g.sentence) && no.join() === "401,403" && bad.join() === "400,400,400,400" && m.files() === 0, { g, no, bad });
+      const on = await s.call({ on: true }); let v = on; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
+      check("the card's button: answered before the restart, then on with this portal's own port", on.state === "working" && v.state === "on" && m.watcher() === `-L ${s.port}`, { on, v, w: m.watcher() });
+      const x = await s.call({ expose: 8000 }); v = x; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
+      check("a port opened on purpose joins the list at once", v.state === "on" && m.watcher() === `-L ${F.allowList([s.port, 8000])}`, { v, w: m.watcher() });
+      await s.stop();
+      for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true, force: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r0 = m.restarts();
+      const s2 = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); for (let i = 0; i < 200 && !m.watcher(); i++) await Bun.sleep(50);
+      check("the server puts it back at its start after a restart of the machine", m.watcher() === `-L ${F.allowList([s2.port, 8000])}` && m.restarts() === r0 + 1, m.watcher()); await s2.stop(); }
+    { const s = await serve("other", {}); const g = await s.call(), p = await s.call({ on: true }); check("any other machine: unavailable, and turning it on is refused", g.state === "unavailable" && p.status === 409, { g, p }); await s.stop(); }
+  }
+  const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString() }; };
+  const c = [cli("expose", "80;id"), cli("unexpose"), cli("expose", "8000")];
+  check("the developer command: refuses what is not a port; on any other machine it does nothing", c[0].code === 2 && c[1].code === 2 && c[2].code === 0 && /nothing to do/.test(c[2].out), c);
+} catch (e) { check("the suite ran to its end", false, (e as Error).stack ?? String(e)); }
+finally {
+  for (const p of servers) if (p.exitCode === null) { p.kill("SIGKILL"); await p.exited; }
+  rmSync(base, { recursive: true, force: true });
+}
+const bad = results.filter((x) => !x).length;
+console.log(`apad port-filter-test: ${bad ? "FAIL" : "PASS"} — ${results.length - bad}/${results.length} checks`);
+process.exit(bad ? 1 : 0);

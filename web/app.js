@@ -1521,7 +1521,7 @@
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-release").hidden = true; $("upd-apply").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true;
     menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
     api("/api/update/core").then((c) => { $("upd-ver").textContent = c.version ? `This APAD is version ${c.version}.${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}` : `This APAD has no version number (a development copy).${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}`; }).catch(() => {});
-    if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
+    if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadPortFilter(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
     await loadTasks();
   }
   async function loadTasks() { try { tasks = (await api("/api/tasks")).tasks; } catch {} }
@@ -2188,6 +2188,25 @@
       catch (e) { $("int-msg").textContent = e.message; $(id).checked = !$(id).checked; }
     });
   }
+  // D125 Port requests on this device (Android's Linux terminal only). A switch cuts this page's own connection for a
+  // few seconds, so the state is asked again until the work is done, whatever a single answer does meanwhile.
+  let pfTimer = 0, pfOn = false;
+  function showPortFilter(r) {
+    $("pf-box").hidden = r.state === "unavailable"; $("pf-state").textContent = r.sentence;
+    pfOn = r.state === "on" || r.state === "waiting"; const b = $("pf-go");
+    if (r.state !== "working") { b.textContent = pfOn ? "Turn off" : "Ask only for APAD"; b.className = pfOn ? "" : "primary"; }
+    b.disabled = r.state === "working";
+    clearTimeout(pfTimer); if ((r.state === "working" || r.state === "waiting") && $("menu").open) pfTimer = setTimeout(loadPortFilter, r.state === "working" ? 1000 : 10000);
+  }
+  async function loadPortFilter() {
+    try { showPortFilter(await api("/api/port-filter", { signal: AbortSignal.timeout(5000) })); } // a cut connection may never answer
+    catch { if ($("pf-go").disabled && $("menu").open) pfTimer = setTimeout(loadPortFilter, 1000); }
+  }
+  $("pf-go").onclick = async () => {
+    const b = $("pf-go"); b.disabled = true;
+    try { showPortFilter(await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on: !pfOn }) })); }
+    catch (e) { b.disabled = false; $("pf-state").textContent = e.message; }
+  };
   // ---- R14 Claude HUD: dialog (changes listed before anything happens), Watch, Undo ----
   let hudBannerHidden = false, hudShown = null;
   function watchHud() { const t = lastSessions.find((s) => s.mode === "task" && s.taskId === "hud" && s.running); if (t) attach(t); }

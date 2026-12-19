@@ -266,6 +266,25 @@ async function cmdSelftest(a: string[]): Promise<number> {
   return testSub("server/selftest.ts", a, false, bun);
 }
 
+/** D125: a port opened on purpose joins the allow-list of "Port requests on this device"; the running server applies it
+ *  at once (it alone writes its record then), else its next start does. */
+async function cmdExpose(cmd: string, a: string[]): Promise<number> {
+  const F = await import("./portfilter"), port = F.parsePort(a[0]);
+  if (a.length !== 1 || port === null) { say(`usage: ./apad ${cmd} <port>   (1 to 65535)`); return 2; }
+  if (!F.world().android) { say("apad: nothing to do: only Android's Linux terminal asks about ports"); return 0; }
+  const r = await running();
+  if (r) {
+    const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
+    try {
+      const x = await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/port-filter`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? ""), "content-type": "application/json" }, body: JSON.stringify({ [cmd]: port }), signal: AbortSignal.timeout(10000) });
+      const j = await x.json() as any; if (!x.ok) { say(`apad: FAIL — ${j.error}`); return 1; }
+      say(`apad: allowed ports: ${j.ports.join(", ")} (${j.state})`); return 0;
+    } catch (e) { say(`apad: FAIL — the running APAD did not answer (${(e as Error).message})`); return 1; }
+  }
+  try { say(`apad: allowed besides APAD's own port: ${F.setExposed(join(W().state, "port-filter.json"), port, cmd === "expose").join(", ") || "none"} (used at the next start)`); return 0; }
+  catch (e) { say(`apad: FAIL — ${(e as Error).message}`); return 1; }
+}
+
 const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
   start [-d] [--port N] [--bind ADDR] [--safe]   start the portal (-d = in the background; --safe = defaults, loopback, to repair a broken config)
@@ -278,6 +297,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
+  expose <port> | unexpose <port>                let Android's port requests through for this port too (developer command)
   vendor-runtime                                 this system's Bun into runtime/ (a development checkout: the pinned version; the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
   runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
@@ -346,6 +366,7 @@ export async function main(argv: string[]): Promise<number> {
     case "launchtest": return testSub("tools/launch-test.ts", a);
     case "ci-ledger": return sub("tools/ci-ledger.ts", a); // the hosted runs' failure ledger (developer command)
     case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
+    case "expose": case "unexpose": return cmdExpose(cmd, a); // D125 (developer command)
     case "__guard": return cmdGuard();
     case "__rules": return cmdRules();
     default: say(USAGE); return 2;

@@ -15,6 +15,7 @@ import { UsageStore } from "./usage";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
+import { parsePort, PortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
 import { addUserBin, askWindow, dirKey, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
@@ -1256,6 +1257,14 @@ async function api(req: Request, url: URL): Promise<Response> {
       return json(integration.setFeature(STATE, b.feature, b.on));
     } catch (e) { return json({ error: (e as Error).message }, 500); }
   }
+  if (p === "/api/port-filter" && req.method === "GET") return json(await portFilter.view()); // D125 (Android's Linux terminal only)
+  if (p === "/api/port-filter" && req.method === "POST") { // {on} = the card's button; {expose|unexpose: port} = the developer command
+    const b = await body(req), k = typeof b?.on === "boolean" ? "on" : b?.expose !== undefined ? "expose" : "unexpose", port = k === "on" ? 1 : parsePort(b?.[k]);
+    if (port === null) return json({ error: "body: {on: boolean}, {expose: port} or {unexpose: port} (a port is a number from 1 to 65535)" }, 400);
+    if ((await portFilter.view()).state === "unavailable") return json({ error: "Not needed here: this device does not ask about ports." }, 409);
+    let ok; try { ok = k === "on" ? portFilter.set(b.on) : portFilter.expose(port, k === "expose"); } catch (e) { return json({ error: (e as Error).message }, 400); }
+    return ok ? json(await portFilter.view()) : json({ error: "The last change is still being made; try again in a few seconds." }, 409);
+  }
   if (p === "/api/update" && req.method === "GET") {
     if (url.searchParams.get("auto") === "1" && existsSync(join(APAD_DIR, ".git"))) return json({ checkout: true, skipped: true }); // a checkout is checked on demand only
     if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
@@ -1537,6 +1546,7 @@ const BOUND_PORT = server.port;
 // QE-13: remember the last port that worked, for safe mode with an unreadable config
 if (!SAFE && cfg.port !== 0) { try { writeFileSync(join(STATE, "last-port"), String(BOUND_PORT), { mode: 0o600 }); } catch {} }
 let restartFailed = "";
+const portFilter = new PortFilter(join(STATE, "port-filter.json"), () => BOUND_PORT!, (t) => console.error(t)); // D125
 const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
 writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
 { // D123 G2: the last server run here ended without a clean stop or a recorded crash; G10: an update put back for APAD's own cause
@@ -1554,6 +1564,7 @@ const shown = !args.includes("--daemon") && process.stdout.isTTY ? loginUrl : lo
 rawOut(`APAD listening on ${cfg.bind}:${server.port} (${cfg.source ? shortPath(cfg.source) : "default settings, none saved yet"}) — open ${shown}`);
 // D77: the folder always carries both systems' runtime (filled in and kept in step in the background; an update is a restart)
 startKeeper((t) => console.error(t));
+void portFilter.start(); // D125: the user's setting, put back after a restart of the machine
 
 let stopping = false;
 // D69 no hidden processes: a server started by double-click (--daemon) shows a small window while it runs.
