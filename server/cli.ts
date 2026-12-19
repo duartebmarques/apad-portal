@@ -251,6 +251,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
   reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha>   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
+  ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
   vendor-runtime                                 copy this system's Bun into runtime/ (the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
@@ -299,6 +300,7 @@ export async function main(argv: string[]): Promise<number> {
     case "uicheck": return testSub("tools/ui-check.ts", a);
     case "ui-tour": return testSub("tools/ui-tour.ts", a);
     case "launchtest": return testSub("tools/launch-test.ts", a);
+    case "ci-ledger": return sub("tools/ci-ledger.ts", a); // the hosted runs' failure ledger (developer command)
     case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
     case "__guard": return cmdGuard();
     default: say(USAGE); return 2;

@@ -1,0 +1,174 @@
+// bun tools/ci-ledger.ts [-n N] [--workflow FILE] [--branch B] [--json] [--top K] [--clean] — the failure ledger of the
+// hosted runs (developer tool, `./apad ci-ledger`): for the last N runs of a workflow (default pr.yml, 100 runs) one table
+// per system of every failed check — the name the selftest prints after `FAIL ` (cut at " — ", where the varying detail
+// starts), how many runs it failed in, its rate over the runs whose selftest step ran on that system, the first and last
+// run id, the branches — then every failed step other than the selftest, and the failed jobs that printed no FAIL line
+// (cancelled, timed out, a crash). A line counts only when it starts with `FAIL `: the leak-check's own sample lines
+// ("leak-check: FAIL — …") and `ok   …` lines whose text holds "FAIL" are not failures; where the selftest's verdict
+// line names its failed checks, a FAIL line counts only if the verdict names it (a FAIL printed inside another check's
+// detail does not).
+// Read-only: `gh run list`, `gh run view --json jobs`, the failed jobs' logs (`gh api …/actions/jobs/<id>/logs`), with the
+// GitHub CLI's own sign-in.
+// Completed runs are cached (their jobs, their failed-step log gzipped) under <cache>/apad/ci-ledger, at most 64 MB,
+// the oldest first out, entries older than 30 days removed; --clean empties it. Refused in a test run (APAD_NO_FETCH).
+// --json prints the whole ledger as JSON. Exit 0; 1 when gh fails; 2 on a wrong argument.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type Job = { id?: number; name: string; conclusion: string | null; steps: { name: string; conclusion: string | null }[] };
+export type Run = { databaseId: number; conclusion: string | null; status: string; headBranch: string; event?: string; createdAt?: string };
+export type Row = { os: string; kind: "check" | "step" | "nofail"; name: string; count: number; ran: number; rate: number; first: number; last: number; branches: Record<string, number>; runs: number[] };
+export type Ledger = { workflow: string; runs: number; from: string; to: string; conclusions: Record<string, number>;
+  systems: Record<string, { jobs: number; ranSelftest: number; failed: number; cancelled: number }>; rows: Row[] };
+
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+/** the system a job runs on, from its name (pr.yml: `linux`, `windows`; a matrix job: `a (windows-2022)`) */
+export const osOf = (job: string) => /windows/i.test(job) ? "windows" : /macos/i.test(job) ? "macos" : /linux|ubuntu/i.test(job) ? "linux" : job;
+/** the text of one line of a run's log as this tool keeps it (`job<TAB>step<TAB><timestamp> text`, the form of
+ *  `gh run view --log-failed`), its colours removed */
+export function logLine(raw: string): { job: string; step: string; text: string } | null {
+  const p = raw.split("\t"); if (p.length < 3) return null;
+  const text = p.slice(2).join("\t").replace(/^\uFEFF/, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(ANSI, "").replace(/\r$/, "");
+  return { job: p[0], step: p[1], text };
+}
+/** the name of a check from a `FAIL <name> — <detail>` line */
+export const checkName = (text: string) => text.slice(5).split(" — ")[0].trim();
+/** per job of one run's failed-step log: the checks that failed (the verdict's list decides when there is one) */
+export function parseFailedLog(log: string): Map<string, string[]> {
+  const fails = new Map<string, string[]>(), verdict = new Map<string, string>(), open = new Set<string>();
+  for (const raw of log.split("\n")) {
+    const l = logLine(raw); if (!l) continue;
+    if (/^FAIL \S/.test(l.text)) { const n = checkName(l.text); if (n) { const a = fails.get(l.job) ?? []; if (!a.includes(n)) a.push(n); fails.set(l.job, a); } }
+    else if (/^apad selftest: rerun with /.test(l.text)) open.delete(l.job);
+    else { const m = l.text.match(/^apad selftest: FAIL — .*?; failed: (.*)$/); if (m) { verdict.set(l.job, m[1]); open.add(l.job); continue; } }
+    // a failed check's detail may hold line breaks: the verdict runs on to its `rerun with` line
+    if (open.has(l.job)) verdict.set(l.job, verdict.get(l.job) + "\n" + l.text);
+  }
+  for (const [job, names] of fails) { const v = verdict.get(job); if (v !== undefined) fails.set(job, names.filter((n) => v.includes(n))); }
+  return fails;
+}
+const SELFTEST = /^selftest$/i;
+const ran = (c: string | null) => c === "success" || c === "failure";
+/** the ledger from the runs (newest first, as gh lists them), their jobs and their failed-step logs */
+export function buildLedger(workflow: string, runs: Run[], jobs: Record<number, Job[]>, logs: Record<number, string>): Ledger {
+  const rows = new Map<string, Row>(), systems: Ledger["systems"] = {}, conclusions: Record<string, number> = {};
+  const ranStep = new Map<string, number>(); // os|step → jobs in which that step ran
+  const add = (os: string, kind: Row["kind"], name: string, run: Run) => {
+    const k = `${os}|${kind}|${name}`, r = rows.get(k) ?? { os, kind, name, count: 0, ran: 0, rate: 0, first: run.databaseId, last: run.databaseId, branches: {}, runs: [] };
+    if (r.runs.includes(run.databaseId)) return;
+    r.count++; r.runs.push(run.databaseId); r.branches[run.headBranch] = (r.branches[run.headBranch] ?? 0) + 1;
+    r.first = Math.min(r.first, run.databaseId); r.last = Math.max(r.last, run.databaseId); rows.set(k, r);
+  };
+  for (const run of runs) {
+    const c = run.conclusion || run.status; conclusions[c] = (conclusions[c] ?? 0) + 1;
+    const fl = logs[run.databaseId] !== undefined ? parseFailedLog(logs[run.databaseId]) : new Map<string, string[]>();
+    for (const job of jobs[run.databaseId] ?? []) {
+      const os = osOf(job.name), s = systems[os] ??= { jobs: 0, ranSelftest: 0, failed: 0, cancelled: 0 };
+      s.jobs++;
+      for (const st of job.steps) if (ran(st.conclusion)) ranStep.set(`${os}|${st.name}`, (ranStep.get(`${os}|${st.name}`) ?? 0) + 1);
+      if (job.steps.some((st) => SELFTEST.test(st.name) && ran(st.conclusion))) s.ranSelftest++;
+      if (job.conclusion === "cancelled") { s.cancelled++; add(os, "nofail", "cancelled", run); continue; }
+      if (job.conclusion !== "failure" && job.conclusion !== "timed_out") continue;
+      s.failed++;
+      const names = fl.get(job.name) ?? [], steps = job.steps.filter((st) => st.conclusion === "failure");
+      for (const n of names) add(os, "check", n, run);
+      for (const st of steps) if (!SELFTEST.test(st.name)) add(os, "step", st.name, run);
+      if (!names.length) add(os, "nofail", job.conclusion === "timed_out" ? "timed out" : steps.some((st) => SELFTEST.test(st.name)) ? "selftest failed, no FAIL line (crash, timeout or a lost log)" : steps.length ? "failed in another step only" : "failed outside every step (runner, setup)", run);
+    }
+  }
+  for (const r of rows.values()) {
+    r.ran = r.kind === "check" ? systems[r.os]?.ranSelftest ?? 0 : r.kind === "step" ? ranStep.get(`${r.os}|${r.name}`) ?? 0 : systems[r.os]?.jobs ?? 0;
+    r.rate = r.ran ? r.count / r.ran : 0;
+  }
+  const order = { check: 0, step: 1, nofail: 2 };
+  const dates = runs.map((r) => r.createdAt ?? "").filter(Boolean).sort();
+  return { workflow, runs: runs.length, from: dates[0] ?? "", to: dates[dates.length - 1] ?? "", conclusions, systems,
+    rows: [...rows.values()].sort((a, b) => a.os.localeCompare(b.os) || order[a.kind] - order[b.kind] || b.count - a.count || b.last - a.last) };
+}
+/** the compact table: per system its runs, then its rows (at most `top` checks; every step and no-FAIL row) */
+export function formatLedger(L: Ledger, top = 30): string {
+  const out = [`ci-ledger: ${L.workflow}, last ${L.runs} completed runs (${L.from.slice(0, 10)} … ${L.to.slice(0, 10)}): ${Object.entries(L.conclusions).map(([k, v]) => `${v} ${k}`).join(", ")}`];
+  const br = (b: Record<string, number>) => { const e = Object.entries(b).sort((x, y) => y[1] - x[1]); return e.slice(0, 3).map(([k, v]) => `${k}(${v})`).join(",") + (e.length > 3 ? `,+${e.length - 3}` : ""); };
+  for (const [os, s] of Object.entries(L.systems).sort()) {
+    out.push("", `${os}: ${s.jobs} jobs, selftest ran in ${s.ranSelftest}, ${s.failed} failed, ${s.cancelled} cancelled`, "  runs  rate   first        last         branches                          name");
+    const rows = L.rows.filter((r) => r.os === os), checks = rows.filter((r) => r.kind === "check");
+    for (const r of [...checks.slice(0, top), ...rows.filter((r) => r.kind !== "check")]) {
+      const label = r.kind === "check" ? r.name : r.kind === "step" ? `[step] ${r.name}` : `[no FAIL line] ${r.name}`;
+      out.push(`  ${String(r.count).padStart(4)}  ${(r.rate * 100).toFixed(1).padStart(4)}%  ${String(r.first).padEnd(11)}  ${String(r.last).padEnd(11)}  ${br(r.branches).slice(0, 32).padEnd(32)}  ${label.length > 110 ? label.slice(0, 109) + "…" : label}`);
+    }
+    if (checks.length > top) out.push(`  … ${checks.length - top} more failed check(s) (--top, --json)`);
+  }
+  return out.join("\n");
+}
+
+// ---- the cache: completed runs only; capped, oldest out ----
+export const CACHE_CAP = 64 * 1024 * 1024, CACHE_DAYS = 30;
+export function cacheDir(): string {
+  if (process.env.APAD_CI_LEDGER_CACHE) return process.env.APAD_CI_LEDGER_CACHE;
+  const root = process.platform === "win32" ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local") : process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return join(root, "apad", "ci-ledger");
+}
+/** remove entries older than CACHE_DAYS, then the oldest until the folder holds at most `cap` bytes */
+export function trimCache(dir: string, cap = CACHE_CAP, now = Date.now()) {
+  if (!existsSync(dir)) return;
+  const files = readdirSync(dir).map((n) => { const p = join(dir, n), s = statSync(p); return { p, size: s.size, t: s.mtimeMs }; }).sort((a, b) => a.t - b.t);
+  let total = files.reduce((s, f) => s + f.size, 0);
+  for (const f of files) if (now - f.t > CACHE_DAYS * 864e5 || total > cap) { rmSync(f.p, { force: true }); total -= f.size; }
+}
+
+/** the options, every unknown argument and every option without its value refused (CQ13) */
+export function parseArgs(a: string[]): { n: number; top: number; workflow: string; branch?: string; json: boolean; clean: boolean } | string {
+  const o = { n: 100, top: 30, workflow: "pr.yml", branch: undefined as string | undefined, json: false, clean: false };
+  for (let i = 0; i < a.length; i++) {
+    const k = a[i];
+    if (k === "--json") { o.json = true; continue; }
+    if (k === "--clean") { o.clean = true; continue; }
+    if (!["-n", "--top", "--workflow", "--branch"].includes(k)) return `unknown argument ${JSON.stringify(k)} (use -n N, --workflow FILE, --branch B, --json, --top K, --clean)`;
+    const v = a[++i]; if (v === undefined || v.startsWith("-")) return `${k} needs a value`;
+    if (k === "-n" || k === "--top") { const x = Number(v); if (!/^\d+$/.test(v) || x < 1 || (k === "-n" && x > 1000)) return `${k} must be a whole number from 1${k === "-n" ? " to 1000" : ""} (got ${JSON.stringify(v)})`; if (k === "-n") o.n = x; else o.top = x; }
+    else if (k === "--workflow") o.workflow = v; else o.branch = v;
+  }
+  return o;
+}
+
+if (import.meta.main) {
+  const o = parseArgs(process.argv.slice(2));
+  if (typeof o === "string") { console.log(`ci-ledger: ${o}`); process.exit(2); }
+  const dir = cacheDir();
+  if (o.clean) { rmSync(dir, { recursive: true, force: true }); console.log(`ci-ledger: cache emptied (${dir})`); process.exit(0); }
+  if (process.env.APAD_NO_FETCH) { console.log("ci-ledger: refused in a test run (APAD_NO_FETCH): it reads GitHub"); process.exit(1); }
+  const gh = async (...args: string[]) => {
+    const p = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    if (p.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${err.trim().slice(0, 300) || `exit ${p.exitCode}`}`);
+    return out;
+  };
+  try {
+    mkdirSync(dir, { recursive: true }); trimCache(dir);
+    const runs: Run[] = JSON.parse(await gh("run", "list", "--workflow", o.workflow, "-L", String(o.n), "--json", "databaseId,conclusion,status,headBranch,event,createdAt", ...(o.branch ? ["--branch", o.branch] : [])));
+    const done = runs.filter((r) => r.status === "completed");
+    const jobs: Record<number, Job[]> = {}, logs: Record<number, string> = {};
+    const one = async (r: Run) => {
+      const jf = join(dir, `${r.databaseId}.jobs.json`), lf = join(dir, `${r.databaseId}.log.gz`);
+      if (existsSync(jf)) jobs[r.databaseId] = JSON.parse(readFileSync(jf, "utf8"));
+      else {
+        jobs[r.databaseId] = JSON.parse(await gh("run", "view", String(r.databaseId), "--json", "jobs")).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
+        writeFileSync(jf, JSON.stringify(jobs[r.databaseId]));
+      }
+      const failed = jobs[r.databaseId].filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+      if (!failed.length) return;
+      if (existsSync(lf)) { logs[r.databaseId] = new TextDecoder().decode(Bun.gunzipSync(readFileSync(lf))); return; }
+      // each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job
+      try {
+        let text = "";
+        for (const j of failed) text += (await gh("api", `repos/{owner}/{repo}/actions/jobs/${j.id}/logs`)).split("\n").map((l) => `${j.name}\t\t${l}`).join("\n") + "\n";
+        logs[r.databaseId] = text; writeFileSync(lf, Bun.gzipSync(Buffer.from(text)));
+      } catch (e) { console.error(`ci-ledger: run ${r.databaseId}: its log could not be read (${(e as Error).message}); its failed jobs count as "no FAIL line"`); }
+    };
+    for (let i = 0; i < done.length; i += 6) await Promise.all(done.slice(i, i + 6).map(one));
+    trimCache(dir);
+    const L = buildLedger(o.workflow, done, jobs, logs);
+    console.log(o.json ? JSON.stringify(L, null, 1) : formatLedger(L, o.top));
+  } catch (e) { console.log(`ci-ledger: ${(e as Error).message}`); process.exit(1); }
+}
