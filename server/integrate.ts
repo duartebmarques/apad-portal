@@ -12,6 +12,7 @@ import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
 import { repoGuard } from "./gitsafe";
 import { testSwitch } from "./testswitch";
+import type { ProjectUpdates } from "./projectupdate";
 
 /** The branch name the playbook's adopting-a-project file names for an adoption. */
 export const ADOPT_BRANCH = "adopt-playbook";
@@ -188,15 +189,18 @@ export function stampFailNote(r: { out: string; wrongKind?: { path: string; want
   return `The playbook stamp stopped at "${fa?.path ?? "."}"${fa?.code ? ` (${fa.code})` : ""}.${wrote} Check that the project folder can be changed, then integrate again.`;
 }
 
-/** The playbook's stamp in adopt mode, then one commit of only the stamped paths (no hooks run). */
-export async function stampAdopt(pb: string, dir: string, isGit: boolean): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
+/** The playbook's stamp in adopt mode, then one commit of only the stamped paths (no hooks run). A folder already set up
+ *  with the playbook is handed to the rules update (D124, `updates`): its safe changes with backup and commit; the block
+ *  merge has one owner, the playbook's bin/update-project. */
+export async function stampAdopt(pb: string, dir: string, isGit: boolean, updates?: ProjectUpdates): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
+  if (updates && await updates.setUp(dir)) return rulesUpdate(updates, dir);
   const r = stamp(pb, dir, false, true);
   const ag = r.ok ? agentsAfterStamp(dir, pb) : []; // D104: the role agents of the playbook the project now points at
   if (ag.length) r.out = [r.out, ...stampLines(ag)].filter(Boolean).join("\n");
   if (r.linkOut) return { ok: false, out: r.out, committed: false, note: `In this project "${r.linkOut}" is a link to a place outside the project folder, so the playbook files would land outside the project. APAD wrote none of them. Replace the link with a real folder or file inside the project, then integrate again.` };
   if (!r.ok) return { ok: false, out: r.out, committed: false, note: stampFailNote(r) };
   if (!isGit) return { ok: true, out: r.out, committed: false, note: "" };
-  const changed = /^(new |merge)/m.test(r.out) || ag.length > 0;
+  const changed = /^(new |merge|update |add  )/m.test(r.out) || ag.length > 0; // update/add: bin/update-project wrote it (a project set up already)
   if (!changed) return { ok: true, out: r.out, committed: false, note: "" };
   // CLAUDE.md or agent as a link to a place inside the project: the stamp wrote there, so that place is committed too
   const paths = ["CLAUDE.md", "agent"];
@@ -214,6 +218,15 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean): Promi
   return { ok: true, out: r.out, committed: true, note: "" };
 }
 
+/** D124: a folder already set up: its rules files brought up to date on its current branch, in the step's shape. */
+async function rulesUpdate(updates: ProjectUpdates, dir: string): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
+  const e = await updates.updateNow({ name: basename(dir), path: dir });
+  const last = e.last && !e.last.undone && Date.now() - Date.parse(e.last.at) < 600_000 ? e.last : null;
+  const out = last ? last.files.map((f) => `${f.action === "add" ? "new  " : "update"} ${f.path}`).join("\n") : "";
+  const say = e.state === "up-to-date" ? "Its rules files are up to date." : e.state === "needs-you" ? `${e.sentence} APAD shows the choice on the Playbook page.` : e.sentence ?? "";
+  return { ok: e.state !== "error", out, committed: !!last?.commit, note: [`Already set up with the playbook: ${last ? `APAD updated ${last.files.length} of its rules file${last.files.length === 1 ? "" : "s"}${last.commit ? " in one commit on its current branch" : ""}` : "nothing needed updating"}.`, say, last?.note ?? ""].filter(Boolean).join(" ") };
+}
+
 /** The playbook's own adoption check; its last line is the verdict. `line` null = it could not run (`why`). */
 export async function adoptionCheck(pb: string, dir: string, extra: string[] = []): Promise<{ line: string | null; code: number; why?: string }> {
   const tool = join(pb, "bin", "adoption-check");
@@ -223,36 +236,6 @@ export async function adoptionCheck(pb: string, dir: string, extra: string[] = [
   const r = await run([...py, tool, dir, ...extra], dir, 120_000);
   const line = (r.out.split(/\r?\n/).filter((l) => l.startsWith("adoption-check:")).pop() ?? "").trim();
   return line ? { line, code: r.code } : { line: null, code: r.code, why: `The adoption check did not give a verdict${r.err.trim() ? ` (${r.err.trim().split("\n").pop()})` : ""}.` };
-}
-
-// ---------------- D107: projects behind the playbook's standards ----------------
-export interface Behind { name: string; path: string; file: string | null }
-const behindCache = new Map<string, { key: string; behind: boolean; file: string | null }>();
-/** Change key of what the template check reads: the playbook's templates + check, and the project's copy of each template file. */
-function standardsKey(pb: string, dir: string): string {
-  const m = (p: string) => { try { const s = statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
-  const files = (d: string, deep: boolean): string[] => { try { return (readdirSync(d, { recursive: deep }) as string[]).map(String).sort().map((f) => join(d, f)); } catch { return []; } };
-  const tpl = join(pb, "templates", "project"), rels = files(tpl, true).map((f) => relative(tpl, f));
-  return [pb, m(join(pb, "bin", "adoption-check")), ...rels.map((r) => `${r}${m(join(tpl, r))}${m(join(dir, r))}`)].join("|"); // CLAUDE.md is a template file too
-}
-/** Each project whose pointer names a playbook: the playbook's own `adoption-check --templates` (only the checks a newer
- *  playbook can fail). Run again only when the key changes; without Python nothing is reported (Health says it). */
-export async function behindStandards(projects: { name: string; path: string; pb: string }[]): Promise<Behind[]> {
-  const out: Behind[] = [];
-  for (const p of projects) {
-    if (!existsSync(join(p.pb, "bin", "adoption-check"))) continue;
-    const key = standardsKey(p.pb, p.path);
-    let c = behindCache.get(p.path);
-    if (c?.key !== key) {
-      const r = await adoptionCheck(p.pb, p.path, ["--templates"]);
-      if (!r.line) continue; // could not run: no verdict, nothing claimed
-      const file = r.line.match(/\(([^():]+):\d+\)$/)?.[1] ?? null;
-      c = { key, behind: r.code === 1 && r.line.startsWith("adoption-check: TODO"), file };
-      behindCache.set(p.path, c);
-    }
-    if (c.behind) out.push({ name: p.name, path: p.path, file: c.file });
-  }
-  return out;
 }
 
 // ---------------- the integration record (PERSONAL/state/integrations/<id>.json) ----------------
@@ -283,7 +266,7 @@ export function listRecs(state: string): Rec[] {
 
 /** The deterministic steps, in order, for one record (the visible task runs this): clone (GitHub link), protect the
  *  user's work, stamp, check. Prints each step for the task screen; the record carries the result. */
-export async function prepare(state: string, id: string, pb: string, o: { token?: string; ghUser?: string; git?: string[]; say?: (s: string) => void } = {}): Promise<Rec | null> {
+export async function prepare(state: string, id: string, pb: string, o: { token?: string; ghUser?: string; git?: string[]; say?: (s: string) => void; updates?: ProjectUpdates } = {}): Promise<Rec | null> {
   const r = loadRec(state, id); if (!r) return null;
   const say = o.say ?? ((s: string) => process.stdout.write(s));
   const fail = (msg: string) => { r.state = "failed"; r.error = msg; saveRec(state, r); say(`\n${msg}\n`); return r; };
@@ -299,28 +282,40 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
       say("Downloaded.\n");
     }
   } else if (!existsSync(r.dir) || !statSync(r.dir).isDirectory()) return fail(`The folder ${r.dir} is not there any more.`);
-  const p = await protectWork(r.dir);
-  r.steps.protect = { ok: p.ok, note: p.note, branch: p.branch, worktree: p.worktree }; r.workDir = p.workDir; saveRec(state, r);
-  say(p.note + "\n");
-  if (!p.ok) return fail(p.note);
-  const isGit = p.branch !== null;
-  if (isGit) {
-    const back = async (msg: string) => { const b = await undoProtect(p); return fail(b ? `${msg} ${b}` : msg); }; // QJ-07
-    if (!existsSync(join(pb, "templates", "project"))) return back("The playbook folder in the APAD folder is missing or empty, so there is nothing to apply.");
-    const s = await stampAdopt(pb, r.workDir, true);
-    r.steps.stamp = s; saveRec(state, r);
-    say(`Playbook stamp:\n${s.out}\n`);
-    if (!s.ok) return back(s.note);
-    if (s.note) say(s.note + "\n");
-  }
   if ((WIN || process.platform === "linux") && !process.env.APAD_TEST_NO_PYTHON && !process.env.APAD_NO_FETCH && !pythonArgv() && existsSync(join(pb, "bin", "adoption-check"))) { // E2E-14
-    say("The playbook's adoption check needs Python 3, which this computer does not have. Installing it for your user (checksum verified)…\n");
+    say("The playbook's tools need Python 3, which this computer does not have. Installing it for your user (checksum verified)…\n");
     try { await installPython(say); } catch (e) { say(`${(e as Error).message}\n`); }
   }
-  const c = await adoptionCheck(pb, r.workDir);
+  // D124: first adoption only — a folder already set up keeps its branch; its rules files are updated, nothing else
+  const setUp = !!o.updates && await o.updates.setUp(r.dir);
+  if (setUp) {
+    const w = await workState(r.dir);
+    const s = await rulesUpdate(o.updates, r.dir);
+    r.steps.protect = { ok: true, note: "This folder is already set up with the playbook, so APAD changed no branch and nothing else in it.", branch: w.branch };
+    r.steps.stamp = s; saveRec(state, r);
+    say(`${r.steps.protect.note}\n${s.note}\n`);
+    if (!s.ok) return fail(s.note);
+  } else {
+    const p = await protectWork(r.dir);
+    r.steps.protect = { ok: p.ok, note: p.note, branch: p.branch, worktree: p.worktree }; r.workDir = p.workDir; saveRec(state, r);
+    say(p.note + "\n");
+    if (!p.ok) return fail(p.note);
+    const isGit = p.branch !== null;
+    if (isGit) {
+      const back = async (msg: string) => { const b = await undoProtect(p); return fail(b ? `${msg} ${b}` : msg); }; // QJ-07
+      if (!existsSync(join(pb, "templates", "project"))) return back("The playbook folder in the APAD folder is missing or empty, so there is nothing to apply.");
+      const s = await stampAdopt(pb, r.workDir, true, o.updates);
+      r.steps.stamp = s; saveRec(state, r);
+      say(`Playbook stamp:\n${s.out}\n`);
+      if (!s.ok) return back(s.note);
+      if (s.note) say(s.note + "\n");
+    }
+  }
+  // a set-up folder is judged by what an update can fix (--templates), never sent into a whole adoption
+  const c = await adoptionCheck(pb, r.workDir, setUp ? ["--templates"] : []);
   r.steps.check = { line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") };
   r.state = "ready"; delete r.error; saveRec(state, r);
-  say(`${c.line ?? c.why}\n\nReady. Start the integration helper from the Integrate dialog in the portal.\n`);
+  say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " Start the integration helper from the Integrate dialog in the portal."}\n`);
   return r;
 }
 
