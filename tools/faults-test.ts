@@ -10,6 +10,7 @@ import { mapFrame as schemaMap, parseVocab, type Places } from "../server/report
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
@@ -224,19 +225,11 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
     return e;
   };
   const QUICK = WIN ? 8000 : 4000;
-  async function start(fault: string) {
-    rmSync(join(st, "url"), { force: true });
-    const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env: env(fault), stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-    procs.push(p);
-    let log = ""; const dec = new TextDecoder();
-    for (const s of [p.stdout, p.stderr]) void (async () => { for await (const c of s as any) log += dec.decode(c); })();
-    let dead = false; void p.exited.then(() => { dead = true; });
-    for (let i = 0; i < 300 && !require("node:fs").existsSync(join(st, "url")) && !dead; i++) await Bun.sleep(100);
-    const up = require("node:fs").existsSync(join(st, "url"));
-    const b = up ? readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, "") : "", tok = up ? readFileSync(join(st, "token"), "utf8").trim() : "";
+  async function start(fault: string, mayEnd = false) {
+    const s = await startTestServer({ config: cfg, state: st, env: env(fault), mayEnd, onProc: (p) => procs.push(p) }), p = s.proc, b = s.base, tok = s.token;
     const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };
-    const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(b + path, { method, headers: H, body: body === undefined ? undefined : JSON.stringify(body) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
-    return { p, up, call, log: () => log, rows: async () => ((await call("GET", "/api/faults")).j?.faults ?? []) as any[] };
+    const call = async (method: string, path: string, body?: unknown) => { if (!s.up) throw new Error(`the test server for ${path} had ended before it gave its address`); const r = await fetch(b + path, { method, headers: H, body: body === undefined ? undefined : JSON.stringify(body) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
+    return { p, up: s.up, call, log: s.log, rows: async () => ((await call("GET", "/api/faults")).j?.faults ?? []) as any[] };
   }
   const stop = async (s: Awaited<ReturnType<typeof start>>) => { await s.call("POST", "/api/stop").catch(() => null); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); };
   const find = (rows: any[], f: (r: any) => boolean) => rows.find(f) ?? null;
@@ -276,7 +269,7 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
 
   // 2: a crash nobody catches (G2), twice: recorded before the server ends as Bun ends it (exit 1); a crash is ready at 2
   const codes: (number | null)[] = [], logs: string[] = [];
-  for (const _ of [1, 2]) { const s = await start("uncaught"); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); codes.push(s.p.exitCode); logs.push(s.log()); }
+  for (const _ of [1, 2]) { const s = await start("uncaught", true); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); codes.push(s.p.exitCode); logs.push(s.log()); }
   // 3: the health program crashes (G9); then the server is killed (no clean stop) and the next start says the last run ended unexpectedly
   const s3 = await start("health");
   const h3 = await s3.call("GET", "/api/health");

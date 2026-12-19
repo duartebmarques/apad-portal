@@ -433,7 +433,8 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
     await until(() => starts().length === 1, 10000); await Bun.sleep(2500);
     const quiet = opened().length === 0 && starts().length === 1;
     // restart: the old window goes, exactly one new one (for the new server)
-    const url2 = read(join(CW, "url")).trim(), tk2 = decodeURIComponent(url2.split("token=")[1] ?? ""), b2 = url2.replace(/\/\?.*$/, "");
+    const url2 = read(join(CW, "url")).trim(); if (!url2) throw new Error(`the status window server (pid ${p2.pid}, ${alive(p2.pid) ? "running" : "ended"}) has given no address`);
+    const tk2 = decodeURIComponent(url2.split("token=")[1] ?? ""), b2 = url2.replace(/\/\?.*$/, "");
     const rr = await fetch(`${b2}/api/restart`, { method: "POST", headers: { "x-apad-token": tk2, "content-type": "application/json" }, body: "{}" }).then((r) => r.status).catch(() => 0);
     const two = await until(() => starts().length === 2, 20000);
     await until(() => !alive(starts()[0].pid), 5000);

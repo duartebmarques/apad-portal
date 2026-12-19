@@ -17,6 +17,7 @@ import type { launchBrowser, Page } from "./ui-shot";
 import { githubStandIn } from "./github-standin";
 import { FaultJournal, places, reportVocab, type FaultRecord } from "../server/faults";
 import { originRepo } from "../server/reports";
+import { startTestServer } from "./test-server";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 export const CONSENT = "When APAD or its playbook keeps failing in the same way, APAD can tell its developer by opening a public GitHub issue under your GitHub name. A report holds only the versions of APAD, Bun (the program APAD runs on) and Claude Code, your kind of system, the kind of error with its message (cut down to APAD's own words), the place in APAD's program it came from, and roughly how often and since when it happened: never your files, folder names, user or computer name, projects, sessions or secrets. Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. A problem that touches security goes to the developer privately instead, and only when you choose Send. You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.";
@@ -66,15 +67,14 @@ setInterval(() => {}, 1000);
     APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" };
   if (!existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) env.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
-  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-  let log = ""; const dec = new TextDecoder(); for (const s of [proc.stdout, proc.stderr]) void (async () => { try { for await (const c of s as any) log = (log + dec.decode(c)).slice(-3000); } catch {} })();
+  let proc: Bun.Subprocess | null = null, log = "";
   const pages: Page[] = [];
   let base = "", tok = "";
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : JSON.stringify(body) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
   try {
-    for (let i = 0; i < 300 && !existsSync(join(st, "url")) && proc.exitCode === null; i++) await Bun.sleep(100);
-    if (!existsSync(join(st, "url"))) { check("problem reports page: the test server started", false, log.slice(-800)); return; }
-    base = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""); tok = readFileSync(join(st, "token"), "utf8").trim();
+    const s = await startTestServer({ config: cfg, state: st, env, onProc: (p) => { proc = p; }, onLog: (t) => { log = (log + t).slice(-3000); } }).catch((e) => e as Error);
+    if (s instanceof Error) { check("problem reports page: the test server started", false, s.message); return; }
+    base = s.base; tok = s.token;
     // the report names the Claude Code version once the server has looked at Claude Code: wait, so the text stays put
     for (let i = 0; i < 100 && !(await call("GET", "/api/claude")).j?.version; i++) await Bun.sleep(100);
     const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT); pages.push(p);
@@ -291,8 +291,9 @@ setInterval(() => {}, 1000);
   finally {
     for (const p of pages) await p.close().catch(() => {});
     await call("POST", "/api/stop").catch(() => null);
-    for (let i = 0; i < 60 && proc.exitCode === null; i++) await Bun.sleep(100);
-    if (proc.exitCode === null) proc.kill("SIGKILL");
+    const pr = proc as Bun.Subprocess | null;
+    for (let i = 0; i < 60 && pr?.exitCode === null; i++) await Bun.sleep(100);
+    if (pr?.exitCode === null) pr.kill("SIGKILL");
     gh.stop();
   }
 }

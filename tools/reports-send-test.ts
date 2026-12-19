@@ -23,6 +23,7 @@ import { githubStandIn } from "./github-standin";
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR, MANIFEST_NAME } from "../server/layout";
 import { quietNetSelf, readSmallFile } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109
 
 const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
@@ -943,12 +944,9 @@ setInterval(() => {}, 1000);
     APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
   if (!existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) env.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
   delete env.CLAUDE_CONFIG_DIR; delete env.APAD_GUI_LOG; delete env.PLAYBOOK_FAULT_DIR;
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-  procs.push(p);
-  let log = ""; const dec = new TextDecoder(); for (const s of [p.stdout, p.stderr]) void (async () => { for await (const c of s as any) log += dec.decode(c); })();
-  for (let i = 0; i < 300 && !existsSync(join(st, "url")) && p.exitCode === null; i++) await Bun.sleep(100);
-  if (!existsSync(join(st, "url"))) { check("server: the test server started", false, log.slice(-800)); return; }
-  const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
+  const ts = await startTestServer({ config: cfg, state: st, env, onProc: (p) => procs.push(p) }).catch((e) => e as Error);
+  if (ts instanceof Error) { check("server: the test server started", false, ts.message); return; }
+  const p = ts.proc, b = ts.base, tok = ts.token, log = ts.log;
   const call = async (method: string, path: string, body?: unknown, h: Record<string, string> = {}) => { const r = await fetch(b + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: b, ...h }, body: body === undefined ? undefined : JSON.stringify(body) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
   try {
     const at = gh.seen.length;
@@ -983,7 +981,7 @@ setInterval(() => {}, 1000);
     let gone = false; for (let i = 0; i < 50 && !(gone = !existsSync(fd)); i++) await Bun.sleep(100);
     check("server (S8): a session gets PLAYBOOK_FAULT_DIR = its fault folder; a hook forced to throw writes one record there (kind hook, top frame in APAD's hook code, APAD's) and exits as before; a playbook tool's record is collected; a record of a source a session may not write is dropped and counted; nothing reads the folder on a fast timer, its end collects it; the folder goes with the session",
       had && before === 0 && !!hook && (headHas("server/hookfault.ts") ? hook.topFrame === "server/hookfault.ts:hookTestFault" && hook.who === "apad" : hook.topFrame === "<other>") && !!tool && tool.who === "playbook" && dropped >= 1 && gone,
-      JSON.stringify({ had, before, hook, tool, dropped, gone, log: log.slice(-400) }));
+      JSON.stringify({ had, before, hook, tool, dropped, gone, log: log().slice(-400) }));
     // S10: POST /api/faults
     const st1 = `TypeError: boom\n    at showLogin (${b}/app.js:10:5)`;
     const c1 = await call("POST", "/api/faults", { name: "TypeError", message: "boom", stack: st1 }), c2 = await call("POST", "/api/faults", { message: "boom", stack: "at f (chrome-extension://abc/x.js:1:1)" });

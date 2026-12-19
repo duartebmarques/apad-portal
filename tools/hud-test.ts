@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
@@ -281,18 +282,18 @@ try {
   const w11 = world({}), port = testPort();
   writeFileSync(w11.conf, read(w11.conf) + `## Portal\n- port: ${port}\n- access_token: fake-hud-test-token-0123456789\n## Projects\n- root: ${base}\n`);
   const env11 = { ...ENV, APAD_PROBE_CAPS: "off", FAKE_SIGNED_OUT: "1" } as Record<string, string>; delete env11.APAD_HUD_AUTO; delete env11.APAD_NO_FETCH; // E2E-12: not signed in yet (a fresh computer) — the HUD is still set up
-  const srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", w11.conf, "--state", w11.state], { env: env11, stdout: Bun.file(join(base, "srv11.log")), stderr: Bun.file(join(base, "srv11.err")) });
+  const ts = await startTestServer({ config: w11.conf, state: w11.state, env: env11 }), srv = ts.proc;
   try {
     // 90 s per request is a hang guard only: the server bounds its slowest answer (Health) at 20 s itself, plus the start of the health check's own process
     // D106c: a refused connection names this server's state (still running, or ended with its code and last error line)
-    const why = (e: unknown) => { const last = read(join(base, "srv11.err")).trim().split(/\r?\n/).pop() ?? ""; return new Error(`${(e as Error)?.message ?? e} — test server ${srv.exitCode === null ? "still running" : `ended with code ${srv.exitCode}`}, port ${port}${last ? `, its last error line: ${last.slice(0, 300)}` : ""}`); };
+    const why = (e: unknown) => { const last = ts.log().trim().split(/\r?\n/).pop() ?? ""; return new Error(`${(e as Error)?.message ?? e} — test server ${srv.exitCode === null ? "still running" : `ended with code ${srv.exitCode}`}, port ${port}${last ? `, its last error line: ${last.slice(0, 300)}` : ""}`); };
     const fetch = (u: string, o?: RequestInit) => globalThis.fetch(u, o).catch((e) => { throw why(e); });
     const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(90000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
     const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 15000);
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
     const done = sawTask && await until(async () => { const i = (await api("/api/info")).j; return i.claude?.hud?.state === "ok" && !i.claude.hud.running; }, 60000);
     const i11 = (await api("/api/info")).j.claude?.hud;
-    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the rail, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + read(join(base, "srv11.log")).slice(-600) + read(join(base, "srv11.err")).slice(-600));
+    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the rail, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + ts.log().slice(-1200));
     await api("/api/hud/seen", "POST");
     check("the banner is shown once (Seen)", (await api("/api/info")).j.claude?.hud?.installedNote === false);
     const ad = await api("/api/hud/adjust", "POST", { plan: "x" });

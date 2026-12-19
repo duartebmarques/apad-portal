@@ -2,11 +2,12 @@
 // on saved log excerpts (server/fixtures/ci-ledger/); the repeat loop (tools/repeat-run.ts) on a stand-in selftest; the
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf, waitExit } from "../server/os";
 import { keepTree } from "./keep-tree";
+import { handMadeServerStarts, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
 import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, trimCache, type Job, type Run } from "./ci-ledger";
 
@@ -129,6 +130,24 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
     check("repeat: --only all is the whole selftest (no --only passed on); --temp-length gives a temp path of that length", code === 0 && lt[lt.length - 1] === "repeat: 0/1 failed — the whole selftest, temp path of 120 characters" && seen === "-v 120", JSON.stringify([o, lt, seen])); }
   check("repeat: a count outside 1-50, an option without its value, a selection that is not phase names and an unknown argument are refused by name",
     rbad.every((r) => typeof r === "string") && /-n must be a whole number from 1 to 50/.test(String(rbad[0])) && /unknown argument "--count"/.test(String(rbad[5])), JSON.stringify(rbad));
+
+  // ---- a test tool's server: started and awaited in one place ----
+  const tools = Object.fromEntries(readdirSync(join(APAD_DIR, "tools")).filter((n) => n.endsWith(".ts")).map((n) => [n, readFileSync(join(APAD_DIR, "tools", n), "utf8")])), hand = handMadeServerStarts(tools);
+  const SP = "spawn", planted = handMadeServerStarts({ "x.ts": `a;\nconst p = Bun.${SP}([process.execPath, join(D, "server", "main.ts"), "--state", st], {});`, "y.ts": `${SP}Sync([bun, join(D, "server/main.ts")])`, "test-server.ts": `Bun.${SP}([b, "main.ts"])` });
+  check("test server: every test tool starts server/main.ts through startTestServer (an address is there, or a named error), none by hand", hand.length === 0 && JSON.stringify(planted) === JSON.stringify(["x.ts:2", "y.ts:1"]), JSON.stringify([hand, planted]));
+  const A = join(base, "stand-in apad"); mkdirSync(join(A, "server"), { recursive: true });
+  writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1], how = process.env.HOW; console.log("how " + how);
+if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); }
+if (how === "late") setTimeout(() => require("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a%20b\\n"), 1500);
+setTimeout(() => {}, 60000);`);
+  const go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
+    try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
+  const late = await go("late"), ends = await go("ends"), may = await go("ends", { mayEnd: true }), never = await go("never", { ms: 800 });
+  const t1 = Date.now(), held = go("late", { ms: 4000 }); await Bun.sleep(50); Bun.sleepSync(5000); const stalled = await held; // this process frozen for longer than the limit
+  check("test server: a late address is waited for (an earlier server's file is not taken for it); one that ends or never answers is a named error with its output, and is stopped; a stall of the test process itself does not use up the limit",
+    late.s?.base === "http://127.0.0.1:9" && late.s.token === "a b" && ends.err instanceof TestServerError && /ended with code 4 .*planted: cannot listen/s.test(ends.err.message) && may.s?.up === false
+    && never.err instanceof TestServerError && /gave no address in time .*how never/s.test(never.err.message) && await waitExit(never.pid, 10000) && stalled.s?.up === true && Date.now() - t1 > 4900,
+    JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 rmSync(base, { recursive: true, force: true });
 const bad = results.filter((x) => !x).length;

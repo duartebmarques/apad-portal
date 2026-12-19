@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
@@ -27,10 +28,10 @@ async function one(name: string, extra: string): Promise<boolean> {
   mkdirSync(st, { recursive: true });
   writeFileSync(cfg, `## Portal\n- port: ${free()}\n## Projects\n- root: ${join(base, "projects")}\n${extra}`);
   const env = { ...desktopEnv(), APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "500000" };
-  const p = Bun.spawn([process.execPath, join(dir, "server", "main.ts"), "--config", cfg, "--state", st, "--daemon"], { env, stdout: "ignore", stderr: "ignore", stdin: "ignore", cwd: base });
+  let p: Bun.Subprocess | null = null;
   let ok = false, why = "server did not start";
   try {
-    let url = ""; for (let i = 0; i < 150 && !url; i++) { await Bun.sleep(100); url = read(join(st, "url")).trim(); }
+    const s = await startTestServer({ apad: dir, config: cfg, state: st, env, args: ["--daemon"], cwd: base, onProc: (x) => { p = x; } }).catch((e) => { why = (e as Error).message; return null; }), url = s?.url ?? "";
     if (url) {
       const tok = decodeURIComponent(url.split("token=")[1] ?? ""), b = url.replace(/\/\?.*$/, ""), H = { "x-apad-token": tok };
       await fetch(`${b}/api/usage/refresh`, { method: "POST", headers: H });
@@ -39,7 +40,7 @@ async function one(name: string, extra: string): Promise<boolean> {
       ok = n.state === "ok"; why = `${n.state}${n.why ? `: ${n.why}` : ""}`;
     }
   } catch (e) { why = (e as Error).message; }
-  finally { try { p.kill(); } catch {} await Promise.race([p.exited, Bun.sleep(5000)]); }
+  finally { const q = p as Bun.Subprocess | null; try { q?.kill(); } catch {} if (q) await Promise.race([q.exited, Bun.sleep(5000)]); }
   console.log(`${ok ? "ok  " : "FAIL"} real /usage from a double-click-started copy, ${name}: ${why}`);
   return ok;
 }

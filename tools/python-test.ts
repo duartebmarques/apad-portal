@@ -7,6 +7,7 @@ import { chmodSync, existsSync, linkSync, copyFileSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -106,17 +107,12 @@ async function startServer(home: string, st: string, env: Record<string, string>
   mkdirSync(home, { recursive: true }); mkdirSync(join(base, "projects"), { recursive: true });
   const cfg = join(base, `cfg-${servers.length}.md`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(base, "projects")}\n## Claude\n- command: ${join(base, "no-claude")}\n`);
-  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-  let log = ""; const dec = new TextDecoder();
-  for (const s of [proc.stdout, proc.stderr]) void (async () => { for await (const c of s as any) log += dec.decode(c); })();
-  servers.push({ proc });
-  await until(() => existsSync(join(st, "url")), WIN ? 45000 : 20000);
-  const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
+  const { proc, base: b, token: tok, log } = await startTestServer({ config: cfg, state: st, env, onProc: (proc) => servers.push({ proc }) });
   const api = async (p: string) => { const r = await fetch(b + p, { headers: { authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(30000) }); return r.json() as any; };
   const tasks = async () => ((await api("/api/sessions")).sessions as any[]).filter((s) => s.taskId === "install-python" || JSON.stringify(s).includes("install-python"));
   const health = async () => ((await api("/api/health")).results as any[] ?? []).find((l) => l.name === "python");
   const stop = async () => { try { await fetch(b + "/api/stop", { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", origin: b }, body: "{}" }); } catch {} await Promise.race([proc.exited, Bun.sleep(8000)]); try { proc.kill(); } catch {} };
-  return { api, tasks, health, stop, log: () => log };
+  return { api, tasks, health, stop, log };
 }
 
 try {
