@@ -1,6 +1,6 @@
 name: pr
 # Runs by itself on every pull request and every push to main: the leak guard over the tracked files and the new
-# commits (Linux), then the selftest on Linux and Windows. Read-only token, no secrets, never pull_request_target;
+# commits (Linux), then the selftest on Linux and Windows, and the ui-tour's coverage check (Linux). Read-only token, no secrets, never pull_request_target;
 # nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
 # leak.yml stay started by hand.
 on:
@@ -49,6 +49,34 @@ jobs:
         with:
           name: pr-linux-logs
           path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
+          retention-days: 7
+  ui-coverage:
+    # D124 (D-2): every control the page can show appears, visible and enabled, in a ui-tour shot or carries its
+    # reason (data-cov-except / covExcept); its own job beside the selftests, Linux only (the page's controls are the
+    # same on both systems; headless Chrome of the runner image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (the tour's rules states use its age fixtures)
+        run: git submodule update --init --quiet
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: ui-tour with its coverage check
+        run: bun tools/ui-tour.ts --out "$RUNNER_TEMP/tour"
+      - name: what each shot shows and where each control was seen (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-ui-coverage
+          path: |
+            ${{ runner.temp }}/tour/coverage.txt
+            ${{ runner.temp }}/tour/tour.txt
           if-no-files-found: ignore
           retention-days: 7
   windows:

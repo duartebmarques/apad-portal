@@ -6,22 +6,13 @@
 // screen and usable then (a control made by app.js is traced to its place by the stack at its creation).
 // Plain browser code inside template strings: it runs in the page, on Linux and Windows alike.
 
-// Controls that a tour cannot show, each with its reason. `match` is tested against the control's key and label.
-export const COVERAGE_EXCEPT: { match: RegExp; why: string }[] = [
-  { match: /^#size-fit$/, why: "only while another device holds the session at another terminal size" },
-  { match: /^#launch-append$/, why: "only for a project that has its own CLAUDE.md but no notes folder yet" },
-  { match: /^#(newproj|integ)-root$/, why: "only with two or more existing project folders (the sample has one, and one that is missing)" },
-  { match: /^#hud-(undo|leave)$/, why: "only after APAD changed Claude HUD; the stand-in Claude Code has none" },
-  { match: /^#repoint-go$|Review &amp; repoint|Not now|Switch to this folder/, why: "only when project files point to an old or another APAD folder's playbook" },
-  { match: /Combine them in a session/, why: "only when combining the playbook's local changes with a newer GitHub version clashed (D108)" },
-  { match: /^#upd-(go|stash|session)$/, why: "only in a development copy (a git checkout of APAD) with incoming or local changes" },
-  { match: /^#daily-|^#pbm-bump$/, why: "only in the development folder, for developers" },
-  { match: /Update Claude Code…/, why: "only when the installed Claude Code lacks options APAD uses (a reduced Claude Code)" },
-  { match: /createElement\("textarea"\); a\.className = "rep-copy-/, why: "never shown: the hidden helper field the Problem reports page's Copy uses where the browser gives no clipboard" },
-  { match: /^#attach-file$/, why: "never shown: the browser's own file chooser that the shown Attach button (📎) opens" },
-  { match: /"Repair"/, why: "only when this computer's APAD entries point to another APAD folder" },
-  { match: /add\("(Watch|Open the helper|Continue the helper|Check again|Remove from this list)"|add\(x\.helper/, why: "only for a project brought in by the integration helper (a record of a real helper run)" },
-];
+// Controls that a tour cannot show carry their reason on themselves (D-1 of D124's step): `data-cov-except="why"` on
+// the element in index.html (or in a `<button …>` string of app.js), and `covExcept("why", <the control>)` on the line
+// of app.js that makes it. A reason here, matched against a control's key and label, is only for a control that
+// cannot carry the mark; there is none today.
+export const COVERAGE_EXCEPT: { match: RegExp; why: string }[] = [];
+/** the reason marked on the source line that makes a control (null: none) */
+export const markOf = (line: string): string | null => /covExcept\("((?:[^"\\]|\\.)*)"/.exec(line)?.[1] ?? null;
 
 const ACT = "button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]";
 
@@ -47,7 +38,8 @@ export const COVERAGE_SCAN = `(async () => {
   for (const e of doc.querySelectorAll(${JSON.stringify(ACT)})) {
     const tag = e.tagName.toLowerCase();
     const label = norm(e.getAttribute("aria-label") || e.getAttribute("title") || e.textContent || e.getAttribute("placeholder") || e.name || e.type).slice(0, 60);
-    if (e.id) { entries.push({ key: "#" + e.id, kind: "html", id: e.id, label }); continue; }
+    const except = e.getAttribute("data-cov-except") || undefined;
+    if (e.id) { entries.push({ key: "#" + e.id, kind: "html", id: e.id, label, except }); continue; }
     const data = [...e.attributes].filter((a) => a.name.startsWith("data-")).map((a) => "[" + a.name + "=" + JSON.stringify(a.value) + "]").join("");
     const scopeEl = e.parentElement && e.parentElement.closest("[id]"); const scope = scopeEl ? "#" + scopeEl.id : "";
     const sel = tag + data + (e.getAttribute("type") === "submit" ? "[type=submit]" : "");
@@ -55,7 +47,7 @@ export const COVERAGE_SCAN = `(async () => {
     let key = "html:" + (scope ? scope + " " : "") + sel + (text ? " " + JSON.stringify(text) : "");
     const n = (seenKey.get(key) || 0) + 1; seenKey.set(key, n); const nth = n;
     if (n > 1) key += " (" + n + ")";
-    entries.push({ key, kind: "html", scope, sel, text, nth, label });
+    entries.push({ key, kind: "html", scope, sel, text, nth, label, except });
   }
   // app.js
   const lines = js.split("\\n");
@@ -83,7 +75,8 @@ export const COVERAGE_SCAN = `(async () => {
     sites.set(L, (lines[L - 1] || "").trim());
   }
   for (const [L, t] of sites) {
-    const h = /(?:btn|add|row)\\((.{0,90})/.exec(t); entries.push({ key: "js:" + L, kind: "js", line: L, label: norm(h ? h[0] : t).slice(0, 90) });
+    const h = /(?:btn|add|row)\\((.{0,90})/.exec(t), mk = /covExcept\\("((?:[^"\\\\]|\\\\.)*)"/.exec(t);
+    entries.push({ key: "js:" + L, kind: "js", line: L, label: norm(h ? h[0] : t).slice(0, 90), except: mk ? mk[1] : undefined });
   }
   // <button …> and the like written inside app.js's strings
   for (const m of js.matchAll(/<(button|summary|a|input|select|textarea)\\b([^>]*)>([^<]{0,60})/g)) {
@@ -94,7 +87,8 @@ export const COVERAGE_SCAN = `(async () => {
     const sel = tag + (id ? "#" + id : "") + (cls ? "." + cls : "") + data;
     const text = !id && !cls && !data && !m[3].includes("$") ? norm(m[3]).slice(0, 40) : "";
     const key = "tpl:" + sel + (text ? " " + JSON.stringify(text) : "");
-    if (!entries.some((x) => x.key === key)) entries.push({ key, kind: "tpl", sel, text, line: lineOf(m.index), label: norm(m[3]).slice(0, 60) || sel });
+    const except = (/\\bdata-cov-except="([^"]+)"/.exec(at) || [])[1];
+    if (!entries.some((x) => x.key === key)) entries.push({ key, kind: "tpl", sel, text, line: lineOf(m.index), label: norm(m[3]).slice(0, 60) || sel, except });
   }
   window.__cov = { entries, helperBody: [...helperBody], sites: [...sites.keys()] };
   return entries.length;
@@ -136,13 +130,13 @@ export const COVERAGE_COLLECT = `(() => {
   return [...keys];
 })()`;
 
-export type CovEntry = { key: string; kind: string; label: string; line?: number };
+export type CovEntry = { key: string; kind: string; label: string; line?: number; except?: string };
 // what was never seen (and is not excepted), and the report: each control, where it was seen
 export function coverageReport(entries: CovEntry[], seen: Map<string, string[]>) {
   const missing: CovEntry[] = [], lines: string[] = [];
   for (const e of entries) {
     const at = seen.get(e.key) ?? [];
-    const ex = at.length ? null : COVERAGE_EXCEPT.find((x) => x.match.test(e.key) || x.match.test(e.label));
+    const ex = at.length ? null : e.except ? { why: e.except } : COVERAGE_EXCEPT.find((x) => x.match.test(e.key) || x.match.test(e.label));
     if (!at.length && !ex) missing.push(e);
     lines.push(`${e.key}${e.line ? ` (app.js:${e.line})` : ""} — ${e.label}: ${at.length ? `${at.length} shot${at.length > 1 ? "s" : ""}: ${at.slice(0, 6).join(", ")}${at.length > 6 ? ", …" : ""}` : ex ? `not shown by design: ${ex.why}` : "NEVER SHOWN"}`);
   }
