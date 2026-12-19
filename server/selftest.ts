@@ -3279,6 +3279,8 @@ if (fatal || failed.length) {
   console.log(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
   // one line for a rerun: `--only` these (a failed check outside every phase = the whole run)
   console.log(`apad selftest: rerun with ${failed.some((f) => !f.phase) || fatal ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase))].join(",")}`}`);
+  // the failed checks' names, machine-readable (names may hold " — ", details "; "): tools/ci-ledger.ts reads this line
+  console.log(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
   process.exit(1);
 }
 // D60 the green record: the tree of the working files this run passed on (`.git/apad-green`, E8) — "Create my

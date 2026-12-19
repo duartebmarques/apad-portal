@@ -37,7 +37,8 @@ export function parseArgs(a: string[]): Opts | string {
   }
   return o;
 }
-const failNames = (out: string) => [...new Set(out.split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r$/, "")).filter((l) => l.startsWith("FAIL ")).map((l) => l.slice(5).split(" — ")[0].trim()))];
+const failNames = (out: string) => { const j = out.match(/^apad selftest: failed checks: (\[.*\])\r?$/m); if (j) try { return JSON.parse(j[1]).map(String) as string[]; } catch {} return failNamesOfLines(out); };
+const failNamesOfLines = (out: string) => [...new Set(out.split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r$/, "")).filter((l) => l.startsWith("FAIL ")).map((l) => l.slice(5).split(" — ")[0].trim()))];
 const MB = 1048576, ITER_CAP = 64 * MB;
 
 export async function repeat(o: Opts, say: (s: string) => void = console.log): Promise<number> {

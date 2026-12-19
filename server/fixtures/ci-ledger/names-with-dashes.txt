@@ -1,0 +1,11 @@
+windows		2026-12-19T01:00:00.0000001Z FAIL check-config: a config that is not UTF-8 — warnings with lines (QC-11) — got: line 3; line 4 (both) ) ignored
+windows		2026-12-19T01:00:00.0000002Z FAIL tok: the token — never in argv
+windows		2026-12-19T01:00:00.0000003Z FAIL update: I6: plain — stage 400 "x; y" (z
+windows		2026-12-19T01:00:00.0000004Z FAIL x: an inner line printed by a test into the detail above
+windows		2026-12-19T01:00:01.0000000Z apad selftest: FAIL — 10/13 checks passed in 9.0s; failed: check-config: a config that is not UTF-8 — warnings with lines (QC-11) (got: line 3; line 4 (both) ) ignored); tok: the token — never in argv; update: I6: plain (stage 400 "x; y" (z
+windows		2026-12-19T01:00:01.0000001Z FAIL x: an inner line printed by a test into the detail above)
+windows		2026-12-19T01:00:01.0000002Z apad selftest: rerun with --only configchecks,tok,update
+linux		2026-12-19T01:00:02.0000000Z FAIL tok: the token — never in argv
+linux		2026-12-19T01:00:02.0000001Z apad selftest: FAIL — 1/2 checks passed in 1.0s; failed: tok: the token — never in argv
+linux		2026-12-19T01:00:02.0000002Z apad selftest: rerun with --only tok
+linux		2026-12-19T01:00:02.0000003Z apad selftest: failed checks: ["tok: the token — never in argv"]

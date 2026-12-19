@@ -28,6 +28,12 @@ try {
     !win.some((n) => /leak-check|invalid config|doctor|leak-rules/.test(n)), JSON.stringify(win));
   check("ledger: the verdict (on several lines when a detail holds a line break) decides: its three checks count, a FAIL line printed inside a detail does not",
     JSON.stringify(win) === JSON.stringify(["update: I6: a copy staged after a finished update is offered and applied", "git safety: the phase ran to the end", "pty: resize reaches PTY (stty size)"]), JSON.stringify(win));
+  { // names that hold " — " themselves, a detail with "; " and ")", an inner FAIL line: from the verdict (an older log) and from the names line
+    const dl = parseFailedLog(readFileSync(join(FX, "names-with-dashes.txt"), "utf8"));
+    const want = ["check-config: a config that is not UTF-8 — warnings with lines (QC-11)", "tok: the token — never in argv", "update: I6: plain"];
+    check("ledger: a check name holding \" — \" is counted whole, from the verdict (details with \"; \" and \")\", an inner FAIL line not counted) and from the selftest's `failed checks:` line",
+      JSON.stringify(dl.get("windows")) === JSON.stringify(want) && JSON.stringify(dl.get("linux")) === JSON.stringify(["tok: the token — never in argv"]), JSON.stringify([...dl]));
+  }
   check("ledger: a job cut off before its verdict counts its FAIL lines, each once", JSON.stringify(lin) === JSON.stringify(["cleanup: no apad-* folder or file of this run left in its system temp folder"]), JSON.stringify(lin));
   const steps = (selftest: string, extra: Record<string, string> = {}) => [{ name: "Set up job", conclusion: "success" }, { name: "selftest", conclusion: selftest }, ...Object.entries(extra).map(([name, conclusion]) => ({ name, conclusion }))];
   const runs: Run[] = [

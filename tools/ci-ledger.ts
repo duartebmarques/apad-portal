@@ -1,8 +1,7 @@
 // bun tools/ci-ledger.ts [-n N] [--workflow FILE] [--branch B] [--json] [--top K] [--clean] — the failure ledger of the
 // hosted runs (developer tool, `./apad ci-ledger`): for the last N runs of a workflow (default pr.yml, 100 runs) one table
-// per system of every failed check — the name the selftest prints after `FAIL ` (cut at " — ", where the varying detail
-// starts), how many runs it failed in, its rate over the runs whose selftest step ran on that system, the first and last
-// run id, the branches — then every failed step other than the selftest, and the failed jobs that printed no FAIL line
+// per system of every failed check — its name as the selftest's `failed checks:` line (else its verdict) lists it —
+// how many runs it failed in, its rate over the runs whose selftest step ran on that system, the first and last run id, the branches — then every failed step other than the selftest, and the failed jobs that printed no FAIL line
 // (cancelled, timed out, a crash). A line counts only when it starts with `FAIL `: the leak-check's own sample lines
 // ("leak-check: FAIL — …") and `ok   …` lines whose text holds "FAIL" are not failures; where the selftest's verdict
 // line names its failed checks, a FAIL line counts only if the verdict names it (a FAIL printed inside another check's
@@ -32,29 +31,44 @@ export function logLine(raw: string): { job: string; step: string; text: string 
   const text = p.slice(2).join("\t").replace(/^\uFEFF/, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(ANSI, "").replace(/\r$/, "");
   return { job: p[0], step: p[1], text };
 }
-/** the name of a check from a `FAIL <name> — <detail>` line */
+/** a FAIL line's name when nothing else tells (a log cut off before its verdict): up to its first " — " — a name that
+ *  holds " — " itself is cut short here; the verdict and the names line below do not have that problem */
 export const checkName = (text: string) => text.slice(5).split(" — ")[0].trim();
-/** the verdict (`failed: <name> (<detail>); <name>; …`) names this check as one of its items: the name starts the list
- *  or follows "; ", and ends the list or is followed by ";" or " (" — a name that occurs only inside a detail does not count */
-export function inVerdict(v: string, name: string): boolean {
-  for (let i = v.indexOf(name); i >= 0; i = v.indexOf(name, i + 1)) {
-    const after = v.slice(i + name.length, i + name.length + 2);
-    if ((i === 0 || v.slice(i - 2, i) === "; ") && (after === "" || after[0] === ";" || after === " (")) return true;
+/** the verdict (`failed: <name> (<detail>); <name>; …`) lists the check whose FAIL line reads `FAIL <t>`: of the ways to
+ *  split t into `<name> — <detail>` (names may hold " — " too), the longest name the verdict lists as an item — at the
+ *  list's start or after "; ", followed by " (<the detail's first line>" or, without a detail, by ";" or the end. A FAIL
+ *  line printed inside another check's detail is no item of the list. Null when the verdict does not list it. */
+export function verdictName(v: string, t: string): string | null {
+  const cands: { n: string; d: string }[] = [{ n: t, d: "" }];
+  for (let i = t.indexOf(" — "); i >= 0; i = t.indexOf(" — ", i + 1)) cands.push({ n: t.slice(0, i), d: t.slice(i + 3) });
+  cands.sort((a, b) => b.n.length - a.n.length);
+  for (const { n, d } of cands) for (let i = v.indexOf(n); i >= 0; i = v.indexOf(n, i + 1)) {
+    if (i !== 0 && v.slice(i - 2, i) !== "; ") continue;
+    const rest = v.slice(i + n.length);
+    if (d ? rest.startsWith(` (${d}`) : rest === "" || rest.startsWith(";") || rest.startsWith("\n")) return n.trim();
   }
-  return false;
+  return null;
 }
-/** per job of one run's failed-step log: the checks that failed (the verdict's list decides when there is one) */
+/** per job of one run's failed-step log: the checks that failed. The selftest's names line (`apad selftest: failed
+ *  checks: <JSON array>`) decides when there is one; else its verdict (an older log); else the FAIL lines alone. */
 export function parseFailedLog(log: string): Map<string, string[]> {
-  const fails = new Map<string, string[]>(), verdict = new Map<string, string>(), open = new Set<string>();
+  const lines = new Map<string, string[]>(), verdict = new Map<string, string>(), named = new Map<string, string[]>(), open = new Set<string>();
   for (const raw of log.split("\n")) {
     const l = logLine(raw); if (!l) continue;
-    if (/^FAIL \S/.test(l.text)) { const n = checkName(l.text); if (n) { const a = fails.get(l.job) ?? []; if (!a.includes(n)) a.push(n); fails.set(l.job, a); } }
-    else if (/^apad selftest: rerun with /.test(l.text)) open.delete(l.job);
+    if (/^FAIL \S/.test(l.text)) { const a = lines.get(l.job) ?? []; a.push(l.text.slice(5)); lines.set(l.job, a); }
+    else if (/^apad selftest: rerun with /.test(l.text)) { open.delete(l.job); continue; }
+    else if (l.text.startsWith("apad selftest: failed checks: ")) { try { const j = JSON.parse(l.text.slice(30)); if (Array.isArray(j)) named.set(l.job, j.map(String)); } catch {} continue; }
     else { const m = l.text.match(/^apad selftest: FAIL — .*?; failed: (.*)$/); if (m) { verdict.set(l.job, m[1]); open.add(l.job); continue; } }
     // a failed check's detail may hold line breaks: the verdict runs on to its `rerun with` line
     if (open.has(l.job)) verdict.set(l.job, verdict.get(l.job) + "\n" + l.text);
   }
-  for (const [job, names] of fails) { const v = verdict.get(job); if (v !== undefined) fails.set(job, names.filter((n) => inVerdict(v, n))); }
+  const fails = new Map<string, string[]>();
+  for (const job of new Set([...lines.keys(), ...named.keys()])) {
+    const v = verdict.get(job), names: string[] = [];
+    if (named.has(job)) names.push(...named.get(job)!);
+    else for (const t of lines.get(job) ?? []) { const n = v !== undefined ? verdictName(v, t) : checkName("FAIL " + t); if (n) names.push(n); }
+    fails.set(job, [...new Set(names)]);
+  }
   return fails;
 }
 const SELFTEST = /^selftest$/i;
