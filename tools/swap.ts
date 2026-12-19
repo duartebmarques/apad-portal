@@ -14,7 +14,7 @@
 // APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program),
 // APAD_TEST_SWAP_CUTFILE=<file> (words in it: cut:<step> = the swapper ends right after that step of the finish
 // sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive).
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -244,6 +244,23 @@ export async function run(apad: string): Promise<number> {
  *  kept (Retry); any later step failing → a leftover the next stage removes. The portal never offers again the copy
  *  a finished swap put in (status(), by the staging's id), so nothing after `done` is needed for that. */
 export const FINISH = ["done", "staged-record", "staging"] as const;
+/** The staging lock (stage.lock in the update folder, holding its owner's pid): stage() holds it while it writes the
+ *  staging folder, the finish while it deletes the leftover one, so a new staging is never deleted under its writer.
+ *  Taken without waiting; a lock whose owner has ended is taken over. Returns its release, or null when another holds it. */
+export function takeStageLock(apad: string): (() => void) | null {
+  const f = join(upd(apad), "stage.lock");
+  try { mkdirSync(upd(apad), { recursive: true, mode: 0o700 }); } catch {}
+  for (let i = 0; i < 2; i++) {
+    try { const fd = openSync(f, "wx", 0o600); try { writeSync(fd, String(process.pid)); } finally { closeSync(fd); } return () => { try { if (readFileSync(f, "utf8").trim() === String(process.pid)) rmSync(f, { force: true }); } catch {} }; }
+    catch (e) {
+      if ((e as any)?.code !== "EEXIST") return null;
+      let p = 0; try { p = Number(readFileSync(f, "utf8").trim()) || 0; } catch {}
+      if (p && p !== process.pid && alive(p)) return null;
+      try { rmSync(f, { force: true }); } catch { return null; } // its owner ended without letting go
+    }
+  }
+  return null;
+}
 async function finish(apad: string, j: Journal, fail: (msg: string, file?: string, cause?: Journal["cause"], errno?: string) => Promise<number>): Promise<number> {
   const U = upd(apad);
   const steps: Record<typeof FINISH[number], () => void> = {
@@ -251,7 +268,13 @@ async function finish(apad: string, j: Journal, fail: (msg: string, file?: strin
     "staged-record": () => rmSync(join(U, "staged.json"), { force: true }),
     "staging": () => rmSync(join(U, "staging"), { recursive: true, force: true }),
   };
-  for (const step of FINISH) {
+  let unlock: (() => void) | null = null;
+  try { for (const step of FINISH) {
+    if (step === "staged-record") { // the leftover's deletion: under the staging lock, or left to the stage that holds it
+      const slow = testSet().find((x) => x.startsWith("slowclean:")); if (slow) sleep(Number(slow.slice(10)) * 1000);
+      unlock = takeStageLock(apad);
+      if (!unlock) { log("staged-record, staging: left for the next stage (a new version is being staged)"); break; }
+    }
     try { testFail(step); steps[step](); }
     catch (e) {
       if (step !== "done") { log(`${step}: ${(e as Error).message} (left for the next stage)`); testCut(step); continue; }
@@ -261,7 +284,7 @@ async function finish(apad: string, j: Journal, fail: (msg: string, file?: strin
       return fail(`The update could not be recorded as done (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
     }
     testCut(step);
-  }
+  } } finally { unlock?.(); }
   return 0;
 }
 const log = (m: string) => { try { console.error(`swap: ${m}`); } catch {} }; // swap.log

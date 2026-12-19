@@ -71,7 +71,7 @@ function newer(name: string, version: string, edit: (d: string) => void): string
 
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
   XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
+  APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_STAGE_WAIT_MS: "8000", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
   APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
@@ -155,6 +155,7 @@ try {
   check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
   check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
   { // I3: once done, the version just installed is never offered as staged, while the staged copy may still be deleted
+    await until(async () => (await api("/api/update/core")).j.busy === false, WIN ? 60000 : 20000); // busy while the finished swapper still deletes the leftover
     const info = (await api("/api/info")).j, core = (await api("/api/update/core")).j, staged = existsSync(join(U, "staging"));
     check("swap: the portal reports the update once and offers nothing as staged", !core.staged && info.update?.state === "done" && core.canUndo === true && !core.busy,
       JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, busy: core.busy, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")).slice(-300));
@@ -294,6 +295,27 @@ try {
       if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
     }
     check(`finish sequence: each of its ${SWm.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
+    // the worst moment: a stage issued the instant the journal says done, the finished swapper's deletions delayed
+    // (`slowclean:<s>`). It ends with the new staging complete or a plain refusal, never with one deleted under it. The stage waits 8 s here (APAD_TEST_STAGE_WAIT_MS; 30 s for users).
+    { const worst: string[] = [];
+      const atDone = async (secs: number) => { // an update applied; back at the instant it is recorded done
+        const next = version() === "test-X" ? Y : X; const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowclean:${secs}`);
+        const old = journal()?.at, ap = await api("/api/update/apply", "POST");
+        const done = await until(() => { const j = journal(); return j?.state === "done" && j.at !== old; }, WIN ? 200000 : 60000);
+        if (sg.status !== 200 || ap.status !== 200 || !done) worst.push(`setup (${secs} s): stage ${said(sg)} apply ${said(ap)} done ${done} ${swapper()}`);
+        return version() === "test-X" ? Y : X; // what to stage now
+      };
+      { const src = await atDone(3), at = swapper(), t = Date.now(), r = await api("/api/update/stage", "POST", { source: src }), ms = Date.now() - t; await swapGone();
+        const c = (await api("/api/update/core")).j, S = join(U, "staging"), off = existsSync(S) ? diff(tree(src), tree(S)) : ["no staging folder"];
+        if (r.status !== 200 || c.staged?.id !== r.j.staged?.id || off.length) worst.push(`3 s: stage ${said(r)} after ${ms} ms (at the call ${at}); offered ${JSON.stringify(c.staged ?? null)}; differing ${off.slice(0, 5).join(", ")}`); }
+      { const src = await atDone(20), at = swapper(), busy = (await api("/api/update/core")).j.busy, r = await api("/api/update/stage", "POST", { source: src });
+        if (r.status !== 400 || r.j.error !== "The last update is still being finished. Try again in a moment." || busy !== true) worst.push(`20 s: stage ${said(r)} busy ${busy} (at the call ${at})`); await swapGone(); }
+      { await atDone(5); const unlock = SWm.takeStageLock(A), S = join(U, "staging"); await swapGone(); // the lock held as a running stage holds it: the swapper leaves the folder alone
+        const kept = existsSync(join(S, "program-manifest.json")), says = read(join(U, "swap.log")).includes("left for the next stage (a new version is being staged)"); unlock?.();
+        if (!unlock || !kept || !says) worst.push(`lock: taken ${!!unlock} staging kept ${kept} said ${says}`); }
+      rmSync(cutFile, { force: true });
+      check("a stage the instant an update is recorded done, while its swapper still has the leftover staging to delete: complete once that is over, refused in plain words when it takes longer than the stage waits (busy meanwhile), and a held staging lock keeps the swapper off the folder", worst.length === 0, worst.join(" || ") + ` | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
+    }
     // I6: what is staged after a finished update is a new offer, whatever its version string says
     const i6: string[] = [];
     const offerAndApply = async (label: string, src: string, mark: string) => {

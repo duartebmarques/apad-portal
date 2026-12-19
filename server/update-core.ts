@@ -18,6 +18,7 @@ import { leavesFolder, inside, key, real } from "./paths";
 import { repoGuardSync } from "./gitsafe";
 import { fromError, noteFault, plainFault } from "./faults";
 import type { Journal } from "../tools/swap";
+import { testSwitch } from "./testswitch";
 // the swapper's journal helpers, loaded on use: a server copied without tools/ still starts
 const SW = () => require("../tools/swap") as typeof import("../tools/swap");
 const upd = (dir: string) => join(dir, "PERSONAL", "update");
@@ -52,10 +53,25 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
 
 /** Steps 1 + 2. On any problem the staging folder is removed again. `from`: a source that is not a folder the user
  *  chose (D68: a release unpacked into a temp folder) — shown instead of the path, not remembered for next time. */
+export const STILL_FINISHING = "The last update is still being finished. Try again in a moment.";
+/** the swapper of a finished update still runs (it deletes the leftover staging): true once it has ended, waited for
+ *  at most `ms` (the routes call this before stage(); stage() itself refuses while it runs) */
+export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_TEST_STAGE_WAIT_MS")) || 30_000): Promise<boolean> {
+  for (const end = Date.now() + ms; ;) {
+    const j = readJournal(dir); if (!j || j.state !== "done" || !j.swapPid || !SW().alive(j.swapPid)) return true;
+    if (Date.now() >= end) return false; await Bun.sleep(200);
+  }
+}
 export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): { ok: boolean; error?: string; staged?: Staged } {
+  // the refusals that need nothing written come first: a development folder gets no update folder from asking
   if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
+  const j = readJournal(dir); if (j?.state === "done" && j.swapPid && SW().alive(j.swapPid)) return { ok: false, error: STILL_FINISHING };
+  const unlock = SW().takeStageLock(dir); if (!unlock) return { ok: false, error: STILL_FINISHING };
+  try { return stageLocked(src, dir, o); } finally { unlock(); }
+}
+function stageLocked(src: string, dir: string, o: { from?: string }): { ok: boolean; error?: string; staged?: Staged } {
   const U = upd(dir), S = join(U, "staging");
   const j = readJournal(dir); if (j && ["swapping", "placed", "undoing"].includes(j.state)) return { ok: false, error: swapBusy(j) ? "An update is being put in place right now. Wait until APAD has restarted." : INTERRUPTED };
   const fail = (error: string) => { rmSync(S, { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true }); return { ok: false, error }; };
@@ -116,7 +132,8 @@ export function status(dir = APAD_DIR) {
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
-    busy: !!j && ["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j),
+    // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
+    busy: !!j && (["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j) || j.state === "done" && !!j.swapPid && SW().alive(j.swapPid)),
     // the same journal with no swapper: nothing can be staged until a start has put the previous version back
     interrupted: !!j && ["swapping", "placed", "undoing"].includes(j.state) && !swapBusy(j) ? INTERRUPTED : null,
   };

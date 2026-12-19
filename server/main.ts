@@ -1302,11 +1302,13 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/update/stage" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.source !== "string" || !b.source.trim()) return json({ error: "Choose the newer APAD folder to take the program from." }, 400);
+    if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400); // a finished update's swapper still tidies up
     const r = updateCore.stage(resolvePath(b.source.trim(), APAD_DIR));
     return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
   }
   if (p === "/api/update/release" && req.method === "POST") { // D68 Download and check: the latest release → its checksum → unpacked → stage() as above
     if (existsSync(join(APAD_DIR, ".git"))) return json({ error: "This is a development folder: it is updated with git (Check for updates)." }, 409);
+    if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400);
     const r = await (await import("./release")).download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
     return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
   }
