@@ -310,7 +310,7 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   }
   if (!st.behind) return null;
   const n = `GitHub has ${st.behind === 1 ? "a newer version" : `${st.behind} newer versions`} of the playbook`;
-  if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Bring in the newer version${st.behind === 1 ? "" : "s"}" takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
+  if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here (nothing is lost; "Get the newer playbook" on the Playbook page takes ${st.behind === 1 ? "it" : "them"} and keeps your changes)` };
   if (st.moved && !st.ahead && !busy) { // D110: nothing of this copy's own: it becomes GitHub's (no commit made, so no git identity needed)
     const h = (await git(st.path, "rev-parse", "HEAD")).out.trim(); if (!h || (await git(st.path, "update-ref", backupName(), h)).code !== 0) return { why: `${n}, not brought in: git could not keep a copy of the current state, so nothing was changed` };
     const r = await git(st.path, "reset", "--keep", "--quiet", "@{u}");

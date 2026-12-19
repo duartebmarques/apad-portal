@@ -1465,7 +1465,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     void scanPlaybook(false);
     return json(r, r.ok ? 200 : 409);
   }
-  // D108 (a): "Bring in the newer versions" — the local changes, uncommitted ones too, put back on top (no model)
+  // D108 (a): "Get the newer playbook" — the local changes, uncommitted ones too, put back on top (no model)
   if (p === "/api/playbook/combine" && req.method === "POST") {
     if ([...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running)) return json({ error: "A playbook session is open. Close it first, so no file changes under it." }, 409);
     const st = await playbookState(true);
