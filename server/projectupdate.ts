@@ -20,9 +20,13 @@ export interface Item {
   removed: string | null; suggested: string[];
 }
 export interface Plan { state: "up-to-date" | "can-update" | "needs-you" | "error"; plan_hash?: string; consequence?: string | null; git?: boolean; error?: string; items?: Item[]; noPython?: boolean }
-export interface FileChange { path: string; action: "add" | "update"; reason: string; existed: boolean; before: string | null; after: string | null }
+export interface FileChange { path: string; action: "add" | "update"; reason: string; existed: boolean; before: string | null; after: string | null;
+  /** how many of the plan's items were written to it, and how many of those are choices the user took (absent: an older record) */
+  changes?: number; taken?: number }
 export interface LastUpdate {
   at: string; how: "automatic" | "chosen"; backup: string; files: FileChange[]; commit: string | null; note: string | null; planHash: string;
+  /** the branch that commit was made on (null: none, or not on a branch; absent: an older record) */
+  branch?: string | null;
   undone?: { at: string; restored: string[]; left: string[]; commit: string | null; note: string | null };
 }
 interface ProjRec { last?: LastUpdate; kept?: Record<string, string>; hold?: string; pendingUndo?: string }
@@ -55,6 +59,7 @@ const stampNow = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.
 const listNames = (a: string[]) => (a.length <= 3 ? a.join(", ") : `${a.slice(0, 3).join(", ")} and ${a.length - 3} more`);
 const opWait = (op: string, name: string) => `${op} is in progress in ${name}; APAD updates this project by itself once it is finished or cancelled. Nothing to do here.`;
 const UNSEEN = /update of this project's rules files is running|stopped part-way|in the middle of a turn|no name and e-mail/;
+const NO_ANSWER = "the playbook's tool gave no answer";
 const LOCK_WAIT = `Another update of this project's rules files is running, or one was stopped a moment ago. ${AGAIN}`;
 
 // ---------------- the playbook a project points at ----------------
@@ -290,7 +295,7 @@ export class ProjectUpdates {
     if (!j || j.tool !== "update-project" || typeof j.state !== "string") {
       this.cache.delete(dir);
       console.error(`rules update: no answer for ${dir}: ${verdictOf(r.out) || r.err.trim().split("\n").pop() || `exit ${r.code}`}`);
-      return { state: "error", error: "the playbook's tool gave no answer" };
+      return { state: "error", error: NO_ANSWER };
     }
     // a precondition can end without anything the key reads changing (the lock goes stale after 30 s): never kept
     if (!(j.items ?? []).some((i: Item) => i.kind === "precondition")) this.cache.set(dir, { key, plan: j, pb, at: new Date().toISOString() });
@@ -316,6 +321,7 @@ export class ProjectUpdates {
   private async refreshNow(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> {
     const base: Entry = { name: p.name, path: p.path, state: "not-set-up", sentence: null, consequence: null, hash: null, checkedAt: new Date().toISOString(), playbook: null,
       last: this.record(p.path).last ?? null, held: false, counts: { change: 0, choice: 0, kept: 0, waiting: 0 } };
+    if (!existsSync(p.path)) return this.publish({ ...base, state: "error", sentence: `APAD could not check ${p.name}'s rules files: its folder is gone (moved or deleted).` });
     if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
@@ -344,7 +350,7 @@ export class ProjectUpdates {
     const b = this.record(dir).pendingUndo; if (!b) return null;
     const u = await tool(pb, [dir, "--undo", b], 120_000);
     if (!u.noPython && (u.code === 0 || u.code === 1)) { this.setRec(dir, (r) => { delete r.pendingUndo; }); return null; }
-    return `An update of this project's rules files stopped part-way; APAD puts its files back as soon as that run's lock is free (a copy of each is kept in ${b}). ${AGAIN}`;
+    return `An update of this project's rules files stopped part-way; APAD puts its files back by itself in a moment. Nothing to do here.`;
   }
 
   /** What stops APAD from writing now (one sentence), or null. */
@@ -364,9 +370,11 @@ export class ProjectUpdates {
       if (/not set up with the playbook/.test(plan.error ?? "")) return { ...e, state: "not-set-up" };
       const err = plan.error ?? "";
       // the cause in plain words (D124 (j)): a folder or file gone, files APAD may not read, else what the tool said
-      const why = /no such file|does not exist|not found|is gone/i.test(err) ? `its folder or a file in it is gone (moved or deleted) since it was listed`
-        : /permission denied|not permitted|access is denied|could not be read|cannot read/i.test(err) ? "APAD is not allowed to read some of its files"
-        : err.replace(/\s*\(patterns\/[^)]*\)\s*$/, "").replace(/\.$/, "") || "the playbook's tool gave no answer";
+      const file = err.match(/(\S+) is not (?:a readable text file|UTF-8 text)/)?.[1];
+      const why = file ? (/UTF-8/.test(err) ? `its ${file} is not saved as plain text (UTF-8)` : `APAD cannot read its ${file} (no permission, or not a file)`)
+        : /^git status fails/.test(err) ? "git could not read the project's state" : /is missing next to this tool/.test(err) ? "a file of the playbook itself is missing"
+        : err === NO_ANSWER ? err : "the check stopped with an error (the details are in APAD's log)";
+      if (!file && !plan.noPython) console.error(`rules update: check of ${p.path}: ${err}`);
       return { ...e, state: "error", sentence: plan.noPython ? plan.error! : `APAD could not check ${p.name}'s rules files: ${why}.` };
     }
     const items = plan.items ?? [];
@@ -463,19 +471,22 @@ export class ProjectUpdates {
     if (stopped && written.length) { // put back from that backup now, or as soon as the stopped run's lock is free
       this.setRec(dir, (rec) => { rec.pendingUndo = bdir; });
       const w = await this.finishUndo(dir, pb);
-      return w ? { waiting: w } : { error: `An update of this project's rules files stopped part-way; APAD put the files back as they were (a copy is kept in ${bdir}).` };
+      return w ? { waiting: w } : { error: `An update of this project's rules files stopped part-way; APAD put the files back as they were.` };
     }
-    if (!written.length) { drop(); return stopped ? { error: `APAD could not update this project's rules files${line ? ` (${line.replace(/^update-project:\s*/, "")})` : ""}.` } : { files: [] }; }
+    if (!written.length) { drop(); if (stopped) console.error(`rules update: ${dir}: ${line || r.err.trim().split("\n").pop() || `exit ${r.code}`}`); return stopped ? { error: "APAD could not update this project's rules files; nothing was changed." } : { files: [] }; }
     // the bytes it wrote, kept beside the backup for the "what changed" view (the project may change them later)
     for (const f of written) { const src = join(dir, ...f.path.split("/")); if (existsSync(src)) { const d = join(`${bdir}.after`, ...f.path.split("/")); try { mkdirSync(dirname(d), { recursive: true }); copyFileSync(src, d); } catch {} } }
-    const files: FileChange[] = written.map((f) => ({ path: f.path, action: f.existed ? "update" : "add", existed: f.existed, before: f.before, after: f.after,
-      reason: (plan.items ?? []).filter((i) => i.path === f.path && ((o.safe ? isChange(i) : CHANGE.has(i.action)) || (o.take ?? []).includes(i.id))).map((i) => i.reason).join("; ") })); // what was done to it (not the items with nothing to do)
-    let commit: string | null = null, note: string | null = null;
+    const files: FileChange[] = written.map((f) => { // what was done to it: the items written, not those with nothing to do
+      const taken = (i: Item) => (o.take ?? []).includes(i.id), its = (plan.items ?? []).filter((i) => i.path === f.path && ((CHANGE.has(i.action) && !i.dirty && (i.safe || !o.safe)) || taken(i)));
+      return { path: f.path, action: f.existed ? "update" : "add", existed: f.existed, before: f.before, after: f.after,
+        reason: its.map((i) => (taken(i) ? "you chose the new text of a line" : i.reason)).join("; "), changes: its.length, taken: its.filter(taken).length };
+    });
+    let commit: string | null = null, note: string | null = null, branch: string | null = null;
     if (gitDir(dir) !== null) {
       const c = await commitPaths(dir, written.map((f) => f.path), `chore: update the playbook rules files\n\nUpdated by APAD (${o.how === "automatic" ? "automatic update" : "the user's choice"}) with the playbook's bin/update-project; only these files: ${written.map((f) => f.path).join(", ")}`, this.scratch);
-      commit = c.commit; note = c.note;
+      commit = c.commit; note = c.note; if (commit) branch = (await git(dir, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim() || null;
     }
-    this.setRec(dir, (rec) => { rec.last = { at, how: o.how, backup: bdir, files, commit, note, planHash: plan.plan_hash ?? "" }; delete rec.hold; });
+    this.setRec(dir, (rec) => { rec.last = { at, how: o.how, backup: bdir, files, commit, note, branch, planHash: plan.plan_hash ?? "" }; delete rec.hold; });
     this.prune(root, bdir);
     return { files };
   }
@@ -505,7 +516,7 @@ export class ProjectUpdates {
       const r = await tool(pb, [p.path, "--undo", last.backup], 120_000);
       if (r.noPython) return { error: noPython(), status: 409 };
       if (r.code === 3) return { error: "Another update of this project's rules files is running, or one was stopped a moment ago. Try again in a minute.", status: 409 };
-      if (r.code === 2) return { error: `APAD could not undo that update (${verdictOf(r.out).replace(/^update-project:\s*/, "") || "no answer"}).`, status: 500 };
+      if (r.code === 2) { console.error(`rules update: undo in ${p.path}: ${verdictOf(r.out) || r.err.trim().split("\n").pop()}`); return { error: "APAD could not undo that update; nothing was put back.", status: 500 }; }
       const restored = last.files.filter((f) => pre.get(f.path) !== now(f) && now(f) === f.before).map((f) => f.path);
       const left = last.files.filter((f) => now(f) !== f.before).map((f) => f.path);
       let commit: string | null = null, note: string | null = null;
