@@ -11,12 +11,14 @@ import { maskUrls, redact } from "./redact";
 import { killTreeAsync } from "./os";
 import { key } from "./paths";
 
-export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy";
+export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy" | "unknown";
 export interface GitState {
   path: string; at: number; state: GitWord;
   branch: string | null; upstream: string | null; ahead: number; behind: number; dirty: number;
   /** the newest commit on the server's side when behind */
-  latest: { hash: string; subject: string; author: string; at: number } | null;
+  latest: { hash: string; subject: string; author: string; at: number
+  detail?: string; // state "unknown": what git said (for the log)
+} | null;
   /** the server could not be asked this time (then the counts are as of the last successful fetch) */
   reach: null | { kind: "offline" | "auth" | "notfound" | "blocked" | "unsafe" | "other"; detail: string };
   fetchedAt: number | null;
@@ -82,6 +84,7 @@ export function words(s: GitState): { text: string; short: string } {
   const moved = s.movedElsewhere ? ` While this session was open, ${up} moved: ${plural(s.movedElsewhere.count, "new commit")} by ${s.movedElsewhere.author} (${ago(s.movedElsewhere.at)}), not pushed from this computer — another device or person is working on this project.` : "";
   switch (s.state) {
     case "not-git": return { text: "This folder has no version history (git).", short: "" };
+    case "unknown": return { text: "APAD could not read this folder's git state just now (git did not answer as expected). It asks again at the next check.", short: "git ?" };
     case "no-git": return { text: "Git is not installed on this computer, so APAD cannot compare the project with its server.", short: "" };
     case "no-remote": return { text: `This project's history is only on this computer (no git server is set up for it).${dirty}${sub}`, short: "" };
     case "detached": return { text: `Not on a branch (a fixed version is checked out), so APAD cannot compare it with a server.${dirty}${sub}`, short: "git ?" };
@@ -134,7 +137,13 @@ export class GitChecker {
     const s: GitState = { path, at: Date.now(), state: "not-git", branch: null, upstream: null, ahead: 0, behind: 0, dirty: 0, latest: null, reach: null, fetchedAt: null, submodules: [], canUpdate: false, busy: null, tip: null, gitDir: "", text: "", short: "" };
     if (this.git === "git" && !Bun.which("git")) { s.state = "no-git"; return s; }
     const top = await g("rev-parse", "--show-toplevel", "--absolute-git-dir");
-    if (top.code !== 0) return s;
+    // a git that did not answer (ended on the time limit, not started, another error) says nothing about the folder:
+    // only git's own words for a state give that state, the rest is unknown and logged
+    const unread = (what: string, r: { code: number; err: string; killed: boolean }) => {
+      s.state = "unknown"; s.detail = `git ${what}: ${r.killed ? "no answer within the time limit" : `exit ${r.code}${r.err.trim() ? `, ${maskUrls(redact(r.err.trim())).slice(0, 300)}` : ", no message"}`}`;
+      console.error(`apad: git check of a project: ${s.detail}`); return s;
+    };
+    if (top.code !== 0) return /not a git repository/i.test(top.err) ? s : unread("rev-parse", top);
     const gd = top.out.trim().split("\n")[1] ?? ""; s.gitDir = gd;
     s.busy = ([["MERGE_HEAD", "a merge"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["CHERRY_PICK_HEAD", "a cherry-pick"], ["REVERT_HEAD", "a revert"], ["BISECT_LOG", "a bisect"]] as const)
       .find(([f]) => gd && existsSync(join(gd, f)))?.[1] ?? null;
@@ -144,12 +153,15 @@ export class GitChecker {
       if (sm.code === 0) s.submodules = sm.out.split("\n").filter((l) => /^[+-]/.test(l)).map((l) => l.slice(1).trim().split(/\s+/)[1]).filter(Boolean);
     }
     if (s.busy) { s.state = "busy"; return s; }
-    s.branch = (await g("symbolic-ref", "--short", "-q", "HEAD")).out.trim() || null;
+    const hd = await g("symbolic-ref", "--short", "-q", "HEAD");
+    if (hd.code > 1 || hd.killed) return unread("symbolic-ref", hd); // 1 = not a branch
+    s.branch = hd.out.trim() || null;
     if (!s.branch) { s.state = "detached"; return s; }
-    const remotes = (await g("remote")).out.split("\n").filter(Boolean);
+    const rm = await g("remote"); if (rm.code !== 0) return unread("remote", rm);
+    const remotes = rm.out.split("\n").filter(Boolean);
     if (!remotes.length) { s.state = "no-remote"; return s; }
     const u = await g("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-    if (u.code !== 0) { s.state = "no-upstream"; return s; }
+    if (u.code !== 0) { if (!/no upstream|no such branch|not stored as a remote-tracking|unknown revision/i.test(u.err)) return unread("rev-parse @{u}", u); s.state = "no-upstream"; return s; }
     s.upstream = u.out.trim();
     const remote = (await g("config", "--get", `branch.${s.branch}.remote`)).out.trim() || s.upstream.split("/")[0];
     const k = key(path);
@@ -166,7 +178,8 @@ export class GitChecker {
     s.fetchedAt = this.fetchedAt.get(k) ?? null;
     s.tip = (await g("rev-parse", "-q", "--verify", "@{u}")).out.trim() || null;
     const c = await g("rev-list", "--left-right", "--count", "HEAD...@{u}");
-    if (c.code === 0) { const [a, b] = c.out.trim().split(/\s+/).map(Number); s.ahead = a || 0; s.behind = b || 0; }
+    if (c.code !== 0) return unread("rev-list", c); // never "up to date" from a count that was not read
+    { const [a, b] = c.out.trim().split(/\s+/).map(Number); s.ahead = a || 0; s.behind = b || 0; }
     if (s.behind) {
       const l = (await g("log", "-1", "--format=%h%x00%s%x00%an%x00%ct", "@{u}")).out.trim().split("\0");
       if (l.length === 4) s.latest = { hash: l[0], subject: l[1].slice(0, 120), author: l[2].slice(0, 60), at: Number(l[3]) * 1000 };

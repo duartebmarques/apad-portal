@@ -3399,7 +3399,8 @@ async function gitCheckPhase() {
   const { GitChecker, reachOf, words } = await import("./gitcheck");
   const d = join(tmp, "gitcheck"), up = join(d, "up.git"), a = join(d, "a"), b = join(d, "b");
   mkdirSync(d, { recursive: true });
-  const G = (cwd: string, ...x: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+  const G = (cwd: string, ...x: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "pipe", stderr: "pipe" }); if (r.exitCode !== 0) gitSaid.push(`git ${x.join(" ")} → exit ${r.exitCode}: ${r.stderr.toString().trim().slice(-200)}`); return r.stdout.toString().trim(); };
+  const gitSaid: string[] = []; // the test's own git commands that failed, with git's words
   G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); G(a, "config", "core.autocrlf", "false"); // Git for Windows' system default would write "\r\n" on checkout
   writeFileSync(join(a, "f.txt"), "1\n"); G(a, "add", "-A"); G(a, "commit", "-qm", "one"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
   G(d, "clone", "-q", up, b);
@@ -3426,7 +3427,10 @@ async function gitCheckPhase() {
   const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");
   const gOk = await gc.check(gb, { fetch: true }); G(b, "push", "-q", "origin", ":feat");
   const gGone = await gc.check(gb, { fetch: true });
-  check("git check: a branch deleted on the server is said as such, with no ✓ (R10-03)", gOk.state === "up-to-date" && gGone.state === "gone" && /no longer exists on origin/.test(gGone.text) && gGone.short !== "✓ git", JSON.stringify([gOk.state, gGone.state, gGone.text]));
+  check("git check: a branch deleted on the server is said as such, with no ✓ (R10-03)", gOk.state === "up-to-date" && gGone.state === "gone" && /no longer exists on origin/.test(gGone.text) && gGone.short !== "✓ git", JSON.stringify([gOk.state, gOk.detail ?? "", gGone.state, gGone.detail ?? "", gGone.text, gitSaid]));
+  { // a git that does not answer is no statement about the folder: never "no history", "not linked" or "up to date"
+    const noGit = await new GitChecker(() => "", join(d, "no-such-git"), 120_000).check(a, {});
+    check("git check: git not answering → said as unknown (with git's words for the log), not as a folder without history", noGit.state === "unknown" && noGit.short === "git ?" && !!noGit.detail && /could not read/.test(noGit.text), JSON.stringify([noGit.state, noGit.detail, noGit.text])); }
   // the other states
   const plain = join(d, "plain"), loc = join(d, "local"), det = join(d, "det"); mkdirSync(plain, { recursive: true }); mkdirSync(loc, { recursive: true });
   G(loc, "init", "-q"); writeFileSync(join(loc, "x"), "1"); G(loc, "add", "-A"); G(loc, "commit", "-qm", "x");
