@@ -98,11 +98,13 @@ export function scanText(text: string, fileDir: string, pb = playbookDir(), proj
 const CANDIDATE = /^(CLAUDE\.md|agent\/[^/]+\.md|agent\/tools\/[^/]+|tools\/[^/]+|bin\/[^/]+)$/;
 /** Files that may hold pointers: tracked (git) or present (no git), small text only. */
 async function candidateFiles(p: string): Promise<string[]> {
-  let rel: string[];
+  let rel: string[] | null = null;
   if (existsSync(join(p, ".git"))) {
     const r = await git(p, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "CLAUDE.md", "agent", "tools", "bin"); // QC-06: freshly stamped files too
-    rel = r.code === 0 ? r.out.split("\0").filter(Boolean) : [];
-  } else {
+    if (r.code === 0) rel = r.out.split("\0").filter(Boolean);
+    else console.error(`playbook: git did not list the files of ${p} (exit ${r.code}): the folder itself is read`); // never "no pointers" because git did not answer
+  }
+  if (!rel) {
     rel = [];
     if (existsSync(join(p, "CLAUDE.md"))) rel.push("CLAUDE.md");
     for (const d of ["agent", "agent/tools", "tools", "bin"]) { try { for (const n of readdirSync(join(p, d))) rel.push(`${d}/${n}`); } catch {} }
@@ -182,7 +184,8 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
       const w = rewrite(work, dir, pb, pr.path, which);
       const entry: RepointFile = { project: pr.name, file: f, changes: w.changes, status: dryRun ? "would-change" : "changed" };
       res.files.push(entry);
-      const tracked = isGit && (await git(pr.path, "ls-files", "--error-unmatch", "--", f)).code === 0;
+      const ls0 = isGit ? await git(pr.path, "ls-files", "--error-unmatch", "--", f) : null, tracked = ls0?.code === 0;
+      if (ls0 && ls0.code > 1) { entry.status = "skipped"; entry.reason = "git did not answer for this project just now — try again"; continue; } // 1 = untracked; else unknown: never edited on a guess
       if (isGit && !tracked) { entry.reason = "untracked file — edited in place, nothing to commit"; if (!dryRun) writeAtomic(abs, w.text); continue; } // QC-06
       if (isGit) {
         if (!hasId) { entry.status = "skipped"; entry.reason = "no git name/e-mail in this repo — set one in APAD menu → Health"; continue; }
