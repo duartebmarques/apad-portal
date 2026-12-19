@@ -92,9 +92,14 @@ const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); 
 /** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
 let lastApply: unknown = null; // the answer of the last apply/undo, named in a failed check's detail
 async function restartVia(path: string, want: string): Promise<boolean> {
-  const before = pidNow(), r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
+  const before = pidNow(), atBefore = journal()?.at, r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
-  const t0 = Date.now(), ok = await until(async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); // the swapper's own bounds: 60 s for the old server, 10 s per held file, 120 s for the new one
+  // The condition: the journal says `want`, and a new server process answers. It ends at once on another outcome (this
+  // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
+  // 60 s for the old server to end, 10 s per held file and 120 s for the new server to answer.
+  const otherEnd = () => { const j = journal(); return !!j && j.at !== atBefore && j.state !== want && ["done", "undone", "rolledback"].includes(j.state) && !alive(j.swapPid); };
+  const t0 = Date.now(); let ok = false;
+  await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } })()); }, WIN ? 200000 : 60000);
   // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
   if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
   pids.add(pidNow()); return ok;
@@ -331,12 +336,12 @@ try {
     await offerAndApply("a second plain copy also reading \"unknown\"", U2, "plain-two.txt");
     // I3 on the first update into this version: the previous release's update core writes staged.json without `id`
     // and a journal without `stagedId`; a finish cut off before its deletes must still not offer the installed copy
-    { const nextO = version() === "test-X" ? Y : X; await api("/api/update/stage", "POST", { source: nextO }); writeFileSync(cutFile, "cut:done");
+    { const nextO = version() === "test-X" ? Y : X; const sO = await api("/api/update/stage", "POST", { source: nextO }); writeFileSync(cutFile, "cut:done");
       const okO = await restartVia("/api/update/apply", "done"); const cutO = await swapGone(); rmSync(cutFile, { force: true });
       const sj = JSON.parse(read(join(U, "staged.json")) || "{}"); delete sj.id; writeFileSync(join(U, "staged.json"), JSON.stringify(sj, null, 1) + "\n");
       const jj = journal(); delete jj.stagedId; writeFileSync(join(U, "journal.json"), JSON.stringify(jj, null, 1) + "\n");
       const coreO = (await api("/api/update/core")).j;
-      if (!(okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
+      if (!(sO.status === 200 && okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: stage ${said(sO)} apply ${JSON.stringify(lastApply)} applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
     { // a journal in mid-swap whose swapper has ended (the next start puts it back): stage says so, the portal is told
       const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = Bun.spawnSync([process.execPath, "-e", ""]).pid;
       writeFileSync(join(U, "journal.json"), JSON.stringify({ ...jj, state: "placed", swapPid: dead }, null, 1) + "\n");
