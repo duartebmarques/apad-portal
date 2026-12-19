@@ -72,39 +72,40 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{${row("alpha")}.querySelector('.rd-undo').click();return 1})()`);
     const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test(document.getElementById('ask-text').textContent)`, 5000);
     await p.ev(`(()=>{document.getElementById('ask-yes').click();return 1})()`);
-    const undone = await p.waitFor(`document.getElementById('rules').open && /was undone/.test(${rulesText})`, 30000);
+    const undone = await p.waitFor(`document.getElementById('rules').open && /, undone /.test(${rulesText})`, 30000);
     check("automatic update: the row shows a quiet \"Rules updated (N files)\" line with Undo; Undo asks once and puts the files back (in the project too)", quiet && asked && undone && txt(join(alpha, "CLAUDE.md")) === alpha0 && g(alpha, "status", "--porcelain") === "",
       J({ quiet, asked, undone, same: txt(join(alpha, "CLAUDE.md")) === alpha0, status: g(alpha, "status", "--porcelain") }));
     await p.ev(`(()=>{document.getElementById('rules').close();return 1})()`);
 
     // a choice: chip → dialog → Use the new text → result card
     const openChip = async (n: string) => { await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row(n)}.querySelector('.rules-due').click();return 1})()`); return p.waitFor(`document.getElementById('rules').open && !!document.querySelector('#rules .rg-choice .ri-opts')`, 15000); };
-    const chip = await p.waitFor(`(()=>{const l=${row("beta")};const c=l&&l.querySelector('.rules-due');return !!c&&/rules out of date/.test(c.textContent)&&!/set up/.test([...l.querySelectorAll('.tag')].map((t)=>t.textContent).join(' '))})()`, 10000);
+    const chip = await p.waitFor(`(()=>{const l=${row("beta")};const c=l&&l.querySelector('.rules-due');return !!c&&/needs your choice/.test(c.textContent)&&!/set up/.test([...l.querySelectorAll('.tag')].map((t)=>t.textContent).join(' '))})()`, 10000);
     const dlg = await openChip("beta");
     const groups = await p.ev(`[...document.querySelectorAll('#rules .rg h3')].map((h)=>h.textContent).join('|')`);
-    const shown = await p.ev(`(()=>{const t=${rulesText};return /Update rules for beta/.test(t)&&/Your line/.test(t)&&/BETA WORDS/.test(t)&&/The new text/.test(t)&&/Keeping yours loses/.test(t)&&!/--take|update-project|bin\\//.test(t)})()`);
+    const shown = await p.ev(`(()=>{const t=${rulesText};return /Update rules for beta/.test(t)&&/Your line/.test(t)&&/BETA WORDS/.test(t)&&/The new text/.test(t)&&/Keep mine: your line stays as you wrote it; APAD does not ask again while it stays so, and the project then counts as up to date/.test(t)&&/This line tells sessions/.test(t)&&!/--take|update-project|bin\\//.test(t)})()`);
     await shot(p, "rules-dialog-choice");
     await p.ev(`(()=>{document.querySelector('#rules .ri-opts input[value=new]').click();document.getElementById('rules-go').click();return 1})()`);
-    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file/.test(document.getElementById('rules-result').textContent) && /restore point was saved/.test(document.getElementById('rules-result').textContent)`, 30000);
+    const cardText = `document.getElementById('rules-result').textContent`;
+    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file\\./.test(${cardText}) && /\\d+ lines? of CLAUDE\\.md changed; you used the new text for 1 line/.test(${cardText}) && /APAD saved this as one commit on branch main of beta/.test(${cardText})`, 30000);
     await shot(p, "rules-result");
     const chipGone = await p.waitFor(`!${row("beta")}.querySelector('.rules-due')`, 10000);
-    check("a choice: the row's chip \"rules out of date\" (no \"set up\" beside it) opens one dialog with Needs your choice (your line, the new text, what keeping yours loses); Use the new text writes it, the result card says Updated 1 file, the chip goes",
-      chip && dlg && /Needs your choice \(1\)/.test(String(groups)) && shown === true && card && chipGone && !txt(join(beta, "CLAUDE.md")).includes("BETA WORDS") && g(beta, "status", "--porcelain") === "", J({ chip, dlg, groups, shown, card, chipGone }));
+    check("a choice: the row's amber chip \"needs your choice\" (no \"set up\" beside it) opens one dialog with Needs your choice (your line, the new text, what keeping yours loses); Use the new text writes it, the result card says Updated 1 file, what was done to whose text and that it is one commit on branch main of beta, the chip goes",
+      chip && dlg && /Needs your choice \(1\)/.test(String(groups)) && shown === true && card && chipGone && !txt(join(beta, "CLAUDE.md")).includes("BETA WORDS") && g(beta, "status", "--porcelain") === "", J({ chip, dlg, groups, shown, card, chipGone, text: await p.ev(cardText) }));
     // Keep mine
     await openChip("gamma");
     await p.ev(`(()=>{document.getElementById('rules-go').click();return 1})()`);
-    const kept = await p.waitFor(`/your lines stay as you wrote them/.test(${rulesText})`, 30000);
+    const kept = await p.waitFor(`/You kept your line: it stays as you wrote it, nothing was written/.test(${rulesText})`, 30000);
     const gammaOk = await until(async () => (await entry(gamma))?.state === "up-to-date", 10000);
     check("a choice: Keep mine (the default) leaves the line as written, says so, and the project reads up to date", kept && gammaOk && txt(join(gamma, "CLAUDE.md")).includes("GAMMA WORDS") && !(await p.ev(`!!${row("gamma")}.querySelector('.rules-due')`)), J({ kept, gammaOk }));
 
     // waiting: the sentence; committed, Check now updates it
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("delta")}.querySelector('.rules-due').click();return 1})()`);
-    const wait = await p.waitFor(`document.getElementById('rules').open && /CLAUDE\\.md has changes that are not committed yet/.test(document.getElementById('rules-state').textContent) && !document.getElementById('rules-check').hidden && document.getElementById('rules-go').hidden`, 15000);
+    const wait = await p.waitFor(`document.getElementById('rules').open && /^CLAUDE\\.md in delta has changes that are not saved to the project's history yet\\. APAD updates this project by itself once they are\\. Nothing to do here\\.$/.test(document.getElementById('rules-state').textContent) && !document.getElementById('rules-check').hidden && !document.getElementById('rules-check').classList.contains('primary') && document.getElementById('rules-go').hidden && !/commit|run again/i.test(document.getElementById('rules').innerText) && /waiting/.test(${row("delta")}.querySelector('.rd-chip').textContent)`, 15000);
     await shot(p, "rules-waiting");
     g(delta, "commit", "-qam", "committed now");
     await p.ev(`(()=>{document.getElementById('rules-check').click();return 1})()`);
     const cleared = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated/.test(document.getElementById('rules-result').textContent)`, 30000);
-    check("waiting: a file with uncommitted changes shows its sentence and Check now (no Update); after the commit, Check now updates it", wait && cleared && (await entry(delta))?.state === "up-to-date" && g(delta, "status", "--porcelain") === "", J({ wait, cleared, e: (await entry(delta))?.state }));
+    check("waiting: a file with uncommitted changes: a grey \"waiting\" chip, one sentence that asks nothing of the user (no \"commit\", no \"run again\"), Check now as the only button; after the commit, Check now updates it", wait && cleared && (await entry(delta))?.state === "up-to-date" && g(delta, "status", "--porcelain") === "", J({ wait, cleared, e: (await entry(delta))?.state }));
 
     // changed since shown: 409, shown again, nothing written
     await openChip("eps");
@@ -125,14 +126,26 @@ setInterval(() => {}, 1000);
     const zeta = age("before-history", "zeta"), hz = g(zeta, "rev-parse", "HEAD"), z0 = txt(join(zeta, "CLAUDE.md"));
     await until(async () => ((await call("GET", "/api/projects")).j?.projects ?? []).some((x: any) => x.name === "zeta"), 10000);
     await p.ev(`(()=>{document.getElementById('pbm-check').click();return 1})()`);
-    const answered = await p.waitFor(`/^Checked \\d+ projects: .*needs? you/.test(document.getElementById('pbm-check-msg').textContent)`, 60000);
+    const answered = await p.waitFor(`/^Checked \\d+ projects: .*1 need your choice.*1 ready, automatic updating off/.test(document.getElementById('pbm-check-msg').textContent) && /automatic updating is off/i.test(${row("zeta")}.textContent)`, 60000);
     await shot(p, "rules-playbook-page");
-    check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now answers in words and writes nothing", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
+    check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now answers in the page's words and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
       J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent`), z: (await entry(zeta))?.state }));
-    await p.ev(`(()=>{document.getElementById('menu').close();return 1})()`);
+    // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
+    // follow-up on the Playbook page itself, not under the menu's backdrop
+    await p.ev(`(()=>{const f=window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0];
+      if(q==='/api/playbook/combine')return new Response(JSON.stringify({error:'clash',why:'a clash in notes.md: nothing was changed'}),{status:409,headers:{'content-type':'application/json'}});
+      const r=await f(u,o);if(q!=='/api/playbook')return r;const j=await r.clone().json();j.notAuto='not brought in by itself because of your 1 unsaved change here';j.state={...(j.state||{}),behind:1,dirty:1};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};
+      window.dispatchEvent(new Event('focus'));return 1})()`);
+    await p.ev(`(()=>{document.getElementById('pbm-maint-fold').open=true;return 1})()`);
+    const card2 = await p.waitFor(`[...document.querySelectorAll('#pbm-maint button')].some((b)=>b.textContent==='Get the newer playbook')`, 10000);
+    await p.ev(`(()=>{[...document.querySelectorAll('#pbm-maint button')].find((b)=>b.textContent==='Get the newer playbook').click();return 1})()`);
+    const said = await p.waitFor(`(()=>{const m=document.getElementById('pbm-msg');const b=m.querySelector('button');if(m.hidden||!/The newer playbook was not taken: a clash in notes\\.md/.test(m.textContent)||!b||b.textContent!=='Combine them in a session…')return false;const r=b.getBoundingClientRect();const h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(h===b||b.contains(h))})()`, 10000);
+    await shot(p, "rules-combine-failed");
+    check("a failed \"Get the newer playbook\" shows its reason and \"Combine them in a session…\" on the Playbook page, on top and pressable (not under the menu's backdrop)", card2 && said, J({ card2, said, msg: await p.ev(`document.getElementById('pbm-msg').textContent`) }));
+    await p.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('menu').close();return 1})()`);
 
     // the words: renamed labels; the phone's start screen names the project
-    const words = await p.ev(`(()=>({add:document.getElementById('integrate-project').textContent, np:/It starts with the newest rules; APAD tells you when they change\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(document.getElementById('rail').textContent+document.getElementById('launch').textContent)}))()`) as any;
+    const words = await p.ev(`(()=>({add:document.getElementById('integrate-project').textContent, np:/It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(document.getElementById('rail').textContent+document.getElementById('launch').textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
     const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^(eps|zeta|eps and zeta) needs? (its|their) rules looked at/.test(h.textContent)&&!/thing/.test(h.textContent)})()`, 10000);
     await shot(p, "rules-home-phone");

@@ -484,7 +484,7 @@ try {
       await pL.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pL);
       const clickText = (t: string) => `(()=>{const b=[...document.querySelectorAll('#pbm-maint button')].find((x)=>x.textContent.trim()===${J(t)}&&x.getClientRects().length);if(b)b.click();return !!b})()`;
       const railOpen = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") await pg.ev(`document.getElementById('rail-toggle').click(); 1`); await Bun.sleep(400); };
-      const pbPage = async (pg: Page) => { await menuAt("playbook")(pg); }; // D124: the playbook's own upkeep is on the Playbook page
+      const pbPage = async (pg: Page) => { await menuAt("playbook", true)(pg); }; // its maintainers' fold open // D124: the playbook's own upkeep is on the Playbook page
       await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
       await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) });
       await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500); await hideGetStarted(pL);
@@ -492,7 +492,7 @@ try {
       await shoot(pL, "home-playbook-sidebar", "the same state with the sidebar open (a phone: from ☰): the rules notice names shop-api; the playbook's own upkeep is not here but on the Playbook page", railOpen);
       await shoot(pL, "menu-playbook-upkeep", "APAD menu → Playbook in that state: the projects' rules, then the playbook itself with its upkeep (bring in the newer version, suggest to its maintainers)", pbPage, PAGES);
       await shoot(pL, "suggest-dialog", "after a click on \"Suggest to the playbook's maintainers…\" (on the Playbook page): what would be sent, before anything is; unsaved work keeps Send off", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
-      await shoot(pL, "home-playbook-combined", "after a click on \"Bring in the newer version\" (on the Playbook page): the local commit and the unsaved work kept on top of GitHub's version", async (pg) => { await pbPage(pg); await pg.ev(clickText("Bring in the newer version")); await Bun.sleep(4000); });
+      await shoot(pL, "home-playbook-combined", "after a click on \"Get the newer playbook\" (on the Playbook page): the local commit and the unsaved work kept on top of GitHub's version", async (pg) => { await pbPage(pg); await pg.ev(clickText("Get the newer playbook")); await Bun.sleep(4000); });
       // the unsaved work saved: Send can be pressed; sent (a stand-in fork); sent again = the open suggestion is updated
       G(pbL, "add", "-A"); G(pbL, "commit", "-qm", "docs: a second lesson");
       gh.onFork((_f, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); Bun.spawnSync(["git", "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)]); });
@@ -516,12 +516,15 @@ try {
       G(d, "init", "-q"); G(d, "config", "user.name", "Sample User"); G(d, "config", "user.email", "sample@example.invalid"); G(d, "add", "-A"); G(d, "commit", "-qm", "the project as it was");
       return d; };
     if (existsSync(ages)) {
-      const alpha = age("before-history", "alpha"); age("v4", "beta", "Our own words"); const delta = age("before-history", "delta"); age("v4", "eps", "Short"); age("v4", "zeta", "Kept short");
+      const alpha = age("before-history", "alpha"); age("v4", "beta", "Our own words"); const delta = age("before-history", "delta"); age("v4", "eps", "Short"); const zeta = age("v4", "zeta", "Kept short");
+      G(zeta, "switch", "-q", "-c", "feature/notes"); // a branch other than main (the result card names it)
+      // a project without git (its update makes no commit)
+      { const d = join(rootU, "nogit"); mkdirSync(d, { recursive: true }); for (const f of lsR(join(ages, "before-history"))) { const q = join(d, f); mkdirSync(join(q, ".."), { recursive: true }); writeFileSync(q, readFileSync(join(ages, "before-history", f), "utf8").split("{{PLAYBOOK}}").join(pbDir.split("\\").join("/")).split("{{TODAY}}").join(today)); } }
       writeFileSync(join(delta, "CLAUDE.md"), readFileSync(join(delta, "CLAUDE.md"), "utf8") + "A line not committed yet.\n");
       const cfgU = join(tmp, "cfgU.md"); writeFileSync(cfgU, readFileSync(cfg, "utf8").replace(/- root: .*\n- root: .*\n/, `- root: ${rootU}\n`));
       const sU = await startServer(join(tmp, "stateU"), {}, cfgU);
       const of = async (n: string) => ((await sU.api("/api/project-update")).projects ?? []).find((e: any) => e.name === n);
-      for (let i = 0; i < 240; i++) { const a = await of("alpha"), d = await of("delta"), z = await of("zeta"); if (a?.state === "up-to-date" && a.last && d?.state === "waiting" && z?.state === "needs-you") break; await Bun.sleep(250); }
+      for (let i = 0; i < 240; i++) { const a = await of("alpha"), d = await of("delta"), z = await of("zeta"), n = await of("nogit"); if (a?.state === "up-to-date" && a.last && n?.last && d?.state === "waiting" && z?.state === "needs-you") break; await Bun.sleep(250); }
       const pU = await b.page(sU.url);
       await pU.waitFor(`document.body && !document.body.classList.contains('locked') && !!document.querySelector('#projects .rules-done')`, 20000); await hideGetStarted(pU);
       const rail = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") { await pg.ev(`document.getElementById('rail-toggle').click(); 1`); await Bun.sleep(400); } };
@@ -530,8 +533,23 @@ try {
       // the list's answer changed in the page (a staged state), then shown as if it came from the server
       const stage = (patch: string) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update')return r;const j=await r.clone().json();(${patch})(j);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`;
       const staged = async (pg: Page, patch: string) => { await pg.ev(stage(patch)); await Bun.sleep(900); };
-      const errPatch = `(j)=>{const e=j.projects.find((x)=>x.name==='eps');e.state='error';e.sentence="APAD could not check this project's rules files: its CLAUDE.md could not be read.";}`;
-      await shoot(pU, "rules-rows", "the sidebar's projects with their rules state: alpha updated by itself (the quiet line Rules updated · Undo · ×), beta, eps and zeta needing a choice and delta waiting (the chip \"rules out of date\" with its reason), and the sidebar's first notice naming them", rail);
+      const errPatch = `(j)=>{const e=j.projects.find((x)=>x.name==='eps');e.state='error';e.sentence="APAD could not check eps's rules files: its folder or a file in it is gone (moved or deleted) since it was listed.";}`;
+      const sayPatch = (name: string, state: string, sentence: string | null, extra = "") => `(j)=>{const e=j.projects.find((x)=>x.name===${J(name)});e.state=${J(state)};e.sentence=${J(sentence)};${extra}}`;
+      await shoot(pU, "rules-rows", "the sidebar's projects with their rules state: alpha updated by itself (the quiet line Rules updated · Undo · ×), beta, eps and zeta needing a choice (amber chip with its reason), delta waiting (a grey chip: nothing to do), nogit updated without git, and the sidebar's first notice naming only who needs the user", rail);
+      await shoot(pU, "rules-waiting-turn", "delta waiting while one of its sessions is in the middle of a turn (staged): one sentence, nothing to do, Check now only", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A session in delta (Session 1) is in the middle of a turn; APAD updates this project by itself once it has finished. Nothing to do here.")); await pg.ev(`${row("delta")}.querySelector('.rules-due').click(); 1`); await Bun.sleep(1200); }, "#rules");
+      await shoot(pU, "rules-waiting-merge", "delta waiting while a merge is in progress in it (staged): one sentence, nothing to do", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A merge is in progress in delta; APAD updates this project by itself once it is finished or cancelled. Nothing to do here.")); await pg.ev(`${row("delta")}.querySelector('.rules-due').click(); 1`); await Bun.sleep(1200); }, "#rules");
+      await shoot(pU, "rules-auto-failed", "eps after an automatic update that stopped part-way and was put back (staged): the row and its dialog say so in one sentence, with Try again", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("eps", "error", "An update of eps's rules files stopped part-way; APAD put the files back as they were (a copy is kept in the restore point).")); await pg.ev(`${row("eps")}.querySelector('.rules-due').click(); 1`); await Bun.sleep(1200); }, "#rules");
+      await shoot(pU, "rules-switch-off-rows", "automatic updating switched off (staged): zeta's row says so, with Update rules in its dialog", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); });
+      await shoot(pU, "menu-playbook-switch-off", "APAD menu → Playbook with automatic updating off (staged): the switch off and the line Ready, automatic updating is off", async (pg) => { await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); await menuAt("playbook")(pg); }, PAGES);
+      await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;window.dispatchEvent(new Event('focus'));return 1})()`); await Bun.sleep(800);
+      await shoot(pU, "project-dialog-rules-checking", "Check now in alpha's dialog while the check runs (the answer held): Checking…", async (pg) => { await launch("alpha")(pg);
+        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).split('?')[0]==='/api/project-update/check'?new Promise(()=>{}):f(u,o);[...document.querySelectorAll('#launch-rules button')].find((x)=>x.textContent==='Check now').click();return 1})()`); await Bun.sleep(500); }, "#launch");
+      await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`);
+      await shoot(pU, "menu-playbook-check-error", "Check all now when one project could not be checked (the answer staged): the answer and the lines agree", async (pg) => { await menuAt("playbook")(pg);
+        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!/^\\/api\\/project-update(\\/check)?$/.test(String(u).split('?')[0]))return r;const j=await r.clone().json();(${errPatch})(j);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};document.getElementById('pbm-check').click();return 1})()`);
+        await pg.waitFor(`/^Checked/.test(document.getElementById('pbm-check-msg').textContent)`, 30000); }, PAGES);
+      await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;window.dispatchEvent(new Event('focus'));return 1})()`); await Bun.sleep(800);
+      await shoot(pU, "rules-nogit-result", "nogit (no history: git) after its automatic update: the result card says there is no commit and Undo uses the restore point", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("nogit")}.querySelector('.rd-what').click(); 1`); await Bun.sleep(800); }, "#rules");
       await shoot(pU, "rules-rows-error", "the same with eps's check failing (staged): the chip \"rules not checked\" with its one sentence", async (pg, size) => { await rail(pg, size); await staged(pg, errPatch); });
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await Bun.sleep(600);
       await shoot(pU, "rules-home-notice", "the start screen (on a phone: the line under the heading that names the projects; a tap opens the sidebar's notice)", async (pg) => { await pg.ev(closeAll); });
@@ -551,6 +569,7 @@ try {
       await pU.ev(`document.getElementById('ask-no').click(); 1`);
       // Undo for real: alpha is offered again (held), its plan shows what will change
       await sU.api("/api/project-update/undo", { method: "POST", body: J({ path: join(rootU, "alpha") }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await Bun.sleep(800);
+      await shoot(pU, "rules-rows-undone", "the sidebar after alpha's update was undone: its calm chip says it is not redone after the Undo; it is not in the notice", rail);
       await shoot(pU, "rules-dialog-change", "alpha after Undo (offered again, not made by itself): Will change, each with its reason, one Show change open", async (pg, size) => { await dlg("alpha")(pg, size); await pg.ev(`(()=>{const d=[...document.querySelectorAll('#rules .rg-change details')];if(d[0])d[0].open=true;if(d[1])d[1].open=true;return 1})()`); await Bun.sleep(300); }, "#rules");
       // staged: the plan changed after it was shown (409), a failing step, the result of Update
       const routes = (mode: string) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const p=String(u).split('?')[0];
