@@ -1,6 +1,27 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-19
+APAD can report the faults it keeps hitting to its developer, but only when you allow it, and some update and session problems are fixed.
+
+### Added
+- **Problem reports, off until you turn them on.** When APAD keeps failing the same way, it can open a public report on GitHub so its developer can fix it. Turn it on in APAD menu → Problem reports, then choose *Ask me each time* (the default: you see each report and send it with a click), *Send automatically*, or *Not now*. Even in automatic mode, the first report is shown to you before it goes. Only an unchanged copy of a published release sends reports.
+- A report holds the versions of APAD and Claude Code, your kind of system, the kind of error with its message, the place in APAD's own program where it happened and how often it happened. It never holds your files, folder, project, user or machine names, sessions or secrets. *Show what a report would hold* shows the title and text of any report before it goes; the text is in English.
+- A report is a public GitHub issue under your GitHub name. Anyone can read it; you can edit it but not delete it. Sending uses a GitHub sign-in that may open issues. Without one, *Open on GitHub* opens the form already filled in and you submit it yourself. Without a GitHub account, nothing is sent and the report stays on this computer.
+- The Problem reports page in the APAD menu lists each problem with its state in plain words, and a Sent list with a link to each of your reports. *Stop reporting* stops everything and removes the reports waiting to be sent; issues already sent stay on GitHub.
+- When a problem you reported is fixed in a newer version, its row says so and offers *Update*.
+
+### Changed
+- New colours: one dark theme with a new palette. Button outlines are easier to see, and lime is kept for the brand and for status.
+
+### Fixed
+- After an update, APAD no longer offers the version it has just installed as ready to update again.
+- An update cut off before it finishes keeps its downloaded copy, so *Retry* puts it in without downloading again.
+- When you come back to a session, its terminal redraws at the right size, also when the program in it is busy at that moment.
+
+### After updating
+- Nothing to do. Problem reports stay off until you turn them on in APAD menu → Problem reports.
+
 ## APAD 2026-12-13
 APAD now keeps your own copy of the pages Claude publishes, and reminds Claude to note where it stopped before a usage limit.
 
