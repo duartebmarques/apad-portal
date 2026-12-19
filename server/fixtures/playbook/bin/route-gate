@@ -61,7 +61,7 @@ SHELL = [
     ("benchmarks", "measuring speed",
      r"\b(hyperfine|perf\s+stat)\b|^\s*time\s+\S"),
     ("adopting-a-project", "bringing a project under the playbook",
-     r"\b(adoption-check|new-project\b.*--adopt)\b"),
+     r"\b(adoption-check|update-project|new-project\b.*--adopt)\b"),
 ]
 # (route file stem, what triggers it, pattern on the path of a file about to be written)
 CODE = r"\.(ipynb|py|js|mjs|cjs|ts|tsx|jsx|c|h|cc|cpp|cs|rs|go|sh|ps1|rb|java|kt|swift|php|lua|vue|svelte|html|css)$"
@@ -265,6 +265,7 @@ def main():
         try:
             return install(sys.argv[2])
         except Exception as e:
+            fault_record(e)
             print(f"route-gate: install failed ({type(e).__name__}: {e}); see the file above", file=sys.stderr)
             return 2
     if "--list" in sys.argv[1:]:
@@ -313,9 +314,28 @@ def main():
     return 2
 
 
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as e:  # a broken hook must not stop all work
+        fault_record(e)
         print(f"route-gate: could not decide ({type(e).__name__}); allowed", file=sys.stderr)
         sys.exit(0)

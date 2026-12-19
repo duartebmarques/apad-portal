@@ -6,11 +6,11 @@ Contract for every stamper. Change the stamp by editing project/, never the stam
 4. Run `git init` unless `--no-git` or `--adopt` was given or <target>/.git exists.
 5. Print a line per file, `new  <path>` or `skip <path>`, then `git init (<folder name>)` if step 4 ran. Exit 0; 2 = bad arguments; 3 = no project/.
 6. A second run changes nothing (only `skip`, `already on` lines).
-Adopt mode (`--adopt`, existing project), only if CLAUDE.md existed before:
+Adopt mode (`--adopt`, existing project): a project already set up with the playbook (a `Playbook (defaults):` line, a retired stamp line or a stamped state file) is handed to `bin/update-project <target> --apply` (it takes no choice: an edited block line stays the user's, and it prints how to take the new text), the one owner of the block merge for such a project (exact matches, code blocks, AGENTS.md, links, backups); its output and exit code are the run's. Otherwise, only if CLAUDE.md existed before:
 7. The playbook block is every line of project/CLAUDE.md after its title, placeholders filled; each block line starts with `Playbook `.
-8. There remove each line starting with `Playbook (defaults):`, `Playbook state:` or `Playbook missing:` and each retired stamp line; write the block where the first removed line stood, or after the last line if none was. Change no other line.
+8. There remove each line starting with `Playbook (defaults):`, `Playbook state:` or `Playbook missing:` and each retired stamp line, outside fenced code blocks; write the block where the first removed line stood, or after the last line if none was. Change no other line.
 9. Print `merge CLAUDE.md` if the file changed, else `skip CLAUDE.md`.
 10. Before writing, refuse (exit 4) a path of steps 1-2 that a link takes outside the target or nowhere. CLAUDE.md linked to a file inside: step 8 edits that file.
-Retired stamp lines: the line "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`." and any line starting with "Reusable lessons (rules, workflows, tools another project could use)".
+Retired stamp lines, each only exactly as written: "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`." and "Reusable lessons (rules, workflows, tools another project could use) go to the playbook."
 11. Last, both modes: run `<playbook>/bin/route-gate --install <target>`.
 Stamped files hold fill-in lines (`<…>`); setup is done when `python3 bin/adoption-check <target> --new` prints OK.
