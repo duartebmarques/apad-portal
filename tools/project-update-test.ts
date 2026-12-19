@@ -133,6 +133,11 @@ try {
     const take = await pu.apply(proj(d), e2.hash!, ["CLAUDE.md#playbook-state"]);
     check("the same line changed again is asked again; taking the new text writes it, in one commit, recorded as chosen",
       e2.state === "needs-you" && "ok" in take && take.entry.state === "up-to-date" && !txt(f).includes("OTHER WORDS") && take.entry.last?.how === "chosen" && g(d, "status", "--porcelain").out === "" && g(d, "log", "-1", "--format=%s").out === "chore: update the playbook rules files", take);
+    const lf2 = pu.record(d).last!;
+    check("the record of an update counts what was written (one line, one of them the user's choice) and names the branch of its commit", lf2.files.length === 1 && lf2.files[0].changes === 1 && lf2.files[0].taken === 1 && lf2.branch === branch(d), lf2);
+    { const bad = fixture(AGES[0]); writeFileSync(join(bad, "CLAUDE.md"), Buffer.from([0x23, 0xff, 0xfe, 0x0a])); g(bad, "commit", "-qam", "not text");
+      const eb = await pu.refresh(proj(bad), { auto: true }); rmSync(bad, { recursive: true, force: true }); const eg = await pu.refresh(proj(bad), { auto: true });
+      check("a failed check names its cause in plain words: a file that is not text, then a folder that is gone", eb.state === "error" && /its CLAUDE\.md is not saved as plain text/.test(eb.sentence ?? "") && eg.state === "error" && /its folder is gone/.test(eg.sentence ?? "") && plain(eb) && plain(eg), { eb, eg }); }
     const fc = pu.fileChange(d, "CLAUDE.md");
     check("what changed: before and after of the file, from the backup", !!fc && fc.before?.includes("OTHER WORDS") === true && fc.after?.includes("OTHER WORDS") === false && !fc.changedSince, fc);
   }
