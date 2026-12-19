@@ -147,7 +147,7 @@ try {
     check("undo: every file back as before the update, as one new commit (history kept: the update's commit is still there)",
       "ok" in u && same && g(d, "rev-parse", "HEAD~1").out === h1 && g(d, "status", "--porcelain").out === "" && u.restored.length > 0 && u.left.length === 0, { u, e });
     const again = await pu.refresh(proj(d), { force: true, auto: true });
-    check("after an undo APAD does not make the same update again by itself; it says why and stays offered", again.state === "can-update" && again.held && head(d) === head(d) && g(d, "rev-list", "--count", "HEAD").out === "3" && /undid/.test(again.sentence ?? ""), again);
+    check("after an undo APAD does not make the same update again by itself; it says why and stays offered", again.state === "can-update" && again.held && head(d) === head(d) && g(d, "rev-list", "--count", "HEAD").out === "3" && /after your Undo/.test(again.sentence ?? ""), again);
     check("an update undone is not offered for undo again", "error" in await pu.undo(proj(d)));
     const d2 = fixture(AGES[0]); await pu.refresh(proj(d2), { auto: true });
     const lf = pu.record(d2).last!.files.find((f) => f.path === "CLAUDE.md")!;
@@ -164,23 +164,23 @@ try {
       prep(); const s0 = g(d, "status", "--porcelain").out, h = head(d), b = snap(d);
       const e = await pu.refresh(proj(d), { auto: true });
       const s1 = snap(d);
-      check(name, e.state === "waiting" && re.test(e.sentence ?? "") && /tries again by itself/.test(e.sentence ?? "") && plain(e) && head(d) === h && g(d, "status", "--porcelain").out === s0
+      check(name, e.state === "waiting" && re.test(e.sentence ?? "") && /by itself/.test(e.sentence ?? "") && plain(e) && head(d) === h && g(d, "status", "--porcelain").out === s0
         && [...b.keys()].every((f) => s1.get(f) === b.get(f)), { e, s0, s1: g(d, "status", "--porcelain").out });
       return e;
     };
     const d6 = fixture(AGES[0]);
-    await wait(d6, () => writeFileSync(join(d6, "CLAUDE.md"), txt(join(d6, "CLAUDE.md")) + "uncommitted\n"), /CLAUDE\.md has changes that are not committed yet/, "a file with uncommitted changes: waiting, in one sentence; nothing written, no commit");
+    await wait(d6, () => writeFileSync(join(d6, "CLAUDE.md"), txt(join(d6, "CLAUDE.md")) + "uncommitted\n"), /CLAUDE\.md in \S+ has changes that are not saved to the project's history yet\. APAD updates this project by itself once they are\. Nothing to do here\./, "a file with uncommitted changes: waiting, in one sentence; nothing written, no commit");
     g(d6, "commit", "-qam", "now committed");
     const e6 = await pu.refresh(proj(d6), { auto: true });
     check("... once they are committed it updates by itself on the next scan", e6.state === "up-to-date", e6);
     const d7 = fixture(AGES[0]);
-    await wait(d7, () => { writeFileSync(join(d7, "CLAUDE.md"), txt(join(d7, "CLAUDE.md")) + "staged\n"); g(d7, "add", "CLAUDE.md"); }, /CLAUDE\.md has changes/, "a staged change on a path it would write: waiting; the staged change is not swept into a commit");
+    await wait(d7, () => { writeFileSync(join(d7, "CLAUDE.md"), txt(join(d7, "CLAUDE.md")) + "staged\n"); g(d7, "add", "CLAUDE.md"); }, /CLAUDE\.md in \S+ has changes/, "a staged change on a path it would write: waiting; the staged change is not swept into a commit");
     const d8 = fixture(AGES[0]);
     await wait(d8, () => { const b0 = branch(d8); g(d8, "switch", "-q", "-c", "side"); writeFileSync(join(d8, "x.txt"), "side\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "side"); g(d8, "switch", "-q", b0); writeFileSync(join(d8, "x.txt"), "main\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "main"); g(d8, "merge", "side"); },
       /A merge is in progress/, "a merge in progress: waiting; nothing written");
     const d9 = fixture(AGES[0]);
     process.env.GIT_CONFIG_GLOBAL = EMPTY;
-    await wait(d9, () => {}, /no name and e-mail .*APAD menu → Health/, "friction 12: git has no name and e-mail: waiting with that reason (not a raw git error), nothing written");
+    await wait(d9, () => {}, /no name and e-mail .*Health \(Set name and e-mail…\)/, "friction 12: git has no name and e-mail: waiting with that reason (not a raw git error), nothing written");
     process.env.GIT_CONFIG_GLOBAL = GCFG;
     const d10 = fixture(AGES[0]); busyFor = d10;
     await wait(d10, () => {}, /in the middle of a turn/, "a session of the project in the middle of a turn: waiting; nothing written");
