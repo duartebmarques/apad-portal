@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -29,16 +30,13 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
 if (!existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) env.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
 else delete env.APAD_PLAYBOOK_DIR;
 delete env.APAD_GUI_LOG; delete env.XDG_CONFIG_HOME; delete env.XDG_DATA_HOME; delete env.CLAUDE_CONFIG_DIR;
-const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-let log = ""; const dec = new TextDecoder();
-for (const s of [proc.stdout, proc.stderr]) void (async () => { for await (const c of s as any) log += dec.decode(c); })();
-let dead = false; void proc.exited.then(() => { dead = true; });
-for (let i = 0; i < 150 && !existsSync(join(st, "url")) && !dead; i++) await Bun.sleep(100);
+let proc: Bun.Subprocess | null = null, dead = false;
+const srv = await startTestServer({ config: cfg, state: st, env, onProc: (p) => { proc = p; void p.exited.then(() => { dead = true; }); } }).catch((e) => e as Error);
 const findings: string[] = [];
 // the sync runs the sweep opened (one per body sent to /api/playbook/sync) keep their temp folders while pending: they go first
-const done = (code: number): never => { try { proc.kill(); } catch {} try { require("../server/playbook").removePendingRunDirs(base); } catch {} try { rmSync(base, { recursive: true, force: true }); } catch {} process.exit(code); };
-if (!existsSync(join(st, "url"))) { console.log(`api-sweep: FAIL — the server did not start: ${log.slice(-600)}`); done(1); }
-const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
+const done = (code: number): never => { try { proc?.kill(); } catch {} try { require("../server/playbook").removePendingRunDirs(base); } catch {} try { rmSync(base, { recursive: true, force: true }); } catch {} process.exit(code); };
+if (srv instanceof Error) { console.log(`api-sweep: FAIL — ${srv.message}`); done(1); throw srv; }
+const log = srv.log, b = srv.base, tok = srv.token;
 const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };
 
 const nope = WIN ? "C:\\nope\\x" : "/nope/x";
@@ -82,11 +80,11 @@ await Bun.sleep(1500); // the server reloads its settings
 await firstProject("second-project", "settings reset to the defaults");
 // still alive and answering after all of it; then a clean stop
 const alive = await fetch(b + "/api/info", { headers: H, signal: AbortSignal.timeout(10000) }).then((r) => r.status === 200).catch(() => false);
-if (!alive || dead) findings.push(`the server no longer answers after the sweep: ${log.slice(-500).replace(/\s+/g, " ")}`);
+if (!alive || dead) findings.push(`the server no longer answers after the sweep: ${log().slice(-500).replace(/\s+/g, " ")}`);
 await fetch(b + "/api/stop", { method: "POST", headers: H }).catch(() => null);
 for (let i = 0; i < 80 && !dead; i++) await Bun.sleep(100);
 if (!dead) findings.push("the server did not stop after /api/stop");
-const errs = [...new Set(log.split("\n").filter((l) => /api error:|TypeError|ReferenceError|RangeError|unhandled|Unhandled/.test(l)).map((l) => l.trim().slice(0, 240)))];
+const errs = [...new Set(log().split("\n").filter((l) => /api error:|TypeError|ReferenceError|RangeError|unhandled|Unhandled/.test(l)).map((l) => l.trim().slice(0, 240)))];
 for (const e of errs) findings.push(`server log: ${e}`);
 for (const f of findings) console.log(`FAIL ${f}`);
 console.log(`api-sweep (${WIN ? "Windows" : "Linux"}): ${findings.length ? "FAIL" : "PASS"} — ${routes.size - SKIP.size} routes, ${calls} calls, ${findings.length} finding(s)`);

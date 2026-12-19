@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
 import { othersCanRead } from "../server/os";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself (the servers below run from the checkout)
@@ -83,19 +84,9 @@ const srvLog = (t: string) => { srvLogText = (srvLogText + t).slice(-3000); };
 async function startServer() {
   // D95's one-time note has its own check (the migration server); here it would appear mid-test and resize the terminal
   mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
-  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", cfg, "--state", state], { stdout: "pipe", stderr: "pipe",
+  const s = await startTestServer({ config: cfg, state, onLog: srvLog,
     env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
-  const reader = proc.stdout.getReader(); let out = "";
-  const end = Date.now() + 8000;
-  let pend: Promise<any> | null = null; // one pending read across timeouts (a re-issued read loses the other's chunk)
-  while (!/open (http:\S+)/.test(out) && Date.now() < end) { pend ??= reader.read(); const r = await Promise.race([pend, Bun.sleep(300).then(() => null)]); if (r === null) continue; pend = null; if (r.done) break; if (r.value) out += new TextDecoder().decode(r.value); }
-  // keep draining both pipes (a full pipe would stall the server's logging; the tail explains failures)
-  void (async () => { try { if (pend) { const r = await pend; if (!r.done && r.value) srvLog(new TextDecoder().decode(r.value)); } for (;;) { const r = await reader.read(); if (r.done) break; srvLog(new TextDecoder().decode(r.value)); } } catch {} })();
-  void (async () => { try { const er = proc.stderr.getReader(); for (;;) { const r = await er.read(); if (r.done) break; srvLog(new TextDecoder().decode(r.value)); } } catch {} })();
-  // stdout is a pipe, not a terminal: the login URL is in the state folder's url file, not in the output
-  const m = /open (http:\S+)/.test(out) ? readFileSync(join(state, "url"), "utf8").trim().match(/^(http:\/\/([^/]+)\/\?token=(\S+))$/) : null;
-  if (!m) throw new Error("server did not start");
-  return { proc, base: `http://${m[2]}`, token: decodeURIComponent(m[3]) };
+  return { proc: s.proc, base: s.base, token: s.token };
 }
 const stopServer = async (s: { proc: Bun.Subprocess }) => { s.proc.kill("SIGTERM"); await Promise.race([s.proc.exited, Bun.sleep(6000)]); s.proc.kill("SIGKILL"); };
 let trig = 0;
@@ -620,16 +611,11 @@ try {
 case "$1" in --help) printf 'Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt[-file]\\n  --allowedTools\\n  --disallowedTools\\nCommands:\\n  setup-token\\n  auth\\n'; exit 0;; auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0;; esac
 echo HELPER-STANDIN; exec cat > /dev/null
 `);
-  const flState = new Map<Bun.Subprocess, string>(); // each server's state folder: its login URL is in the url file there
-  const startFl = (command: string, state: string) => { const pr = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", join(tmp, "absent.md"), "--state", join(tmp, state),
-    "--port", "0", "--command", command], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...homeEnv } }); flState.set(pr, join(tmp, state)); return pr; };
-  const urlOf = async (pr: Bun.Subprocess<any, "pipe", any>) => { const rd = pr.stdout.getReader(); let o = ""; const e2 = Date.now() + (process.platform === "win32" ? 25000 : 8000); /* a cold Windows runner starts slower */ let pd: Promise<any> | null = null;
-    while (!/open (http:\S+)/.test(o) && Date.now() < e2) { pd ??= rd.read(); const x = await Promise.race([pd, Bun.sleep(300).then(() => null)]); if (x === null) continue; pd = null; if (x.done) break; if (x.value) o += new TextDecoder().decode(x.value); }
-    return /open (http:\S+)/.test(o) ? readFileSync(join(flState.get(pr)!, "url"), "utf8").trim() : ""; };
+  const startFl = (command: string, state: string) => startTestServer({ config: join(tmp, "absent.md"), state: join(tmp, state), args: ["--port", "0", "--command", command], env: { ...process.env, ...homeEnv } });
   // R12: no Claude Code at all → the Get started checklist, not the helper
-  const nc = startFl(join(tmp, "no-such-claude"), "state-nc");
+  const ncS = await startFl(join(tmp, "no-such-claude"), "state-nc"); const nc = ncS.proc;
   try {
-    const p4 = await b.page(await urlOf(nc));
+    const p4 = await b.page(ncS.url);
     const gs = await p4.waitFor(`!document.getElementById('getstarted').hidden && /Get started/.test(document.getElementById('getstarted').textContent) && /not installed/.test(document.getElementById('getstarted').textContent) && [...document.querySelectorAll('#getstarted button')].some(b=>/Install Claude Code/.test(b.textContent))`, 10000);
     const noHelper = await p4.ev(`!/Settings helper/.test(document.getElementById('current').textContent)`);
     await shot(p4, "get-started");
@@ -643,10 +629,10 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const md = join(tmp, "mig"), mcfg = join(tmp, "cfg-mig.md"); mkdirSync(join(md, "state"), { recursive: true });
     writeFileSync(mcfg, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n`);
     writeFileSync(join(md, "migration.json"), JSON.stringify({ at: new Date().toISOString(), moved: ["state", "settings"], aside: ["settings"], strays: 2, pending: [], backups: "PERSONAL/backups/261115-120000", seen: false }));
-    const mp = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", mcfg, "--state", join(md, "state"), "--port", "0"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
-    flState.set(mp, join(md, "state"));
+    const mpS = await startTestServer({ config: mcfg, state: join(md, "state"), args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
+    const mp = mpS.proc;
     try {
-      const pm = await b.page(await urlOf(mp));
+      const pm = await b.page(mpS.url);
       const shown = await pm.waitFor(`!document.getElementById('topnote').hidden && /one folder named PERSONAL/.test(document.getElementById('topnote').textContent) && /Two different copies of your settings/.test(document.getElementById('topnote').textContent) && /2 loose copies of your settings/.test(document.getElementById('topnote').textContent)`, 10000);
       await shot(pm, "migration-notice");
       await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`);
@@ -677,9 +663,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // R12: an old Claude Code (no --settings / --session-id) that also stops right away on launch
   writeFileSync(join(tmp, "old.sh"), readFileSync(join(tmp, "idle.sh"), "utf8").replace("\\n  --settings\\n  --session-id", "").replace("echo HELPER-STANDIN; exec cat > /dev/null", "echo 'Error: this Claude Code cannot start'; exit 1"));
   mkdirSync(join(fakeHome, "Projects", "demo2"), { recursive: true });
-  const oc = startFl(`bash ${join(tmp, "old.sh")}`, "state-old");
+  const ocS = await startFl(`bash ${join(tmp, "old.sh")}`, "state-old"); const oc = ocS.proc;
   try {
-    const u5 = await urlOf(oc);
+    const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
     const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /reduced/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && /Plan usage unavailable/.test(document.getElementById('u-account').textContent)`, 10000);
@@ -694,9 +680,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
   } finally { oc.kill("SIGTERM"); await Promise.race([oc.exited, Bun.sleep(6000)]); }
   // QG-16: with a session running, the folded Get started takes no terminal rows (a chip in the top strip)
   writeFileSync(join(tmp, "old-idle.sh"), readFileSync(join(tmp, "idle.sh"), "utf8").replace("\\n  --settings\\n  --session-id", ""));
-  const oi = startFl(`bash ${join(tmp, "old-idle.sh")}`, "state-old-idle");
+  const oiS = await startFl(`bash ${join(tmp, "old-idle.sh")}`, "state-old-idle"); const oi = oiS.proc;
   try {
-    const u6 = await urlOf(oi);
+    const u6 = oiS.url;
     if (!u6) { oi.kill(); throw new Error(`the server for the folded Get started check did not start: ${(await new Response(oi.stderr).text()).slice(-400)}`); }
     const p6 = await b.page(u6);
     await p6.waitFor(`!document.getElementById('getstarted').hidden`, 10000);
@@ -714,9 +700,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
     check("Get started over a running session: folded into the top strip, no terminal rows covered; one click shows the list (QG-16)", folded && reopened, String(await p6.ev(`JSON.stringify([document.getElementById('getstarted').getBoundingClientRect(), document.getElementById('term').getBoundingClientRect(), document.getElementById('gs-chip') && document.getElementById('gs-chip').outerHTML])`)));
     await p6.close();
   } finally { oi.kill("SIGTERM"); await Promise.race([oi.exited, Bun.sleep(6000)]); }
-  const fl = startFl(`bash ${join(tmp, "idle.sh")}`, "state-fl");
+  const flS = await startFl(`bash ${join(tmp, "idle.sh")}`, "state-fl"); const fl = flS.proc;
   try {
-    const flUrl = await urlOf(fl);
+    const flUrl = flS.url;
     const p3 = await b.page(flUrl);
     const opened = await p3.waitFor(`/Settings helper/.test(document.getElementById('current').innerText) && !document.getElementById('topnote').hidden`, 10000);
     const note = await p3.ev(`document.getElementById('topnote').innerText`);

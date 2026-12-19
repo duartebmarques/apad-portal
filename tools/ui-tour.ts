@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -81,15 +82,7 @@ const procs: Bun.Subprocess[] = []; // every server this tour started, ended in 
 async function startServer(state: string, more: Record<string, string> = {}, config = cfg) {
   // D95's one-time Remote Control note is shot once on its own ("home-remote-control-notice"), not over every screen
   mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n");
-  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", config, "--state", state], { stdout: "pipe", stderr: "pipe", env: { ...env, ...more } });
-  procs.push(proc);
-  const reader = proc.stdout.getReader(); let txt = ""; const end = Date.now() + 15000; let pend: Promise<any> | null = null;
-  while (!/open (http:\S+)/.test(txt) && Date.now() < end) { pend ??= reader.read(); const r = await Promise.race([pend, Bun.sleep(300).then(() => null)]); if (r === null) continue; pend = null; if (r.done) break; txt += new TextDecoder().decode(r.value); }
-  void (async () => { try { if (pend) await pend; for (;;) { if ((await reader.read()).done) break; } } catch {} })();
-  // stdout is a pipe, not a terminal: the login URL is in the state folder's url file
-  const m = /open (http:\S+)/.test(txt) ? readFileSync(join(state, "url"), "utf8").trim().match(/^(http:\/\/([^/]+)\/\?token=(\S+))$/) : null;
-  if (!m) throw new Error("server did not start: " + txt.slice(0, 300));
-  const base = `http://${m[2]}`, token = decodeURIComponent(m[3]);
+  const { proc, base, token } = await startTestServer({ config, state, env: { ...env, ...more }, onProc: (p) => procs.push(p) });
   const api = (p: string, o: RequestInit = {}) => fetch(base + p, { ...o, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
   return { proc, base, token, api, url: `${base}/?token=${encodeURIComponent(token)}` };
 }

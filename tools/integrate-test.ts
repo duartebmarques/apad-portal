@@ -9,6 +9,7 @@ import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
@@ -260,8 +261,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
   const ghApi = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => new URL(r.url).pathname === "/user" && r.headers.get("authorization") === `Bearer ${TOKEN}` ? Response.json({ login: "me-owner" }) : new Response("{}", { status: 401 }) });
   const env = { ...process.env, HOME: home, USERPROFILE: home, APAD_HUD_AUTO: "off", APAD_NO_FETCH: "1", APAD_CONFIG_POLL_MS: "300", GH_TOKEN: TOKEN, APAD_TEST_GITHUB_BASE: gh, APAD_TEST_GITHUB_API: `http://127.0.0.1:${ghApi.port}`, APAD_TEST_WRITE_TRACE: "" } as Record<string, string>;
   delete env.APAD_PROBE_CAPS;
-  const srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", conf, "--state", st], { env, stdout: "pipe", stderr: "pipe" });
-  let log = ""; const pump = async (s: ReadableStream<Uint8Array>) => { for await (const c of s) log += new TextDecoder().decode(c); }; void pump(srv.stdout as any); void pump(srv.stderr as any);
+  let log = ""; const { proc: srv } = await startTestServer({ config: conf, state: st, env, onLog: (t) => { log += t; } });
   const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-int-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(30000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
   const recOf = async (id: string) => (await api("/api/integrations")).j.integrations?.find((r: any) => r.id === id);
   const runs = () => readdirSync(outDir).sort().map((f) => JSON.parse(read(join(outDir, f))));

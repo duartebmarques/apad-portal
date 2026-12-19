@@ -19,6 +19,7 @@ import { APAD_DIR, MANIFEST_NAME } from "../server/layout";
 import { check as releaseCheck, plain, reportLines } from "../server/release";
 import { compose } from "./release-notes";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109
 
 const verbose = process.argv.includes("-v");
@@ -199,12 +200,9 @@ async function serverPart() {
   const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_NO_FETCH: "1", APAD_TEST_GH: "none", HOME: home, USERPROFILE: home, GH_CONFIG_DIR: join(home, "gh-not-signed-in"),
     APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_REPORT_REPOS", "APAD_TEST_REPORT_VOCAB", "APAD_TEST_REPORT_GIT"]) delete env[k];
-  const p = Bun.spawn([process.execPath, join(A, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-  procs.push(p);
-  let log = ""; const dec = new TextDecoder(); for (const x of [p.stdout, p.stderr]) void (async () => { for await (const c of x as any) log = (log + dec.decode(c)).slice(-4000); })();
-  for (let i = 0; i < 300 && !existsSync(join(st, "url")) && p.exitCode === null; i++) await Bun.sleep(100);
-  if (!existsSync(join(st, "url"))) { check("server: the install's server started", false, log.slice(-800)); return; }
-  const b = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""), tok = readFileSync(join(st, "token"), "utf8").trim();
+  const s = await startTestServer({ apad: A, config: cfg, state: st, env, onProc: (p) => procs.push(p) }).catch((e) => e as Error);
+  if (s instanceof Error) { check("server: the install's server started", false, s.message); return; }
+  const p = s.proc, b = s.base, tok = s.token;
   const call = async (path: string) => { const r = await fetch(b + path, { headers: { authorization: "Bearer " + tok, origin: b }, signal: AbortSignal.timeout(20_000) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
   try {
     const before = await call("/api/reports"), up = await call("/api/update"), after = await call("/api/reports");
@@ -212,7 +210,7 @@ async function serverPart() {
     check("end to end: an install's update check sees a newer release whose notes list one of its faults as fixed there → GET /api/reports shows that row fixed with the release (fixedIn) and no Send, the update answer says it fixes a problem APAD reported; a fault listed as first fixed in the version this install runs stays as it was",
       row(before, sigs[0])?.state === "ready" && up.status === 200 && up.j?.release?.state === "available" && up.j?.release?.tag === NEWER && up.j?.release?.fixesReported === true && /It fixes a problem APAD reported\./.test(up.j?.text ?? "")
         && row(after, sigs[0])?.state === "fixed" && row(after, sigs[0])?.fixedIn === NEWER && row(after, sigs[0])?.canSend === false && row(after, sigs[1])?.state === row(before, sigs[1])?.state && !row(after, sigs[1])?.fixedIn,
-      JSON.stringify({ before: before.j?.rows?.map((x: any) => x.state), up: up.j, after: after.j?.rows?.map((x: any) => [x.state, x.fixedIn]), log: log.slice(-300) }));
+      JSON.stringify({ before: before.j?.rows?.map((x: any) => x.state), up: up.j, after: after.j?.rows?.map((x: any) => [x.state, x.fixedIn]), log: s.log().slice(-300) }));
   } finally {
     await fetch(b + "/api/stop", { method: "POST", headers: { authorization: "Bearer " + tok, origin: b } }).catch(() => null);
     for (let i = 0; i < 100 && p.exitCode === null; i++) await Bun.sleep(100);
