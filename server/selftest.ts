@@ -88,10 +88,13 @@ const SNAP0 = TC.snapshot(APAD_DIR, notTested);
  *  layer (ConPTY) re-renders a line longer than the terminal is wide, so the long command line is read from the file. */
 const ARGV_DIR = join(tmpdir(), `apad-selftest-argv-${process.pid}`);
 const ARGV_JS = (expr: string) => `{ const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(ARGV_DIR)}, { recursive: true }); const f = require("node:path").join(${JSON.stringify(ARGV_DIR)}, process.pid + ".json"); fs.writeFileSync(f, JSON.stringify(${expr})); console.log("ARGVFILE:" + f); console.log("ARGV:" + JSON.stringify(${expr})); }`;
+/** Screen text as one line: escape sequences and line breaks taken out. Windows' console layer wraps a line longer than
+ *  the terminal is wide, at any column, so a stand-in's line that holds a path may come back split inside a word. */
+const flat = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\r\n]/g, "");
+/** Whether the screen shows `re`, as printed or wrapped. */
+const shows = (text: string, re: RegExp | string) => typeof re === "string" ? text.includes(re) || flat(text).includes(re) : re.test(text) || re.test(flat(text));
 function argvFromText(text: string): string[] {
-  // a long line may come back wrapped by the console layer: read it with line breaks and cursor moves taken out
-  const flat = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\r\n]/g, "");
-  const f = (text.match(/ARGVFILE:(\S+\.json)/) ?? flat.match(/ARGVFILE:(.+?\.json)/))?.[1];
+  const f = (text.match(/ARGVFILE:(\S+\.json)/) ?? flat(text).match(/ARGVFILE:(.+?\.json)/))?.[1];
   if (f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch {} }
   const m = text.match(/ARGV:(\[.*\])/); try { return m ? JSON.parse(m[1]) : []; } catch { return []; }
 }
@@ -268,7 +271,7 @@ class Viewer {
   ready() { return until(() => this.opened || this.closed, 4000).then(() => this.opened); }
   send(s: string) { this.ws.send(new TextEncoder().encode(s)); }
   resize(cols: number, rows: number) { this.ws.send(JSON.stringify({ type: "resize", cols, rows })); }
-  wait(re: RegExp | string, ms = 4000) { return until(() => (typeof re === "string" ? this.text.includes(re) : re.test(this.text)), ms); }
+  wait(re: RegExp | string, ms = 4000) { return until(() => shows(this.text, re), ms); }
   /** resize, then wait until the server says the terminal has that size (it resizes before it says so) */
   async resized(cols: number, rows: number, want = { cols, rows }) {
     const n = this.msgs.length; this.resize(cols, rows);
@@ -280,7 +283,7 @@ class Viewer {
   /** Waits for `re` on the screen; the deadline moves out by the time this process was stalled meanwhile. `seen` is
    *  what a failed check names: the time waited and the screen's last characters, escaped. */
   async see(re: RegExp | string, ms: number): Promise<{ ok: boolean; seen: string }> {
-    const t0 = Date.now(), s0 = stallMs, has = () => (typeof re === "string" ? this.text.includes(re) : re.test(this.text));
+    const t0 = Date.now(), s0 = stallMs, has = () => shows(this.text, re);
     while (!has() && Date.now() - (stallMs - s0) < t0 + ms) await Bun.sleep(50);
     const ok = has();
     if (Date.now() - t0 > 2000) log(`slow screen line ${JSON.stringify(String(re))}: ${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms`);
@@ -1019,7 +1022,7 @@ async function m4m5() {
   // `apad` shim runs the APAD folder's own apad; Claude Code's own .claude/ lands there, never in the program part
   const workDir = join(require("node:path").dirname(st), "work");
   const shimRun = WINS || !existsSync(workDir) ? null : Bun.spawnSync(["bash", "-c", "./apad config example | head -1"], { cwd: workDir, stdout: "pipe", stderr: "pipe" });
-  check("helper-cwd-in-personal: the helper works in the work folder (PERSONAL/work), whose ./apad runs this APAD's own apad", hv.text.includes(`CWD:${workDir}`) && !hv.text.includes(`CWD:${APAD_DIR}\n`) && existsSync(join(workDir, "apad"))
+  check("helper-cwd-in-personal: the helper works in the work folder (PERSONAL/work), whose ./apad runs this APAD's own apad", shows(hv.text, `CWD:${workDir}`) && !hv.text.includes(`CWD:${APAD_DIR}\n`) && existsSync(join(workDir, "apad"))
     && (WINS || /APAD/.test(shimRun?.stdout.toString() ?? "")), `${hv.text.match(/CWD:[^\n]*/)?.[0]} ${shimRun?.stdout.toString().slice(0, 80)} ${shimRun?.stderr.toString().slice(0, 200)}`);
   // session-deny-personal (helper): its argv carries the guard for this APAD folder, also in the injected settings
   const hs = (() => { try { return JSON.parse(ha[ha.indexOf("--settings") + 1]); } catch { return {}; } })();
@@ -1048,6 +1051,10 @@ async function m4m5() {
   check("hot reload: broken config reported, running config kept", info2.configErrors?.length === 1 && (await get("/api/projects")).projects.some((p: any) => p.name === "other"), JSON.stringify(info2.configErrors));
   writeCfg(`- root: ${root2}\n- new_projects_root: ${root2}\n`); await poll(async () => (await get("/api/info")).configErrors?.length === 0);
 
+  { // the console layer's wrap, at every column of a line that holds a long path
+    const long = `CWD:${join(root2, "fresh-one")}`;
+    const lost = [...long].map((_, i) => i).slice(1).filter((i) => !shows(`FAKE2 READY\r\n${long.slice(0, i)}\x1b[K\r\n${long.slice(i)}\r\nnext`, long));
+    check("selftest: a stand-in's printed line is found wherever the terminal wraps it", lost.length === 0 && shows('SL<{"SESSION_ID":1} FA\x1b[K\r\nKE ONE {}>PAD1', /SL<\{"SESSION_ID[^>]*FAKE ONE[^>]*>PAD1/) && !shows(`${long}\r\nnext`, long + "x"), lost.join(",")); }
   // new project
   check("new project: name validated", (await post("/api/projects", { name: "a/b" })).status === 400 && (await post("/api/projects", { name: ".x" })).status === 400
     && (await post("/api/projects", { name: "other" })).status === 409 && (await post("/api/projects", { name: "ok", root: root })).status === 403);
@@ -1055,7 +1062,7 @@ async function m4m5() {
   const nd = join(root2, "fresh-one");
   const nv = np.j.session ? await view(np.j.session.id) : null;
   check("new project: stamped from the playbook (CLAUDE.md, agent/, git) + session opened in it", np.status === 201 && existsSync(join(nd, "CLAUDE.md"))
-    && existsSync(join(nd, "agent", "STATUS.md")) && existsSync(join(nd, ".git")) && !!nv?.text.includes(`CWD:${nd}`),
+    && existsSync(join(nd, "agent", "STATUS.md")) && existsSync(join(nd, ".git")) && !!nv && shows(nv.text, `CWD:${nd}`),
     JSON.stringify({ status: np.status, error: np.j.error, files: ["CLAUDE.md", "agent/STATUS.md", ".git"].filter((f) => !existsSync(join(nd, f))), screen: nv?.text.slice(-300) }));
   check("new project: listed afterwards", (await get("/api/projects")).projects.some((p: any) => p.name === "fresh-one"));
   const um = process.umask();
@@ -1256,7 +1263,7 @@ async function m6() {
   const Hd = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: Hd })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
-  const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), cwd: v.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/CWD:(\S+)/)?.[1], seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
+  const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), inFolder: (p: string) => shows(v.text, `CWD:${p}`), seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
   await until(() => false, 50);
   let info: any = {}; await until(() => false, 0);
   for (let i = 0; i < 600 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
@@ -1274,7 +1281,7 @@ async function m6() {
   const narrow = tools.every((t) => /^Read\(\/\//.test(t) || t === `Edit(${RP(pb)}/**)` || /^Bash\(git (status|diff|diff \*|log \*|add \*|commit \*|push|rebase @\{u\}|rebase --continue|rebase --abort|stash push \*|stash pop|checkout -- \*|restore \*)\)$/.test(t) || /^Bash\(python3? bin\/playbook-lint \*\)$/.test(t) || t === `Edit(${RP(doneFile)})`)
     && tools.includes(`Read(${RP(r6)}/**)`) && tools.includes(`Edit(${RP(pb)}/**)`) && tools.includes("Bash(python3 bin/playbook-lint *)") && !tools.some((t) => /Bash\(git \*\)|Edit\(\/\/\*\*\)|Bash\(\*\)/.test(t));
   check("sync session: opening with digest + mark command, prompt appended, only narrow tools, cwd = playbook", sy.status === 201 && existsSync(digest) && readFileSync(digest, "utf8").includes(join(pA, "agent", "LEARNINGS.md"))
-    && appendCount(sa.argv) === 1 && appendText(sa.argv) === wantAppend(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.cwd === pb, JSON.stringify(tools));
+    && appendCount(sa.argv) === 1 && appendText(sa.argv) === wantAppend(join(APAD_DIR, "prompts", "playbook-sync.md")) && narrow && sa.inFolder(pb), JSON.stringify(tools));
   // D60: the digest and the done file are in the run's own private folder in the OS temp folder — never in the
   // state folder, which the session's PERSONAL guard keeps out of reach; that guard is on the sync session too
   const runDir = require("node:path").dirname(digest), tmpReal = require("node:fs").realpathSync.native(require("node:os").tmpdir());
@@ -1301,7 +1308,7 @@ async function m6() {
   check("done file: markers recorded → no more changed projects", after.changed?.length === 0 && JSON.parse(readFileSync(join(st6, "playbook-sync.json"), "utf8")).lastRun > 0, doneFile);
   check("sync-temp-folder-removed: the run's temp folder (digest + done file) is gone once the run is recorded", !existsSync(runDir), runDir);
   const ps = await post("/api/playbook/session");
-  check("playbook session: plain claude in the playbook folder", ps.status === 201 && (await argvOf(ps.j.session.id)).cwd === pb);
+  check("playbook session: plain claude in the playbook folder", ps.status === 201 && (await argvOf(ps.j.session.id)).inFolder(pb));
   const ab = await post("/api/projects/brain", { path: pD, git: false });
   check("add brain: stamped without git when asked, refused twice", ab.status === 200 && existsSync(join(pD, "agent", "STATUS.md")) && existsSync(join(pD, "CLAUDE.md")) && !existsSync(join(pD, ".git"))
     && readFileSync(join(pD, "notes.txt"), "utf8") === "x\n" && (await post("/api/projects/brain", { path: pD })).status === 409, ab.j.error ?? "");
