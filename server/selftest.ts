@@ -1161,6 +1161,11 @@ async function m6() {
   const cliOut = cliO.stdout.toString() + cliO.stderr.toString();
   check("pointer at another APAD folder's playbook: not stale, not repointed by default, CLI status OK + one info line (QH-02)", stO === "other" && !again.files.some((f: any) => f.project === "pO")
     && glO.stale.length === 1 && glO.other.length === 1 && cliO.exitCode === 0 && /playbook status: OK/.test(cliOut) && !/STALE/.test(cliOut) && /2 pointer\(s\) use the playbook of another APAD folder at /.test(cliOut), JSON.stringify({ stO, gs: glO.stale.length, go: glO.other.length, cliOut }).slice(0, 600));
+  { // git not answering for a project (here: a .git that is no repository) must not hide its pointers
+    const r8 = join(base, "root8"), pQ = join(r8, "pQ"); mkdirSync(join(pQ, ".git"), { recursive: true }); w(join(pQ, "CLAUDE.md"), `Playbook: ${pb2}\n`);
+    const q = await PB.scanPointers({ ...cfg, roots: [r8] });
+    const was = readFileSync(join(pQ, "CLAUDE.md"), "utf8"), rq = await PB.repoint({ ...cfg, roots: [r8] }, false, pb, true);
+    check("pointers: a project whose files git does not list is read from its folder, its pointer not lost, and nothing in it is rewritten (QH-02)", q.length === 1 && q[0].pointers[0]?.state === "other" && readFileSync(join(pQ, "CLAUDE.md"), "utf8") === was && rq.files.every((f: any) => f.status === "skipped"), JSON.stringify([q, rq.files])); }
 
   const s1 = await PB.playbookState(false);
   w(join(pb, "patterns", "x.md"), "x\n"); const s2 = await PB.playbookState(false);
