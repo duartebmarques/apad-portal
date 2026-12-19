@@ -73,17 +73,18 @@ try {
 
   // ---- the bounded copy of a temp folder ----
   const src = join(base, "src"), mk = (rel: string, n: number) => { const f = join(src, ...rel.split("/")); require("node:fs").mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, "x".repeat(n)); };
-  mk("srv/logs/server.log", 300); mk("big.bin", 2000); mk("a/b/small.bin", 100); mk("a/huge.bin", 5000); mk("srv/update/journal.json", 50);
+  mk("srv/logs/server.log", 300); mk("big.bin", 2000); mk("a/b/small.txt", 100); mk("a/huge.log", 5000); mk("big.json", 2000); mk("copy/PROGRAM.files", 5); mk("copy/server/main.json", 5); mk("copy/PERSONAL/update/swap.log", 20); mk("copy/PERSONAL/update/staging/x.json", 5); mk("srv/update/journal.json", 50);
   const k = keepTree(src, join(base, "kept"), { cap: 1000, fileCap: 4000 }), kept = (r: string) => existsSync(join(base, "kept", ...r.split("/")));
   const note = readFileSync(join(base, "kept", "KEPT.txt"), "utf8");
-  check("keep-tree: logs and records first, then the smallest files, within the cap; a file over the file cap and what no longer fits are left out and listed in KEPT.txt",
-    kept("srv/logs/server.log") && kept("srv/update/journal.json") && kept("a/b/small.bin") && !kept("big.bin") && !kept("a/huge.bin") && k.bytes === 450 && /a\/huge\.bin \(5000 bytes: over the 4000-byte file cap\)/.test(note) && /big\.bin \(2000 bytes: over the 1000-byte cap\)/.test(note), JSON.stringify(k) + " " + note);
+  check("keep-tree: logs and records only, the smallest first, within the cap; of a program copy only its own records; what is left out is listed in KEPT.txt",
+    kept("srv/logs/server.log") && kept("srv/update/journal.json") && kept("a/b/small.txt") && kept("copy/PERSONAL/update/swap.log") && !kept("copy/server/main.json") && !kept("copy/PERSONAL/update/staging/x.json") && !kept("big.bin") && !kept("a/huge.log") && k.bytes === 470 && /a\/huge\.log \(5000 bytes: over the 4000-byte file cap\)/.test(note) && /big\.json \(2000 bytes: over the 1000-byte cap\)/.test(note) && /copy\/ \(a program copy/.test(note) && /1 other file/.test(note), JSON.stringify(k) + " " + note);
   check("keep-tree: a folder that is gone gives nothing and does not throw", keepTree(join(base, "nothing-here"), join(base, "kept2")).files === 0);
 
   // ---- the repeat loop, on a stand-in selftest: iterations 2 and 4 fail ----
   const fake = join(base, "fake-selftest.ts"), count = join(base, "count.txt");
   writeFileSync(fake, `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const c = join(${JSON.stringify(base)}, "count.txt"), n = (existsSync(c) ? Number(readFileSync(c, "utf8")) : 0) + 1; writeFileSync(c, String(n));
+writeFileSync(join(${JSON.stringify(base)}, "seen.txt"), process.argv.slice(2).join(" ") + " " + process.env.APAD_SELFTEST_TMP.length);
 if (process.argv.includes("refuse")) { console.log("apad selftest: --only needs phase names from --list; unknown: refuse"); process.exit(2); }
 console.log("ok   a: passes " + process.argv.slice(2).join(" "));
 if (process.argv.includes("hang")) { // a hung run whose grandchild holds the output pipes
@@ -120,9 +121,12 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   { // one budget per iteration: what its kept folder already holds counts against the cap
     const root = join(base, "kept-budget"); require("node:fs").mkdirSync(join(root, "update-test"), { recursive: true }); writeFileSync(join(root, "update-test", "a.log"), "x".repeat(600));
     const kb = keepTree(src, join(root, "selftest-temp"), { cap: 1000, fileCap: 4000, budgetRoot: root });
-    check("keep-tree: copies into one iteration's kept folder share its one budget (600 bytes held, cap 1000: the 350 bytes of records fit, a further 100-byte file does not)", kb.bytes === 350 && !existsSync(join(root, "selftest-temp", "a", "b", "small.bin")), JSON.stringify(kb));
+    check("keep-tree: copies into one iteration's kept folder share its one budget (600 bytes held, cap 1000: 170 bytes of records fit, a further 300-byte log does not)", kb.bytes === 170 && !existsSync(join(root, "selftest-temp", "srv", "logs", "server.log")), JSON.stringify(kb));
   }
-  const rbad = [["-n", "0"], ["-n", "51"], ["-n"], ["--only", "a b"], ["--only", "x;rm"], ["--count", "3"], ["--cap-mb", "-1"]].map((a) => repeatArgs(a));
+  const rbad = [["-n", "0"], ["-n", "51"], ["-n"], ["--only", "a b"], ["--only", "x;rm"], ["--count", "3"], ["--cap-mb", "-1"], ["--only", ""], ["--temp-length", "5"]].map((a) => repeatArgs(a));
+  { const lt: string[] = [], o = repeatArgs(["--only", "all", "-n", "1", "--temp-length", "120", "--out", join(base, "rep4"), "--selftest", fake]); writeFileSync(count, "4");
+    const code = typeof o === "string" ? -1 : await repeat(o, (l) => lt.push(l)), seen = existsSync(join(base, "seen.txt")) ? readFileSync(join(base, "seen.txt"), "utf8") : "";
+    check("repeat: --only all is the whole selftest (no --only passed on); --temp-length gives a temp path of that length", code === 0 && lt[lt.length - 1] === "repeat: 0/1 failed — the whole selftest, temp path of 120 characters" && seen === "-v 120", JSON.stringify([o, lt, seen])); }
   check("repeat: a count outside 1-50, an option without its value, a selection that is not phase names and an unknown argument are refused by name",
     rbad.every((r) => typeof r === "string") && /-n must be a whole number from 1 to 50/.test(String(rbad[0])) && /unknown argument "--count"/.test(String(rbad[5])), JSON.stringify(rbad));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
