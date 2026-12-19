@@ -1,7 +1,7 @@
 // D96: is a project up to date with its git server? Checked when a session starts in it (never delaying the start), when
 // its launch dialog opens, and every few minutes while a session works in it. Reads only: a fetch of the branch's own
 // remote (or just `ls-remote` when nothing seems to have moved), never a prompt, never a window (D84), git in English.
-// The one change it can make is the owner's own "Bring up to date": a fast-forward of a clean folder, nothing else.
+// The one change it can make is the owner's own "Get newer code": a fast-forward of a clean folder, nothing else.
 // OS-neutral (git is the same program on both systems; the per-OS parts are `windowsHide` and NO_HOOKS in SAFE_GIT).
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -89,7 +89,7 @@ export function words(s: GitState): { text: string; short: string } {
     case "busy": return { text: `${s.busy![0].toUpperCase()}${s.busy!.slice(1)} is in progress in this folder; APAD leaves it alone.${dirty}`, short: "git …" };
     case "gone": return { text: `The branch ${up.slice(rem.length + 1)} no longer exists on ${rem} (it was deleted there), so this folder's ${s.branch} has nothing to compare with.${dirty}${sub}`, short: "git ?" };
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
-    case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Bring up to date is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
+    case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
     case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
     case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined — ask Claude in the session to merge or rebase them.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
   }
@@ -190,7 +190,7 @@ export class GitChecker {
     return { tip: r.out.trim().split(/\s+/)[0] || null, local, reach: null };
   }
 
-  /** "Bring up to date": only a fast-forward of a clean folder that is only behind. null = done, else why not. */
+  /** "Get newer code": only a fast-forward of a clean folder that is only behind. null = done, else why not. */
   async fastForward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
@@ -210,7 +210,7 @@ export class GitChecker {
     return r.code !== 0 ? [] : r.out.split("\n").filter((l) => l.startsWith(mark)).map((l) => l.slice(1).trim().split(/\s+/)[1]).filter(Boolean);
   }
 
-  /** Bring up to date moves a submodule that was at the recorded version to the newly recorded one, as `git submodule
+  /** Get newer code moves a submodule that was at the recorded version to the newly recorded one, as `git submodule
    *  update` would, but keeps its branch: a fast-forward of a clean sub-folder (fetched first when the commit is not
    *  there yet), else nothing. Whatever is left is said by the check ("not at the version this project records"). */
   private async followSub(path: string, sub: string, guard: string[]): Promise<void> {
