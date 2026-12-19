@@ -9,7 +9,8 @@ windows		2026-12-19T00:54:16.1000001Z <ESC>[31;1m    at connect (internal)<ESC>[
 windows		2026-12-19T00:54:16.1000002Z <ESC>[31;1mFAIL inner: a line of the output another test printed into its detail<ESC>[0m
 windows		2026-12-19T00:54:20.0000000Z <ESC>[31;1mFAIL pty: resize reaches PTY (stty size) — 24 80<ESC>[0m
 windows		2026-12-19T00:58:00.5778975Z apad selftest: FAIL — 861/864 checks passed in 402.0s; failed: update: I6: a copy staged after a finished update is offered and applied (the installed release staged again: stage 400 offered null); git safety: the phase ran to the end (TypeError: ECONNREFUSED: Unable to connect.
-windows		2026-12-19T00:58:00.5778976Z     at connect (internal)); pty: resize reaches PTY (stty size) (24 80)
+windows		2026-12-19T00:58:00.5778976Z     at connect (internal)
+windows		2026-12-19T00:58:00.5778977Z FAIL inner: a line of the output another test printed into its detail); pty: resize reaches PTY (stty size) (24 80)
 windows		2026-12-19T00:58:00.5788792Z apad selftest: rerun with --only update,git-safety,phase-1
 windows		2026-12-19T00:58:00.6443915Z ##[error]Process completed with exit code 1.
 linux		2026-12-19T00:55:00.0000000Z FAIL cleanup: no apad-* folder or file of this run left in its system temp folder — apad-update-x

@@ -34,6 +34,15 @@ export function logLine(raw: string): { job: string; step: string; text: string 
 }
 /** the name of a check from a `FAIL <name> — <detail>` line */
 export const checkName = (text: string) => text.slice(5).split(" — ")[0].trim();
+/** the verdict (`failed: <name> (<detail>); <name>; …`) names this check as one of its items: the name starts the list
+ *  or follows "; ", and ends the list or is followed by ";" or " (" — a name that occurs only inside a detail does not count */
+export function inVerdict(v: string, name: string): boolean {
+  for (let i = v.indexOf(name); i >= 0; i = v.indexOf(name, i + 1)) {
+    const after = v.slice(i + name.length, i + name.length + 2);
+    if ((i === 0 || v.slice(i - 2, i) === "; ") && (after === "" || after[0] === ";" || after === " (")) return true;
+  }
+  return false;
+}
 /** per job of one run's failed-step log: the checks that failed (the verdict's list decides when there is one) */
 export function parseFailedLog(log: string): Map<string, string[]> {
   const fails = new Map<string, string[]>(), verdict = new Map<string, string>(), open = new Set<string>();
@@ -45,7 +54,7 @@ export function parseFailedLog(log: string): Map<string, string[]> {
     // a failed check's detail may hold line breaks: the verdict runs on to its `rerun with` line
     if (open.has(l.job)) verdict.set(l.job, verdict.get(l.job) + "\n" + l.text);
   }
-  for (const [job, names] of fails) { const v = verdict.get(job); if (v !== undefined) fails.set(job, names.filter((n) => v.includes(n))); }
+  for (const [job, names] of fails) { const v = verdict.get(job); if (v !== undefined) fails.set(job, names.filter((n) => inVerdict(v, n))); }
   return fails;
 }
 const SELFTEST = /^selftest$/i;
