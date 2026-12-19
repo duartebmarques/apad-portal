@@ -1549,6 +1549,9 @@ const serveOptions = {
       if (req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) return json({ error: "forbidden origin" }, 403); // QC-17
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
       portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
+      // D124: a rules update (and a session start that waits for one) may take longer than Bun's default 10 s idle
+      // timeout, after which Bun closes the connection: these requests get 130 s (the tool's own limit is 120 s)
+      if (url.pathname.startsWith("/api/project-update") || url.pathname === "/api/sessions") srv.timeout(req, 130);
       try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
         noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
         const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
