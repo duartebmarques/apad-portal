@@ -128,13 +128,13 @@ export async function apply(ports: unknown[], w = world(), beforeRestart = () =>
   } else await remove(w);
   return "ineffective";
 }
-/** Takes both files away; restarts the service only when its watcher is filtered (or `restart`). false = not undone. */
+/** Takes both files away; restarts the service unless its watcher runs unfiltered already (`restart`: always). false = not undone. */
 export async function remove(w = world(), restart = false): Promise<boolean> {
   if (!w.android) return true;
   if (!(await root(w, ["/usr/bin/rm", "-f", "--", w.root + WRAPPER, w.root + DROPIN]))) return false;
   for (const d of DIRS) await root(w, ["/usr/bin/rmdir", "--", w.root + d]); // only when empty
   await ctl(w, "daemon-reload");
-  if (!restart && !watcher(w)?.list) return true;
+  if (!restart && watcher(w)?.list === "") return true;
   await ctl(w, "reset-failed", SERVICE); // one that ended several times in a row refuses a start otherwise
   return restartTo(w, "");
 }

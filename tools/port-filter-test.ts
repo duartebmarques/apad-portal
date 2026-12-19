@@ -121,6 +121,8 @@ try {
     { // an APAD stopped in the middle: files there, service restarted without effect, recorded as tried
       const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("deaf"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r = m.restarts(); await filter(m).start();
       check("tried in this boot and without effect: the next start takes the files away, no restart", m.clean() && m.restarts() === r && (await a.view()).state === "ineffective", await a.view()); }
+    { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("dead"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); await filter(m).start();
+      check("the same with a service that is down: it is started again as it was", m.clean() && existsSync(m.p("ctl/active")) && m.watcher() === "", m.log()); }
     { const m = machine(), a = filter(m); m.refuse(true); check("no administrator rights are told before any click", (await a.view()).state === "needs-admin"); }
 
     // the routes, with a real server
