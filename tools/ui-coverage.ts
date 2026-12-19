@@ -17,7 +17,7 @@ export const COVERAGE_EXCEPT: { match: RegExp; why: string }[] = [
   { match: /^#upd-(go|stash|session)$/, why: "only in a development copy (a git checkout of APAD) with incoming or local changes" },
   { match: /^#daily-|^#pbm-bump$/, why: "only in the development folder, for developers" },
   { match: /Update Claude Code…/, why: "only when the installed Claude Code lacks options APAD uses (a reduced Claude Code)" },
-  { match: /createElement\("textarea"\); a\.value = t/, why: "never shown: the hidden helper field the Problem reports page's Copy uses where the browser gives no clipboard" },
+  { match: /createElement\("textarea"\); a\.className = "rep-copy-/, why: "never shown: the hidden helper field the Problem reports page's Copy uses where the browser gives no clipboard" },
   { match: /^#attach-file$/, why: "never shown: the browser's own file chooser that the shown Attach button (📎) opens" },
   { match: /"Repair"/, why: "only when this computer's APAD entries point to another APAD folder" },
   { match: /add\("(Watch|Open the helper|Continue the helper|Check again|Remove from this list)"|add\(x\.helper/, why: "only for a project brought in by the integration helper (a record of a real helper run)" },
