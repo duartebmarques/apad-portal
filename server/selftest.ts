@@ -3427,7 +3427,7 @@ async function gitCheckPhase() {
   const s5 = await gc.check(a, { fetch: true });
   writeFileSync(join(b, "h.txt"), "y\n"); G(b, "add", "-A"); G(b, "commit", "-qm", "theirs"); G(b, "pull", "-q", "--rebase"); G(b, "push", "-q");
   const s6 = await gc.check(a, { fetch: true });
-  check("git check: up to date / behind 2 (with the newest commit, Bring up to date offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
+  check("git check: up to date / behind 2 (with the newest commit, Get newer code offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
     s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
     && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /merge or rebase/.test(s6.text),
@@ -3472,7 +3472,7 @@ async function gitCheckPhase() {
   const subGit = join(sup, "sub"); writeFileSync(join(subGit, "z"), "1"); G(subGit, "add", "-A"); G(subGit, "commit", "-qm", "moved on");
   const ss = await gc.check(sup);
   check("git check: a submodule not at the version the project records is named, and left as it is (D96)", ss.submodules.join() === "sub" && /sub \(a submodule\) is not at the version/.test(ss.text), JSON.stringify([ss.submodules, ss.text]));
-  // Bring up to date takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
+  // Get newer code takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
   const subUp = join(d, "subup.git"), supUp = join(d, "supup.git"), seed = join(d, "seed"), here = join(d, "here"), there = join(d, "there");
   G(d, "init", "-q", "--bare", subUp); G(d, "init", "-q", "--bare", supUp); G(d, "clone", "-q", subUp, seed);
   writeFileSync(join(seed, "s"), "1\n"); G(seed, "add", "-A"); G(seed, "commit", "-qm", "s1"); G(seed, "push", "-q", "origin", "HEAD:main");
@@ -3482,7 +3482,7 @@ async function gitCheckPhase() {
   G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s2"); G(there, "push", "-q");
   await gc.check(here, { fetch: true });
   const subFf = await gc.fastForward(here), sAfter = gc.get(here)!, pbHere = join(here, "pb");
-  check("git check: Bring up to date takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
+  check("git check: Get newer code takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
     subFf === null && sAfter.state === "up-to-date" && sAfter.submodules.length === 0 && readFileSync(join(pbHere, "s"), "utf8") === "2\n" && G(pbHere, "symbolic-ref", "--short", "HEAD") === "main",
     JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1"), readFileSync(join(pbHere, "s"), "utf8"), G(pbHere, "symbolic-ref", "--short", "HEAD")]));
   // a submodule with changes of its own is left as it is, and said
@@ -3490,7 +3490,7 @@ async function gitCheckPhase() {
   writeFileSync(join(pbHere, "s"), "mine\n");
   await gc.check(here, { fetch: true });
   const subKeep = await gc.fastForward(here), sKept = gc.get(here)!;
-  check("git check: Bring up to date leaves a submodule with changes of its own as it is, and names it",
+  check("git check: Get newer code leaves a submodule with changes of its own as it is, and names it",
     subKeep === null && sKept.state === "up-to-date" && sKept.submodules.join() === "pb" && readFileSync(join(pbHere, "s"), "utf8") === "mine\n", JSON.stringify([subKeep, sKept.state, sKept.submodules]));
 }
 
@@ -3580,7 +3580,7 @@ async function gitSafetyPhase() {
   const gc = new GitChecker(() => "");
   const st = await gc.check(q, { fetch: true }), ff = await gc.fastForward(q);
   const st2 = await gc.check(q2, { fetch: true }), ff2 = await gc.fastForward(q2);
-  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Bring up to date (R10-11)",
+  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Get newer code (R10-11)",
     !existsSync(marker) && st.state === "behind" && ff === null && readFileSync(join(q, "a.txt"), "utf8").trim() === "2" && st2.state === "behind" && ff2 === null && readFileSync(join(q2, "a.txt"), "utf8").trim() === "2",
     JSON.stringify({ ran: existsSync(marker) ? readFileSync(marker, "utf8") : "", st: st.state, ff, st2: st2.state, ff2 }));
   await hostileGitConfig(d);
