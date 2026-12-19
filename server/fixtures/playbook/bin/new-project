@@ -2,7 +2,10 @@
 # Stamp templates/project (agent/ state files + CLAUDE.md) into a folder. Never overwrites.
 # Usage: new-project <folder> [--no-git] [--adopt]   (options in any order)
 # The contract is templates/README.md; every other stamper follows it, and the output lines are stable.
-# --adopt (existing project): no git init; also inserts or replaces the playbook block of an existing CLAUDE.md.
+# --adopt (existing project): no git init; also inserts the playbook block into an existing CLAUDE.md. A project
+# already set up with the playbook (bin/update-project knows it) is handed to `bin/update-project <folder> --apply`,
+# the one owner of the block merge: it takes no choice (a line the user edited stays theirs; it prints how to take the
+# new text), and its output and exit code are this run's. --adopt needs Python.
 set -euo pipefail
 usage() { echo "usage: new-project <folder> [--no-git] [--adopt]" >&2; exit 2; }
 d=; git=1; adopt=0
@@ -21,10 +24,10 @@ pb=$(cd "$(dirname "$0")/.." && pwd); command -v cygpath >/dev/null 2>&1 && pb=$
 
 # Contract steps 7-9: replace the playbook block of an existing CLAUDE.md; no other line changes.
 retired1='Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.'
-retired2='Reusable lessons (rules, workflows, tools another project could use)'
-is_block_line() { # $1 = line without CR
+retired2='Reusable lessons (rules, workflows, tools another project could use) go to the playbook.'
+is_block_line() { # $1 = line without CR; a retired stamp line only exactly as a playbook version wrote it
   [[ $1 == 'Playbook (defaults):'* || $1 == 'Playbook state:'* || $1 == 'Playbook missing:'* ]] && return 0
-  [[ $1 == "$retired1" || $1 == "$retired2"* ]] && return 0
+  [[ $1 == "$retired1" || $1 == "$retired2" ]] && return 0
   local l; for l in "${labels[@]}"; do [[ $1 == "$l"* ]] && return 0; done
   return 1
 }
@@ -40,10 +43,14 @@ merge_block() {
   done <"$tpl/CLAUDE.md"
   IFS= read -r line <"$f" || true; [[ $line == *$'\r' ]] && eol=$'\r'
   [[ -s $f && -n $(tail -c 1 "$f") ]] && endnl=0
+  local fence=
   while IFS= read -r line || [[ -n $line ]]; do
     l=${line%$'\r'}
     lastorig=0
-    if is_block_line "$l"; then
+    if [[ $l =~ ^\ {0,3}(\`\`\`|~~~) ]]; then # a fenced code block is the user's text: never merged into
+      if [[ -z $fence ]]; then fence=${BASH_REMATCH[1]}; elif [[ ${BASH_REMATCH[1]} == "$fence" ]]; then fence=; fi
+    fi
+    if [[ -z $fence && ! $l =~ ^\ {0,3}(\`\`\`|~~~) ]] && is_block_line "$l"; then
       ((placed)) || { for b in "${block[@]}"; do out+=("$b$eol"); done; placed=1; }
       continue
     fi
@@ -62,6 +69,23 @@ merge_block() {
   if cmp -s "$tmp" "$f"; then rm -f "$tmp"; echo "skip CLAUDE.md"; else mv -f "$tmp" "$f"; echo "merge CLAUDE.md"; fi
   trap - EXIT
 }
+
+# $PYTHON first (a caller's own Python, not on PATH), then python3, then python (a python3 store stub cannot run)
+pyenv=${PYTHON:-}; [[ -n $pyenv ]] && command -v cygpath >/dev/null 2>&1 && pyenv=$(cygpath -u "$pyenv")
+py=""; for c in "$pyenv" python3 python; do [[ -n $c ]] && "$c" -c "" >/dev/null 2>&1 && { py=$c; break; }; done
+dw=$d; command -v cygpath >/dev/null 2>&1 && dw=$(cygpath -m "$d")
+
+# Contract step 7: a project already set up goes to bin/update-project (exact matches, code blocks, AGENTS.md, links,
+# backups and undo); only a project the playbook never stamped is merged here.
+if ((adopt)); then
+  [[ -n $py ]] || { echo "new-project: --adopt needs a working Python (set PYTHON, or put python3 on PATH)" >&2; exit 2; }
+  set +e; chk=$("$py" "$pb/bin/update-project" "$dw" --check 2>&1); rc=$?; set -e
+  if [[ $rc != 2 ]]; then
+    echo "new-project: this project is already set up with the playbook: bin/update-project updates it"
+    set +e; "$py" "$pb/bin/update-project" "$dw" --apply; rc=$?; set -e; exit $rc
+  fi
+  [[ $chk == *"not set up with the playbook"* ]] || { printf '%s\n' "$chk" >&2; exit 2; }
+fi
 
 # Contract step 10: before anything is written, refuse a path that leaves the folder through a link.
 if [[ -d $d ]]; then
@@ -95,9 +119,5 @@ while IFS= read -r -d '' f; do
 done < <(find "$tpl" -type f -print0 | sort -z)
 if ((git)) && [[ ! -d $d/.git ]]; then git -C "$d" init -q && echo "git init ($name)"; fi
 # Contract step 11: switch the routing hook on (git-ignored settings), keeping settings already there.
-# $PYTHON first (a caller's own Python, not on PATH), then python3, then python (a python3 store stub cannot run)
-pyenv=${PYTHON:-}; [[ -n $pyenv ]] && command -v cygpath >/dev/null 2>&1 && pyenv=$(cygpath -u "$pyenv")
-py=""; for c in "$pyenv" python3 python; do [[ -n $c ]] && "$c" -c "" >/dev/null 2>&1 && { py=$c; break; }; done
-dw=$d; command -v cygpath >/dev/null 2>&1 && dw=$(cygpath -m "$d")
 if [[ -n $py ]]; then "$py" "$pb/bin/route-gate" --install "$dw"
 else echo "skip routing hook: no working Python (set PYTHON, or put python3 on PATH; then run bin/route-gate --install)"; fi

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import * as pih from "../server/integrate";
+import { ProjectUpdates } from "../server/projectupdate";
 import { stamp } from "../server/playbook";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
@@ -118,49 +119,54 @@ try {
   const p4 = await pih.protectWork(plain);
   check("no version history: APAD changes nothing and says the helper asks first", p4.ok && p4.branch === null && /changed nothing/.test(p4.note) && readdirSync(plain).join() === "CLAUDE.md", JSON.stringify(p4));
 
-  // ---- 5. stamp (adopt) + the playbook's verdict on an old-style project ----
+  // ---- 5. stamp (adopt) + the playbook's verdict; a project set up already goes to the rules update (D124) ----
   if (!WIN) { // the TypeScript stamp gives the same files as the playbook's own bin/new-project --adopt
-    const [a, b] = ["pa", "pb"].map((n) => { const d = join(base, n); mkdirSync(d); writeFileSync(join(d, "CLAUDE.md"), "# x\r\nkeep\r\nPlaybook (defaults): /old\r\nend"); return d; });
-    const sh = Bun.spawnSync(["bash", join(PB, "bin", "new-project"), a, "--adopt"], { stdout: "pipe" }).stdout.toString(), ts = stamp(PB, b, true, true).out + "\n";
-    const files = (d: string) => (readdirSync(d, { recursive: true }) as string[]).map(String).sort().map((f) => `${f}:${existsSync(join(d, f)) && !require("node:fs").statSync(join(d, f)).isDirectory() ? read(join(d, f)) : "/"}`).join("\n");
-    const sorted = (s: string) => s.trim().split("\n").sort().join("\n");
-    check("stamp --adopt in TypeScript = the playbook's bin/new-project --adopt (same files, same lines)", files(a) === files(b) && sorted(sh) === sorted(ts) && /merge CLAUDE\.md/.test(ts), sh + "\n---\n" + ts);
+    const fs = require("node:fs");
+    const files = (d: string) => (readdirSync(d, { recursive: true }) as string[]).map(String).filter((f) => !f.startsWith("agent/.update-backup")).sort()
+      .map((f) => `${f}:${existsSync(join(d, f)) && !fs.statSync(join(d, f)).isDirectory() ? read(join(d, f)).split(d).join("<dir>") : "/"}`).join("\n");
+    const norm = (s: string, d: string) => s.split(d).join("<dir>").replace(/\d{8}T\d{6}Z(-\d+)?/g, "<time>").trim().split("\n").sort().join("\n");
+    const pair = (name: string, text: string) => { const [a, b] = ["a", "b"].map((n) => { const d = join(base, `${name}-${n}`); mkdirSync(d); writeFileSync(join(d, "CLAUDE.md"), text); return d; });
+      const sh = Bun.spawnSync(["bash", join(PB, "bin", "new-project"), a, "--adopt"], { stdout: "pipe" }).stdout.toString(), ts = stamp(PB, b, true, true).out + "\n";
+      return { a, b, sh, ts, same: files(a) === files(b) && norm(sh, a) === norm(ts, b) }; };
+    // never set up (a playbook line only inside a code block, which is the user's text): the block is merged here
+    const m = pair("merge", "# x\r\nkeep\r\n```\r\nPlaybook (defaults): /in/code\r\n```\r\nend");
+    check("stamp --adopt in TypeScript = the playbook's bin/new-project --adopt on a project never set up (same files, same lines; a code block is left as it is)",
+      m.same && /merge CLAUDE\.md/.test(m.ts) && read(join(m.b, "CLAUDE.md")).includes("```\r\nPlaybook (defaults): /in/code\r\n```"), m.sh + "\n---\n" + m.ts);
+    // set up already: both hand it to bin/update-project, which keeps the edited line
+    const u = pair("setup", "# x\r\nkeep\r\nPlaybook (defaults): /old\r\nend");
+    check("... and on a project already set up both hand it to bin/update-project (same files, same lines; the edited playbook line is kept)",
+      u.same && /already set up with the playbook: bin\/update-project updates it/.test(u.ts) && /^# x\r\nkeep\r\nPlaybook \(defaults\): \S+\r\n/.test(read(join(u.b, "CLAUDE.md"))) && read(join(u.b, "CLAUDE.md")).includes("end"), files(u.a) + "\n===\n" + files(u.b) + "\n===\n" + u.sh + "\n---\n" + u.ts);
   }
-  const old = mk("oldstyle");
-  writeFileSync(join(old, "CLAUDE.md"), "# oldstyle\nOur rule: be nice.\nPlaybook (defaults): /gone/playbook — at session start read its README.md\nSession start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.\n");
-  g(old, "add", "CLAUDE.md"); g(old, "commit", "-qm", "old brain");
   const state = join(base, "state"); mkdirSync(state);
+  const hasPy = !!require("../server/os").pythonArgv();
+  // first adoption: a project with its own CLAUDE.md, never set up
+  const old = mk("oldstyle");
+  writeFileSync(join(old, "CLAUDE.md"), "# oldstyle\nOur rule: be nice.\n");
+  g(old, "add", "CLAUDE.md"); g(old, "commit", "-qm", "own instructions");
+  const updates = new ProjectUpdates({ state, backups: join(base, "pu-backups"), pb: () => PB });
   const r0: pih.Rec = { id: "0123456789abcdef", createdAt: new Date().toISOString(), source: "local", untrusted: false, dir: old, workDir: old, name: "oldstyle", state: "preparing", steps: {} };
   pih.saveRec(state, r0);
-  let said = ""; const r1 = await pih.prepare(state, r0.id, PB, { say: (s) => { said += s; } });
+  let said = ""; const r1 = await pih.prepare(state, r0.id, PB, { say: (s) => { said += s; }, updates });
   const cm = read(join(old, "CLAUDE.md"));
-  const hasPy = !!require("../server/os").pythonArgv();
-  check("old-style project: branch, the stamp merges the playbook block (own lines kept, retired line gone), one commit of only the stamped paths",
-    r1?.state === "ready" && r1.steps.stamp?.committed === true && cm.includes("Our rule: be nice.") && cm.includes(`Playbook (defaults): ${PB}`) && !cm.includes("/gone/playbook") && !cm.includes("Session start:")
+  check("first adoption: branch, the stamp adds the playbook block (own lines kept), one commit of only the stamped paths",
+    r1?.state === "ready" && r1.steps.stamp?.committed === true && cm.includes("Our rule: be nice.") && cm.includes(`Playbook (defaults): ${PB}`)
     && g(old, "symbolic-ref", "--short", "HEAD").out === pih.ADOPT_BRANCH && g(old, "status", "--porcelain").out === "" && g(old, "log", "-1", "--format=%s").out.startsWith("chore: stamp the playbook"), said + JSON.stringify(r1));
   check(`the playbook's adoption check runs and its verdict line is shown${hasPy ? "" : " (no Python here: says so plainly)"}`,
     hasPy ? /^adoption-check: TODO — \d+\/\d+ checks; next: A2 /.test(r1?.steps.check?.line ?? "") && said.includes(r1!.steps.check!.line!) : (r1?.steps.check?.line === null && /needs Python/.test(r1?.steps.check?.why ?? "")), JSON.stringify(r1?.steps.check));
   process.env.APAD_TEST_NO_PYTHON = "1"; const np = await pih.adoptionCheck(PB, old); delete process.env.APAD_TEST_NO_PYTHON;
   check("no Python: the check is reported as not run, with the reason", np.line === null && /Python 3/.test(np.why ?? ""), JSON.stringify(np));
-
-  // ---- 5a. D107: a project behind the playbook's templates ----
+  // D124: a project set up by an old playbook given to the integration: no branch, its rules files updated, no adoption
   if (hasPy) {
-    const P = [{ name: "oldstyle", path: old, pb: PB }], ki = join(old, "agent", "KNOWN_ISSUES.md"), kiText = read(ki), cmText = read(join(old, "CLAUDE.md"));
-    const b0 = await pih.behindStandards(P);
-    rmSync(ki);
-    const b1 = await pih.behindStandards(P);
-    process.env.APAD_TEST_NO_PYTHON = "1"; const b2 = await pih.behindStandards(P); delete process.env.APAD_TEST_NO_PYTHON; // nothing changed: the stored verdict, no new run
-    writeFileSync(ki, kiText);
-    const b3 = await pih.behindStandards(P);
-    writeFileSync(join(old, "CLAUDE.md"), cmText + "Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.\n");
-    const b4 = await pih.behindStandards(P);
-    writeFileSync(join(old, "CLAUDE.md"), cmText + "\n");
-    process.env.APAD_TEST_NO_PYTHON = "1"; const b5 = await pih.behindStandards(P); delete process.env.APAD_TEST_NO_PYTHON; // changed, but the check cannot run
-    writeFileSync(join(old, "CLAUDE.md"), cmText);
-    check("D107: a just-stamped project is current; a missing stamped file or an old playbook line makes it behind (with the file); nothing changed = no new run; no Python = nothing claimed",
-      b0.length === 0 && b1.length === 1 && b1[0].file === "agent/KNOWN_ISSUES.md" && b2.length === 1 && b3.length === 0 && b4.length === 1 && b4[0].file?.startsWith("CLAUDE.md") === true && b5.length === 0,
-      JSON.stringify({ b0, b1, b2, b3, b4, b5 }));
-  } else check("D107: the template check needs Python (not here: skipped, says nothing)", (await pih.behindStandards([{ name: "oldstyle", path: old, pb: PB }])).length === 0);
+    const set = mk("setupold");
+    writeFileSync(join(set, "CLAUDE.md"), "# setupold\nOur rule: be nice.\nSession start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.\n");
+    g(set, "add", "CLAUDE.md"); g(set, "commit", "-qm", "old brain");
+    const r2: pih.Rec = { ...r0, id: "0123456789abcde0", dir: set, workDir: set, name: "setupold" }; pih.saveRec(state, r2);
+    let said2 = ""; const r3 = await pih.prepare(state, r2.id, PB, { say: (s) => { said2 += s; }, updates });
+    const c2 = read(join(set, "CLAUDE.md"));
+    check("D124: a project set up by an older playbook: no branch, its rules files updated in one commit on its branch (own lines kept, retired line gone), judged by --templates, no helper suggested",
+      r3?.state === "ready" && g(set, "symbolic-ref", "--short", "HEAD").out === "main" && c2.includes("Our rule: be nice.") && !c2.includes("Session start:") && c2.includes("Playbook (defaults):")
+      && g(set, "log", "-1", "--format=%s").out === "chore: update the playbook rules files" && g(set, "status", "--porcelain").out === "" && /^adoption-check: OK/.test(r3.steps.check?.line ?? "") && !/integration helper/.test(said2), said2 + JSON.stringify(r3));
+  }
 
   // ---- 5b. QI-01: a project whose stamp paths are links ----
   {
@@ -274,8 +280,8 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
     const id = a1.j.integration?.id;
     await until(async () => (await recOf(id))?.state !== "preparing", 30000);
     const gr = await recOf(id), cl = join(projects, "demo");
-    check("portal: a GitHub link → a visible task downloads it into the new-projects folder, branch + stamp + check; listed like any project",
-      a1.status === 201 && a1.j.session?.mode === "task" && gr?.state === "ready" && gr.listed && gr.untrusted && existsSync(join(cl, "agent", "STATUS.md")) && g(cl, "symbolic-ref", "--short", "HEAD").out === pih.ADOPT_BRANCH
+    check("portal: a GitHub link → a visible task downloads it into the new-projects folder; a repository set up already keeps its branch and gets its rules files updated (D124) + check; listed like any project",
+      a1.status === 201 && a1.j.session?.mode === "task" && gr?.state === "ready" && gr.listed && gr.untrusted && existsSync(join(cl, "agent", "STATUS.md")) && g(cl, "symbolic-ref", "--short", "HEAD").out === "main"
       && (await api("/api/projects")).j.projects.some((p: any) => p.name === "demo"), JSON.stringify({ a1: a1.j, gr }) + log.slice(-800));
     { const m1 = await api("/api/integrate", "POST", { source: "github", link: "https://github.com/me-owner/mine" });
       await until(async () => (await recOf(m1.j.integration?.id))?.state !== "preparing", 30000);

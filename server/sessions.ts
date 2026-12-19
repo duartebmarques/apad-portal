@@ -13,7 +13,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
-import { inside, key, permPath, real } from "./paths";
+import { inside, key, permPath, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
 // The helper never sees the raw config (it may hold secrets): it reads a redacted view and changes non-secret
@@ -287,8 +287,11 @@ export class Session {
   private tokTail = "";
   /** a reattach nudge waiting to put the size back (resize below) */
   private nudgeBack: Timer | null = null;
+  /** D124: when the session last printed, and when the user last pressed Enter in it (a turn starts) */
+  lastOutAt = 0; lastEnterAt = 0;
   private output(data: Uint8Array, cap: number) {
     const copy = data.slice(); // callback buffer may be reused
+    this.lastOutAt = Date.now();
     if (this.meta.taskId === "setup-token" && !this.meta.tokenShown) { // E2E-21: only "a token was printed", never the token
       this.tokTail = (this.tokTail + new TextDecoder().decode(copy).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")).slice(-64);
       if (this.tokTail.includes("sk-ant-oat")) { this.meta.tokenShown = true; this.tokTail = ""; }
@@ -410,6 +413,7 @@ export class Session {
     if (!this.running) return;
     if (v) this.setResponder(v);
     this.typed = true;
+    if (typeof data === "string" ? data.includes("\r") : data.includes(13)) this.lastEnterAt = Date.now();
     this.proc?.terminal?.write(data);
   }
 
@@ -955,6 +959,21 @@ export class SessionManager {
     s.meta.label = cleanLabel(label);
     this.changed();
     return true;
+  }
+
+  /** D124: a Claude Code session of `dir` (or a folder in it) in the middle of a turn, by what the server can tell:
+   *  Enter was pressed in it after its last finished turn (D111's Stop-hook mark) and it printed within the last
+   *  2 minutes. Its name, or null. A turn waiting longer than that on a question counts as not running. */
+  turnBusy(dir: string): string | null {
+    const d = real(dir) ?? dir, now = Date.now();
+    for (const s of this.sessions.values()) {
+      if (!s.running || s.meta.mode === "task") continue;
+      const p = real(s.meta.path) ?? s.meta.path;
+      if (!(samePath(p, d) || inside(p, d))) continue;
+      let done = 0; try { done = Number(readFileSync(this.usage.doneFile(s.id), "utf8").trim()) || 0; } catch {}
+      if (s.lastEnterAt > done && now - s.lastOutAt < 120_000) return s.name;
+    }
+    return null;
   }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. */
