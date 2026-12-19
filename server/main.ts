@@ -831,7 +831,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
         if (!proj) return json({ error: "The folder was added to your project folders, but the project is still not listed." }, 500);
       }
       if (pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
-      if (await pu.setUp(proj.path)) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; choices that need you are on the Playbook page.`, setUp: true }, 409);
+      if (await pu.setUp(proj.path)) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);
