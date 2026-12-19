@@ -14,7 +14,7 @@ on:
         options: [windows, linux, both]
         default: windows
       only:
-        description: "selftest phases (names from ./apad selftest --list, comma-separated); empty = the whole selftest"
+        description: "selftest phases (names from ./apad selftest --list, comma-separated), or: all = the whole selftest"
         type: string
         default: update
       count:
@@ -22,7 +22,11 @@ on:
         type: string
         default: "20"
       ref:
-        description: "the commit, branch or tag to test (empty = the one this run was started on)"
+        description: "a branch, a tag or a full 40-character commit id (empty = the commit this run was started on)"
+        type: string
+        default: ""
+      temp_length:
+        description: "exact length of each iteration's temp path (20-200; empty = the runner's own)"
         type: string
         default: ""
 permissions:
@@ -35,6 +39,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     steps:
+      - name: the ref is a name or a full commit id
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if [[ "$REF" =~ ^[0-9a-fA-F]{6,39}$ ]]; then echo "::error::ref \"$REF\" looks like a shortened commit id: give all 40 characters, or a branch or tag name"; exit 1; fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -48,7 +58,8 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           COUNT: ${{ inputs.count }}
-        run: bun tools/repeat-run.ts ${ONLY:+--only "$ONLY"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --iteration-s 900 --deadline-min 170
+          TEMP_LENGTH: ${{ inputs.temp_length }}
+        run: bun tools/repeat-run.ts --only "$ONLY" ${TEMP_LENGTH:+--temp-length "$TEMP_LENGTH"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --iteration-s 900 --deadline-min 170
       - name: failing iterations (output, server logs, temp folders)
         if: always()
         uses: actions/upload-artifact@v7
@@ -62,6 +73,12 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 200
     steps:
+      - name: the ref is a name or a full commit id
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if [[ "$REF" =~ ^[0-9a-fA-F]{6,39}$ ]]; then echo "::error::ref \"$REF\" looks like a shortened commit id: give all 40 characters, or a branch or tag name"; exit 1; fi
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
@@ -78,8 +95,9 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           COUNT: ${{ inputs.count }}
+          TEMP_LENGTH: ${{ inputs.temp_length }}
         run: |
-          $sel = @(); if ($env:ONLY) { $sel = @("--only", $env:ONLY) }
+          $sel = @("--only", $env:ONLY); if ($env:TEMP_LENGTH) { $sel += @("--temp-length", $env:TEMP_LENGTH) }
           bun tools/repeat-run.ts @sel -n $env:COUNT --out "$env:RUNNER_TEMP\repeat" --iteration-s 900 --deadline-min 170
           exit $LASTEXITCODE
       - name: failing iterations (output, server logs, temp folders)
