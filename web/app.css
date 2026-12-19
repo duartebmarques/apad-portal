@@ -759,8 +759,8 @@ dialog#rules::backdrop { background: #0008; }
 #menu .pbm-rules li { padding: 3px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px; }
 #menu .pbm-rules li > span:last-child.dim { flex: 1 1 auto; text-align: left; }
 #menu .pbm-rules .pr-n { font-weight: 600; margin-right: 4px; }
-#menu .pbm-rules li.pr-needs-you .pr-n, #menu .pbm-rules li.pr-can-update .pr-n, #menu .pbm-rules li.pr-waiting .pr-n, #menu .pbm-rules li.pr-error .pr-n { color: var(--warn); }
-#menu .pbm-rules .pr-go { border: 1px solid var(--warn2); border-radius: 4px; padding: 2px 8px; }
+#menu .pbm-rules li.pr-need .pr-n { color: var(--warn); }
+#menu .pbm-rules .pr-go { border: 1px solid var(--field); border-radius: 4px; padding: 2px 8px; }
 #menu h4 { margin: 14px 0 4px; font-size: 13.5px; }
 #pbm-maint { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 12.5px; }
 #pbm-maint .pb-item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

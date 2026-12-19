@@ -40,6 +40,7 @@ export async function rulesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
   const alpha = age("before-history", "alpha"), alpha0 = txt(join(alpha, "CLAUDE.md"));
   const beta = age("v4", "beta", "BETA WORDS"), gamma = age("v4", "gamma", "GAMMA WORDS"), eps = age("v4", "eps", "EPS WORDS");
   const delta = age("before-history", "delta"); writeFileSync(join(delta, "CLAUDE.md"), txt(join(delta, "CLAUDE.md")) + "A line not committed yet.\n");
+  const theta = age("v4", "theta"); writeFileSync(join(theta, "CLAUDE.md"), Buffer.concat([readFileSync(join(theta, "CLAUDE.md")), Buffer.from([0xff, 0xfe, 0x0a])])); g(theta, "commit", "-qam", "not UTF-8");
   writeFileSync(fake, `const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
@@ -86,7 +87,7 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-dialog-choice");
     await p.ev(`(()=>{document.querySelector('#rules .ri-opts input[value=new]').click();document.getElementById('rules-go').click();return 1})()`);
     const cardText = `document.getElementById('rules-result').textContent`;
-    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file\\./.test(${cardText}) && /\\d+ lines? of CLAUDE\\.md changed; you used the new text for 1 line/.test(${cardText}) && /APAD saved this as one commit on branch main of beta/.test(${cardText})`, 30000);
+    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file\\./.test(${cardText}) && /1 line of CLAUDE\\.md changed; you used the new text for 1 line/.test(${cardText}) && /APAD saved this as one commit on branch main of beta/.test(${cardText})`, 30000);
     await shot(p, "rules-result");
     const chipGone = await p.waitFor(`!${row("beta")}.querySelector('.rules-due')`, 10000);
     check("a choice: the row's amber chip \"needs your choice\" (no \"set up\" beside it) opens one dialog with Needs your choice (your line, the new text, what keeping yours loses); Use the new text writes it, the result card says Updated 1 file, what was done to whose text and that it is one commit on branch main of beta, the chip goes",
@@ -106,6 +107,15 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{document.getElementById('rules-check').click();return 1})()`);
     const cleared = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated/.test(document.getElementById('rules-result').textContent)`, 30000);
     check("waiting: a file with uncommitted changes: a grey \"waiting\" chip, one sentence that asks nothing of the user (no \"commit\", no \"run again\"), Check now as the only button; after the commit, Check now updates it", wait && cleared && (await entry(delta))?.state === "up-to-date" && g(delta, "status", "--porcelain") === "", J({ wait, cleared, e: (await entry(delta))?.state }));
+
+    // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
+    await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
+    const cause = await p.waitFor(`document.getElementById('rules').open && document.getElementById('rules-err').textContent==="APAD could not check theta's rules files: its CLAUDE.md is not saved as plain text (UTF-8)." && [...document.querySelectorAll('#rules-fail button')].map((b)=>b.textContent).join()==='Open folder' && !document.getElementById('rules-check').hidden && /could not check/.test(${row("theta")}.querySelector('.rd-chip').textContent)`, 15000);
+    await shot(p, "rules-check-failed");
+    writeFileSync(join(theta, "CLAUDE.md"), readFileSync(join(theta, "CLAUDE.md")).subarray(0, -3)); g(theta, "commit", "-qam", "text again");
+    await p.ev(`(()=>{document.getElementById('rules-check').click();return 1})()`);
+    const mended = await until(async () => (await entry(theta))?.state === "up-to-date", 30000);
+    check("a check that fails names its cause (a CLAUDE.md that is not text) with one action, Open folder; once mended, Check now clears it", cause && mended, J({ cause, mended, err: await p.ev(`document.getElementById('rules-err').textContent`), e: await entry(theta) }));
 
     // changed since shown: 409, shown again, nothing written
     await openChip("eps");

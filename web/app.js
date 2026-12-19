@@ -1386,7 +1386,6 @@
     if (c === "undone") return "You undid the last update; Update rules does it again.";
     return e.sentence || e.consequence || "";
   }
-  const branchOf = (path) => { const p = (lastProjects.projects || []).find((x) => pkey(x.path) === pkey(path)); return p && p.git ? p.git.branch || null : undefined; };
   const projOf = (path) => (lastProjects.projects || []).find((x) => pkey(x.path) === pkey(path)) || null;
   // one word for a check's answer (Up to date / Updated / Needs your choice / Waiting: why …)
   function rulesWord(before, e) {
@@ -1407,7 +1406,7 @@
     const s = e.sentence || "";
     if (/no name and e-mail/.test(s)) return { label: "Set name and e-mail…", title: "The Health page's form for the name and e-mail saved with every change", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openGitIdForProjects(); } };
     if (/is gone \(moved or deleted\)/.test(s)) return { label: "Project folders…", title: "APAD menu → Settings: the folders APAD lists projects from", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openMenu("settings"); } };
-    if (/not allowed to read/.test(s)) return { label: "Open folder", title: "Opens the project's folder in your file manager", run: async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: e.path }) }); } catch {} } };
+    if (/cannot read its |is not saved as plain text/.test(s)) return { label: "Open folder", title: "Opens the project's folder in your file manager", run: async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: e.path }) }); } catch {} } };
     return null;
   }
   async function openGitIdForProjects() { await openMenu("health"); showGitId("playbook"); $("gitid-global").checked = true; $("gitid-scope").textContent = "Name and e-mail saved with every change on this computer, also in your projects (the rules updates record themselves with them)."; }
@@ -1417,7 +1416,7 @@
     const e = rulesOf(p.path); if (!e) return false;
     const c = rulesCat(e), k = CAT[c];
     if (k.chip) {
-      const why = c === "auto" || c === "updating" ? "" : rulesWhy(e);
+      const why = c === "auto" || c === "updating" ? "" : c === "error" ? rulesWhy(e).replace(/^APAD could not check .*? rules files: /, "").replace(/^./, (x) => x.toUpperCase()) : rulesWhy(e); // the chip says it failed: the row has room for the cause
       const b = btn("rules-due rd-" + k.cls, `<span class="rd-in"><span class="rd-chip">${k.chip}</span>${why ? ` <span class="rd-why">${esc(why)}</span>` : ""}</span>`, `${p.name}: rules files ${k.chip}. ${why} Opens Update rules.`, () => openRules(p.path));
       l.append(b); return k.need;
     }
@@ -1474,7 +1473,11 @@
   // the tool's reason in plain words: no command options, tool names or file paths of the playbook
   const REASON_WORDS = [[/a retired stamp line, exactly as a playbook version wrote it \(the block holds what it said\): removed: .*$/, "an old line the playbook no longer writes is removed (the new lines say the same)"],
     [/an untouched copy an older playbook wrote: the new template replaces it/, "your copy is exactly as an older playbook wrote it: the current version replaces it"],
-    [/^the routing hook is off.*$/, "sessions here are not told which rule file to read before a step"], [/\bstamp(ed)?\b/g, "set-up"], [/\btemplate\b/g, "playbook's version"]];
+    [/^the routing hook is off.*$/, "an entry is added so that sessions are told which rule file to read before a step"],
+    [/^\S+ does not point to the playbook.*$/, "a line is added that makes sessions load the playbook's core rules"], [/^the `([^`]+?):?` line is missing from \S+$/, "the “$1” line is added"],
+    [/(?:, so bin\/route-gate does not change it)? and the routing hook stays off: fix the file, then run again$/, ", so sessions here are not told which rule file to read before a step"],
+    [/so the routing hook is not switched on here/, "so sessions here are not told which rule file to read before a step"], [/the routing hook stays off/, "sessions here are not told which rule file to read before a step"],
+    [/read by the playbook's bin\/code-review, which/, "read by the playbook's code review, which"], [/^make it a file, then run again$/, ""], [/\s*\(uncommitted changes in this file: .*\)$/, ""], [/:? ?[^:]*\brun again\)?$/, ""], [/\bstamp(ed)?\b/g, "set-up"], [/\btemplate\b/g, "playbook's version"]];
   const plainReason = (s) => String(s || "").split("; ").map((r) => { r = r.replace(/\s*\((?:bin|patterns)\/[^)]*\)/g, "").replace(/:?\s*--take \S+ [^;]*/g, ""); for (const [re, w] of REASON_WORDS) r = r.replace(re, w); return r.replace(/\s+/g, " ").trim(); }).filter(Boolean).join("; ");
   // what a line of the playbook's block does, in one sentence (so a choice can be decided)
   const LINE_DOES = { "playbook-defaults": "This line makes sessions here load the playbook's core rules.", "playbook-state": "This line tells sessions that agent/ is the project's memory and that agent/RULES.md holds its own rules.",
@@ -1494,9 +1497,10 @@
   function rulesHead(e) {
     const c = rulesCat(e), k = CAT[c];
     $("rules-title").textContent = `Update rules for ${e.name}`;
-    $("rules-what").textContent = "The playbook: APAD's working rules for a project." + (c !== "ok" && c !== "other" ? " This project's rules files came from an older version of it." : "");
+    $("rules-what").textContent = "The playbook: APAD's working rules for a project." + (c !== "ok" && c !== "other" && c !== "error" ? " This project's rules files came from an older version of it." : "");
     const st = $("rules-state"); st.className = k.need ? "warn" : "dim";
-    st.textContent = c === "ok" ? "Its rules files are up to date." : c === "choice" || c === "off" || c === "undone" ? [rulesWhy(e), e.consequence && e.consequence !== e.sentence ? e.consequence : ""].filter(Boolean).join(" ") : e.sentence || "";
+    st.textContent = c === "ok" ? "Its rules files are up to date." : c === "choice" || c === "off" || c === "undone" ? [rulesWhy(e), e.consequence && e.consequence !== e.sentence ? e.consequence : ""].filter(Boolean).join(" ") : c === "error" ? "" : e.sentence || ""; // a failure is said once, in its own box with its action
+    st.hidden = !st.textContent;
   }
   async function openRules(path, mode = "plan") {
     const e = rulesOf(path); if (!e) return;
@@ -1540,16 +1544,16 @@
       const a = rulesAction(e); if (a) { const row = document.createElement("div"); row.className = "row"; row.append(btn("", a.label, a.title, a.run)); body.append(row); }
       rulesButtons({ close: "Close", check: "Check now" }); return;
     }
-    if (c === "error") { rulesButtons({ close: "Close" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "Try again", () => rulesCheckIn(), rulesAction(e)); return; }
+    if (c === "error") { rulesButtons({ close: "Close", check: rulesAction(e) ? "Check now" : "" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "Try again", () => rulesCheckIn(), rulesAction(e)); return; }
     const G = r.groups || { change: [], kept: [], choice: [] };
     const choices = G.choice.filter((i) => i.action === "choice" && !i.dirty);
     if (G.change.length) {
-      const ul = rulesGroup("Will change", G.change.length, "rg-change");
+      const ul = rulesGroup("Will change", new Set(G.change.map((i) => i.path)).size, "rg-change");
       const sum = changeSummary(G.change); if (sum) ul.before(para("rg-sum", sum));
       const adds = G.change.filter((i) => i.kind === "file" && i.action === "add");
       if (adds.length) { // the new files, one collapsed entry
         const l = li("ri"); const d = document.createElement("details"); d.className = "ri-show"; const s = document.createElement("summary"); s.textContent = `${plural(adds.length, "new file")} from the playbook's current version (show them)`; d.append(s);
-        const u = document.createElement("ul"); u.className = "ri-sub"; for (const i of adds) { const x = document.createElement("li"); x.innerHTML = `<b>${esc(midTrunc(i.path, 40))}</b> <span class="dim">${esc(plainReason(i.reason).replace(/^\S+ is missing \(?/, "").replace(/\)$/, ""))}</span>`; u.append(x); }
+        const u = document.createElement("ul"); u.className = "ri-sub"; for (const i of adds) { const x = document.createElement("li"); x.innerHTML = `<b>${esc(midTrunc(i.path, 40))}</b> <span class="dim">${esc(plainReason(i.reason).replace(/^\S+ is missing(?: \((.*)\))?$/, "$1"))}</span>`; u.append(x); }
         d.append(u); l.append(d); ul.append(l);
       }
       // the rest by file: each file named once, its changes under it, one Show change for all of them
@@ -1583,7 +1587,7 @@
           d.append(preOf("rx-neutral", "Your line", i.yours || ""), preOf("rx-neutral", "The new text", i.new || ""));
           l.append(d);
           const lose = String(i.loses || "").replace(/: .*$/s, "");
-          l.append(para("ri-loses", `Keep mine: your line stays as you wrote it; APAD does not ask again while it stays so, and the project then counts as up to date${lose ? `, without ${lose}` : ""}. Use the new text: your line is replaced (it stays in the restore point).`));
+          l.append(para("ri-loses", `Keep mine: your line stays as you wrote it; APAD does not ask again while it stays so, and the project then counts as up to date.${lose ? ` What you do without: ${lose}.` : ""} Use the new text: your line is replaced (it stays in the restore point).`));
           const opts = document.createElement("div"); opts.className = "ri-opts"; opts.setAttribute("role", "radiogroup"); opts.setAttribute("aria-label", `${i.path}: your choice`);
           for (const [v, label] of [["new", "Use the new text"], ["mine", "Keep mine"]]) {
             const lab = document.createElement("label"); lab.className = "inline ri-opt"; const inp = document.createElement("input"); inp.type = "radio"; inp.name = `rules-c${k}`; inp.value = v; inp.dataset.id = i.id; inp.checked = v === "mine";
@@ -1636,17 +1640,15 @@
       else rulesOneFail(plainFail(x), "Try again", () => { $("rules-go").click(); });
     } finally { rulesView.busy = false; $("rules-go").disabled = false; if (rulesView.mode === "plan") $("rules-go").textContent = "Update rules"; }
   };
-  // what an update did, in words: files added, lines of the instructions file changed, untouched files replaced
-  function doneSummary(l, take) {
-    const add = l.files.filter((f) => f.action === "add"), upd = l.files.filter((f) => f.action !== "add");
-    const parts = [];
-    if (add.length) parts.push(`${filesN(add.length)} added`);
-    for (const f of upd) {
-      const n = String(f.reason || "").split("; ").filter(Boolean).length || 1;
-      parts.push(isInstr(f.path) ? `${plural(n, "line")} of ${f.path} changed` : f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
-    }
-    const yours = take && take.taken ? `you used the new text for ${plural(take.taken, "line")} (yours ${take.taken === 1 ? "is" : "are"} in the restore point)${take.kept ? `, and kept ${plural(take.kept, "line")} of yours` : ""}` : take && take.kept ? `you kept your line${take.kept === 1 ? "" : "s"}; your own text was not changed` : "your own text was not changed";
-    return `${parts.join(", ")}; ${yours}.`.replace(/^./, (c) => c.toUpperCase());
+  // what an update did, in words: files added, lines of the instructions file changed, untouched files replaced, and what
+  // happened to the user's own text (from the record; an older record without the numbers claims nothing about it)
+  function doneSummary(l, kept) {
+    const add = l.files.filter((f) => f.action === "add").length, known = l.files.every((f) => f.changes != null), taken = l.files.reduce((n, f) => n + (f.taken || 0), 0);
+    const parts = add ? [`${filesN(add)} added`] : [];
+    for (const f of l.files) if (f.action !== "add") parts.push(isInstr(f.path) ? `${f.changes ? plural(f.changes, "line") : "lines"} of ${f.path} changed` : f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
+    const own = taken ? `you used the new text for ${plural(taken, "line")} (yours ${taken === 1 ? "is" : "are"} in the restore point)${kept ? `, and kept ${plural(kept, "line")} of yours` : ""}`
+      : kept ? `you kept your line${kept === 1 ? "" : "s"}; your own text was not changed` : known || l.how === "automatic" ? "your own text was not changed" : "";
+    return `${[parts.join(", "), own].filter(Boolean).join("; ")}.`.replace(/^./, (c) => c.toUpperCase());
   }
   // the result card: Updated N files · what was done · where it was recorded · See what changed · Undo
   function rulesLast(e, fresh = false) {
@@ -1659,10 +1661,9 @@
     box.append(para("rr-head", head));
     if (l.undone) { if (l.undone.left.length) box.append(para("dim", `${l.undone.left.join(", ")} stayed as you changed ${l.undone.left.length === 1 ? "it" : "them"} later.`)); }
     else {
-      box.append(para("rr-what", doneSummary(l, fresh ? rulesView.take : null)));
-      const br = branchOf(e.path);
+      box.append(para("rr-what", doneSummary(l, fresh && rulesView.take ? rulesView.take.kept : 0)));
       const pj = projOf(e.path);
-      box.append(para("dim", l.commit ? `APAD saved this as one commit on ${br ? `branch ${br}` : "the current branch"} of ${e.name}, after a restore point.` : l.note ? `A restore point was saved first. ${l.note}` : pj && !pj.git ? `A restore point was saved first. ${e.name} keeps no history (git), so there is no commit; Undo uses the restore point.` : "A restore point was saved first."));
+      box.append(para("dim", l.commit ? `APAD saved this as one commit ${l.branch ? `on branch ${l.branch} of ${e.name}` : `in ${e.name}'s history`}, after a restore point.` : l.note ? `A restore point was saved first. ${l.note}` : pj && !pj.git ? `A restore point was saved first. ${e.name} keeps no history (git), so there is no commit; Undo uses the restore point.` : "A restore point was saved first."));
     }
     const list = document.createElement("ul"); list.className = "rr-files";
     const row = document.createElement("div"); row.className = "row";
