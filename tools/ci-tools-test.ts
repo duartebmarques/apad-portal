@@ -1,10 +1,13 @@
 // bun tools/ci-tools-test.ts [-v] — the developer's CI tools without the network: the failure ledger (tools/ci-ledger.ts)
-// on saved log excerpts (server/fixtures/ci-ledger/). In the selftest as phase `ci-tools`. One line per check; exit 1 on
+// on saved log excerpts (server/fixtures/ci-ledger/); the repeat loop (tools/repeat-run.ts) on a stand-in selftest; the
+// bounded copy of a failed test's temp folder (tools/keep-tree.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
+import { keepTree } from "./keep-tree";
+import { parseArgs as repeatArgs, repeat } from "./repeat-run";
 import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, trimCache, type Job, type Run } from "./ci-ledger";
 
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -61,6 +64,41 @@ try {
   for (const [n, size, ageDays] of [["old.log.gz", 10, 40], ["a.log.gz", 400, 3], ["b.log.gz", 400, 2], ["c.jobs.json", 400, 1]] as const) { const f = join(cache, n); writeFileSync(f, "x".repeat(size)); utimesSync(f, (now - ageDays * 864e5) / 1000, (now - ageDays * 864e5) / 1000); }
   trimCache(cache, 900, now);
   check("ledger: the cache drops entries older than 30 days, then the oldest until it fits its cap", JSON.stringify(readdirSync(cache).sort()) === JSON.stringify(["b.log.gz", "c.jobs.json"]), readdirSync(cache).join(","));
+
+  // ---- the bounded copy of a temp folder ----
+  const src = join(base, "src"), mk = (rel: string, n: number) => { const f = join(src, ...rel.split("/")); require("node:fs").mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, "x".repeat(n)); };
+  mk("srv/logs/server.log", 300); mk("big.bin", 2000); mk("a/b/small.bin", 100); mk("a/huge.bin", 5000); mk("srv/update/journal.json", 50);
+  const k = keepTree(src, join(base, "kept"), { cap: 1000, fileCap: 4000 }), kept = (r: string) => existsSync(join(base, "kept", ...r.split("/")));
+  const note = readFileSync(join(base, "kept", "KEPT.txt"), "utf8");
+  check("keep-tree: logs and records first, then the smallest files, within the cap; a file over the file cap and what no longer fits are left out and listed in KEPT.txt",
+    kept("srv/logs/server.log") && kept("srv/update/journal.json") && kept("a/b/small.bin") && !kept("big.bin") && !kept("a/huge.bin") && k.bytes === 450 && /a\/huge\.bin \(5000 bytes: over the 4000-byte file cap\)/.test(note) && /big\.bin \(2000 bytes: over the 1000-byte cap\)/.test(note), JSON.stringify(k) + " " + note);
+  check("keep-tree: a folder that is gone gives nothing and does not throw", keepTree(join(base, "nothing-here"), join(base, "kept2")).files === 0);
+
+  // ---- the repeat loop, on a stand-in selftest: iterations 2 and 4 fail ----
+  const fake = join(base, "fake-selftest.ts"), count = join(base, "count.txt");
+  writeFileSync(fake, `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
+const c = join(${JSON.stringify(base)}, "count.txt"), n = (existsSync(c) ? Number(readFileSync(c, "utf8")) : 0) + 1; writeFileSync(c, String(n));
+if (process.argv.includes("refuse")) { console.log("apad selftest: --only needs phase names from --list; unknown: refuse"); process.exit(2); }
+console.log("ok   a: passes " + process.argv.slice(2).join(" "));
+if (n === 2 || n === 4) { const k = process.env.APAD_TEST_KEEP_DIR; mkdirSync(join(k, "selftest-temp"), { recursive: true }); writeFileSync(join(k, "selftest-temp", "server.log"), "the server's log " + n);
+  console.error("\\x1b[31;1mFAIL update: I6: planted — stage 400 " + n + "\\x1b[0m"); console.log("leak-check: FAIL — 1 finding(s) (staged)"); process.exit(1); }
+`);
+  const out = join(base, "rep"), lines: string[] = [];
+  const ro = repeatArgs(["--only", "update", "-n", "5", "--out", out, "--selftest", fake]);
+  const rc = typeof ro === "string" ? -1 : await repeat(ro, (l) => lines.push(l));
+  const dirs = existsSync(out) ? readdirSync(out).sort() : [];
+  check("repeat: all N iterations run past the first failure; `repeat: 2/5 failed`, exit 1; each failing iteration keeps its whole output and its kept files, a passing one nothing",
+    rc === 1 && readFileSync(count, "utf8") === "5" && lines[lines.length - 1] === "repeat: 2/5 failed — --only update" && JSON.stringify(dirs) === JSON.stringify(["iter-02", "iter-04", "summary.txt"])
+    && /FAIL update: I6: planted — stage 400 2/.test(readFileSync(join(out, "iter-02", "output.log"), "utf8")) && /--only update/.test(readFileSync(join(out, "iter-02", "output.log"), "utf8"))
+    && readFileSync(join(out, "iter-04", "kept", "selftest-temp", "server.log"), "utf8") === "the server's log 4" && /iteration 2: FAIL \(exit 1, \d+ s\) — update: I6: planted$/m.test(readFileSync(join(out, "summary.txt"), "utf8")),
+    JSON.stringify({ rc, dirs, lines }));
+  rmSync(count, { force: true });
+  const lr: string[] = [], rr = repeatArgs(["--only", "refuse", "-n", "3", "--out", join(base, "rep2"), "--selftest", fake]);
+  const rc2 = typeof rr === "string" ? -1 : await repeat(rr, (l) => lr.push(l));
+  check("repeat: a selection the selftest refuses stops at once with its words, exit 2 (not counted as runs)", rc2 === 2 && readFileSync(count, "utf8") === "1" && /refused the selection: apad selftest: --only needs phase names/.test(lr.join("\n")), JSON.stringify([rc2, lr]));
+  const rbad = [["-n", "0"], ["-n", "51"], ["-n"], ["--only", "a b"], ["--only", "x;rm"], ["--count", "3"], ["--cap-mb", "-1"]].map((a) => repeatArgs(a));
+  check("repeat: a count outside 1-50, an option without its value, a selection that is not phase names and an unknown argument are refused by name",
+    rbad.every((r) => typeof r === "string") && /-n must be a whole number from 1 to 50/.test(String(rbad[0])) && /unknown argument "--count"/.test(String(rbad[5])), JSON.stringify(rbad));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 rmSync(base, { recursive: true, force: true });
 const bad = results.filter((x) => !x).length;

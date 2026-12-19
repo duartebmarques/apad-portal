@@ -1,0 +1,90 @@
+name: repeat
+# Started by hand only (DP16, the plan's fast loop): the selftest's selection run N times on one runner, never stopping
+# at the first failure, so a 1-in-6 failure becomes a number in one run. Every failing iteration keeps its whole output,
+# the server logs and a bounded copy of its temp folders (tools/repeat-run.ts, tools/keep-tree.ts), uploaded as the
+# run's artifact. Read-only token, no secrets; the inputs reach the run lines only through env:.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "windows, linux or both"
+        type: choice
+        options: [windows, linux, both]
+        default: windows
+      only:
+        description: "selftest phases (names from ./apad selftest --list, comma-separated); empty = the whole selftest"
+        type: string
+        default: update
+      count:
+        description: "how many times (1-50)"
+        type: string
+        default: "20"
+      ref:
+        description: "the commit, branch or tag to test (empty = the one this run was started on)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+env:
+  BUN_VERSION: "1.4.5"
+jobs:
+  linux:
+    if: inputs.os == 'linux' || inputs.os == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: repeat
+        env:
+          ONLY: ${{ inputs.only }}
+          COUNT: ${{ inputs.count }}
+        run: bun tools/repeat-run.ts ${ONLY:+--only "$ONLY"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --deadline-min 300
+      - name: failing iterations (output, server logs, temp folders)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: repeat-linux
+          path: ${{ runner.temp }}/repeat
+          if-no-files-found: ignore
+          retention-days: 7
+  windows:
+    if: inputs.os == 'windows' || inputs.os == 'both'
+    runs-on: windows-2022
+    timeout-minutes: 330
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bun (official installer)
+        shell: pwsh
+        run: |
+          iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
+          "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: repeat
+        shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          $sel = @(); if ($env:ONLY) { $sel = @("--only", $env:ONLY) }
+          bun tools/repeat-run.ts @sel -n $env:COUNT --out "$env:RUNNER_TEMP\repeat" --deadline-min 300
+          exit $LASTEXITCODE
+      - name: failing iterations (output, server logs, temp folders)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: repeat-windows
+          path: ${{ runner.temp }}/repeat
+          if-no-files-found: ignore
+          retention-days: 7
