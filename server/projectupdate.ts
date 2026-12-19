@@ -25,7 +25,7 @@ export interface LastUpdate {
   at: string; how: "automatic" | "chosen"; backup: string; files: FileChange[]; commit: string | null; note: string | null; planHash: string;
   undone?: { at: string; restored: string[]; left: string[]; commit: string | null; note: string | null };
 }
-interface ProjRec { last?: LastUpdate; kept?: Record<string, string>; hold?: string }
+interface ProjRec { last?: LastUpdate; kept?: Record<string, string>; hold?: string; pendingUndo?: string }
 export interface Entry {
   name: string; path: string; state: State;
   /** one plain sentence: why it waits, what went wrong, what needs the user (null: nothing to say) */
@@ -53,6 +53,7 @@ const slugOf = (dir: string) => `${basename(dir).replace(/[^A-Za-z0-9._-]/g, "_"
 const stampNow = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 const listNames = (a: string[]) => (a.length <= 3 ? a.join(", ") : `${a.slice(0, 3).join(", ")} and ${a.length - 3} more`);
 const opWait = (op: string) => `${op} is in progress in this project; APAD updates its rules files once it is finished or cancelled. ${AGAIN}`;
+const UNSEEN = /update of this project's rules files is running|stopped part-way|in the middle of a turn|no name and e-mail/;
 const LOCK_WAIT = `Another update of this project's rules files is running, or one was stopped a moment ago. ${AGAIN}`;
 
 // ---------------- the playbook a project points at ----------------
@@ -109,7 +110,7 @@ async function run(argv: string[], o: { env: Record<string, string>; timeout?: n
     const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, o.timeout ?? 60_000);
     const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
     clearTimeout(t);
-    return { code: p.exitCode ?? 1, out, err };
+    return { code: p.exitCode ?? -9, out, err }; // no exit code: killed (the timeout, or from outside)
   } catch (e) { return { code: 127, out: "", err: (e as Error).message }; }
 }
 /** The environment of every git call here and of the tool (its own `git status`): English, no prompt, no optional
@@ -155,43 +156,70 @@ async function hasIdentity(dir: string) {
 const NO_ID = "Git has no name and e-mail for this project yet, so APAD cannot record the update in its history: set them in APAD menu → Health (Set name + e-mail).";
 
 /** One commit on the current branch (HEAD) of exactly `paths` (relative to `dir`, `/`-separated), built from HEAD in a
- *  throwaway index so nothing else staged or changed is swept in; no hook runs. Paths git ignores are left out. */
+ *  throwaway index so nothing else staged or changed is swept in (also in other parts of the repository when `dir`
+ *  lies inside a bigger one); no hook runs; paths git ignores are left out. Every git call runs from the repository's
+ *  top with paths relative to it, and every step's exit code is checked: the real index is updated for those paths
+ *  before HEAD moves (a held index.lock is waited for, bounded), HEAD moves only when that worked, and the result
+ *  counts only when HEAD, the index and the working tree agree for every path; otherwise both are put back and the
+ *  reason is the note. */
 async function commitPaths(dir: string, paths: string[], msg: string, scratch: string): Promise<{ commit: string | null; note: string | null }> {
+  const NOT = "Not recorded in the project's history: ";
+  const top = (await git(dir, ["rev-parse", "--show-toplevel"])).out.trim(), prefix = (await git(dir, ["rev-parse", "--show-prefix"])).out.trim();
+  if (!top) return { commit: null, note: `${NOT}git could not find its repository.` };
+  const G = (args: string[], extra: Record<string, string> = {}) => git(top, args, extra);
   const take: string[] = [];
-  for (const p of paths) if ((await git(dir, ["check-ignore", "-q", "--", p])).code !== 0) take.push(p);
+  for (const p of paths) { const c = await G(["check-ignore", "-q", "--", prefix + p]); if (c.code === 1) take.push(prefix + p); else if (c.code !== 0) return { commit: null, note: `${NOT}git could not tell whether ${p} is ignored.` }; }
   if (!take.length) return { commit: null, note: null };
-  const staged = (await git(dir, ["diff", "--cached", "--name-only", "-z", "--relative", "--", ...take])).out.split("\0").filter(Boolean);
-  if (staged.length) return { commit: null, note: `Not recorded in the project's history: ${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes.` };
-  const prefix = (await git(dir, ["rev-parse", "--show-prefix"])).out.trim();
-  const head = (await git(dir, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])).out.trim();
+  const st = await G(["diff", "--cached", "--name-only", "-z", "--", ...take]);
+  if (st.code !== 0) return { commit: null, note: `${NOT}git could not read its staged changes.` };
+  const staged = st.out.split("\0").filter(Boolean);
+  if (staged.length) return { commit: null, note: `${NOT}${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes.` };
+  const head = (await G(["rev-parse", "-q", "--verify", "HEAD^{commit}"])).out.trim();
   // the throwaway index lives in APAD's own state folder; one a stopped run left there is removed after 10 minutes
   mkdirSync(scratch, { recursive: true, mode: 0o700 });
   try { for (const n of readdirSync(scratch)) { const f = join(scratch, n); if (/^rules-.*\.idx(\.lock)?$/.test(n) && Date.now() - statSync(f).mtimeMs > 600_000) rmSync(f, { force: true }); } } catch {}
   const idx = join(scratch, `rules-${process.pid}-${randomBytes(4).toString("hex")}.idx`), env = { GIT_INDEX_FILE: idx };
+  type E = { path: string; mode: string; blob: string | null };
+  const entryOf = async (rev: string, path: string): Promise<E> => { const m = (await G(["ls-tree", rev, "--", path])).out.match(/^(\d+) blob ([0-9a-f]+)\t/); return { path, mode: m?.[1] ?? "", blob: m?.[2] ?? null }; };
+  const upd = (e: E) => (e.blob ? ["update-index", "--add", "--cacheinfo", `${e.mode},${e.blob},${e.path}`] : ["update-index", "--force-remove", "--", e.path]);
+  /** the real index, waiting (bounded) while another git process holds its lock */
+  const realIndex = async (es: E[]) => { for (const e of es) { let r = await G(upd(e)); for (let i = 0; r.code !== 0 && /index\.lock/.test(r.err) && i < 25; i++) { await Bun.sleep(200); r = await G(upd(e)); } if (r.code !== 0) return false; } return true; };
   try {
-    if ((await git(dir, head ? ["read-tree", head] : ["read-tree", "--empty"], env)).code !== 0) return { commit: null, note: "Not recorded in the project's history: git could not read its current commit." };
-    const entries: { path: string; mode: string; blob: string | null }[] = [];
+    if ((await G(head ? ["read-tree", head] : ["read-tree", "--empty"], env)).code !== 0) return { commit: null, note: `${NOT}git could not read its current commit.` };
+    const entries: E[] = [];
     for (const p of take) {
-      const abs = join(dir, ...p.split("/"));
-      if (!existsSync(abs)) { entries.push({ path: prefix + p, mode: "", blob: null }); continue; }
-      const mode = (await git(dir, ["ls-files", "-s", "--", p])).out.split(/\s/)[0] || (!WIN && statSync(abs).mode & 0o111 ? "100755" : "100644");
-      const blob = (await git(dir, ["hash-object", "-w", "--", p])).out.trim();
-      if (!blob) return { commit: null, note: `Not recorded in the project's history: git could not read ${p}.` };
-      entries.push({ path: prefix + p, mode, blob });
+      const abs = join(top, ...p.split("/"));
+      if (!existsSync(abs)) { entries.push({ path: p, mode: "", blob: null }); continue; }
+      const ls = await G(["ls-files", "-s", "--", p]);
+      const mode = ls.out.split(/\s/)[0] || (!WIN && statSync(abs).mode & 0o111 ? "100755" : "100644");
+      const h = await G(["hash-object", "-w", "--", p]), blob = h.out.trim();
+      if (h.code !== 0 || !/^[0-9a-f]{40,64}$/.test(blob)) return { commit: null, note: `${NOT}git could not read ${p}.` };
+      entries.push({ path: p, mode, blob });
     }
-    const upd = (e: typeof entries[0]) => (e.blob ? ["update-index", "--add", "--cacheinfo", `${e.mode},${e.blob},${e.path}`] : ["update-index", "--force-remove", "--", e.path]);
-    for (const e of entries) await git(dir, upd(e), env);
-    const tree = (await git(dir, ["write-tree"], env)).out.trim();
-    const ct = await git(dir, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", msg]);
+    for (const e of entries) if ((await G(upd(e), env)).code !== 0) return { commit: null, note: `${NOT}git could not prepare ${e.path}.` };
+    const wt = await G(["write-tree"], env), tree = wt.out.trim();
+    if (wt.code !== 0 || !tree) return { commit: null, note: `${NOT}git could not write the commit's files.` };
+    const ct = await G(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", msg]);
     const commit = ct.out.trim();
-    if (ct.code !== 0 || !commit) return { commit: null, note: /identity|tell me who you are|user\.(name|email)/i.test(ct.err) ? NO_ID : "Not recorded in the project's history: git refused the commit." };
-    if ((await git(dir, ["update-ref", "-m", "apad: rules files update", "HEAD", commit, ...(head ? [head] : [])])).code !== 0)
-      return { commit: null, note: "Not recorded in the project's history: its branch moved while APAD wrote the commit." };
-    for (const e of entries) await git(dir, upd(e)); // the real index follows for exactly these paths (none had staged changes)
+    if (ct.code !== 0 || !commit) return { commit: null, note: /identity|tell me who you are|user\.(name|email)/i.test(ct.err) ? NO_ID : `${NOT}git refused the commit.` };
+    // the real index first: if it cannot follow, HEAD is not moved (a plain commit would otherwise revert the update)
+    const before = await Promise.all(entries.map((e) => (head ? entryOf(head, e.path) : Promise.resolve({ path: e.path, mode: "", blob: null } as E))));
+    if (!(await realIndex(entries))) { await realIndex(before); return { commit: null, note: `${NOT}its git index is in use by another git program; APAD tries again with the next update.` }; }
+    if ((await G(["update-ref", "-m", "apad: rules files update", "HEAD", commit, ...(head ? [head] : [""])])).code !== 0) {
+      await realIndex(before); return { commit: null, note: `${NOT}its branch moved while APAD wrote the commit.` };
+    }
+    // HEAD, index and working tree agree for every path, or the step is put back
+    const idxOf = async (p: string) => (await G(["ls-files", "-s", "--", p])).out.match(/^\d+ ([0-9a-f]+) /)?.[1] ?? null;
+    let agree = true;
+    for (const e of entries) { const h = (await entryOf("HEAD", e.path)).blob; if (h !== e.blob || (await idxOf(e.path)) !== e.blob) { agree = false; break; } }
+    if (!agree) {
+      await G(head ? ["update-ref", "-m", "apad: rules files update put back", "HEAD", head, commit] : ["update-ref", "-d", "HEAD", commit]); await realIndex(before);
+      return { commit: null, note: `${NOT}git's index did not take the update; nothing was recorded.` };
+    }
     if (head) { // D108's backup ref: the commit before, kept (the 20 newest)
-      await git(dir, ["update-ref", `refs/apad/rules-backup/${stampNow()}-${randomBytes(3).toString("hex")}`, head]);
-      const refs = (await git(dir, ["for-each-ref", "--format=%(refname)", "refs/apad/rules-backup/"])).out.split("\n").filter(Boolean).sort();
-      for (const r of refs.slice(0, Math.max(0, refs.length - 20))) await git(dir, ["update-ref", "-d", r]);
+      await G(["update-ref", `refs/apad/rules-backup/${stampNow()}-${randomBytes(3).toString("hex")}`, head]);
+      const refs = (await G(["for-each-ref", "--format=%(refname)", "refs/apad/rules-backup/"])).out.split("\n").filter(Boolean).sort();
+      for (const r of refs.slice(0, Math.max(0, refs.length - 20))) await G(["update-ref", "-d", r]);
     }
     return { commit, note: null };
   } finally { rmSync(idx, { force: true }); rmSync(`${idx}.lock`, { force: true }); }
@@ -224,6 +252,7 @@ export interface Opts {
   /** this APAD's playbook */ pb: () => string;
   /** a session of that project in the middle of a turn: its name (null: none, or not known) */ busy?: (dir: string) => string | null;
   onChange?: (e: Entry) => void;
+  /** a waiting project is checked again after this long (default 35 s: past the lock's 30 s; 0 = never) */ retryMs?: number;
 }
 type Cached = { key: string; plan: Plan; pb: string; at: string };
 type ApplyResult = { files: FileChange[] } | { waiting: string } | { error: string } | { changed: true };
@@ -262,13 +291,27 @@ export class ProjectUpdates {
       console.error(`rules update: no answer for ${dir}: ${verdictOf(r.out) || r.err.trim().split("\n").pop() || `exit ${r.code}`}`);
       return { state: "error", error: "the playbook's tool gave no answer" };
     }
-    this.cache.set(dir, { key, plan: j, pb, at: new Date().toISOString() });
+    // a precondition can end without anything the key reads changing (the lock goes stale after 30 s): never kept
+    if (!(j.items ?? []).some((i: Item) => i.kind === "precondition")) this.cache.set(dir, { key, plan: j, pb, at: new Date().toISOString() });
+    else this.cache.delete(dir);
     return j;
   }
 
   /** Check one project (a lookup when nothing it reads changed), and when automatic updating is on (`auto`) make its
    *  safe changes. `force` = Check now: a new check whatever the key says. */
-  refresh(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> { return this.serial(p.path, () => this.refreshNow(p, o)); }
+  refresh(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> {
+    return this.serial(p.path, () => this.refreshNow(p, o)).then((e) => { if (e.state === "waiting" && UNSEEN.test(e.sentence ?? "")) this.again(p, o.auto); return e; });
+  }
+  /** waits the change key cannot see ending (a lock, a turn, git's identity): these are checked again on a timer;
+   *  the others (uncommitted files, a merge) change what the key reads when they end */
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** "APAD tries again by itself": one new check of a waiting project after `retryMs`, whoever else checks it meanwhile. */
+  private again(p: Proj, auto: boolean) {
+    const ms = this.o.retryMs ?? 35_000;
+    if (!ms || this.timers.has(p.path)) return;
+    const t = setTimeout(() => { this.timers.delete(p.path); if (this.entries.get(p.path)?.state === "waiting") void this.refresh(p, { force: true, auto }).catch(() => {}); }, ms);
+    (t as any).unref?.(); this.timers.set(p.path, t);
+  }
   private async refreshNow(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> {
     const base: Entry = { name: p.name, path: p.path, state: "not-set-up", sentence: null, consequence: null, hash: null, checkedAt: new Date().toISOString(), playbook: null,
       last: this.record(p.path).last ?? null, held: false, counts: { change: 0, choice: 0, kept: 0, waiting: 0 } };
@@ -277,6 +320,8 @@ export class ProjectUpdates {
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
       ? `This project uses the playbook of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's playbook (Playbook page).`
       : `This project uses the playbook at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's playbook (Playbook page).` });
+    const pending = await this.finishUndo(p.path, ch.pb);
+    if (pending) return this.publish({ ...base, state: "waiting", sentence: pending, playbook: ch.pb });
     let plan = await this.plan(p.path, ch.pb, !!o.force);
     let entry = this.judge(p, ch.pb, plan);
     if (o.auto && entry.counts.change && !entry.held && entry.state !== "waiting") {
@@ -290,6 +335,15 @@ export class ProjectUpdates {
       entry = this.judge(p, ch.pb, plan);
     }
     return this.publish(entry);
+  }
+
+  /** A run stopped part-way: its backup is undone (the tool judges each file by its bytes). Null when done; else why it
+   *  waits (the stopped run's lock stays for up to 30 s). */
+  private async finishUndo(dir: string, pb: string): Promise<string | null> {
+    const b = this.record(dir).pendingUndo; if (!b) return null;
+    const u = await tool(pb, [dir, "--undo", b], 120_000);
+    if (!u.noPython && (u.code === 0 || u.code === 1)) { this.setRec(dir, (r) => { delete r.pendingUndo; }); return null; }
+    return `An update of this project's rules files stopped part-way; APAD puts its files back as soon as that run's lock is free (a copy of each is kept in ${b}). ${AGAIN}`;
   }
 
   /** What stops APAD from writing now (one sentence), or null. */
@@ -395,8 +449,17 @@ export class ProjectUpdates {
     if (r.code === 3) { drop(); if (/plan changed/.test(line)) return { changed: true }; const op = gitOperation(dir); return { waiting: op ? opWait(op) : LOCK_WAIT }; }
     let man: { files: { path: string; existed: boolean; before: string | null; after: string | null; written: boolean }[] } | null = null;
     try { man = JSON.parse(readFileSync(join(bdir, "update.json"), "utf8")); } catch {}
-    const written = (man?.files ?? []).filter((f) => f.written);
-    if (!written.length) { drop(); return r.code === 2 || (r.code !== 0 && !man) ? { error: `APAD could not update this project's rules files${line ? ` (${line.replace(/^update-project:\s*/, "")})` : ""}.` } : { files: [] }; }
+    // judged by bytes, as the tool's own undo does: a run stopped between a write and the manifest's save leaves a
+    // file changed but listed as not written, and the backup then holds the only copy of its old bytes
+    const nowSha = (rel: string) => { const b = readB(join(dir, ...rel.split("/"))); return b ? sha(b) : null; };
+    const written = (man?.files ?? []).filter((f) => f.written || nowSha(f.path) !== f.before);
+    const stopped = r.code !== 0 && r.code !== 1; // killed, timed out, or the tool's own fault
+    if (stopped && written.length) { // put back from that backup now, or as soon as the stopped run's lock is free
+      this.setRec(dir, (rec) => { rec.pendingUndo = bdir; });
+      const w = await this.finishUndo(dir, pb);
+      return w ? { waiting: w } : { error: `An update of this project's rules files stopped part-way; APAD put the files back as they were (a copy is kept in ${bdir}).` };
+    }
+    if (!written.length) { drop(); return stopped ? { error: `APAD could not update this project's rules files${line ? ` (${line.replace(/^update-project:\s*/, "")})` : ""}.` } : { files: [] }; }
     // the bytes it wrote, kept beside the backup for the "what changed" view (the project may change them later)
     for (const f of written) { const src = join(dir, ...f.path.split("/")); if (existsSync(src)) { const d = join(`${bdir}.after`, ...f.path.split("/")); try { mkdirSync(dirname(d), { recursive: true }); copyFileSync(src, d); } catch {} } }
     const files: FileChange[] = written.map((f) => ({ path: f.path, action: f.existed ? "update" : "add", existed: f.existed, before: f.before, after: f.after,
