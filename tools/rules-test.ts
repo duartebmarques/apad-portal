@@ -4,7 +4,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { docProblems, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP } from "./doc-limits";
+import { docProblems, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
@@ -16,7 +16,7 @@ const own = (rel: string) => { try { return readFileSync(join(APAD_DIR, rel), "u
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-rules-test-")));
 try {
   const real = docProblems(own);
-  check("this checkout's rules files are within their limits and CLAUDE.md imports both", real.length === 0, real.join(" | "));
+  check("this checkout's rules files and tool list are within their limits, and CLAUDE.md imports both rules files", real.length === 0, real.join(" | "));
   const R = "# RULES — x\n- allowed: a\n- RU1 WHEN a -> b.\n", C = `x @${RULES} y\n@${PRIVATE_RULES} z\n`;
   const probs = (o: Record<string, string | null>) => docProblems((rel) => ({ [RULES]: R, "CLAUDE.md": C, ...o } as any)[rel] ?? null);
   const fill = (n: number, t = R) => t + `- WHEN a -> ${"b".repeat(n - Buffer.byteLength(t) - 13)}\n`;
@@ -27,6 +27,10 @@ try {
   const faults = { gone: probs({ [RULES]: null }), head: probs({ [RULES]: R.replace("# RULES — x", "# Our rules") }), prose: probs({ [RULES]: R + "Be careful.\n" }), quoted: probs({ "CLAUDE.md": C.replace(`@${RULES}`, `\`@${RULES}\``) }), noPrivate: probs({ "CLAUDE.md": `@${RULES}\n` }) };
   check("a missing file, another first line, a line that is no rule, an import in backticks (Claude Code reads it as text) and a missing import are each named",
     /is missing/.test(faults.gone[0]) && /:1 is not the playbook's first line/.test(faults.head.join()) && /RULES\.md:4 is not/.test(faults.prose.join()) && /does not import @agent\/RULES\.md/.test(faults.quoted.join()) && /does not import @agent\/private\/RULES\.md/.test(faults.noPrivate.join()), JSON.stringify(faults));
+  const line = (n: number) => "# TOOLS\n- " + "é".repeat(n - 2) + "\n";
+  const t = { at: probs({ [TOOLS]: line(TOOL_LINE_CAP) }), over: probs({ [TOOLS]: line(TOOL_LINE_CAP + 1) }), gone: probs({ [TOOLS]: "- x: `agent/tools/none.md`\n" }), there: probs({ [TOOLS]: "- x: `agent/tools/a.md`\n", "agent/tools/a.md": "detail\n" }) };
+  check("the tool list: a line of 400 characters passes, 401 is named with its line; a detail file that does not exist is named",
+    !t.at.length && !t.there.length && /agent\/TOOLS\.md:2 has 401 characters, the limit is 400/.test(t.over.join()) && /TOOLS\.md:1 names agent\/tools\/none\.md, which does not exist/.test(t.gone.join()), JSON.stringify(t));
   // the helpers without CLAUDE.md: the hook's answer in a copy with and without private rules
   const copy = join(base, "copy"); mkdirSync(join(copy, "agent", "private"), { recursive: true });
   for (const d of ["server", "tools"]) cpSync(join(APAD_DIR, d), join(copy, d), { recursive: true, filter: (f) => !/[\\/]fixtures$/.test(f) });
