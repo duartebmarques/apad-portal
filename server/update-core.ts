@@ -54,11 +54,20 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
 /** Steps 1 + 2. On any problem the staging folder is removed again. `from`: a source that is not a folder the user
  *  chose (D68: a release unpacked into a temp folder) — shown instead of the path, not remembered for next time. */
 export const STILL_FINISHING = "The last update is still being finished. Try again in a moment.";
-/** the swapper of a finished update still runs (it deletes the leftover staging): true once it has ended, waited for
- *  at most `ms` (the routes call this before stage(); stage() itself refuses while it runs) */
+const SWAPPING = "An update is being put in place right now.", NOT_FINISHED = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.";
+/** What an unfinished update means for a stage, apply or undo now: null = nothing in the way. The swapper's identity
+ *  comes from the kept answer (never a blocking query in the server); the routes bring it up to date first (waitFinished). */
+function blocked(dir: string, j: Journal | null): "swapping" | "interrupted" | "finishing" | null {
+  if (!j) return null;
+  if (SW().MID.includes(j.state)) return SW().swapperRuns(dir, j, false) ? "swapping" : "interrupted";
+  return j.state === "done" && SW().swapperRuns(dir, j, false) ? "finishing" : null;
+}
+/** The swapper of a finished update still runs (it deletes the leftover staging): true once it has ended, waited for
+ *  at most `ms`. The routes call this before stage(), apply() and undo(), which refuse while it runs. */
 export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_TEST_STAGE_WAIT_MS")) || 30_000): Promise<boolean> {
   for (const end = Date.now() + ms; ;) {
-    const j = readJournal(dir); if (!j || j.state !== "done" || !SW().swapperRuns(j)) return true;
+    await SW().settle(dir);
+    if (blocked(dir, readJournal(dir)) !== "finishing") return true;
     if (Date.now() >= end) return false; await Bun.sleep(200);
   }
 }
@@ -67,13 +76,14 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
-  const j = readJournal(dir); if (j?.state === "done" && SW().swapperRuns(j)) return { ok: false, error: STILL_FINISHING };
-  const unlock = SW().takeStageLock(dir); if (!unlock) return { ok: false, error: STILL_FINISHING };
-  try { return stageLocked(src, dir, o); } finally { unlock(); }
+  const why = blocked(dir, readJournal(dir)); if (why) return { ok: false, error: why === "finishing" ? STILL_FINISHING : why === "swapping" ? `${SWAPPING} Wait until APAD has restarted.` : INTERRUPTED };
+  const l = SW().takeStageLock(dir, false);
+  if ("held" in l) return { ok: false, error: STILL_FINISHING };
+  if ("error" in l) { noteFault(fromError(l.error, "update")); return { ok: false, error: `APAD could not write in its own update folder (${l.error.message.split("\n")[0]}), so the new version was not copied. Nothing was changed.` }; }
+  try { return stageLocked(src, dir, o); } finally { l.release(); }
 }
 function stageLocked(src: string, dir: string, o: { from?: string }): { ok: boolean; error?: string; staged?: Staged } {
   const U = upd(dir), S = join(U, "staging");
-  const j = readJournal(dir); if (j && ["swapping", "placed", "undoing"].includes(j.state)) return { ok: false, error: swapBusy(j) ? "An update is being put in place right now. Wait until APAD has restarted." : INTERRUPTED };
   const fail = (error: string) => { rmSync(S, { recursive: true, force: true }); rmSync(join(U, "staged.json"), { force: true }); return { ok: false, error }; };
   let files: string[]; try { files = programFiles(src, "install"); } catch (e) { return { ok: false, error: `That APAD folder's program list cannot be read (${(e as Error).message}).` }; }
   const odd = files.find((f) => FORBIDDEN.test(f) || f.split("/").includes("..")); if (odd) return { ok: false, error: `That folder's program list names ${odd}, which is never part of the program. Nothing was changed.` };
@@ -119,13 +129,11 @@ export function verify(dir = APAD_DIR): string | null {
 /** Windows: a downloaded file's "came from the internet" mark (an alternate stream); bytes written here have none, removed anyway. */
 export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
 
-/** I5 (D60): a swapper runs (or is still being started) for this journal; one that ended leaves it to the next start */
-const swapBusy = (j: Journal) => j.swapPid ? SW().swapperRuns(j) : Date.now() - Date.parse(j.at) < 60_000;
 /** an update in mid-swap whose swapper has ended: only the next start puts the previous version back (recover) */
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
-  const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null;
+  const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null, why = blocked(dir, j);
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
     version, source, staged: staged && !leftover(staged, j, version) && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
@@ -133,9 +141,9 @@ export function status(dir = APAD_DIR) {
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
     // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
-    busy: !!j && (["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j) || j.state === "done" && SW().swapperRuns(j)),
+    busy: why === "swapping" || why === "finishing",
     // the same journal with no swapper: nothing can be staged until a start has put the previous version back
-    interrupted: !!j && ["swapping", "placed", "undoing"].includes(j.state) && !swapBusy(j) ? INTERRUPTED : null,
+    interrupted: why === "interrupted" ? INTERRUPTED : null,
   };
 }
 /** I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off or
@@ -146,7 +154,7 @@ function leftover(staged: Staged, j: Journal | null, running: string | null): bo
   if (!j || j.kind !== "update" || j.state !== "done") return false;
   return staged.id ? j.stagedId === staged.id : staged.version === j.version && staged.version === running;
 }
-export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen) { j.seen = true; saveJournal(dir, j); } }
+export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen && !SW().MID.includes(j.state)) { j.seen = true; saveJournal(dir, j); } }
 
 function launch(dir: string, j: Journal, swapSrc: string): void {
   const U = upd(dir); mkdirSync(U, { recursive: true, mode: 0o700 });
@@ -156,10 +164,11 @@ function launch(dir: string, j: Journal, swapSrc: string): void {
 }
 const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.filter((a) => a !== "--daemon" && a !== "--safe"), bun: process.execPath, stateDir: where(dir).state, at: new Date().toISOString(), steps: [] });
 
+const refusal = (dir: string) => { const b = blocked(dir, readJournal(dir)); return b && { swapping: SWAPPING, interrupted: NOT_FINISHED, finishing: STILL_FINISHING }[b]; };
 /** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). */
 export function apply(argv: string[], pid: number, dir = APAD_DIR): string | null {
-  const s = status(dir); if (s.busy) return "An update is being put in place right now.";
-  if (s.last && ["swapping", "placed", "undoing"].includes(s.last.state)) return "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.";
+  const why = refusal(dir); if (why) return why;
+  const s = status(dir);
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
   const v = verify(dir); if (v) return v;
   launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts"));
@@ -167,6 +176,7 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR): string | nul
 }
 /** Undo last update: the previous files go back after this server stops. */
 export function undo(argv: string[], pid: number, dir = APAD_DIR): string | null {
+  const why = refusal(dir); if (why) return why;
   const j = readJournal(dir);
   if (!j || !status(dir).canUndo) return "There is no update to undo.";
   launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: j.fromVersion, fromVersion: j.version }, join(dir, "tools", "swap.ts"));

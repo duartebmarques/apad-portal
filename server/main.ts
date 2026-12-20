@@ -1314,6 +1314,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if ((p === "/api/update/apply" || p === "/api/update/undo") && req.method === "POST") {
     const U = updateCore;
+    await U.waitFinished(APAD_DIR); // a finished update's swapper still tidies up; whatever is then in the way, apply/undo say
     const why = p.endsWith("apply") ? U.apply(args, process.pid) : U.undo(args, process.pid);
     if (why) return json({ error: why }, 409);
     setTimeout(() => shutdown(p.endsWith("apply") ? "update" : "undo last update"), 300); // as Restart does: sessions end resumable

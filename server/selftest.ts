@@ -1943,13 +1943,15 @@ async function integratePhase() {
   if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("integrate: the integration test ran", false, (out + err).slice(-600));
 }
 
-// ================= D60 update core: tools/update-test.ts, its checks as ours =================
+// ================= D60 update core: tools/update-test.ts (end to end) and tools/update-states-test.ts (who may do what while one is unfinished), their checks as ours =================
 async function updateCore() {
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "update-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) update: /.test(l));
-  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (update: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
-  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("update: the update test ran", false, (out + err).slice(-600));
+  await Promise.all(["update-test.ts", "update-states-test.ts"].map(async (file) => {
+    const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", file)], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    const lines = out.split("\n").filter((l) => /^(ok  |FAIL) update: /.test(l));
+    for (const l of lines) { const m = l.match(/^(ok  |FAIL) (update: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+    if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check(`update: ${file} ran`, false, (out + err).slice(-600));
+  }));
 }
 
 // ================= D101 private notes: tools/notes-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================

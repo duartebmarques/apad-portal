@@ -13,11 +13,12 @@
 // Test hooks: APAD_TEST_SWAP_RETRY_MS (lock retry window), APAD_TEST_SWAP_START_MS (start check window),
 // APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program),
 // APAD_TEST_SWAP_CUTFILE=<file> (words in it: cut:<step> = the swapper ends right after that step of the finish
-// sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive).
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+// sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive; slowswap:<s> = it waits that long half-way
+// through the files; nocmd, askby:<script> = how a pid's command line is read), APAD_TEST_RECOVER_WAIT_MS.
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const WIN = process.platform === "win32";
 export const MANIFEST = "program-manifest.json";
@@ -117,6 +118,7 @@ export function place(apad: string, j: Journal) {
     mkdirSync(dirname(cur), { recursive: true });
     writeFileSync(cur, readFileSync(P(S, rel))); // bytes only: no mark of the web, no alternate streams travel
     if (!WIN) chmodSync(cur, next.files[rel].exec || wasExec ? 0o755 : 0o644);
+    const slow = j.steps.length === 1 && testSet().find((x) => x.startsWith("slowswap:")); if (slow) sleep(Number(slow.slice(9)) * 1000);
   }
   // removed: only what the OLD manifest lists and the new one does not (no old manifest → nothing)
   if (old) for (const rel of Object.keys(old.files ?? {}).sort()) {
@@ -171,42 +173,132 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
   return false;
 }
 
-/** The command line of a live process, because a live pid alone says nothing: an ended process's pid can be another
- *  program's a moment later (Windows hands freed pids out again soon). Linux: /proc; Windows: the process table
- *  (PowerShell, about a second, blocking). "" = it has just ended, or it belongs to another account, which this
- *  folder's processes do not; null = it could not be asked (a failed query ends with an error there; also every other system). */
+// ---- who a pid is ----
+// The states a question about an update meets (tools/update-states-test.ts walks all of them):
+//   journal: none | mid (swapping, placed, undoing: files are moving) | done | ended otherwise (undone, rolledback)
+//   swapper: starting (no pid recorded yet, under 60 s) | running | ended | reused (its pid is another program's) |
+//            unreadable (the pid lives, its command line cannot be read: the swapper for 10 minutes after the
+//            journal's last write, then not)
+//   asked by: a start (recover), and the server (status, stage, apply, undo: server/update-core.ts).
+/** The journal states in which the program files are half-way */
+export const MID: readonly Journal["state"][] = ["swapping", "placed", "undoing"];
+export type Role = "swapper" | "server";
+const TAIL: Record<Role, string[]> = { swapper: ["PERSONAL", "update", "swap.ts"], server: ["server", "main.ts"] };
+const fold = (p: string) => WIN ? p.replace(/\//g, "\\").toLowerCase() : p;
+/** as samePath in server/os.ts (this file imports nothing of APAD's) */
+function sameDir(a: string, b: string): boolean { const n = (x: string) => { let p = x.replace(/[\\/]+$/, ""); try { p = realpathSync.native(p); } catch {} return fold(p); }; return n(a) === n(b); }
+/** Do these arguments name THIS folder's program of that role? Another APAD folder's do not count. `cwd` where the
+ *  system tells it (Linux): a relative argument, or a folder renamed while the program ran. null = cannot be told. */
+export function names(args: string[], role: Role, apad: string, cwd: string | null = null): boolean | null {
+  const want = TAIL[role], last = want[want.length - 1], home = role === "swapper" ? upd(apad) : apad; let unsure = false;
+  for (const a of args) {
+    if (fold(basename(a)) !== fold(last)) continue;
+    if (!isAbsolute(a) && !cwd) { unsure = true; continue; }
+    const full = isAbsolute(a) ? a : resolve(cwd!, a); let root = full; for (const _ of want) root = dirname(root);
+    if (fold(join(root, ...want)) !== fold(join(full))) continue;
+    if (sameDir(root, apad) || (cwd && sameDir(cwd, home))) return true;
+  }
+  return unsure ? null : false;
+}
+const words = (line: string) => [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+/** Windows' process table (PowerShell, about a second). Nothing printed = the process has just ended, or belongs to
+ *  another account, which this folder's processes do not; a query that fails ends with an error. Test word `askby:<script>`: that script answers. */
+function query(pid: number): string[] | null {
+  const by = testSet().find((x) => x.startsWith("askby:")); if (by) return [process.execPath, by.slice(6), String(pid)];
+  return WIN ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction Stop).CommandLine`] : null;
+}
+const ASK_MS = 15000;
+/** a live process's arguments at once (/proc), null = not readable, undefined = only a query can tell */
+function direct(pid: number): { args: string[]; cwd: string | null } | null | undefined {
+  if (testSet().includes("nocmd")) return null; // test word: no command line can be read
+  if (query(pid)) return undefined;
+  if (process.platform !== "linux") return null;
+  try { const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); let cwd: string | null = null; try { cwd = readlinkSync(`/proc/${pid}/cwd`); } catch {} return { args, cwd }; } catch { return null; }
+}
+/** For a failed check's detail: a pid's command line now (blocking), or null. */
 export function commandLine(pid: number): string | null {
-  try {
-    if (process.platform === "linux") return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim();
-    if (WIN) { const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction Stop).CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15000 }); return r.status === 0 ? String(r.stdout).trim() : null; }
-  } catch {}
-  return null;
+  const d = direct(pid); if (d !== undefined) return d && d.args.join(" ");
+  const q = query(pid)!, r = spawnSync(q[0], q.slice(1), { encoding: "utf8", windowsHide: true, timeout: ASK_MS }); return r.status === 0 ? String(r.stdout).trim() : null;
 }
-/** `pid` lives and its command line matches; one that could not be asked counts as a match */
-const runsAs = (pid: number, what: RegExp): boolean => { if (!alive(pid)) return false; const c = commandLine(pid); return c === null || what.test(c); };
-const asked = new Map<string, { runs: boolean; until: number }>();
-/** Whether the swapper this journal names still runs: the one answer to that question, here and in the server. Cheap
- *  enough for every status: the command line is asked only while the pid lives, and the answer is kept per journal
- *  and pid: "not the swapper" for good (a pid never becomes it again), "the swapper" for a few seconds (longer where
- *  asking is slow), and at most until the pid is gone. */
-export function swapperRuns(j: Pick<Journal, "swapPid" | "at">): boolean {
-  const pid = j.swapPid; if (!pid || !alive(pid)) return false;
-  const k = `${pid} ${j.at}`, had = asked.get(k), t = Date.now(); if (had && (!had.runs || t < had.until)) return had.runs;
-  const runs = runsAs(pid, /swap\.ts/), end = Date.now();
-  asked.set(k, { runs, until: end + Math.max(3000, 4 * (end - t)) });
-  return runs;
+/** A pid in question: `since` = the last sign of life of what it wrote (the journal, the lock); `of` tells one record
+ *  from the next, so that an answer is never used for another process that got the same pid later. */
+interface Who { pid: number; roles: Role[]; apad: string; of: string; since: number }
+const judge = (w: Who, args: string[] | null, cwd: string | null = null): boolean | null => { if (!args) return null; const r = w.roles.map((x) => names(args, x, w.apad, cwd)); return r.includes(true) ? true : r.includes(null) ? null : false; };
+const asked = new Map<string, { is: boolean | null; until: number; now?: Promise<void> }>();
+const keyOf = (w: Who) => [w.pid, w.roles, w.apad, w.of].join("|");
+// "no" is for good (a pid never becomes that process again); "yes" and "cannot be read" are asked again after a while
+const keep = (w: Who, is: boolean | null, took: number) => { asked.set(keyOf(w), { is, until: is === false ? Infinity : Date.now() + Math.max(3000, 4 * took) }); };
+/** Is that process still the one that wrote the pid? `wait` = a query may block this process (the launcher, the
+ *  swapper); without it the kept answer is used as it is (the server, which refreshes it with refresh()). */
+function is(w: Who, wait: boolean): boolean {
+  if (!alive(w.pid)) return false;
+  const d = direct(w.pid); let a: boolean | null;
+  if (d !== undefined) a = judge(w, d && d.args, d && d.cwd);
+  else {
+    const had = asked.get(keyOf(w));
+    if (wait && !(had && Date.now() < had.until)) { const t = Date.now(), c = commandLine(w.pid); keep(w, judge(w, c === null ? null : words(c)), Date.now() - t); }
+    else if (!wait) void refresh(w);
+    a = asked.get(keyOf(w))?.is ?? null;
+  }
+  return a ?? Math.abs(Date.now() - w.since) < 600_000; // not readable: believed for 10 minutes, then no longer
 }
-/** waits until the journal's swapper has ended, at most `ms` (an exit is not immediate on Windows; a start may follow
- *  the swapper's end closely) */
-function waitGone(j: Journal, ms: number): boolean { for (const t = Date.now(); swapperRuns(j);) { if (Date.now() - t >= ms) return false; sleep(250); } return true; }
+/** Asks again when the kept answer is due, without blocking; resolves when the answer is there. One query at a time per question. */
+function refresh(w: Who): Promise<void> {
+  if (!alive(w.pid) || direct(w.pid) !== undefined) return Promise.resolve();
+  const k = keyOf(w), had = asked.get(k); if (had?.now) return had.now; if (had && Date.now() < had.until) return Promise.resolve();
+  const q = query(w.pid)!, t = Date.now();
+  const now = new Promise<void>((done) => {
+    let out = "", over = false; const end = (c: string | null) => { if (over) return; over = true; clearTimeout(limit); keep(w, judge(w, c === null ? null : words(c)), Date.now() - t); done(); };
+    let c: ReturnType<typeof spawn> | null = null; const limit = setTimeout(() => { end(null); try { c?.kill(); } catch {} }, ASK_MS);
+    try { c = spawn(q[0], q.slice(1), { stdio: ["ignore", "pipe", "ignore"], windowsHide: true }); c.stdout!.on("data", (x) => { out += x; }); c.on("error", () => end(null)); c.on("close", (code) => end(code === 0 ? out.trim() : null)); } catch { end(null); }
+  });
+  if (!(asked.get(k) && asked.get(k)!.until > Date.now())) asked.set(k, { is: had?.is ?? null, until: 0, now });
+  return now;
+}
+const written = (apad: string, j: Journal) => { try { return statSync(jfile(apad)).mtimeMs; } catch { return Date.parse(j.at) || 0; } };
+const swapWho = (apad: string, j: Journal): Who => ({ pid: j.swapPid!, roles: ["swapper"], apad, of: j.at, since: written(apad, j) });
+/** Whether this journal's swapper runs, or is still being started (no pid recorded yet, under 60 s: an update or undo
+ *  in the middle only). The one answer to that question, for a start and for the server (`wait`: see is()). */
+export function swapperRuns(apad: string, j: Journal, wait = true): boolean {
+  if (!j.swapPid) return MID.includes(j.state) && Math.abs(Date.now() - Date.parse(j.at)) < 60_000;
+  return is(swapWho(apad, j), wait);
+}
+/** The server, before it decides: the answers about the journal's swapper and the staging lock's owner brought up to
+ *  date, without blocking. */
+export async function settle(apad: string): Promise<void> {
+  const j = readJournal(apad), o = lockOwner(apad);
+  await Promise.all([j?.swapPid ? refresh(swapWho(apad, j)) : null, o ? refresh(lockWho(apad, o)) : null]);
+}
 
-/** The launcher, before it starts anything: an update that was cut off (no swapper runs) is reversed. A swapper that
- *  is still ending is waited for (at most 20 s); a file another program holds is retried once, then named, and the
+// ---- the next start ----
+export const STILL_SWAPPING = "An update of APAD is still being put in place, so APAD was not started a second time. It starts by itself when the update is done. If it has not after a few minutes, start APAD again.";
+const recoverMs = () => (process.env.APAD_TEST === "1" && Number(process.env.APAD_TEST_RECOVER_WAIT_MS)) || 20000;
+/** The launcher, before it starts anything. It decides only on a journal read after the swapper was seen to be gone
+ *  (a swapper finishes its own work, so what was read before may be over): an update that was cut off is reversed; one
+ *  whose swapper still runs (or is just being started) is waited for, at most 20 s, then `hold`: the program files
+ *  may be half-way, so nothing is started. Also for an update put back or undone whose swapper is still starting the
+ *  server. `say`: one sentence for the user. A program file another program holds is retried once, then named, and the
  *  journal is left as it is, so the next start tries again. */
-export function recover(apad: string): string | null {
-  const j = readJournal(apad);
-  if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return null;
-  if (!waitGone(j, 20000)) return null; // a swapper that runs finishes its own work
+export function recover(apad: string): { say: string | null; hold: boolean } {
+  const NOTHING = { say: null, hold: false }, HOLD = { say: STILL_SWAPPING, hold: true };
+  // a journal that is there but cannot be read at this moment (Windows, while it is replaced) is not "no journal"
+  const look = () => { for (const t = Date.now(); ; sleep(50)) { const j = readJournal(apad); if (j || !exists(jfile(apad)) || Date.now() - t >= 2000) return j; } };
+  const first = look(); if (!first || first.state === "done") return NOTHING;
+  let j = first;
+  for (const t = Date.now(); ;) {
+    const runs = swapperRuns(apad, j), k = look();
+    if (!k) return MID.includes(j.state) ? HOLD : NOTHING;
+    if (k.at !== first.at) return MID.includes(k.state) ? HOLD : NOTHING; // another update began meanwhile: its own swapper's
+    if (k.state === "done") return NOTHING;
+    const same = k.state === j.state && k.swapPid === j.swapPid; j = k;
+    if (!runs && same) break;
+    if (Date.now() - t >= recoverMs()) return HOLD;
+    if (runs) sleep(250);
+  }
+  return { say: MID.includes(j.state) ? putBack(apad, j) : null, hold: false };
+}
+/** An update or undo cut off half-way, put back. The caller knows that no swapper works on it. */
+function putBack(apad: string, j: Journal): string {
   const back = () => { try { reverse(apad, j); return null; } catch (e) { return e; } };
   let err = back(); if (err) { sleep(2000); err = back(); }
   if (err) return err instanceof Locked
@@ -221,12 +313,13 @@ export function recover(apad: string): string | null {
 export async function run(apad: string): Promise<number> {
   const j = readJournal(apad); if (!j || !["swapping", "undoing"].includes(j.state)) return 1;
   j.swapPid = process.pid; saveJournal(apad, j);
-  for (const t = Date.now(); alive(j.pid) && Date.now() - t < 60000;) await new Promise((r) => setTimeout(r, 200));
+  const server = (pid: number) => !!pid && is({ pid, roles: ["server"], apad, of: j.at, since: Date.now() }, true); // this folder's, not whoever has the pid by now
+  for (const t = Date.now(); server(j.pid) && Date.now() - t < 60000;) await new Promise((r) => setTimeout(r, 200));
   // the folder's own record of its server, not only the pid handed over: a server of this folder still running would
   // keep the port, the new server could not start, and the old one would be left without its pid file — nothing changes
   const own = () => { try { return Number(readFileSync(join(j.stateDir, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
-  for (const t = Date.now(); j.kind === "update" && own() && alive(own()) && Date.now() - t < (Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 15000);) await new Promise((r) => setTimeout(r, 200));
-  if (j.kind === "update" && own() && alive(own())) {
+  for (const t = Date.now(); j.kind === "update" && server(own()) && Date.now() - t < (Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 15000);) await new Promise((r) => setTimeout(r, 200));
+  if (j.kind === "update" && server(own())) {
     j.state = "rolledback"; j.steps = []; j.cause = "environment";
     j.error = "Another APAD server of this folder was still running, so nothing was changed. Stop it, then try again."; j.seen = false; saveJournal(apad, j); return 1;
   }
@@ -257,23 +350,47 @@ export async function run(apad: string): Promise<number> {
  *  kept (Retry); any later step failing → a leftover the next stage removes. The portal never offers again the copy
  *  a finished swap put in (status(), by the staging's id), so nothing after `done` is needed for that. */
 export const FINISH = ["done", "staged-record", "staging"] as const;
-/** The staging lock (stage.lock in the update folder, holding its owner's pid): stage() holds it while it writes the
- *  staging folder, the finish while it deletes the leftover one, so a new staging is never deleted under its writer.
- *  Taken without waiting; a lock whose owner has ended is taken over, also when its pid is another program's by now
- *  (an owner is an APAD server or a swapper). Returns its release, or null when another holds it. */
-export function takeStageLock(apad: string): (() => void) | null {
-  const f = join(upd(apad), "stage.lock");
-  try { mkdirSync(upd(apad), { recursive: true, mode: 0o700 }); } catch {}
-  for (let i = 0; i < 2; i++) {
-    try { const fd = openSync(f, "wx", 0o600); try { writeSync(fd, String(process.pid)); } finally { closeSync(fd); } return () => { try { if (readFileSync(f, "utf8").trim() === String(process.pid)) rmSync(f, { force: true }); } catch {} }; }
-    catch (e) {
-      if ((e as any)?.code !== "EEXIST") return null;
-      let p = 0; try { p = Number(readFileSync(f, "utf8").trim()) || 0; } catch {}
-      if (p && p !== process.pid && runsAs(p, /server[\\/]main\.ts|swap\.ts/)) return null;
-      try { rmSync(f, { force: true }); } catch { return null; } // its owner ended without letting go
+// ---- the staging lock ----
+// stage() holds it while it writes the staging folder, the finish while it deletes the leftover one, so a new staging
+// is never deleted under its writer. It is a folder, `stage.lock`, holding one empty file named after its owner:
+// <pid>-<time>-<random>. Every step is one file-system operation that has one winner on any file system (exFAT has no
+// hard links), and none can undo another taker's:
+//   taken     the owner's own folder, its file already inside, renamed to stage.lock: refused while that holds a file,
+//             so a lock is never there without its owner, and an empty one is a left one;
+//   taken over  the dead owner's file deleted by its name (a new owner's has another), then the empty folder;
+//   released  the same, by the owner's own name only.
+const lockDir = (apad: string) => join(upd(apad), "stage.lock");
+const OWNER = /^(\d+)-(\d+)-[0-9a-f]+$/;
+interface Owner { name: string; pid: number; at: number }
+function lockOwner(apad: string): Owner | null { try { for (const n of readdirSync(lockDir(apad))) { const m = OWNER.exec(n); if (m) return { name: n, pid: Number(m[1]), at: Number(m[2]) }; } } catch {} return null; }
+const lockWho = (apad: string, o: Owner): Who => ({ pid: o.pid, roles: ["server", "swapper"], apad, of: o.name, since: o.at });
+const mine = new Set<string>(); // the locks this process holds
+const tryFs = (f: () => void) => { try { f(); } catch {} };
+export type StageLock = { release: () => void } | { held: true } | { error: Error };
+/** `held`: an APAD server or swapper of this folder has it. `error`: it could not be written (a full or read-only
+ *  drive, no access). `wait`: see is(). */
+export function takeStageLock(apad: string, wait = true): StageLock {
+  const D = lockDir(apad), name = `${process.pid}-${Date.now()}-${randomBytes(8).toString("hex")}`, own = `${D}.${name}`;
+  const gone = (n: string) => { tryFs(() => unlinkSync(join(D, n))); tryFs(() => rmdirSync(D)); };
+  try { mkdirSync(upd(apad), { recursive: true, mode: 0o700 }); mkdirSync(own, { mode: 0o700 }); writeFileSync(join(own, name), "", { flag: "wx", mode: 0o600 }); }
+  catch (e) { tryFs(() => rmSync(own, { recursive: true, force: true })); return { error: e as Error }; }
+  try {
+    for (const n of readdirSync(upd(apad))) { const m = n.startsWith("stage.lock.") ? OWNER.exec(n.slice(11)) : null; if (m && !alive(Number(m[1]))) tryFs(() => rmSync(join(upd(apad), n), { recursive: true, force: true })); } // a taker that was cut off
+    for (const t = Date.now(); ;) {
+      let err: Error;
+      try { renameSync(own, D); mine.add(name); return { release: () => { mine.delete(name); gone(name); } }; } catch (e) { err = e as Error; }
+      const o = lockOwner(apad);
+      if (o && (mine.has(o.name) || (o.pid !== process.pid && is(lockWho(apad, o), wait)))) return { held: true };
+      if (o) gone(o.name);
+      else { // empty: left by a release or a takeover (a file in its place, or a stray one inside, is not a lock)
+        tryFs(() => { if (!statSync(D).isDirectory()) unlinkSync(D); });
+        tryFs(() => { for (const n of readdirSync(D)) if (!OWNER.test(n)) rmSync(join(D, n), { recursive: true, force: true }); });
+        tryFs(() => rmdirSync(D));
+      }
+      if (Date.now() - t >= 2000) return { error: err };
+      if (Date.now() - t > 50) sleep(10); // Windows: something holds the folder for a moment
     }
-  }
-  return null;
+  } finally { if (!mine.has(name)) tryFs(() => rmSync(own, { recursive: true, force: true })); }
 }
 async function finish(apad: string, j: Journal, fail: (msg: string, file?: string, cause?: Journal["cause"], errno?: string) => Promise<number>): Promise<number> {
   const U = upd(apad);
@@ -286,8 +403,9 @@ async function finish(apad: string, j: Journal, fail: (msg: string, file?: strin
   try { for (const step of FINISH) {
     if (step === "staged-record") { // the leftover's deletion: under the staging lock, or left to the stage that holds it
       const slow = testSet().find((x) => x.startsWith("slowclean:")); if (slow) sleep(Number(slow.slice(10)) * 1000);
-      unlock = takeStageLock(apad);
-      if (!unlock) { log("staged-record, staging: left for the next stage (a new version is being staged)"); break; }
+      const l = takeStageLock(apad);
+      if (!("release" in l)) { log(`staged-record, staging: left for the next stage (${"error" in l ? `the staging lock could not be written: ${l.error.message}` : "a new version is being staged"})`); break; }
+      unlock = l.release;
     }
     try { testFail(step); steps[step](); }
     catch (e) {
@@ -309,8 +427,7 @@ async function crashed(apad: string, e: unknown): Promise<number> {
   log(`stopped by an error: ${(e as Error)?.stack ?? e}`);
   try {
     const j = readJournal(apad); if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return 1;
-    killTree(started); j.swapPid = 0; saveJournal(apad, j);
-    recover(apad);
+    killTree(started); putBack(apad, j); // this process is its swapper: a start meanwhile waits for it
     const k = readJournal(apad); if (!k) return 1;
     const c = causeOf(e); k.error = `The update stopped with an error (${String((e as Error)?.message ?? e).split("\n")[0]}); the previous version is back.`; k.cause = c.cause; if (c.errno) k.errno = c.errno; saveJournal(apad, k);
     await startServer(apad, k);

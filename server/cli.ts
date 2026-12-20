@@ -105,9 +105,11 @@ function migrate(): void {
   where.fresh(APAD_DIR);
 }
 /** D60: a daily APAD whose handover from the development folder was interrupted finishes it first. */
-/** D60 update core: an update or undo that was cut off (no swapper runs any more) is put back before anything starts. */
-async function recoverUpdate(): Promise<void> {
-  try { const m = (await import("../tools/swap")).recover(APAD_DIR); if (m) console.error(`apad: ${m}`); } catch (e) { console.error(`apad: the interrupted update could not be checked (${(e as Error).message})`); }
+/** D60 update core: an update or undo that was cut off (no swapper runs any more) is put back before anything starts.
+ *  Returns why nothing may be started now (the swap still runs: the program files may be half-way), or null. */
+async function recoverUpdate(): Promise<string | null> {
+  try { const r = (await import("../tools/swap")).recover(APAD_DIR); if (r.hold) return r.say; if (r.say) console.error(`apad: ${r.say}`); } catch (e) { console.error(`apad: the interrupted update could not be checked (${(e as Error).message})`); }
+  return null;
 }
 async function finishHandover(): Promise<void> {
   const H = await import("../tools/handover");
@@ -134,7 +136,10 @@ async function cmdStart(a: string[]): Promise<number> {
   try {
     const r = await running(); // another launcher started it while this one waited
     if (r) { say(`apad: already running (pid ${r.pid}) — login URL in ${rel(join(r.state, "url"))}`); return 0; }
-    await recoverUpdate(); await finishHandover(); migrate();
+    const hold = await recoverUpdate(), r2 = await running(); // the swap waited for has started the server itself
+    if (r2) { say(`apad: already running (pid ${r2.pid}) — login URL in ${rel(join(r2.state, "url"))}`); return 0; }
+    if (hold) { say(`apad: ${hold}`); return 1; }
+    await finishHandover(); migrate();
     const sw = switchRuntime();
     if (a[0] === "-d") {
       let p = startDetached(a.slice(1)), up = await waitUrl(p, 5000);
@@ -190,7 +195,10 @@ async function cmdOpen(): Promise<number> {
     if (noexecAt(APAD_DIR)) {
       await gui("error", "APAD cannot run from here", "Programs cannot run from the drive this APAD folder is on (it is mounted without permission to run programs). Copy the APAD folder onto this computer, for example into your home folder, and double-click APAD there.", W().launch); return 1;
     }
-    await recoverUpdate(); await finishHandover(); migrate();
+    const hold = await recoverUpdate(), r2 = await running(); // the swap waited for has started the server itself
+    if (r2) return (await openBrowser(r2.state)) ? 0 : 1;
+    if (hold) { await gui("info", "APAD is being updated", hold, W().launch); return 1; }
+    await finishHandover(); migrate();
     // an invalid config → the portal opens in safe mode and shows the repair path
     const sw = switchRuntime();
     const modeNow = () => Bun.spawnSync([BUN, join(APAD_DIR, "server", "doctor.ts"), "check-config"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0 ? [] : ["--safe"];

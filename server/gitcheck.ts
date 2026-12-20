@@ -17,8 +17,8 @@ export interface GitState {
   branch: string | null; upstream: string | null; ahead: number; behind: number; dirty: number;
   /** the newest commit on the server's side when behind */
   latest: { hash: string; subject: string; author: string; at: number
-  detail?: string; // state "unknown": what git said (for the log)
 } | null;
+  detail?: string; // state "unknown": what git said (for the log)
   /** the server could not be asked this time (then the counts are as of the last successful fetch) */
   reach: null | { kind: "offline" | "auth" | "notfound" | "blocked" | "unsafe" | "other"; detail: string };
   fetchedAt: number | null;
