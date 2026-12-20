@@ -2218,6 +2218,7 @@
   }
   function showPortFilter(r) {
     if (r.state === "unavailable") { $("pf-box").hidden = true; pfState = ""; pfWait = 0; pfWant = null; pfStore(null); return; }
+    if (!pfWant && r.state !== pfState) pfResult(""); // what a refused press was told is over with the state it was told in
     if (pfWant && r.state !== "working") {
       if (r.state !== "waiting") { // the other states say themselves that it did not work
         const done = pfWant.on ? r.state === "on" : r.state === "off";
@@ -2251,7 +2252,7 @@
     const n = pfPress = ++pfAsked; pfLost = pfFailed = 0;
     try { const r = await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on }), signal: AbortSignal.timeout(8000) }); if (n === pfPress) showPortFilter(r); }
     catch (e) {
-      if (e.status || e.message === "unauthorized") { pfWant = null; pfStore(null); pfResult(e.status ? e.message : ""); $("pf-go").disabled = false; return; }
+      if (e.status || e.message === "unauthorized") { pfWant = null; pfStore(null); pfResult(e.status ? e.message : ""); $("pf-go").disabled = false; if (e.status) { pfWait = 3000; pfAgain(); } return; } // refused: something else is at work, so the card looks again
       // cut off before the answer: APAD may have got the press or not, and the next answer tells
       pfShow("working", "This page lost its connection before APAD answered. The page keeps trying, and the result then shows here. Still nothing after a minute? Reload this page."); pfWait = 1000; pfAgain();
     }

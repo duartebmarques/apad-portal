@@ -174,7 +174,7 @@ function take(w: World): (() => void) | null {
  *  work; left = the boot in which taking it back failed (a restart of the machine clears what was left);
  *  step = the switch under way, written down before each step: what a new server has to finish. do: on | off (the
  *  user's) | undo (of a switch on that failed). at: asked (nothing done) | files (being placed) | restart (asked of the
- *  service, whose watcher was `from` until then). No step = nothing under way. */
+ *  service). from: the watcher's process when the step was written. No step = nothing under way. */
 interface Step { do: "on" | "off" | "undo"; at: "asked" | "files" | "restart"; boot: string; t: number; from?: string }
 interface Rec { on: boolean; exposed: number[]; tried?: { boot: string; list: string }; failed?: boolean; left?: string; step?: Step }
 export type State = Seen | "waiting" | "working" | "needs-admin" | "stuck";
@@ -204,11 +204,11 @@ export const SENTENCE: Record<State, string> = {
 export const OPENED = "A port opened on purpose is one that was let through to your browser, for example for a web server on this device.";
 /** "on" with ports opened on purpose besides APAD's own */
 export const ON_WITH_OPENED = `Android asks only about APAD's page and the ports opened on purpose. ${OPENED}`;
-/** "waiting" with what is known now: the programs' names, or that none is left; `live` = an earlier list is in effect meanwhile */
-export function waitingText(names: string[], open: boolean, live = false): string {
+/** "waiting" with what is known now: the programs' names, or that none is left; `live` = whose earlier list is in effect meanwhile: this APAD's (its ports opened on purpose change) or another's */
+export function waitingText(names: string[], open: boolean, live: "" | "own" | "other" = ""): string {
   const shown = names.slice(0, 3).map((n) => `“${n}”`), more = names.length - shown.length, all = more > 0 ? [...shown, `${more} more`] : shown;
   const who = all.length ? `${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)} have` : `${all[0]} has`} ended` : "another program on this device has ended";
-  return (live ? "The questions have stopped, and a change to the ports opened on purpose is still to come. " : "") + (!open ? SENTENCE.waiting.replace(/^.*?30 seconds\./, "Nothing to do: the other program has ended, and APAD finishes this within 30 seconds.") : SENTENCE.waiting.replace("another program on this device has ended", who));
+  return (live === "own" ? "The questions have stopped, and a change to the ports opened on purpose is still to come. " : live ? "The questions have stopped for another APAD page, not yet for this one. " : "") + (!open ? SENTENCE.waiting.replace(/^.*?30 seconds\./, "Nothing to do: the other program has ended, and APAD finishes this within 30 seconds.") : SENTENCE.waiting.replace("another program on this device has ended", who));
 }
 /** In words, what of a record could not be used: how many, why, what follows; `detail` = which. */
 export function leftOut(over: number[], bad: number): { note: string; detail: string } {
@@ -261,7 +261,7 @@ export class PortFilter {
   get applies() { return this.w.android; }
   private sentence(state: State, ports: number[]): string {
     if (state === "on" && ports.length > 1) return ON_WITH_OPENED;
-    if (state === "waiting") { const o = othersOpen(this.w, allowList(ports)); return waitingText(programs(this.w, [...o.values()]), o.size > 0, status(ports, this.w) !== "off"); }
+    if (state === "waiting") { const o = othersOpen(this.w, allowList(ports)), now = watcher(this.w)?.list; return waitingText(programs(this.w, [...o.values()]), o.size > 0, !now ? "" : now.split(",").includes(String(this.own())) ? "own" : "other"); }
     if (state === "stuck") { const r = this.rec(); return r.failed ? STUCK.on : r.on ? STUCK.live : STUCK.off; }
     return SENTENCE[state];
   }
@@ -297,13 +297,13 @@ export class PortFilter {
     this.timer = setTimeout(() => { if (this.busy) return; if (this.rec().on) void this.run(() => this.applyNow()); else this.waiting = false; }, this.retryMs); (this.timer as any).unref?.();
   }
   private save(more: Partial<Rec>) { saveRec(this.file, { ...this.rec(), ...more }); }
-  private step(what: Step["do"], at: Step["at"], more: Partial<Step> = {}): Step { return { do: what, at, boot: bootId(this.w), t: Date.now(), ...more }; }
+  private step(what: Step["do"], at: Step["at"]): Step { return { do: what, at, boot: bootId(this.w), t: Date.now(), from: watcher(this.w)?.pid ?? "" }; }
   private async applyNow() {
     if (this.timer) clearTimeout(this.timer); this.timer = null;
     const ports = this.ports(), r = await apply(ports, this.w, (at) => {
       try {
         if (at === "undo") this.save({ step: this.step("undo", "asked") });
-        else this.save({ step: this.step("on", at, at === "restart" ? { from: watcher(this.w)?.pid ?? "" } : {}), ...(at === "restart" ? { tried: { boot: bootId(this.w), list: allowList(ports) } } : {}) });
+        else this.save({ step: this.step("on", at), ...(at === "restart" ? { tried: { boot: bootId(this.w), list: allowList(ports) } } : {}) });
       } catch (e) { this.log(`apad: port requests: ${(e as Error).message}`); throw e; }
     });
     this.admin = r === "needs-admin" ? false : r === "waiting" ? this.admin : true;
@@ -331,14 +331,22 @@ export class PortFilter {
     const r = this.rec(); if (!this.w.android || !r.on && !r.step || !r.step && status(this.ports(), this.w) === "on") return Promise.resolve();
     return this.run(() => this.resume());
   }
+  /** A whole filter with a list that is not this APAD's, started after the step was written: another copy's, put there since. */
+  private replaced(r: Rec): boolean {
+    const t = watcher(this.w); if (!t?.list || t.pid === r.step?.from) return false; // the same watcher as before: what this switch found there
+    return t.list !== r.tried?.list && t.list !== allowList(this.ports()) && rd(this.w.root + WRAPPER) === wrapperText(t.list);
+  }
   private async resume() {
     const r = this.rec(), boot = bootId(this.w), s = r.step, list = allowList(this.ports()); // read now: the server before may have ended its work meanwhile
     if (s) this.log(`apad: port requests on this device: a switch (${s.do}) was cut off at "${s.at}"${s.boot === boot ? "" : " before this machine restarted"}; finishing it`);
+    const tried = r.tried?.boot === boot ? r.tried.list : null, restarted = s?.at === "restart" && s.boot === boot && tried;
+    const came = restarted && await settled(this.w, tried); // its own time first, then a judgement
+    if (s && s.boot === boot && this.replaced(r)) { // the user's later choice, made in the other copy: left as it is, and not tried again in this boot
+      this.log("apad: port requests on this device: another copy of APAD has switched since; left as it is");
+      return this.save({ step: undefined, ...(s.do === "on" ? { tried: { boot, list } } : { on: false, failed: s.do === "undo" || undefined, left: undefined }) }); }
     if (s && s.do !== "on") { if (s.boot === boot) return this.finish(s.do, true); return this.save({ step: undefined, on: false, failed: s.do === "undo" || undefined, left: undefined }); } // the restart took everything away
     if (!r.on) { if (s) this.save({ step: undefined }); return; }
-    const tried = r.tried?.boot === boot ? r.tried.list : null;
-    if (s?.at === "restart" && s.boot === boot && tried) {
-      const came = await settled(this.w, tried);
+    if (restarted) {
       if (!came && watcher(this.w)?.pid !== s.from) return this.finish("undo", true); // it did restart, and without the filter; the same watcher as before: never restarted
     } else if (!s && tried === list) {
       const seen = status(this.ports(), this.w); if (seen !== "ineffective" || await settled(this.w, list)) return; // off, differs: changed since, by someone; left as it is
