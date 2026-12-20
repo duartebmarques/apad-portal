@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { makeCopy } from "../server/copy";
 import { MANIFEST_NAME as MF, where } from "../server/layout";
-import { alive, type Journal, readJournal, saveJournal, upd } from "./swap";
+import { alive, type Journal, Locked, readJournal, saveJournal, upd, whyNot } from "./swap";
 import { startTestServer } from "./test-server";
 import { testPort } from "./test-port";
 
@@ -19,7 +19,7 @@ const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
 
 export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
   const { b, check, shot } = o, S = join(o.tmp, "update page"), A = join(S, "APAD"), B = join(S, "newer APAD"), home = join(S, "home"), root = join(S, "projects"), lock = join(S, "held.txt");
-  for (const d of [home, root, join(S, "claudecfg")]) mkdirSync(d, { recursive: true });
+  for (const d of [home, root, join(S, "claudecfg"), join(root, "demo")]) mkdirSync(d, { recursive: true });
   for (const d of [A, B]) { const r = makeCopy(d, {}); if (!r.ok) { check("update page: the test's two APAD folders are made", false, r.error); return; } }
   const list = (d: string) => JSON.parse(readFileSync(join(d, MF), "utf8")), save = (d: string, m: unknown) => writeFileSync(join(d, MF), JSON.stringify(m, null, 1) + "\n");
   const as = (d: string, version: string) => save(d, { ...list(d), version, committed: "" }); // the folder as that version
@@ -56,54 +56,69 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const askIs = (re: string) => `document.getElementById('ask').open && ${re}.test(document.getElementById('ask-text').textContent)`;
     const form = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();document.getElementById('upd-adv').open=true;document.getElementById('upd-folder').click();return 1})()`);
     const ready = async (p: Page, re: string) => { await form(p); await p.waitFor(`!document.getElementById('updf-ready').hidden && ${re}.test(document.getElementById('updf-ready-text').textContent)`, 8000); return text(p, "updf-ready-text"); };
+    const looked = async () => { for (let i = 0; i < 100; i++) { const c = await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json().catch(() => ({})) as any; if (c.version) break; await Bun.sleep(200); } }; // the server's look at Claude Code has ended
     const p = await open(); // the look at Claude Code after a start ends with a message to every page, which would carry the result too: after it
-    for (let i = 0; i < 100; i++) { const c = await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json().catch(() => ({})) as any; if (c.version) break; await Bun.sleep(200); }
+    await looked();
     await Bun.sleep(2500);
-    const early = await seen(p); saveJournal(A, { ...placed, state: "done" });
-    const told = await p.waitFor(noteIs("/APAD was updated to version 2026-01-10 aaaaaaa/"), 10000);
-    check("update page: a page that was open before the update was recorded as done is told the result by itself", early.text === "" && told, JSON.stringify({ early, told }));
+    const early = await seen(p);
+    writeFileSync(join(upd(A), "journal.json"), "{"); await Bun.sleep(1500); // as on Windows while the swapper replaces it: there, but not readable for a moment
+    saveJournal(A, { ...placed, state: "done" });
+    const told = await p.waitFor(noteIs("/APAD is now version 2026-01-10 aaaaaaa/"), 10000);
+    check("update page: a page that was open before the update was recorded as done is told the result by itself, also when the record could not be read for a moment", early.text === "" && told, JSON.stringify({ early, told }));
     await press(p, "#updnote button", "OK"); await p.waitFor(`document.getElementById('updnote').hidden`, 8000); swapping.kill(); await swapping.exited;
 
     // ---- the form: an older version, the same one (with and without files to repair), a newer one; no answer ----
     const says: Record<string, string[]> = {};
     for (const [k, v] of [["older", "2026-01-09 bbbbbbb"], ["same", "2026-01-10 aaaaaaa"], ["newer", "2026-01-11 ccccccc"]]) {
-      await stage(v); const line = await ready(p, `/^Version ${v}/`); await shot(p, `update-form-${k}`);
-      await p.click("#updf-go"); await p.waitFor(askIs(`/${v}/`), 8000); const q = await text(p, "ask-text"); await p.click("#ask-no"); says[k] = [line, q];
+      await stage(v); const line = await ready(p, `/^Version ${v}/`), go = [await text(p, "updf-go"), await text(p, "upd-apply")].join("|"); await shot(p, `update-form-${k}`);
+      await p.click("#updf-go"); await p.waitFor(askIs(`/${v}/`), 8000); const q = await text(p, "ask-text"); await p.click("#ask-no"); says[k] = [line, q, go];
     }
-    pageIs(oldPage); await stage("2026-01-10 aaaaaaa"); const nothing = await ready(p, "/nothing to update/"); pageIs(newPage);
-    check("update page: the version that is ready is named as an older one, as the one already running (with or without files to repair) or as a new one, in the form and in the question, which names it",
-      /older than this APAD \(version 2026-01-10 aaaaaaa\)/.test(says.older[0]) && /^Version 2026-01-09 bbbbbbb is older than this APAD/.test(says.older[1]) && /the version this APAD already is, but some program files differ/.test(says.same[0]) && /2026-01-10 aaaaaaa is the version this APAD already is\. .*again\?/.test(says.same[1])
-      && /^Version 2026-01-11 ccccccc is ready/.test(says.newer[0]) && /put version 2026-01-11 ccccccc in place\?/.test(says.newer[1]) && /nothing to update/.test(nothing), JSON.stringify({ ...says, nothing }));
+    pageIs(oldPage); await stage("2026-01-10 aaaaaaa"); const nothing = await ready(p, "/nothing to update/"), noGo = [await text(p, "updf-go"), await text(p, "upd-apply")].join("|"); pageIs(newPage);
+    check("update page: the version that is ready is named as an older one, as the one already running (with or without files to repair) or as a new one, in the form, on its button (none when there is nothing to do) and in the question, which names it",
+      /older than this APAD \(version 2026-01-10 aaaaaaa\)/.test(says.older[0]) && /^Version 2026-01-09 bbbbbbb is older than this APAD/.test(says.older[1]) && /the version this APAD already is, but some program files differ/.test(says.same[0]) && /2026-01-10 aaaaaaa is the version this APAD already is\. .*in again\?/.test(says.same[1])
+      && /^Version 2026-01-11 ccccccc is ready/.test(says.newer[0]) && /update to version 2026-01-11 ccccccc\?/.test(says.newer[1]) && /nothing to update/.test(nothing)
+      && noGo === "|" && says.older[2] === "Put the older version in|Put the older version in" && says.same[2] === "Repair program files|Repair program files" && says.newer[2] === "Restart to update|Restart to update", JSON.stringify({ ...says, nothing, noGo }));
     await p.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).includes('/api/update/stage')?Promise.reject(new TypeError('Failed to fetch')):f(u,o);document.getElementById('updf-source').value='x';document.getElementById('updf-check').click();return 1})()`);
-    await p.waitFor(`!document.getElementById('updf-check').disabled && document.getElementById('updf-msg').textContent`, 8000); const msg = await text(p, "updf-msg"); await shot(p, "update-form-not-answering");
-    check("update page: Copy and check it while APAD does not answer (it is restarting) says so in plain words, never the browser's own", /^APAD is not answering\./.test(msg) && !/fetch/i.test(msg), msg);
+    await p.waitFor(`!document.getElementById('updf-check').disabled && document.getElementById('updf-msg').textContent`, 8000); const msg = await text(p, "updf-msg"), near = await p.ev(`(()=>{const m=document.getElementById('updf-msg'),c=document.getElementById('updf-check'),a=m.getBoundingClientRect(),b=c.getBoundingClientRect();return a.top>=b.bottom&&a.top-b.bottom<40&&getComputedStyle(m).fontSize==='14px'&&m.className==='n-warn'})()`); await shot(p, "update-form-not-answering");
+    check("update page: Copy and check it while APAD does not answer (it is restarting) says so in plain words right under the button, never the browser's own", near === true && /^APAD is not answering\./.test(msg) && !/fetch/i.test(msg), msg);
     await p.ev(`window.fetch=window.__f;1`);
 
     // ---- a failed update: there by itself, above every other notice, also in a page opened later ----
     await stage("2026-01-11 ccccccc"); writeFileSync(lock, HELD);
-    await ready(p, "/ccccccc/"); await p.click("#updf-go"); await p.waitFor(askIs("/place\\?/"), 8000); await p.click("#ask-yes");
-    const failed = await p.waitFor(noteIs("/in use by another program/"), 60000), first = await seen(p);
-    const topSays = `document.getElementById('topnote').getClientRects().length && /settings have errors/.test(document.getElementById('topnote').textContent)`;
-    writeFileSync(cfg, settings.replace(/- port: \d+/, "- port: not-a-port")); await p.waitFor(topSays, 15000); // another notice that stays: a mistake in the settings
-    const with2 = await seen(p), q = await open(); await q.waitFor(topSays, 10000); await q.waitFor(`document.getElementById('getstarted').getClientRects().length`, 10000);
+    const made = await fetch(s.base + "/api/sessions", { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(root, "demo") }) }); // a session the restart pauses
+    await ready(p, "/ccccccc/"); await p.click("#updf-go"); await p.waitFor(askIs("/ccccccc\\?/"), 8000); await p.click("#ask-yes");
+    const waits = await p.waitFor(noteIs("/Updating APAD.*version 2026-01-11 ccccccc in place.*comes back by itself/"), 4000); await shot(p, "update-waiting");
+    const failed = await p.waitFor(noteIs("/Update did not go in/"), 60000); await p.waitFor(noteIs("/1 session was paused/"), 8000); const first = await seen(p);
+    const topSays = `document.getElementById('topnote').getClientRects().length && /settings have errors/.test(document.getElementById('topnote').textContent)`, listUp = `document.getElementById('getstarted').getClientRects().length`;
+    writeFileSync(cfg, settings.replace(/- port: \d+/, "- port: not-a-port")); for (let i = 0; i < 75; i++) { const x = await (await fetch(s.base + "/api/info", { headers: { authorization: `Bearer ${s.token}` } })).json() as any; if (x.configErrors?.length) break; await Bun.sleep(200); } // another notice that stays: a mistake in the settings
+    await looked(); await Bun.sleep(1000); const with2 = await seen(p), q = await open(); await q.waitFor(noteIs("/Update did not go in/"), 10000); await Bun.sleep(1000);
     const later = await seen(q); await shot(q, "update-failed-first");
-    const good = (x: typeof first) => x.text === `${HELD} is in use by another program. Close it, then choose Retry.` && x.buttons?.join() === "Retry,OK" && x.free === true && x.below === true;
-    check("update page: a failed update says why, with Retry, by itself after the restart, above the settings notice and the Get started list, also in a page opened later", failed && good(first) && good(with2) && with2.under!.includes("topnote") && good(later) && later.under!.join() === "topnote,getstarted", JSON.stringify({ failed, first, with2, later, top: await text(q, "topnote") }));
+    const WHY = `${whyNot("2026-01-10 aaaaaaa", new Locked(HELD, join(A, "web", "index.html")))} 1 session was paused; resume it from the list of sessions.`;
+    const good = (x: typeof first) => x.text === WHY && x.buttons?.join() === "Retry,OK" && x.free === true && x.under!.length === 0;
+    check("update page: while APAD restarts the page says so; a failed update then says what is so now, why, what to do and which sessions were paused, with Retry, by itself, and stands alone while another notice and the Get started list wait, also in a page opened later", made.ok && waits && failed && good(first) && good(with2) && good(later), JSON.stringify({ session: made.status, waits, failed, first, with2, later }));
+    await q.viewport(390, 844, 2, true); await Bun.sleep(400);
+    const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.querySelector('#home h2').getBoundingClientRect();return [Math.round(n.left),Math.round(innerWidth-n.right),h.top>=n.bottom]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
+    check("update page: on a phone the result takes the full width, and the home page's heading starts under it", JSON.stringify(phone) === "[12,12,true]", JSON.stringify(phone));
+    await press(p, "#updnote button", "OK"); const waited = await p.waitFor(`${topSays} && ${listUp}`, 10000);
     writeFileSync(cfg, settings); rmSync(lock, { force: true }); await p.waitFor(`!(${topSays})`, 15000);
+    await p.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`);
+    const kept = await p.waitFor(`document.getElementById('upd-retry').getClientRects().length && /^The last update did not go in\\. APAD was not updated/.test(document.getElementById('upd-failed-text').textContent) && /did not go in/.test(document.getElementById('nav-update').textContent)`, 8000); await shot(p, "update-page-after-ok");
+    check("update page: after OK the notices that waited are there, and the Update page still says that the last update did not go in, with Retry", waited && kept, JSON.stringify({ waited, kept }));
 
-    // ---- another copy made ready while the question is open: refused; asked again, it is named and goes in ----
-    await press(p, "#updnote button", "Retry"); const asked = await p.waitFor(askIs("/version 2026-01-11 ccccccc/"), 8000);
+    // ---- another copy made ready while the question is open: refused, named, and one button goes on with it ----
+    await p.click("#upd-retry"); const asked = await p.waitFor(askIs("/version 2026-01-11 ccccccc/"), 8000);
     await stage("2026-01-12 ddddddd"); const before = pidNow(); await p.click("#ask-yes");
-    const refused = await p.waitFor(`/^The version that was ready has been replaced/.test(document.getElementById('topnote').textContent)`, 10000), still = pidNow() === before && readJournal(A)?.state === "rolledback"; await shot(p, "update-refused-other");
-    const refusal = await text(p, "topnote");
-    await press(p, "#topnote button", "Restart to update"); const named = await p.waitFor(askIs("/version 2026-01-12 ddddddd/"), 8000);
-    check("update page: another version made ready while the question is open is not put in: refused in a sentence, and asked again by its name", asked && refused && still && named, JSON.stringify({ asked, refused, still, named, refusal }));
-    await p.click("#ask-yes");
-    const done = await p.waitFor(noteIs("/APAD was updated to version 2026-01-12 ddddddd/"), 60000), d1 = await seen(p), other = await q.waitFor(noteIs("/APAD was updated to version/"), 30000); await shot(p, "update-done");
+    const refused = await p.waitFor(noteIs("/Update not started.*has been replaced in the meantime, so nothing was changed\\. Now version 2026-01-12 ddddddd is ready/"), 10000), still = pidNow() === before && readJournal(A)?.state === "rolledback"; await shot(p, "update-refused-other");
+    const refusal = await seen(p); await press(p, "#updnote button", "Update to version 2026-01-12 ddddddd");
+    const done = await p.waitFor(noteIs("/APAD is now version 2026-01-12 ddddddd/"), 60000), d1 = await seen(p), other = await q.waitFor(noteIs("/APAD is now version/"), 30000); await shot(p, "update-done");
+    check("update page: another version made ready while the question is open is not put in: refused in a sentence that names it, and one button puts it in without asking again", asked && refused && still && done, JSON.stringify({ asked, refused, still, done, refusal }));
     const fresh = await p.ev(`[...document.childNodes].some((n)=>n.nodeType===8&&'${MARK}'.includes(n.data))`);
     await press(p, "#updnote button", "OK"); const gone = await p.waitFor(`document.getElementById('updnote').hidden`, 8000), goneThere = await q.waitFor(`document.getElementById('updnote').hidden`, 8000);
-    const r = await open(); await r.waitFor(`document.getElementById('getstarted').getClientRects().length`, 10000); const none = (await seen(r)).text === "";
-    check("update page: a finished update says so with Undo, by itself, in every open page, on the new version's page; after one OK it is gone there and in a page opened later", done && d1.buttons?.join() === "OK,Undo last update" && d1.free === true && d1.below === true && other && fresh === true && gone && goneThere && none, JSON.stringify({ done, d1, other, fresh, gone, goneThere, none }));
+    const r = await open(); await r.waitFor(listUp, 10000); const none = (await seen(r)).text === "";
+    check("update page: a finished update says so with Undo (and what it does), by itself, in every open page, on the new version's page; after one OK it is gone there and in a page opened later", d1.buttons?.join() === "OK,Undo last update" && /Undo last update brings version 2026-01-10 aaaaaaa back and restarts APAD again/.test(d1.text) && d1.free === true && other && fresh === true && gone && goneThere && none, JSON.stringify({ d1, other, fresh, gone, goneThere, none }));
+    await p.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await p.waitFor(`document.getElementById('upd-undo').getClientRects().length`, 8000); await p.click("#upd-undo");
+    const undoAsked = await p.waitFor(askIs("/restarts again and puts version 2026-01-10 aaaaaaa back/"), 8000); await p.click("#ask-yes"); const undone = await p.waitFor(noteIs("/Update undone.*back on version 2026-01-10 aaaaaaa/"), 60000);
+    check("update page: Undo says that APAD restarts again and which version comes back, and it does", undoAsked && undone, JSON.stringify({ undoAsked, undone, note: await seen(p) }));
   } catch (e) { check("update page: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     swapping.kill();

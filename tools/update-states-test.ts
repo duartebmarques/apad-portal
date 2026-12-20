@@ -77,7 +77,7 @@ try {
         await core.waitFinished(D, 300); // as the routes do
         if (who === "status") { const c = core.status(D); got = c.busy ? "busy" : c.interrupted === CUT ? "interrupted" : c.interrupted ? String(c.interrupted) : "free"; }
         else if (who === "stage") { const r = await core.stage(src, D); got = r.ok ? "ok" : String(r.error); }
-        else got = (who === "apply" ? core.apply([], P.dead, D, core.status(D).staged?.id) : core.undo([], P.dead, D)) ?? "ok";
+        else got = (who === "apply" ? core.apply([], P.dead, D, core.status(D).staged?.id) : core.undo([], P.dead, D, core.status(D).last?.at)) ?? "ok";
       }
       asks++; if (got !== want[who]) wrong.push(`${state} / ${name} / ${who}: ${got} (wanted ${want[who]})`);
     }
@@ -126,7 +126,7 @@ try {
     await Promise.all(([["the server it was told to wait for", P.unrelated, 0], ["apad.pid", P.dead, P.unrelated], ["apad.pid, another folder's server", P.dead, P.otherServer], ["apad.pid, this folder's server", P.dead, -1]] as const).map(async ([what, pid, own], i) => {
       const d = folder(`swap ${i}`, "new\n"), st = join(d, "PERSONAL", "state"), mine = own === -1 ? run(sleeper, asServerOf(d)).pid : own; if (mine) { await started(mine, "sleeper.ts"); put(join(st, "apad.pid"), `${mine}\n`); } mkdirSync(join(d, "PERSONAL", "update"), { recursive: true });
       writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "n", fromVersion: "o", pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
-      const t = Date.now(), done = await Promise.race([SW.run(d).then(() => true), Bun.sleep(40000).then(() => false)]), k = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))), said = /still running, so nothing was changed/.test(k.error ?? "");
+      const t = Date.now(), done = await Promise.race([SW.run(d).then(() => true), Bun.sleep(40000).then(() => false)]), k = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))), said = /Another APAD of this folder was still running/.test(k.error ?? "");
       // no staged version is there, so a swap that goes on ends as "could not be put in place"
       if (!done || said !== (own === -1) || k.state !== "rolledback") bad.push(`${what}: ${Date.now() - t} ms, ${k.state} ${k.error ?? ""}`);
     }));

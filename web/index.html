@@ -210,15 +210,16 @@
   <section class="m-page" data-page="update" id="update-sec" hidden><h3>Update APAD</h3>
     <p class="m-lead">Gets the newest APAD. Your settings, sign-in and sessions stay as they are, and you can go back to the previous version.</p>
     <p id="upd-ver" class="m-state"></p>
+    <div id="upd-failed" hidden><p id="upd-failed-text"></p><button type="button" id="upd-retry" class="primary">Retry</button></div>
     <div class="row"><button type="button" id="upd-check" class="primary">Check for updates</button> <button type="button" data-task="update" id="upd-go" hidden>Update now</button> <button type="button" data-task="update-stash" id="upd-stash" hidden>Keep my changes aside and update</button> <button type="button" id="upd-session" hidden>Open a session in the APAD folder</button> <button type="button" id="upd-release" class="primary" hidden>Download and check</button> <button type="button" id="upd-apply" class="primary" hidden>Restart to update</button> <button type="button" id="upd-undo" hidden>Go back to the previous version</button></div>
     <pre id="upd-text" class="m-out" hidden></pre>
     <details class="adv" id="upd-adv"><summary>Advanced</summary>
       <div class="row"><button type="button" id="upd-folder">Update from another APAD folder…</button></div>
       <div id="updf-form" hidden><p class="dim">Takes the program from a newer APAD folder (for example a copy on a USB stick). Only the program is replaced; you can go back afterwards.</p>
         <label>Newer APAD folder <span class="with-browse"><input type="text" id="updf-source" placeholder="choose the newer APAD folder"> <button type="button" class="browse-btn" data-browse="updf-source">Browse…</button></span></label>
-        <p id="updf-msg" class="dim"></p>
         <div id="updf-ready" hidden><p id="updf-ready-text"></p><div class="row end"><button type="button" id="updf-go" class="primary">Restart to update</button></div></div>
-        <div class="row end"><button type="button" id="updf-cancel">Close</button> <button type="button" id="updf-check">Copy and check it</button></div></div>
+        <div class="row end"><button type="button" id="updf-cancel">Close</button> <button type="button" id="updf-check">Copy and check it</button></div>
+        <p id="updf-msg" role="status"></p></div>
     </details>
   </section>
   <section class="m-page" data-page="computer" id="computer-sec" hidden><h3>This computer</h3>

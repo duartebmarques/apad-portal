@@ -149,13 +149,14 @@ export function status(dir = APAD_DIR) {
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
     version, source, staged: staged && next && !leftover(staged, j, version) ? { ...staged, relation: relation(cur, next) } : null,
-    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
+    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null, detail: j.detail ?? null, stagedId: j.stagedId ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
     // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
     busy: why === "swapping" || why === "finishing",
     // the same journal with no swapper: nothing can be staged until a start has put the previous version back
     interrupted: why === "interrupted" ? INTERRUPTED : null,
+    unread: !j && existsSync(join(U, "journal.json")), // there, but not readable at this moment
   };
 }
 /** I3 (D60): the copy a finished swap put in is never offered again (its delete after `done` may have been cut off or
@@ -176,7 +177,8 @@ function launch(dir: string, j: Journal, swapSrc: string): void {
 }
 const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.filter((a) => a !== "--daemon" && a !== "--safe"), bun: process.execPath, stateDir: where(dir).state, at: new Date().toISOString(), steps: [] });
 
-export const OTHER_STAGED = "The version that was ready has been replaced in the meantime, so nothing was changed. Choose Restart to update again to see which one is ready now.";
+export const OTHER_STAGED = "The version that was ready has been replaced in the meantime, so nothing was changed.";
+const OLD_PAGE = "This page is older than the APAD that runs now, so nothing was changed. Reload the page, then try again.";
 const refusal = (dir: string) => { const b = blocked(dir, readJournal(dir)); return b && { swapping: SWAPPING, interrupted: NOT_FINISHED, finishing: STILL_FINISHING }[b]; };
 /** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). `id` = the staged
  *  copy the user was shown and confirmed: another one staged meanwhile is not put in (an older core's has none). */
@@ -184,16 +186,17 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string):
   const why = refusal(dir); if (why) return why;
   const s = status(dir);
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
-  if (s.staged.id !== id) return id ? OTHER_STAGED : "This page is older than the APAD that runs now. Reload the page, then choose Restart to update again.";
+  if (s.staged.id !== id) return id ? OTHER_STAGED : OLD_PAGE;
   const v = verify(dir); if (v) return v;
   launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts"));
   return null;
 }
-/** Undo last update: the previous files go back after this server stops. */
-export function undo(argv: string[], pid: number, dir = APAD_DIR): string | null {
+/** Undo last update: the previous files go back after this server stops. `id` = the update the user was asked about (its journal's time). */
+export function undo(argv: string[], pid: number, dir = APAD_DIR, id?: string): string | null {
   const why = refusal(dir); if (why) return why;
   const j = readJournal(dir);
   if (!j || !status(dir).canUndo) return "There is no update to undo.";
+  if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was undone. Choose Undo last update again to see which version comes back." : OLD_PAGE;
   launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: j.fromVersion, fromVersion: j.version }, join(dir, "tools", "swap.ts"));
   return null;
 }

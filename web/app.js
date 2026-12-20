@@ -792,7 +792,7 @@
   let releaseAsked = false; // D68: the release check of the portal opening, once per page
   let updateOffered = ""; const seenEnded = new Set();
   function setSessions(list) {
-    lastSessions = list;
+    lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
     for (const s of list) if (s.mode === "task" && !s.running && !seenEnded.has(s.id)) {
@@ -1039,25 +1039,35 @@
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
   function topnote(html, actions, kind) { note($("topnote"), html, actions, kind); }
-  function note(n, html, actions, kind) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
+  function note(n, html, actions, kind, head) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
     if (!html) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
-    n.innerHTML = `<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
+    n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b>` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
     placeNotes();
   }
-  // D60 update core: the result of the last update / undo, in a place of its own above every other notice, until OK
+  // D60 update core: the result of the last update / undo, in a place of its own until it is answered; the other notices
+  // and the Get started list wait behind it. `updOwn`: what this page itself has to say about an update asked here (it
+  // is on its way, or it was not started)
+  let updOwn = null, updShown = "";
+  const updNoteUp = () => !!(updOwn || info.update);
   function renderUpdateNote() {
-    const u = info.update; if (!u) { note($("updnote"), ""); return; }
-    const ok = { label: "OK", quiet: u.state === "rolledback", run: async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; renderUpdateNote(); } };
-    if (u.state === "done") note($("updnote"), `APAD was updated to version ${esc(u.version)}.`, [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])]);
-    else if (u.state === "undone") note($("updnote"), `The last update was undone: APAD is back on version ${esc(u.version)}.`, [ok]);
-    else note($("updnote"), esc(u.error || "Update failed; the previous version is back."), [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok], "bad");
+    const u = info.update, n = $("updnote"); let x = updOwn;
+    if (!x && u) {
+      const ok = { label: "OK", quiet: u.state === "rolledback", run: async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; setInfo(info); releaseAuto(); } };
+      const cut = lastSessions.filter((s) => s.state === "interrupted" && Date.parse(s.endedAt) >= Date.parse(u.at)).length;
+      const paused = cut ? ` ${cut} session${cut > 1 ? "s were" : " was"} paused; resume ${cut > 1 ? "them" : "it"} from the list of sessions.` : "";
+      if (u.state === "done") x = { head: "Update done", kind: "ok", html: `APAD is now version ${esc(u.version)}.${paused}${u.canUndo ? ` <b>Undo last update</b> brings ${esc(verName(u.fromVersion) || "the previous version")} back and restarts APAD again.` : ""}`, actions: [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])] };
+      else if (u.state === "undone") x = { head: "Update undone", kind: "ok", html: `APAD is back on version ${esc(u.version)}. Nothing else was changed.${paused}`, actions: [ok] };
+      else x = { head: "Update did not go in", kind: "bad", html: esc(u.error || "The previous version is still the one that runs, and nothing of yours was changed.") + paused, actions: [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok] };
+    }
+    const key = x ? JSON.stringify([x, u && u.at]) : ""; if (key === updShown) return; updShown = key; // a session's news does not redraw it under a finger
+    if (x) note(n, x.html, x.actions, x.kind, x.head); else note(n, "");
   }
   // ---- R12: Get started checklist (Claude Code installed → signed in → settings), live, re-checks itself ----
   function renderGetStarted() {
     const g = $("getstarted"), c = info.claude || {}, chip = $("gs-chip");
-    chip.hidden = true;
+    chip.hidden = true; if (updNoteUp()) { g.hidden = true; placeNotes(); return; }
     const hud = c.hud, hudNeeds = !!hud && (c.state === "ok" || c.state === "rejects-flags") && (hud.running || hud.state === "adjust" || (hud.state === "blocked" && !hud.reasons.includes("choice")));
     const show = c.state && (!c.usable || (c.onboardingPending && ["token", "api_key"].includes((c.signIn || {}).state)) || (c.reduced || []).length || c.configDirIssue || hudNeeds);
     if (!show || getStartedDismissed === JSON.stringify([c.state, (c.signIn || {}).state, c.reduced, hud && hud.state])) { g.hidden = true; return; }
@@ -1105,7 +1115,7 @@
   }
   let gsOpen = false;
   /** the update's result, the top note and Get started, one under the other (placed again when one changes its height) */
-  function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; } }
+  function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; if (id === "topnote") $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px"); } } // the page under the notes starts below them
   { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
@@ -1119,7 +1129,9 @@
     renderGetStarted();
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
-    if (info.restartFailed) {
+    if (updNoteUp()) {
+      if (actionNote) topnote(actionNote.html, actionNoteButtons()); else topnote("");
+    } else if (info.restartFailed) {
       topnote(esc(info.restartFailed), [], "bad");
     } else if (info.safe) {
       // QC-11: safe mode — defaults, loopback, generated token; repair the file with the helper
@@ -2221,33 +2233,46 @@
   // The question names the version and says when it is the running or an older one; the staged copy it named goes along,
   // and the server refuses when another one is ready by then.
   const verName = (v) => (v && v !== "unknown" ? `version ${v}` : "");
+  const nothingToDo = (s) => s.relation === "same" && !(s.changed + s.added + s.removed);
+  const goLabel = (s) => (s.relation === "older" ? "Put the older version in" : s.relation === "same" ? "Repair program files" : "Restart to update");
   let updating = 0; // since when this page waits for the server an update or undo starts
   const alivePid = async () => { try { const r = await fetch("/api/alive", { cache: "no-store" }); return r.ok ? (await r.json()).pid : 0; } catch { return 0; } };
+  // it was not started: why, and the one button that goes on with what is ready now
+  function updateFailed(what, e) {
+    if (e.message === "unauthorized") return;
+    const s = e.body && e.body.staged, v = s && esc(verName(s.version) || "another version");
+    const now = s ? ` Now ${v} is ready${s.relation === "older" ? ", which is older than this APAD" : s.relation === "same" ? ", the one this APAD already is" : ""}. APAD restarts to put it in.` : "";
+    const clear = () => { updOwn = null; setInfo(info); };
+    updOwn = { head: what === "undo" ? "Undo not started" : "Update not started", kind: "warn", html: esc(e.message) + now, actions: [...(s ? [{ label: s.relation === "older" || s.relation === "same" ? goLabel(s) : `Update to ${verName(s.version) || "that version"}`, run: () => sendUpdate("apply", s.id, verName(s.version)) }] : []), { label: s ? "Not now" : "OK", quiet: !!s, run: clear }] };
+    $("menu").close(); loadUpdateCore(); setInfo(info);
+  }
+  async function sendUpdate(what, id, to) {
+    const old = await alivePid();
+    try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify({ id }) }); } catch (e) { updateFailed(what, e); return; }
+    updating = Date.now(); info.update = null;
+    updOwn = { head: what === "undo" ? "Undoing the last update" : "Updating APAD", kind: "busy", html: `APAD restarts to put ${esc(to || "the new version")} ${what === "undo" ? "back" : "in place"}. This page comes back by itself; that can take a few minutes.`, actions: [] };
+    $("menu").close(); setInfo(info);
+    // loaded again as soon as another server answers (the new version, or the previous one put back), never before
+    const back = async () => { const p = await alivePid(); if (p && p !== old) location.reload(); else setTimeout(back, 500); };
+    setTimeout(back, 500);
+  }
   async function updateCoreGo(what) {
     const live = lastSessions.filter((s) => s.running).length;
-    const fail = (e) => { if (e.message === "unauthorized") return; $("menu").close(); loadUpdateCore();
-      topnote(esc(e.message), [...(what === "apply" && e.status === 409 && s ? [{ label: "Restart to update", run: () => { setInfo(info); updateCoreGo("apply"); } }] : []), { label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); };
-    let c, s; try { c = await api("/api/update/core"); s = c.staged; } catch (e) { fail(e); return; }
-    const to = s && verName(s.version), back = c.last && verName(c.last.fromVersion);
-    const q = what === "undo" ? `Undo the last update? APAD puts ${back || "the previous version"} back and restarts.`
+    let c; try { c = await api("/api/update/core"); } catch (e) { updateFailed(what, e); return; }
+    const s = c.staged, undo = what === "undo", to = undo ? c.last && verName(c.last.fromVersion) : s && verName(s.version);
+    const q = undo ? `Undo the last update? APAD restarts again and puts ${to || "the previous version"} back.`
       : !s ? "" // nothing is ready any more: the server says why, without a question first
-      : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to put the older version in place?`
-      : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put it in place again? That repairs its program files.`
-      : `Restart APAD now to put ${to || "the new version"} in place?`;
-    if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, what === "undo" ? "Go back" : s.relation === "older" ? "Put the older version in" : s.relation === "same" ? "Put it in again" : "Restart to update"))) return;
-    const old = await alivePid();
-    try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify(s && what === "apply" ? { id: s.id } : {}) }); } catch (e) { fail(e); return; }
-    $("menu").close(); info.update = null; renderUpdateNote(); updating = Date.now();
-    topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment.");
-    // loaded again as soon as another server answers (the new version, or the previous one put back), never before
-    const back2 = async () => { const p = await alivePid(); if (p && p !== old) location.reload(); else setTimeout(back2, 500); };
-    setTimeout(back2, 500);
+      : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to go back to the older version?`
+      : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put its program files in again? That repairs them.`
+      : `Restart APAD now to update to ${to || "the new version"}?`;
+    if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, undo ? "Undo and restart" : goLabel(s)))) return;
+    await sendUpdate(what, undo ? c.last && c.last.at : s ? s.id : undefined, to);
   }
   function stagedText({ staged: s, version }) {
     const files = `${s.changed} changed, ${s.added} new, ${s.removed} removed files`;
-    if (s.relation === "same") return s.changed + s.added + s.removed ? `Version ${s.version} is the version this APAD already is, but some program files differ (${files}). Restart to update puts them right.`
+    if (s.relation === "same") return s.changed + s.added + s.removed ? `Version ${s.version} is the version this APAD already is, but some program files differ (${files}). Choose Repair program files to put them right.`
       : `Version ${s.version} is the version this APAD already is, with the same program files: there is nothing to update.`;
-    if (s.relation === "older") return `Version ${s.version} is older than this APAD (version ${version}). Restart to update puts the older version in place (${files}).`;
+    if (s.relation === "older") return `Version ${s.version} is older than this APAD (version ${version}). Choose Put the older version in to go back to it (${files}).`;
     return `Version ${s.version} is ready (${files}). Restart to update.`;
   }
   let updBusy = 0, updWait = false;
@@ -2257,7 +2282,11 @@
       const c = await api("/api/update/core");
       if (c.source && !$("updf-source").value) $("updf-source").value = c.source;
       $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = stagedText(c);
-      $("upd-undo").hidden = !c.canUndo; $("upd-apply").hidden = !c.staged;
+      $("upd-undo").hidden = !c.canUndo; 
+      // the last update did not go in: said here until one does, also after the note's OK (D60)
+      const failed = c.last && c.last.state === "rolledback", again = failed && c.staged && c.staged.id === (c.last.stagedId || undefined);
+      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${c.last.error || ""}`; $("nav-update").textContent = "the last update did not go in"; }
+      const go = c.staged && !nothingToDo(c.staged); $("upd-apply").hidden = !go || !!again; $("updf-go").hidden = !go; if (go) $("upd-apply").textContent = $("updf-go").textContent = goLabel(c.staged);
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");
       $("updf-check").disabled = !!off; if (off) $("updf-msg").textContent = off; else if ($("updf-msg").textContent === FIN) $("updf-msg").textContent = "";
@@ -2266,11 +2295,12 @@
     } catch (e) { if (e.message !== "unauthorized") updAgain(); } // one failed question is not the last
   }
   $("upd-folder").onclick = () => { $("updf-form").hidden = false; $("updf-msg").textContent = ""; loadUpdateCore(); $("updf-form").scrollIntoView({ block: "nearest" }); };
+  const updfMsg = (t, warn) => { $("updf-msg").textContent = t; $("updf-msg").className = warn ? "n-warn" : ""; };
   $("updf-cancel").onclick = () => { $("updf-form").hidden = true; };
   $("updf-check").onclick = async () => {
-    $("updf-msg").textContent = "Copying and checking the new version…"; $("updf-check").disabled = true;
-    try { const r = await api("/api/update/stage", { method: "POST", body: JSON.stringify({ source: $("updf-source").value }) }); $("updf-msg").textContent = ""; await loadUpdateCore(); }
-    catch (e) { $("updf-msg").textContent = e.message; } finally { $("updf-check").disabled = false; }
+    updfMsg("Copying and checking the new version…"); $("updf-check").disabled = true; $("updf-ready").hidden = true;
+    try { const r = await api("/api/update/stage", { method: "POST", body: JSON.stringify({ source: $("updf-source").value }) }); updfMsg(""); await loadUpdateCore(); }
+    catch (e) { updfMsg(e.message, true); loadUpdateCore(); $("updf-msg").scrollIntoView({ block: "nearest" }); } finally { $("updf-check").disabled = false; }
   };
   $("updf-go").onclick = () => updateCoreGo("apply");
   $("upd-undo").onclick = () => updateCoreGo("undo");
@@ -2291,18 +2321,18 @@
     catch (e) { $("upd-text").textContent = e.message; return null; } finally { $("upd-release").disabled = false; }
   }
   $("upd-release").onclick = releaseGo;
-  $("upd-apply").onclick = () => updateCoreGo("apply");
+  $("upd-apply").onclick = $("upd-retry").onclick = () => updateCoreGo("apply");
   // D118: the portal opening asks (the server asks GitHub afresh after each start, then keeps the answer an hour) and the
   // page asks again every hour while open; a newer release is offered on the page, each version once per page
   let releaseOffered = "";
   async function releaseAuto() {
     try {
       const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : "";
-      if (!v || v === releaseOffered) return;
+      if (!v || v === releaseOffered || updNoteUp()) return; // asked again once the update's result is answered
       releaseOffered = v;
       $("nav-update").textContent = `version ${v} is available`;
       const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
-      if (r.core && r.core.staged && r.core.staged.version === v) { if (!(info.update && info.update.retry)) actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
+      if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
       actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download and check", run: async () => {
         topnote("Downloading and checking the new version…");
         try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), restart); }

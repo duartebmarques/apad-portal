@@ -17,6 +17,10 @@ APAD can report the faults it keeps hitting to its developer, but only when you 
 ### Fixed
 - After an update, APAD no longer offers the version it has just installed as ready to update again.
 - An update cut off before it finishes keeps its downloaded copy, so *Retry* puts it in without downloading again.
+- The result of an update is always the first thing you see, until you answer it: done, with a way back, or not put in, with the reason, what to do and *Retry*. The Update page keeps saying it until an update goes in.
+- When an update cannot go in, APAD says why: which folder your user may not change, or which folder another program is using (on Windows usually with the program's name). Before, it always blamed another program.
+- *Restart to update* names the version it puts in, and says when that is an older one or the one you already have.
+- *Undo last update* says which version comes back and that APAD restarts again.
 - When you come back to a session, its terminal redraws at the right size, also when the program in it is busy at that moment.
 - On Windows, a session whose command is a Git Bash program no longer loses the first key you type after the terminal changes its size. Claude Code itself was not affected.
 

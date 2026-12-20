@@ -33,6 +33,8 @@ export interface Journal {
    *  computer's, or not known); environment = a file or server of this computer was in the way; interrupted = cut off */
   cause?: "apad" | "errno" | "environment" | "interrupted";
   errno?: string;
+  /** the plain error behind a reason, for the fault journal (never shown) */
+  detail?: string;
   /** the staged copy this update applies (update-core's Staged.id): once done, that copy is no longer offered */
   stagedId?: string;
 }
@@ -57,30 +59,61 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 const exists = (p: string) => { try { statSync(p); return true; } catch { return false; } };
 
 /** A program file another program holds open (Windows refuses the rename): retried, then reported by name. */
-export class Locked extends Error { constructor(public rel: string) { super(`${rel} is in use`); } }
-/** A program file this user may not replace: its folder or the file itself is read-only, or not the user's. */
-export class Unwritable extends Error { constructor(public rel: string, public where: string, public why: "readonly" | "owner") { super(`${rel} cannot be replaced: ${where} ${why === "owner" ? "belongs to another user of this computer, who does not let yours change it" : "is read-only for your user"}`); } }
+export class Locked extends Error { constructor(public rel: string, public at = "", public by: string | null = null) { super(`${rel} is in use`); } }
+/** A program file this user may not replace: its folder or the file itself (`at`) is read-only, or another user's (`owner`: the name, when known). */
+export class Unwritable extends Error { constructor(public rel: string, public at: string, public what: "folder" | "file", public owner?: string) { super(`${rel} cannot be replaced`); } }
 const REFUSED = ["EPERM", "EACCES", "EROFS"], BUSY = [...REFUSED, "EBUSY"], codeOf = (e: unknown) => String((e as any)?.code ?? "");
 const refuses = (f: () => void) => { try { f(); return false; } catch (e) { return REFUSED.includes(codeOf(e)); } };
+/** Whose `p` is when it is not this user's: the name the system has for it, "root", or "" when it has none; undefined = this user's, or not told (Windows). */
+function ownerOf(p: string): string | undefined {
+  if (WIN) return undefined;
+  try { const uid = statSync(p).uid; if (uid === process.getuid!()) return undefined; try { return readFileSync("/etc/passwd", "utf8").split("\n").map((l) => l.split(":")).find((f) => f[2] === String(uid))?.[0] ?? ""; } catch { return ""; } } catch { return undefined; }
+}
+/** The program that holds `f`, as Windows' Restart Manager names it; null = not told. */
+function holderOf(f: string): string | null {
+  if (!WIN) return null;
+  const cs = `using System;using System.Text;using System.Runtime.InteropServices;public static class ApadHolder{
+[StructLayout(LayoutKind.Sequential)]public struct U{public int P;public System.Runtime.InteropServices.ComTypes.FILETIME T;}
+[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]public struct I{public U Pr;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=256)]public string App;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)]public string Svc;public int Type;public uint St;public uint Se;[MarshalAs(UnmanagedType.Bool)]public bool Re;}
+[DllImport("rstrtmgr.dll",CharSet=CharSet.Unicode)]static extern int RmStartSession(out uint h,int f,StringBuilder k);
+[DllImport("rstrtmgr.dll")]static extern int RmEndSession(uint h);
+[DllImport("rstrtmgr.dll",CharSet=CharSet.Unicode)]static extern int RmRegisterResources(uint h,uint n,string[] f,uint a,[In]U[] b,uint c,string[] d);
+[DllImport("rstrtmgr.dll")]static extern int RmGetList(uint h,out uint need,ref uint n,[In,Out]I[] a,ref uint why);
+public static string Who(string f){uint h;if(RmStartSession(out h,0,new StringBuilder(40))!=0)return "";try{if(RmRegisterResources(h,1,new string[]{f},0,null,0,null)!=0)return "";uint need,n=8,why=0;I[] a=new I[8];if(RmGetList(h,out need,ref n,a,ref why)!=0||n==0)return "";return a[0].App;}finally{RmEndSession(h);}}}`;
+  try {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -TypeDefinition $env:APAD_CS; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([ApadHolder]::Who($env:APAD_F)))"], { encoding: "utf8", windowsHide: true, timeout: ASK_MS, env: { ...process.env, APAD_CS: cs, APAD_F: f } });
+    return r.status === 0 ? Buffer.from(String(r.stdout).trim(), "base64").toString("utf8").replace(/[\x00-\x1f]/g, "").trim().slice(0, 100) || null : null;
+  } catch { return null; }
+}
 /** What an error while replacing the program file `cur` means. Windows gives the same codes for a file another program
  *  holds and for one the user may not write, so the codes alone say nothing: a new file tried in its folder and the file
  *  opened for writing tell them apart. Refused there = Unwritable; on Windows anything else = Locked. Elsewhere a held
  *  file never gives EPERM or EACCES, so without evidence the error stays what it is. */
 export function obstacle(e: unknown, cur: string, rel: string): unknown {
   const code = codeOf(e); if (!BUSY.includes(code)) return e;
-  if (code === "EBUSY") return new Locked(rel);
-  const why = (p: string) => { try { return !WIN && statSync(p).uid !== process.getuid!() ? "owner" : "readonly"; } catch { return "readonly"; } };
-  let dir = dirname(cur), up = rel.split("/").slice(0, -1); while (up.length && !exists(dir)) { dir = dirname(dir); up = up.slice(0, -1); } // a new file's folder may not be there yet
+  if (code === "EBUSY") return new Locked(rel, cur, holderOf(cur));
+  let dir = dirname(cur); for (let n = rel.split("/").length - 1; n > 0 && !exists(dir); n--) dir = dirname(dir); // a new file's folder may not be there yet
   const probe = join(dir, `.apad-write-test-${process.pid}`);
-  if (refuses(() => { closeSync(openSync(probe, "wx")); unlinkSync(probe); })) return new Unwritable(rel, up.length ? `the folder ${up.join("/")}` : "the APAD folder", why(dir));
-  if (exists(cur) && refuses(() => closeSync(openSync(cur, "r+")))) return new Unwritable(rel, "the file", why(cur));
-  return WIN ? new Locked(rel) : e;
+  if (refuses(() => { closeSync(openSync(probe, "wx")); unlinkSync(probe); })) return new Unwritable(rel, dir, "folder", ownerOf(dir));
+  if (exists(cur) && refuses(() => closeSync(openSync(cur, "r+")))) return new Unwritable(rel, cur, "file", ownerOf(cur));
+  return WIN ? new Locked(rel, cur, holderOf(cur)) : e;
 }
-/** What is wrong with a program file and what the user can do about it, in words; null = another kind of error. */
+/** What is wrong with a program file, as a sentence, and what the user can do about it without a terminal; null = another kind of error. */
 export function inTheWay(e: unknown): { what: string; fix: string } | null {
-  if (e instanceof Locked) return { what: `${e.rel} is in use by another program`, fix: "Close it" };
+  if (e instanceof Locked) return { what: `${e.by ?? "Another program"} is using a file of APAD${e.at ? ` in the folder ${dirname(e.at)}` : ""}.`, fix: e.by ? `Close ${e.by}` : "Close other programs that may use this folder, or restart the computer" };
   if (!(e instanceof Unwritable)) return null;
-  return { what: e.message, fix: e.why === "owner" ? "Ask that user, or an administrator of this computer, to allow your user to change it" : `Open the properties of ${e.where} in ${WIN ? "File Explorer" : "your file manager"} and allow your user to change it` };
+  const all = e.what === "folder" ? "that folder and everything in it" : "that file";
+  if (e.owner !== undefined) { const admin = "an administrator of this computer", root = e.owner === "root";
+    return { what: `The ${e.what} ${e.at} belongs to ${root ? "the system's administrator (root)" : e.owner ? `another user of this computer, ${e.owner}` : "another user"}, and your user may not change it.`, fix: `Ask ${root || !e.owner ? admin : `${e.owner} or ${admin}`} to allow your user to change ${all}` }; }
+  return { what: `Your user may not change the ${e.what} ${e.at}.`, fix: `Find that ${e.what} in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change ${all}` };
+}
+/** How every failed update starts: what is so now; then the reason and one next step. */
+export const notUpdated = (from: string, why: string, next: string) => `APAD was not updated: ${from && from !== "unknown" ? `version ${from}` : "the version you had"} is still the one that runs, and nothing of yours was changed. ${why} ${next}, then choose Retry.`;
+/** The sentence for an error of any kind. */
+export function whyNot(from: string, e: unknown): string {
+  const way = inTheWay(e); if (way) return notUpdated(from, way.what, way.fix);
+  if (codeOf(e) === "ENOSPC") return notUpdated(from, "The drive APAD is on is full.", "Delete something you no longer need or empty the trash");
+  return notUpdated(from, "APAD does not know why.", "Restart the computer");
 }
 /** D123 G10: why a step of the swap failed: a file in use or not writable → environment; an error with an error code → errno (the
  *  server's fault journal judges the code: this computer's, or not known); one without a code → apad. */
@@ -350,14 +383,16 @@ function putBack(apad: string, j: Journal): string {
   let err = back(); if (err) { sleep(2000); err = back(); }
   const way = inTheWay(err);
   if (err) return way
-    ? `${way.what}, so the previous version could not be put back yet. ${err instanceof Locked ? "Close that program and" : `${way.fix}, then`} start APAD again.`
+    ? `The last update was cut off, and the previous version could not be put back yet. ${way.what} ${way.fix}, then start APAD again.`
     : `the interrupted update could not be put back yet (${(err as Error).message}); APAD tries again at the next start`;
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
-  else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
+  else { j.state = "rolledback"; j.error = notUpdated(j.fromVersion, "The update was cut off before it was finished.", "Leave the computer on"); j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
   return j.kind === "undo" ? "the interrupted undo was finished" : "the interrupted update was put back";
 }
 
+type Fail = (msg: string, o: { cause: Journal["cause"]; errno?: string; file?: string; detail?: string }) => Promise<number>;
+const said = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
 export async function run(apad: string): Promise<number> {
   const j = readJournal(apad); if (!j || !["swapping", "undoing"].includes(j.state)) return 1;
   j.swapPid = process.pid; saveJournal(apad, j); beating = true;
@@ -369,27 +404,25 @@ export async function run(apad: string): Promise<number> {
   for (const t = Date.now(); j.kind === "update" && server(own()) && Date.now() - t < (Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 15000); beat(apad)) await new Promise((r) => setTimeout(r, 200));
   if (j.kind === "update" && server(own())) {
     j.state = "rolledback"; j.steps = []; j.cause = "environment";
-    j.error = "Another APAD server of this folder was still running, so nothing was changed. Stop it, then try again."; j.seen = false; saveJournal(apad, j); return 1;
+    j.error = notUpdated(j.fromVersion, "Another APAD of this folder was still running.", "Restart the computer"); j.seen = false; saveJournal(apad, j); return 1;
   }
   const U = upd(apad);
-  const fail = async (msg: string, file?: string, cause: Journal["cause"] = "apad", errno?: string) => {
+  const fail: Fail = async (msg, { cause, errno, file, detail }) => {
     try { reverse(apad, j); } catch (e) { msg += ` Some files could not be put back yet (${(e as Error).message}); APAD finishes that at its next start.`; saveJournal(apad, j); await startServer(apad, j); return 1; }
-    j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; if (errno) j.errno = errno; j.seen = false; saveJournal(apad, j);
+    j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; j.detail = detail; if (errno) j.errno = errno; j.seen = false; saveJournal(apad, j);
     await startServer(apad, j); return 1;
   };
   if (j.kind === "undo") {
-    try { reverse(apad, j); } catch (e) { const way = inTheWay(e); j.error = way ? `${way.what}. ${way.fix}, then choose Undo last update again.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    try { reverse(apad, j); } catch (e) { const way = inTheWay(e); j.error = way ? `${way.what} ${way.fix}, then quit APAD and start it again: going back is finished then.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
     j.state = "undone"; j.seen = false; rmSync(join(U, "previous"), { recursive: true, force: true }); saveJournal(apad, j);
     const l = takeStageLock(apad); if ("release" in l) l.release(); // a lock left by a cut-off stage goes: the version now in place may not know it
     await startServer(apad, j); return 0;
   }
   try { place(apad, j); }
   catch (e) {
-    const way = inTheWay(e); if (way) return fail(`${way.what}. ${way.fix}, then choose Retry.`, (e as Locked | Unwritable).rel, "environment");
-    const c = causeOf(e);
-    return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
+    return fail(whyNot(j.fromVersion, e), { ...causeOf(e), file: e instanceof Locked || e instanceof Unwritable ? e.rel : undefined, detail: `The update could not be put in place (${said(e)}); the previous version is back.` });
   }
-  if (!(await startServer(apad, j))) return fail("Update failed; the previous version is back.");
+  if (!(await startServer(apad, j))) return fail(notUpdated(j.fromVersion, "The new version did not start.", "Restart the computer"), { cause: "apad", detail: "Update failed; the previous version is back." });
   testCut("alive");
   return finish(apad, j, fail);
 }
@@ -452,7 +485,7 @@ function* taking(apad: string, wait: boolean): Generator<number, StageLock, void
     }
   } finally { if (!mine.has(name)) tryFs(() => rmSync(own, { recursive: true, force: true })); }
 }
-async function finish(apad: string, j: Journal, fail: (msg: string, file?: string, cause?: Journal["cause"], errno?: string) => Promise<number>): Promise<number> {
+async function finish(apad: string, j: Journal, fail: Fail): Promise<number> {
   const U = upd(apad);
   const steps: Record<typeof FINISH[number], () => void> = {
     "done": () => { j.state = "done"; j.seen = false; saveJournal(apad, j); },
@@ -472,8 +505,7 @@ async function finish(apad: string, j: Journal, fail: (msg: string, file?: strin
       if (step !== "done") { log(`${step}: ${(e as Error).message} (left for the next stage)`); testCut(step); continue; }
       j.state = "placed"; // not recorded as done: the new server goes, the previous version comes back
       killTree(started); for (const f of ["apad.pid", "url"]) try { rmSync(join(j.stateDir, f), { force: true }); } catch {}
-      const c = causeOf(e);
-      return fail(`The update could not be recorded as done (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
+      return fail(whyNot(j.fromVersion, e), { ...causeOf(e), detail: `The update could not be recorded as done (${said(e)}); the previous version is back.` });
     }
     testCut(step);
   } } finally { unlock?.(); }
@@ -489,7 +521,7 @@ async function crashed(apad: string, e: unknown): Promise<number> {
     const j = readJournal(apad); if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return 1;
     killTree(started); putBack(apad, j); // this process is its swapper: a start meanwhile waits for it
     const k = readJournal(apad); if (!k) return 1;
-    const c = causeOf(e); k.error = `The update stopped with an error (${String((e as Error)?.message ?? e).split("\n")[0]}); the previous version is back.`; k.cause = c.cause; if (c.errno) k.errno = c.errno; saveJournal(apad, k);
+    const c = causeOf(e); if (k.state === "rolledback") { k.error = whyNot(k.fromVersion, e); k.detail = `The update stopped with an error (${said(e)}); the previous version is back.`; } k.cause = c.cause; if (c.errno) k.errno = c.errno; saveJournal(apad, k);
     await startServer(apad, k);
   } catch (e2) { log(`and could not record it: ${(e2 as Error)?.message ?? e2}`); }
   return 1;

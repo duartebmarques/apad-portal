@@ -101,7 +101,7 @@ const applyNow = async () => api("/api/update/apply", "POST", { id: (await api("
 /** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
 let lastApply: unknown = null; // the answer of the last apply/undo, named in a failed check's detail
 async function restartVia(path: string, want: string): Promise<boolean> {
-  const before = pidNow(), atBefore = journal()?.at, r = path.endsWith("apply") ? await applyNow() : await api(path, "POST"); lastApply = { status: r.status, j: r.j };
+  const before = pidNow(), atBefore = journal()?.at, r = path.endsWith("apply") ? await applyNow() : await api(path, "POST", { id: (await api("/api/update/core")).j.last?.at }); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
   // The condition: the journal says `want`, and a new server process answers. It ends at once on another outcome (this
   // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
@@ -162,7 +162,7 @@ try {
   { // the page shows one staged copy; another one is staged before its Restart to update arrives
     const shown = s1.j.staged.id, again = await api("/api/update/stage", "POST", { source: B }), none = journal(), p0 = pidNow();
     const other = await api("/api/update/apply", "POST", { id: shown }), bare = await api("/api/update/apply", "POST");
-    check("Restart to update for a staged copy that is no longer the one ready (or that names none) is refused in plain words, and nothing is started", again.status === 200 && again.j.staged.id !== shown && other.status === 409 && /^The version that was ready has been replaced in the meantime, so nothing was changed\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error)
+    check("Restart to update for a staged copy that is no longer the one ready (or that names none) is refused in plain words, and nothing is started", again.status === 200 && again.j.staged.id !== shown && other.status === 409 && /^The version that was ready has been replaced in the meantime, so nothing was changed\.$/.test(other.j.error) && other.j.staged?.id === again.j.staged.id && bare.status === 409 && /Reload the page/.test(bare.j.error)
       && JSON.stringify(journal()) === JSON.stringify(none) && pidNow() === p0, `${said(other)} | ${said(bare)} | journal ${journal()?.state ?? "none"}`);
   }
   { // what the staged version is to the running one, from the two lists of program files
@@ -193,6 +193,8 @@ try {
   { const i = await api("/api/info"); check("the update note is said once (OK)", !i.j.update, `${i.status} ${JSON.stringify(i.j.update ?? null)}`); }
 
   // ---- undo ----
+  { const j0 = journal(), p0 = pidNow(), other = await api("/api/update/undo", "POST", { id: "2020-01-01T00:00:00.000Z" }), bare = await api("/api/update/undo", "POST");
+    check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was undone\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
   const ok2 = await restartVia("/api/update/undo", "undone");
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
   { const c = await api("/api/update/core"); check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && c.j.canUndo === false, `${diff(P0, personalTree()).join(", ")} | core ${c.status} canUndo ${c.j.canUndo} ${JSON.stringify(c.j.error ?? null)}`); }
@@ -232,7 +234,7 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === "Update failed; the previous version is back.", JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start.", "Restart the computer") && info3.error.startsWith(`APAD was not updated: version ${version()} is still the one that runs, and nothing of yours was changed. `), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
   check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
 
   // ---- a program file held by another program → rolled back, named; Retry once it is free ----
@@ -249,7 +251,8 @@ try {
   } else writeFileSync(lockFile, held);
   const ok4 = await restartVia("/api/update/apply", "rolledback");
   const info4 = (await api("/api/info")).j.update;
-  check("a held program file: rolled back and named — \"‹file› is in use by another program. Close it, then choose Retry.\"", ok4 && info4?.file === held && info4?.error === `${held} is in use by another program. Close it, then choose Retry.` && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
+  const by4 = WIN ? info4?.error?.match(/changed\. (.+) is using a file of APAD/)?.[1] : null; // Windows names the program that holds it: the test's PowerShell
+  check("a held program file: rolled back; the folder in full, the program that holds it where the system tells it, one next step", ok4 && info4?.file === held && (!WIN || /powershell/i.test(by4 ?? "")) && info4?.error === SWP.whyNot(String(version()), new SWP.Locked(held, join(A, "web", "index.html"), by4)) && info4.error.includes(join(A, "web")) && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
   if (holder) { holder.kill(); await holder.exited; holder = null; heldNow = ""; } else rmSync(lockFile, { force: true });
   const ok5 = await restartVia("/api/update/apply", "done");
   check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }).slice(0, 1500));
@@ -261,7 +264,7 @@ try {
     const lock = () => (WIN ? acl("/deny", "*S-1-1-0:(OI)(CI)(WD,AD,DE,DC)") : (chmodSync(web, 0o555), true)), free = () => (WIN ? acl("/remove:d", "*S-1-1-0") : (chmodSync(web, 0o755), true));
     const set = lock(); let okR = false, note: any = null, freed = false;
     try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }
-    const want = "web/index.html cannot be replaced: the folder web is read-only for your user. Open the properties of the folder web in " + (WIN ? "File Explorer" : "your file manager") + " and allow your user to change it, then choose Retry.";
+    const want = `APAD was not updated: version ${version()} is still the one that runs, and nothing of yours was changed. Your user may not change the folder ${web}. Find that folder in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change that folder and everything in it, then choose Retry.`;
     check("a folder of the program the user may not write in: rolled back, the file named with that reason (never \"in use\"), Retry offered", back && set && okR && note?.file === held && note?.error === want && note.retry === true && note.cause === "environment" && diff(TW, tree(A), true).length === 0, JSON.stringify({ back, set, okR, note, apply: okR ? null : lastApply, diff: diff(TW, tree(A), true) }));
     const okW = await restartVia("/api/update/apply", "done");
     check("Retry once the folder is writable: the update goes in", freed && okW && diff(tree(B), tree(A)).length === 0, JSON.stringify({ freed, okW, apply: okW ? null : lastApply }));
@@ -272,6 +275,11 @@ try {
       o[0] instanceof SWo.Locked && (WIN ? o[1] instanceof SWo.Locked : (o[1] as any).code === "EPERM") && (o[2] as any).code === "ENOSPC" && !readdirSync(web).some((n) => n.startsWith(".apad-write-test")), o.map(String).join(" | "));
   }
 
+  { // the sentences of the other reasons: another user's folder (named when the system has a name), a full drive, an unknown one
+    const U2 = (o?: string) => SWP.whyNot("1", new SWP.Unwritable("a/b", "/x/a", "folder", o)), code = (c?: string) => SWP.whyNot("1", Object.assign(new Error("boom /x/secret"), c ? { code: c } : {})), all = [U2(), U2("ana"), U2("root"), U2(""), code("ENOSPC"), code("EIO"), code()];
+    check("why an update did not go in: every sentence starts with what is so now and ends with Retry; another user by name and what to ask for; a full drive; an unknown reason without the raw error", all.every((t) => t.startsWith("APAD was not updated: version 1 is still the one that runs, and nothing of yours was changed. ") && t.endsWith(", then choose Retry.") && !/boom|secret/.test(t))
+      && /another user of this computer, ana, .*Ask ana or an administrator of this computer to allow your user to change that folder/.test(all[1]) && /administrator \(root\).*Ask an administrator/.test(all[2]) && /belongs to another user, .*Ask an administrator/.test(all[3]) && /drive APAD is on is full/.test(all[4]) && all.slice(5).every((t) => /does not know why/.test(t)), all.join(" | ")); }
+
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
     const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
@@ -279,7 +287,7 @@ try {
     const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
     const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;
     const jj = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))); live.kill(); await live.exited;
-    check("the swap waits for the folder's own server too: one still running → nothing changed, said plainly (its pid file kept)", rc === 1 && jj.state === "rolledback" && /still running, so nothing was changed/.test(jj.error) && read(join(st, "apad.pid")).trim() === String(live.pid), JSON.stringify(jj)); }
+    check("the swap waits for the folder's own server too: one still running → nothing changed, said plainly (its pid file kept)", rc === 1 && jj.state === "rolledback" && /Another APAD of this folder was still running/.test(jj.error) && read(join(st, "apad.pid")).trim() === String(live.pid), JSON.stringify(jj)); }
 
   // ---- cut off half-way → the next double-click / start puts it back ----
   const ok6 = await restartVia("/api/update/undo", "undone");
@@ -294,7 +302,7 @@ try {
     const sh = cli("start", "-d"); pids.add(pidNow()); const jh = journal()?.state;
     rmSync(lockFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
     check("a held file while the start puts an interrupted update back: the start says so in one sentence, the update stays recoverable for the next start",
-      sh.out.includes("web/index.html is in use by another program, so the previous version could not be put back yet. Close that program and start APAD again.") && jh === "swapping",
+      sh.out.includes(`The last update was cut off, and the previous version could not be put back yet. Another program is using a file of APAD in the folder ${join(A, "web")}. Close other programs that may use this folder, or restart the computer, then start APAD again.`) && jh === "swapping",
       JSON.stringify({ said: sh.out.replace(/token=[^\s"]+/g, "token=…").slice(-400), journal: jh, ms: sh.ms }));
   }
   const st2 = cli("start", "-d"); pids.add(pidNow());

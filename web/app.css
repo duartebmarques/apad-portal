@@ -183,6 +183,18 @@ body.keys-on #keys { display: flex; }
   border-radius: 6px; padding: 6px 10px; font-size: 12px; }
 #updnote[hidden], #topnote[hidden] { display: none; }
 #updnote.n-bad, #topnote.n-bad { border-color: var(--bad); } #topnote.n-warn { border-color: var(--warn); } /* D3a: lime only for brand, selection, running and OK */
+/* D60: the result of an update looks like no other note: a heading, its state's colour, readable size */
+#updnote { width: min(560px, calc(100% - 24px)); box-sizing: border-box; font-size: 14px; padding: 10px 14px; border-width: 1px 1px 1px 6px; background: var(--panel); overflow-wrap: anywhere; }
+#updnote .un-h, #updnote > span { flex: 1 1 100%; } #updnote .un-h { font-size: 16px; }
+#updnote.n-ok { border-color: var(--ok); } #updnote.n-warn { border-color: var(--warn); }
+#updnote.n-ok .un-h { color: var(--ok); } #updnote.n-bad .un-h { color: var(--bad); } #updnote.n-warn .un-h { color: var(--warn); }
+#updnote.n-ok .un-h::before { content: "✓  "; } #updnote.n-bad .un-h::before { content: "✕  "; } #updnote.n-warn .un-h::before { content: "!  "; }
+#updnote.n-busy .un-h::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 10px; border: 2px solid var(--dim); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -1px; }
+@media (prefers-reduced-motion: reduce) { #updnote.n-busy .un-h::after { animation: none; } }
+@media (max-width: 720px) { #updnote, #topnote { left: 12px; right: 12px; width: auto; max-width: none; transform: none; } }
+#placeholder { top: var(--notes-h, 0px); } /* the home page starts under the notes */
+#upd-failed { border-left: 6px solid var(--bad); padding: 2px 12px 8px; margin: 10px 0; overflow-wrap: anywhere; } #upd-failed[hidden] { display: none; }
+#updf-msg { min-height: 1.4em; font-size: 14px; text-align: right; } #updf-msg.n-warn { color: var(--warn); }
 .banner-act.quiet { background: none; color: var(--fg); border: 1px solid var(--field); font-weight: 400; }
 #new-project { font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--dim); }
 #new-project:hover { color: var(--fg); }
