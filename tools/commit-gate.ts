@@ -12,7 +12,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { redact } from "../server/redact";
-import { docProblems, isDoc } from "./doc-limits";
+import { pinHint } from "../server/runtimes";
+import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
 
 export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null }
 const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
@@ -64,7 +65,9 @@ const inTree = (dir: string, tree: string) => (rel: string) => { const x = git(d
 /** The result of a whole run on the working files of `dir`. A failed run whose documents have problems of their own
  *  says nothing sure about the code, so it is not kept as the code's result: without a pass the code is refused anyway. */
 export function record(dir: string, tree: string, result: Result["result"], failed: string[] = [], log: string | null = null): void {
-  if (result === "fail" && docProblems(inTree(dir, tree)).length) return;
+  // the private rules file is in no tree, yet the run judged it (tools/rules-test.ts): read where the run read it
+  const judged = (rel: string) => { if (rel !== PRIVATE_RULES) return inTree(dir, tree)(rel); try { return readFileSync(join(dir, rel), "utf8"); } catch { return null; } };
+  if (result === "fail" && docProblems(judged).length) return;
   const d = storeOf(dir), f = join(d, `${codeKey(dir, tree)}.json`); mkdirSync(d, { recursive: true });
   writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log } satisfies Result) + "\n");
   renameSync(`${f}.${process.pid}.tmp`, f);
@@ -109,7 +112,8 @@ export function refusal(dir: string, message: string): string | null {
   const why = r ? `the newest selftest of this code failed (${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""})`
     : "no whole selftest has passed on the code of this commit";
   const todo = r ? `Fix it, run \`${RUN}\` and commit again` : `Run \`${RUN}\` in a checkout holding exactly this change, then commit again`;
-  return `Refused (CO13): ${why}. ${todo}${main ? "; on main unfinished work is never committed" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
+  const hint = pinHint(dir); // a clone whose only Bun is another version: the run fetches the right one itself, unless it cannot
+  return `Refused (CO13): ${why}. ${hint ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""}${todo}${main ? "; on main unfinished work is never committed" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
 }
 
 if (import.meta.main) {

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
-import { APAD_DIR, ensurePersonal, PERSONAL_NAME, where } from "./layout";
+import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
 import { maskUrls, redact } from "./redact";
 
@@ -231,6 +231,10 @@ export { fetchBun } from "./runtimes";
 async function cmdVendor(a: string[]): Promise<number> {
   if (a.includes("--with-claude")) { say("apad: Claude Code is no longer carried in the APAD folder (D77): a computer without it gets Anthropic's official installer on the first start."); return 2; }
   const R = await import("./runtimes");
+  if (R.pinHint() && kind(APAD_DIR) === "dev") { // D126: a checkout is tested on the pinned Bun, so that one is fetched, not this one copied
+    const r = await R.fetchPinned(); if ("why" in r) { say(`apad: FAIL — Bun ${R.pinned()} could not be fetched: ${r.why}`); return 1; }
+    say(`apad: runtime/${BUN_NAME} = Bun ${R.pinned()}, the version this APAD is tested on${r.fetched ? " (checksum verified)" : ""}`); return 0;
+  }
   const e = await R.vendorThis(); if (e) { say(`apad: FAIL — ${e}`); return 1; }
   say(`apad: runtime/${BUN_NAME} = Bun ${Bun.version} (${Math.round(statSync(join(RUNTIME, BUN_NAME)).size / 1e6)} MB), ${OS_NAME} ${process.arch}`);
   return 0;
@@ -247,7 +251,18 @@ async function cmdPrepare(a: string[]): Promise<number> {
 
 const sub = async (file: string, a: string[]) => Bun.spawn([BUN, join(APAD_DIR, file), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited;
 // D109: test runs that open ports, in the private test network where the machine needs one (Android's Linux terminal)
-const testSub = async (file: string, a: string[], internet = false) => Bun.spawn(quietNetArgv([BUN, join(APAD_DIR, file), ...a], { internet }), { stdio: ["inherit", "inherit", "inherit"] }).exited;
+const testSub = async (file: string, a: string[], internet = false, bun = BUN) => Bun.spawn(quietNetArgv([bun, join(APAD_DIR, file), ...a], { internet }), { stdio: ["inherit", "inherit", "inherit"] }).exited;
+/** D126: the selftest passes only on the pinned Bun (D79). In a development checkout started on another one, the pinned
+ *  one is fetched first and the run goes on it; when that cannot be had the run goes on as it is and says what to do. */
+async function cmdSelftest(a: string[]): Promise<number> {
+  const R = await import("./runtimes"); let bun = BUN;
+  if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.includes("--list")) {
+    const r = await R.fetchPinned();
+    if ("why" in r) say(`apad: Bun ${R.pinned()} could not be fetched (${r.why}); ${R.pinHint()}`);
+    else { bun = r.bin; say(`apad: the selftest runs on Bun ${R.pinned()}, ${r.fetched ? "fetched into runtime/ (checksum verified)" : "from runtime/"}; this is ${Bun.version}`); }
+  }
+  return testSub("server/selftest.ts", a, false, bun);
+}
 
 const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
@@ -261,7 +276,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
-  vendor-runtime                                 copy this system's Bun into runtime/ (the server keeps both systems' by itself)
+  vendor-runtime                                 this system's Bun into runtime/ (a development checkout: the pinned version; the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
   runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
   update [--check | --stash]                     fast-forward a git checkout of APAD (+ playbook submodule)
@@ -308,7 +323,7 @@ export async function main(argv: string[]): Promise<number> {
     case "start": return cmdStart(a);
     case "stop": return cmdStop();
     case "status": return cmdStatus();
-    case "selftest": return testSub("server/selftest.ts", a);
+    case "selftest": return cmdSelftest(a);
     case "ui-shot": return testSub("tools/ui-shot.ts", a);
     case "config": return sub("server/config-cli.ts", a);
     case "copy": return sub("server/copy.ts", a);

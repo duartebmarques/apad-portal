@@ -91,6 +91,8 @@ try {
   check("a front page or release notes the selftest would fail are refused at once, naming file and line, without asking for a run", !c10.done && /Refused \(D126\): README\.md:3: Then run/.test(c10.out) && !c11.done && /CHANGELOG\.md line \d+: the section heading must be/.test(c11.out) && !/Run `/.test(c10.out + c11.out), c10.out + c11.out);
   edit("README.md", badFront); const r12 = await selftest(src, { PLANT: "1" }), kept12 = resultFor(src, treeOf(src, true)); await G("reset", "-q", "--hard");
   check("a run that failed on files with a faulty document is not kept as the code's result", r12.code === 1 && kept12?.result === "pass", JSON.stringify(kept12));
+  mkdirSync(join(src, "agent", "private"), { recursive: true }); writeFileSync(join(src, "agent", "private", "RULES.md"), "x".repeat(1001)); const rp = await selftest(src, { PLANT: "1" }), keptP = resultFor(src, treeOf(src, true)); rmSync(join(src, "agent", "private"), { recursive: true, force: true });
+  check("nor is one that failed while the private rules file, which is in no commit, was over its cap", rp.code === 1 && keptP?.result === "pass", JSON.stringify(keptP));
   { // files changed while the run was going, and a git that names no folder
     edit("server/new.ts", "export const a = 31;\n"); const r13 = await selftest(src, { PLANT_EDIT: "1" }), rec = resultFor(src, treeOf(src, true)), g13 = readFileSync(join(src, ".git", "apad-green"), "utf8").trim();
     check("files changed while the run was going → it passes but leaves no result and no green record, and says so", r13.code === 0 && /no record of this run: the files changed while it ran/.test(r13.out) && rec === null && g13 === green, r13.out + JSON.stringify(rec));
@@ -120,6 +122,28 @@ try {
   await G("reset", "-q", "--hard"); const remote = join(base, "remote.git"); await run(["git", "init", "-q", "--bare", remote], base); await G("remote", "add", "o", remote);
   const pb = await G("push", "-q", "o", "feat/x"), pm = await G("push", "-q", "o", "feat/x:main");
   check("pushing a `wip:` commit to a topic branch passes, to main it is refused", pb.code === 0 && pm.code !== 0 && /main takes no unfinished commit/.test(pm.out), pb.out + pm.out);
+
+  { // ---- a fresh clone on a computer whose Bun is not the pinned one ----
+    const { bunMirror, fakeBin } = await import("./bun-mirror"), BUN_FILE = process.platform === "win32" ? "bun.exe" : "bun", mark = join(base, "ran-on-pinned");
+    const other = async (name: string) => { const d = join(base, name); await run(["git", "clone", "-q", src, d], base); writeFileSync(join(d, "server", "bun.version"), "9.9.9\n"); await run(["git", "config", "core.hooksPath", "tools/githooks"], d); return d; };
+    const viaCli = (d: string, cmd: string, extra: Record<string, string>) => run([process.execPath, join(d, "server", "cli.ts"), cmd], d, { APAD_NO_FETCH: "1", ...extra });
+    const has = (d: string) => existsSync(join(d, "runtime", BUN_FILE)), names = /vendor-runtime` fetches it into runtime/;
+    const off = await other("offline"), o1 = await viaCli(off, "selftest", {}), oc = await commit("feat: pin", [], off);
+    check("no internet: the selftest still runs, and its message and the commit's refusal name `vendor-runtime`", /Bun 9\.9\.9 could not be fetched \(downloads are switched off\)/.test(o1.out) && names.test(o1.out) && /apad selftest: PASS/.test(o1.out) && !has(off), o1.out);
+    await selftest(off, { PLANT: "1" }); edit("server/new.ts", "export const a = 77;\n", off); const oc2 = await commit("feat: pin 2", [], off);
+    check("the commit gate's refusal names it too, only while the Bun is not the pinned one", !oc2.done && names.test(oc2.out) && !names.test(c3.out), oc.out + oc2.out);
+    const badSum = bunMirror(fakeBin("x"), { bad: true }), b = await viaCli(await other("bad-sum"), "selftest", { APAD_BUN_BASE_URL: badSum.url }); badSum.stop();
+    const wrong = bunMirror(fakeBin("not a program")), w = await viaCli(await other("wrong"), "vendor-runtime", { APAD_BUN_BASE_URL: wrong.url });
+    check("a download with a wrong checksum, or one that does not start as the pinned version, is not used", /did not match its published checksum/.test(b.out) && !has(join(base, "bad-sum")) && w.code === 1 && /does not start|is Bun/.test(w.out) && !has(join(base, "wrong")), b.out + w.out);
+    const inst = await other("install"); rmSync(join(inst, ".git"), { recursive: true, force: true }); const h0 = wrong.stats.hits, i1 = await viaCli(inst, "selftest", { APAD_BUN_BASE_URL: wrong.url }); wrong.stop();
+    check("a folder that is no checkout fetches nothing for the selftest", wrong.stats.hits === h0 && !has(inst) && !/fetched/.test(i1.out), i1.out);
+    if (process.platform !== "win32") { // the stand-in is a shell script that answers 9.9.9 and otherwise is this Bun
+      const bytes = fakeBin("#!/bin/sh\n" + `[ "$1" = --version ] && { echo 9.9.9; exit 0; }\necho "$*" >> '${mark}'\nexec '${process.execPath}' "$@"\n`), mir = bunMirror(bytes), on = await other("online");
+      const a1 = await viaCli(on, "selftest", { APAD_BUN_BASE_URL: mir.url }), ran1 = existsSync(mark) ? readFileSync(mark, "utf8") : "", a2 = await viaCli(on, "selftest", {}); mir.stop();
+      check("a checkout started on another Bun fetches the pinned one first, says so in one line and runs on it; the next run uses the one that is there", a1.code === 0 && /^apad: the selftest runs on Bun 9\.9\.9, fetched into runtime\/ \(checksum verified\)/m.test(a1.out) && /server\/selftest\.ts/.test(ran1) && has(on)
+        && a2.code === 0 && /runs on Bun 9\.9\.9, from runtime\//.test(a2.out) && mir.stats.hits === 1, a1.out + ran1 + a2.out);
+    }
+  }
 
   // ---- the kept output's bounds, a run stopped from outside, other repositories ----
   if (process.platform !== "win32") { const k = await selftest(src, { PLANT_KILL: "1" }), f = (k.out.match(/its output is kept: ([^;]+);/) ?? [])[1] ?? ""; check("a run stopped from outside keeps its output too", f !== "" && /^stopped \(SIGKILL\)\n[^]*about to stop/.test(readFileSync(f, "utf8")), k.out); rmSync((k.out.match(/may still use it: (.+)/) ?? [, join(base, "none")])[1]!.trim(), { recursive: true, force: true }); }

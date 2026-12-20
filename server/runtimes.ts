@@ -137,6 +137,23 @@ export async function vendorThis(dir = APAD_DIR): Promise<string | null> {
 /** May the keeper download? Tests switch the network off (APAD_NO_FETCH) unless they bring a stand-in mirror. */
 const mayFetch = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_BUN_BASE_URL");
 
+/** D126, a development checkout: the pinned Bun in runtime/, for a run that counts only on it (the selftest). The one
+ *  that is there is used when it is that version; else the official release is downloaded like the keeper's, asked for
+ *  its version, and put in place (the one before stays in runtime/previous/). No self-check: the selftest is one. */
+export async function fetchPinned(dir = APAD_DIR): Promise<{ bin: string; fetched: boolean } | { why: string }> {
+  const want = pinned(dir), bin = join(runtimeDir(dir), BUN_NAME), next = join(runtimeDir(dir, "next"), BUN_NAME);
+  const says = (p: string) => { if (!isFile(p)) return ""; if (!WIN) { try { chmodSync(p, 0o755); } catch {} } try { return Bun.spawnSync([p, "--version"], { stdout: "pipe", stderr: "ignore", timeout: 30000, windowsHide: true } as any).stdout.toString().trim(); } catch { return ""; } };
+  if (says(bin) === want) return { bin, fetched: false };
+  if (!mayFetch()) return { why: "downloads are switched off" };
+  try {
+    const e = await fetchBun(THIS, true, want, dir, "next"); if (e) return { why: e };
+    const got = says(next); if (got !== want) { clearNext(dir); return { why: got ? `the download is Bun ${got}` : "the download does not start on this computer" }; }
+    promote(dir, BUN_NAME); clearNext(dir); return { bin, fetched: true };
+  } catch (e) { return { why: (e as Error).message.split("\n")[0] }; }
+}
+/** What to do when this run is not on the pinned Bun; "" when it is (or nothing is pinned). */
+export const pinHint = (dir = APAD_DIR) => { const want = pinned(dir); return !want || want === Bun.version ? "" : `this is Bun ${Bun.version} and the selftest passes only on ${want}: with an internet connection, \`${WIN ? "apad.cmd" : "./apad"} vendor-runtime\` fetches it into runtime/`; };
+
 /** D79 self-check: does `bin` run THIS APAD? It is started on `bin` in a scratch folder — a terminal child, the server
  *  with its own settings and state, one answered request — and nothing of the user's is touched. null = yes. */
 export async function selfCheck(bin: string, dir = APAD_DIR): Promise<string | null> {
