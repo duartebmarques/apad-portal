@@ -262,8 +262,9 @@ try {
     const back = await restartVia("/api/update/undo", "undone"); await api("/api/update/stage", "POST", { source: B });
     const web = join(A, "web"), TW = tree(A), acl = (...a: string[]) => Bun.spawnSync(["icacls", web, ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any).exitCode === 0;
     const lock = () => (WIN ? acl("/deny", "*S-1-1-0:(OI)(CI)(WD,AD,DE,DC)") : (chmodSync(web, 0o555), true)), free = () => (WIN ? acl("/remove:d", "*S-1-1-0") : (chmodSync(web, 0o755), true));
-    const set = lock(), bound = !set || !WIN || (() => { const f = join(web, "probe"); try { writeFileSync(f, ""); rmSync(f, { force: true }); return false; } catch { return true; } })();
-    if (!bound) { free(); await restartVia("/api/update/apply", "done"); console.log("ok   update: skip: this session holds backup rights (an elevated remote one), so no folder refuses it; the folder the user may not write in is not tested here"); }
+    // a session whose backup/restore privileges are enabled (an elevated remote one) is refused by no folder: as in launch-test
+    const bound = !WIN || !/SeRestorePrivilege\s.*Enabled/.test(Bun.spawnSync(["whoami.exe", "/priv"], { stdout: "pipe", windowsHide: true } as any).stdout.toString()), set = bound && lock();
+    if (!bound) { await restartVia("/api/update/apply", "done"); console.log("ok   update: skip: this session holds backup rights (an elevated remote one), so no folder refuses it; the folder the user may not write in is not tested here"); }
     else {
       let okR = false, note: any = null, freed = false;
       try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }

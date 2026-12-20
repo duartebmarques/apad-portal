@@ -1667,6 +1667,13 @@ async function r10() {
   const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  // an answer that takes longer than Bun's own 10 s: here the server waits for the second half of a request. Runs beside the checks below
+  const slow = new Promise<string>((done) => {
+    const u = new URL(s.base), b = "{}", c = require("node:net").connect(Number(u.port), u.hostname, () => {
+      c.write(`POST /api/git-identity HTTP/1.1\r\nHost: ${u.host}\r\nAuthorization: Bearer ${s.token}\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n${b[0]}`);
+      setTimeout(() => c.write(b[1]), 14000); });
+    let got = ""; c.on("data", (d: Buffer) => { got += d; }); c.on("error", (e: Error) => { got += String(e); }); c.on("close", () => done(got));
+  });
   const tl = (await get("/api/tasks")).tasks as any[];
   check("tasks: fixed registry, exact command line shown (official Claude installer)", tl.find((t) => t.id === "install-claude")?.line === (WINS ? `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; irm https://claude.ai/install.ps1 | iex"` : "bash -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash'") && tl.some((t) => t.id === "update") && tl.some((t) => t.id === "runtime-keep") && tl.some((t) => t.id === "remove-old-claude") && !tl.some((t) => /vendor-runtime|prepare-other|sticktest/.test(t.id)));
   const h = await get("/api/health");
@@ -1704,6 +1711,8 @@ async function r10() {
   check("integration via the portal writes only into the (redirected) home", ia.status === 200 && ia.j.menu === true && existsSync(join(home, ".local", "share", "applications", `apad-${id}.desktop`)));
   await post("/api/integration", { feature: "menu", on: false });
   }
+  const late = await slow;
+  check("a portal request that is silent for longer than 10 s still gets its answer (Bun closes such a connection by itself)", /^HTTP\/1\.1 400 .*scope must be playbook/s.test(late), late.slice(0, 200));
   const sp = await post("/api/stop");
   const gone = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(6000).then(() => false)]);
   check("stop from the portal: server exits", sp.status === 200 && gone);

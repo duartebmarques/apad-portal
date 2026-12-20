@@ -5,7 +5,7 @@ What changed for people who use APAD, newest version first; earlier versions are
 APAD keeps the rules files of your projects up to date by itself, can report its own faults to its developer when you allow it, and says plainly how an update ended.
 
 ### Added
-- **Your projects' rules files stay up to date by themselves.** When APAD brings newer shared rules, it updates the copies of them in each project set up with the playbook. It writes only what you have not changed, keeps a backup, and in a Git project makes one commit of just those files. A line or file you edited is never overwritten: the project's row says that its rules need a look, and you choose there. The result names every file, and *Undo* puts them back.
+- **Your projects' rules files stay up to date by themselves.** When APAD brings newer shared rules, it updates the copies of them in each project set up with the playbook. It writes only what you have not changed, keeps a backup, and in a Git project makes one commit of just those files. A line or file you edited is never overwritten: the project's row says *needs your choice*, and *Choose…* shows both texts. The result names every file, and *Undo* puts them back.
 - APAD waits with such an update while you have unsaved changes in those files or Claude is in the middle of an answer. You can switch automatic updating off on the Playbook page of the APAD menu and use *Update rules* yourself.
 - **Android's Linux terminal: no more questions about ports.** APAD menu → This computer → *Stop the questions* makes Android ask only about APAD's own page, not about every program that opens a port. It is off until you turn it on; *Allow the questions again* undoes it.
 - **Problem reports, off until you turn them on.** When APAD keeps failing the same way, it can open a public report on GitHub so its developer can fix it. Turn it on in APAD menu → Problem reports, then choose *Ask me each time* (the default: you see each report and send it with a click), *Send automatically*, or *Not now*. Even in automatic mode, the first report is shown to you before it goes. Only an unchanged copy of a published release sends reports.
@@ -16,16 +16,14 @@ APAD keeps the rules files of your projects up to date by itself, can report its
 
 ### Changed
 - New colours: one dark theme with a new palette. Button outlines are easier to see, and lime is kept for the brand and for status.
-- The result of an update comes first on the page and stays until you answer it: done, undone, or not updated. If it did not go in, APAD names the version that still runs, the reason (such as a file another program is using) and one thing to do, with *Retry*. It also tells you how many sessions were paused and how many you can resume.
+- The result of an update comes first on the page and stays until you answer it: done, undone, or not updated. If it did not go in, APAD names the version that still runs, the reason (a folder your user may not change, or a file another program is using; on Windows usually with the program's name) and one thing to do, with *Retry*. It also tells you how many sessions were paused and how many you can resume.
 - Before an update, APAD names the version and tells you when it is older than yours or the one you already have. If another version was made ready meanwhile, it says so and changes nothing until you choose.
 
 ### Fixed
+- On a slow computer the Health page could end in a lost connection although the check was still running. It now gets its answer.
 - An update that was cut off, for example by a power cut or by closing APAD too early, is put right at the next start, and the page no longer says *busy* when nothing is under way.
 - After an update, APAD no longer offers the version it has just installed as ready to update again.
 - An update cut off before it finishes keeps its downloaded copy, so *Retry* puts it in without downloading again.
-- The result of an update is always the first thing you see, until you answer it: done, with a way back, or not put in, with the reason, what to do and *Retry*. The Update page keeps saying it until an update goes in.
-- When an update cannot go in, APAD says why: which folder your user may not change, or which folder another program is using (on Windows usually with the program's name). Before, it always blamed another program.
-- *Restart to update* names the version it puts in, and says when that is an older one or the one you already have.
 - *Undo last update* says which version comes back and that APAD restarts again.
 - When you come back to a session, its terminal redraws at the right size, also when the program in it is busy at that moment.
 - On Windows, a session whose command is a Git Bash program no longer loses the first key you type after the terminal changes its size. Claude Code itself was not affected.
