@@ -929,13 +929,14 @@
         // dirty: true = "*", false = clean, null = not checked yet → "…" (QB-01)
         if (p.git) meta += `<span class="br${p.git.dirty ? " dirty" : p.git.dirty == null ? " unknown" : ""}" title="git branch ${esc(p.git.branch || "?")}${p.git.dirty ? " — * = changes not saved to the project's history yet" : p.git.dirty === false ? " — every change saved to the history" : " — checking for changes…"}" aria-label="branch ${esc(p.git.branch || "?")}${p.git.dirty ? ", changes not saved to the history yet" : ""}">${esc(p.git.branch || "?")}${p.git.dirty ? "*" : ""}</span>`;
         // one plain tag (was "brain" + "CLAUDE.md"): set up for Claude = its instructions file and its notes folder
-        const rs = rulesOf(p.path), due = !!rs && !!CAT[rulesCat(rs)].chip; // a rules chip: the "set up" tag would read as "all good" beside it
+        // a rules chip: the "set up" tag would read as "all good" beside it; up to date: the tag is the rules' own, a button
+        const rs = rulesOf(p.path), cat = rulesCat(rs), due = cat === "ok" || (!!rs && !!CAT[cat].chip);
         if (p.brain && p.claudeMd && !due) meta += `<span class="tag" title="Set up for Claude: it has its instructions (CLAUDE.md) and a notes folder where sessions keep status and lessons (agent/)">set up</span>`;
         else if ((p.brain || p.claudeMd) && !due) meta += `<span class="tag" title="Partly set up for Claude: it has ${p.claudeMd ? "its instructions (CLAUDE.md) but no notes folder (agent/)" : "a notes folder (agent/) but no instructions (CLAUDE.md)"}. Click the project to finish it.">partly set up</span>`;
         if (n) meta += `<span class="live" title="${n} live session(s)">● ${n}</span>`;
         const ib = btn("item", `<span class="nm">${esc(p.name)}</span> ${meta}`, p.path + " — click for launch options", () => openLaunch(p));
         ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
-        l.append(ib);
+        l.append(ib); if (cat === "ok") l.append(rowCheck(p, rs));
         l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
         rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
         ul.append(l);
@@ -1335,26 +1336,32 @@
     if (!e) return null;
     if (e.state === "needs-you") return "choice";
     if (e.state === "can-update") return e.held ? "undone" : rulesAuto ? "auto" : "off";
+    if (e.state === "waiting" && e.cause === "unsaved") return "unsaved";
     return { waiting: "waiting", error: "error", updating: "updating", "up-to-date": "ok" }[e.state] || "other";
   }
-  // need: the user is needed (amber, in the notices); the others are calm
+  // need: the user is needed (in the notices); amber only for a choice, red for a failure, the others are calm
   const CAT = {
     choice: { chip: "needs your choice", cls: "need", need: true, line: "Need your choice", word: "Needs your choice" },
-    off: { chip: "update ready", cls: "need", need: true, line: "Update ready, automatic updating is off", word: "Update ready (automatic updating is off)" },
-    error: { chip: "could not check", cls: "need", need: true, line: "Could not be checked or updated", word: "Could not check" },
+    off: { chip: "update ready", cls: "ready", need: true, line: "Update ready, automatic updating is off", word: "Update ready (automatic updating is off)" },
+    error: { chip: "could not check", cls: "bad", need: true, line: "Could not be checked or updated", word: "Could not check" },
     undone: { chip: "not redone after your Undo", cls: "calm", line: "Not redone after your Undo", word: "Not redone after your Undo" },
-    waiting: { chip: "waiting", cls: "wait", line: "Waiting, nothing to do", word: "Waiting" },
+    unsaved: { chip: "waiting for your change", cls: "wait", line: "Waiting for a change you have not saved", word: "Waiting for a change you have not saved" },
+    waiting: { chip: "waiting", cls: "wait", line: "Waiting, goes on by itself", word: "Waiting" },
     auto: { chip: "will update by itself", cls: "calm", line: "Will update by itself", word: "Will update by itself" },
     updating: { chip: "updating", cls: "calm", line: "Updating now", word: "Updating" },
     ok: { line: "Up to date", word: "Up to date" },
     other: { line: "Use another playbook", word: "Uses another playbook" },
   };
   // Check all now's answer, in the page's own words
-  const CAT_SHORT = { choice: "need your choice", off: "ready, automatic updating off", error: "could not be checked or updated", undone: "not redone after your Undo", waiting: "waiting", auto: "will update by itself", updating: "updating", ok: "up to date", other: "use another playbook" };
+  const CAT_SHORT = { choice: "need your choice", off: "ready, automatic updating off", error: "could not be checked or updated", undone: "not redone after your Undo", unsaved: "waiting for a change you have not saved", waiting: "waiting", auto: "will update by itself", updating: "updating", ok: "up to date", other: "use another playbook" };
   // the chip of a failure says which step failed: the check, or an update
-  const updFailed = (e) => e.state === "error" && !!e.sentence && !/^(APAD could not check|Checking )/.test(e.sentence);
+  const updFailed = (e) => e.state === "error" && e.cause === "update";
+  // a wait that ends by itself only when an update follows by itself (not held after an Undo, automatic updating on)
+  const byItself = (e) => rulesAuto && !e.held;
+  const lineOf = (c, es) => (c === "waiting" && !es.every(byItself) ? "Waiting" : CAT[c].line);
+  const WAIT_FOR = { git: "a merge or rebase is in progress", turn: "a session is in the middle of a turn", lock: "another update is running", identity: "git has no name and e-mail yet", stopped: "an update that was cut off is being put right", history: "git is in use by another program" };
   const chipOf = (e) => (updFailed(e) ? "update failed" : CAT[rulesCat(e)].chip);
-  const CAT_ORDER = ["choice", "off", "error", "undone", "waiting", "auto", "updating", "ok", "other"];
+  const CAT_ORDER = ["choice", "error", "off", "unsaved", "undone", "waiting", "auto", "updating", "ok", "other"];
   const rulesNeed = () => [...rulesBy.values()].filter((e) => CAT[rulesCat(e)].need).sort((a, b) => a.name.localeCompare(b.name));
   const RULES_DAY = 86400e3;
   // the path of a file or folder shortened in its middle (the name stays readable), the whole of it in the tooltip
@@ -1379,12 +1386,13 @@
     renderProjects(); renderRulesNote(); renderPbRules(); renderPbTag(); noticeDot();
     if ($("launch").open && launchProject) renderLaunchRules(launchProject);
     // the dialog follows a change of state that happened meanwhile (a wait that ended, an update made elsewhere)
-    if ($("rules").open && rulesView.path && rulesView.mode === "plan" && !rulesView.busy) { const e = rulesOf(rulesView.path); if (e && rulesView.state && e.state !== rulesView.state && e.state !== "updating") openRules(e.path); }
+    if ($("rules").open && rulesView.path && rulesView.mode === "plan" && !rulesView.busy) { const e = rulesOf(rulesView.path); if (e && rulesView.state && stateKey(e) !== rulesView.state && e.state !== "updating") openRules(e.path); }
   }
   function loadRules() { if ($("login").hidden) return api("/api/project-update").then(setRules).catch(() => {}); }
   // the reason under the chip: the server's sentence, else a line for the state
-  function rulesWhy(e) {
+  function rulesWhy(e, row = false) {
     const c = rulesCat(e);
+    if (c === "unsaved" && row) return `${e.unsaved.join(", ")} not saved yet: open to save.`;
     if (c === "off") return "Automatic updating is off — Update rules.";
     if (c === "undone") return "You undid the last update; Update rules does it again.";
     return e.sentence || e.consequence || "";
@@ -1395,7 +1403,7 @@
     if (!e) return "Could not check";
     if (e.last && !e.last.undone && (!before || !before.last || before.last.at !== e.last.at)) return "Updated";
     const c = rulesCat(e);
-    if (c === "waiting") return `Waiting: ${String(e.sentence || "").split(/; |\. /)[0].replace(/\.$/, "")}`;
+    if (c === "waiting") return WAIT_FOR[e.cause] ? `Waiting: ${WAIT_FOR[e.cause]}` : "Waiting";
     return updFailed(e) ? "Could not update" : CAT[c].word;
   }
   const plainFail = (e) => (/^(Failed to fetch|NetworkError|Load failed|network)/i.test(e.message || "") ? "APAD did not answer; it may be restarting." : e.message || "APAD could not do that.");
@@ -1404,28 +1412,51 @@
     const r = await api("/api/project-update/check", { method: "POST", body: JSON.stringify({ path }) });
     setRule(r.project); return rulesWord(before, r.project);
   }
-  // the one action that fits a sentence: git's name and e-mail (the Health form), a folder gone (Settings), else none
+  // the one action that fits the cause: git's name and e-mail (the Health form), a folder gone (Settings), else none
+  const shutFor = (f) => () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); return f(); };
+  const GITID_ACTION = { label: "Set name and e-mail…", title: "The Health page's form for the name and e-mail saved with every change", run: shutFor(() => openGitIdForProjects()) };
   function rulesAction(e) {
-    const s = e.sentence || "";
-    if (/no name and e-mail/.test(s)) return { label: "Set name and e-mail…", title: "The Health page's form for the name and e-mail saved with every change", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openGitIdForProjects(); } };
-    if (/is gone \(moved or deleted\)/.test(s)) return { label: "Project folders…", title: "APAD menu → Settings: the folders APAD lists projects from", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openMenu("settings"); } };
+    if (e.cause === "identity") return GITID_ACTION;
+    if (e.cause === "gone") return { label: "Project folders…", title: "APAD menu → Settings: the folders APAD lists projects from", run: shutFor(() => openMenu("settings")) };
+    if (e.cause === "python") return { label: "Open Health…", title: "APAD menu → Health: what is missing on this computer, and how to get it", run: shutFor(() => openMenu("health")) };
     if (e.cause === "unreadable") return { label: "Open folder", title: "Opens the project's folder in your file manager", run: async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: e.path }) }); } catch {} } };
     return null;
   }
-  async function openGitIdForProjects() { await openMenu("health"); showGitId("playbook"); $("gitid-global").checked = true; $("gitid-scope").textContent = "Name and e-mail saved with every change on this computer, also in your projects (the rules updates record themselves with them)."; }
+  async function openGitIdForProjects() { await openMenu("health"); showGitId("projects"); }
+
+  // Check now on the row itself: beside the name while all is well (its state and the check in one), under the chip's
+  // reason otherwise; its answer stands there for a few seconds
+  const CHECKED = "Checked just now.", rowWord = new Map(); // pkey(path) → "checking" or the answer
+  function rowCheck(p, e) {
+    const w = rowWord.get(pkey(p.path)), busy = w === "checking", failed = !!w && !busy && w !== CHECKED, ok = rulesCat(e) === "ok";
+    const b = btn(ok ? "tag rd-ok" : "rd-now", busy ? "checking…" : ok ? `rules ${failed ? "not checked" : w ? "checked" : "ok"} <span aria-hidden="true">${w && !failed ? "✓" : "&#8635;"}</span>` : "Check now",
+      ok && failed ? `${w} Click to try again.` : ok ? `Rules files up to date${e.checkedAt ? ` (checked ${agoText(e.checkedAt)})` : ""}. Click to check again now.` : `Checks ${p.name}'s rules files again now`, () => rowCheckNow(p));
+    b.dataset.rowcheck = pkey(p.path); b.disabled = busy; b.setAttribute("aria-label", `${p.name}: ${ok ? (failed ? w + " " : "rules files up to date. ") : ""}Check now`);
+    if (ok) return b;
+    const d = document.createElement("div"); d.className = "rd-acts"; d.append(b, Object.assign(document.createElement("span"), { className: "rd-word", textContent: busy || !w ? "" : w })); d.lastChild.setAttribute("role", "status");
+    return d;
+  }
+  async function rowCheckNow(p) {
+    const k = pkey(p.path), back = () => { const b = [...document.querySelectorAll("#projects [data-rowcheck]")].find((x) => x.dataset.rowcheck === k); if (b) b.focus(); }; // the list is drawn anew: the focus stays
+    rowWord.set(k, "checking"); renderProjects();
+    let w; try { const x = await rulesCheck(p.path); w = x === "Updated" ? "" : CHECKED; } catch (x) { if (x.message === "unauthorized") { rowWord.delete(k); return; } w = plainFail(x); }
+    if (w) rowWord.set(k, w); else rowWord.delete(k);
+    renderProjects(); back();
+    setTimeout(() => { if (rowWord.get(k) === w) { rowWord.delete(k); const had = document.activeElement && document.activeElement.dataset.rowcheck === k; renderProjects(); if (had) back(); } }, 8000);
+  }
 
   // the row in the sidebar: the chip with its reason (one button: it opens the dialog), or the quiet line
   function rulesRowParts(p, l) {
     const e = rulesOf(p.path); if (!e) return false;
     const c = rulesCat(e), k = CAT[c];
     if (k.chip) {
-      const why = c === "auto" || c === "updating" ? "" : c === "error" ? rulesWhy(e).replace(/^APAD could not check .*? rules files: /, "").replace(/^./, (x) => x.toUpperCase()) : rulesWhy(e); // the chip says it failed: the row has room for the cause
+      const why = c === "auto" || c === "updating" ? "" : c === "error" ? rulesWhy(e).replace(/^APAD could not (?:check|update) .*?: /, "").replace(/^./, (x) => x.toUpperCase()) : rulesWhy(e, true); // the chip says it failed: the row has room for the cause
       const b = btn("rules-due rd-" + k.cls, `<span class="rd-in"><span class="rd-chip">${chipOf(e)}</span>${why ? ` <span class="rd-why">${esc(why)}</span>` : ""}</span>`, `${p.name}: rules files ${chipOf(e)}. ${why} Opens Update rules.`, () => openRules(p.path));
-      l.append(b); return k.need;
+      l.append(b); if (c !== "updating") l.append(rowCheck(p, e)); return k.need;
     }
     if (recentAuto(e)) {
       const d = document.createElement("div"); d.className = "rules-done";
-      d.append(btn("rd-what", `Rules updated (${filesN(e.last.files.length)})`, "Shows what changed, with Undo", () => openRules(p.path, "last")),
+      d.append(btn("rd-what", `Rules updated ${agoText(e.last.at)} (${filesN(e.last.files.length)})`, "Shows what changed, with Undo", () => openRules(p.path, "last")),
         btn("rd-undo", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e)),
         btn("rd-x", "&times;", "Hide this note", () => { try { localStorage.setItem(doneKey(e), e.last.at); } catch {} renderProjects(); }));
       l.append(d);
@@ -1454,8 +1485,9 @@
     else {
       t.innerHTML = `<span class="rd-chip rd-${k.cls}">${chipOf(e)}</span> ${esc(rulesWhy(e))}`;
       if (c === "choice" || c === "off" || c === "undone") row.append(btn("lr-go", "Update rules…", "Shows what would change, and asks what needs your choice", () => openRules(p.path)));
+      if (c === "unsaved") row.append(btn("lr-go", `${saveLabel(e)}…`, "Shows what it saves first, and asks once", () => openRules(p.path)));
       const a = rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
-      if (c !== "updating") row.append(check(c === "error" ? "Try again" : "Check now"));
+      if (c !== "updating") row.append(check("Check now"));
     }
     el.append(t);
     if (row.children.length) { row.append(word); el.append(row); }
@@ -1501,13 +1533,14 @@
     const c = rulesCat(e), k = CAT[c];
     $("rules-title").textContent = `Update rules for ${e.name}`;
     $("rules-what").textContent = "The playbook: APAD's working rules for a project." + (c !== "ok" && c !== "other" && c !== "error" ? " This project's rules files came from an older version of it." : "");
-    const st = $("rules-state"); st.className = k.need ? "warn" : "dim";
+    const st = $("rules-state"); st.className = c === "choice" ? "warn" : c === "unsaved" || c === "off" ? "" : "dim";
     st.textContent = c === "ok" ? "Its rules files are up to date." : c === "choice" || c === "off" || c === "undone" ? [rulesWhy(e), e.consequence && e.consequence !== e.sentence ? e.consequence : ""].filter(Boolean).join(" ") : c === "error" ? "" : e.sentence || ""; // a failure is said once, in its own box with its action
     st.hidden = !st.textContent;
   }
   async function openRules(path, mode = "plan") {
     const e = rulesOf(path); if (!e) return;
     rulesView = { path, mode, hash: "", plan: null, busy: false, take: null };
+    $("rules-go").disabled = $("rules-check").disabled = false; // another project's step may still run
     $("rules-fail").hidden = true; $("rules-result").hidden = true; $("rules-body").replaceChildren();
     rulesHead(e);
     if (!$("rules").open) { if ($("launch").open) $("launch").close(); $("rules").showModal(); }
@@ -1517,6 +1550,8 @@
     try { const r = await api("/api/project-update/plan?path=" + encodeURIComponent(path)); if (rulesView.path === path) rulesPlan(r); }
     catch (x) { if (x.message === "unauthorized") return; wait.remove(); rulesOneFail(plainFail(x), "Try again", () => openRules(path)); }
   }
+  const stateKey = (e) => JSON.stringify([e.state, e.cause, e.unsaved]);
+  const saveLabel = (e) => ((e.unsaved || []).length > 1 ? "Save my changes" : "Save my change");
   const preOf = (cls, label, text) => { const d = document.createElement("div"); d.className = "rx " + cls; const s = document.createElement("small"); s.textContent = label; const p = document.createElement("pre"); p.textContent = text; d.append(s, p); return d; };
   const para = (cls, text) => Object.assign(document.createElement("p"), { className: cls, textContent: text });
   function rulesGroup(title, n, cls) {
@@ -1532,7 +1567,7 @@
     const parts = [];
     if (adds) parts.push(`${plural(adds, "notes file")} for agents ${adds === 1 ? "is" : "are"} added`);
     if (repl) parts.push(`${plural(repl, "untouched older file")} ${repl === 1 ? "is" : "are"} replaced by the current version`);
-    for (const p of linePaths) { const n = lines.filter((i) => i.path === p).length; parts.push(`${plural(n, "line")} of ${p} change${n === 1 ? "s" : ""}`); }
+    for (const p of linePaths) { const n = lines.filter((i) => i.path === p).length; parts.push(`${plural(n, "line")} that APAD keeps in ${p} change${n === 1 ? "s" : ""}`); }
     if (items.some((i) => i.kind === "hook")) parts.push("sessions here are told which rule file to read before a step");
     if (lines.some((i) => /core rules/.test(i.reason || ""))) parts.push("sessions start loading the playbook's core rules");
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ". Nothing you wrote is changed." : "";
@@ -1540,19 +1575,31 @@
   function rulesPlan(r, note) {
     const e = r.entry; setRule(e); rulesHead(e);
     const c = rulesCat(e);
-    rulesView.plan = r; rulesView.hash = e.hash || ""; rulesView.mode = "plan"; rulesView.state = e.state;
+    rulesView.plan = r; rulesView.hash = e.hash || ""; rulesView.mode = "plan"; rulesView.state = stateKey(e);
     const body = $("rules-body"); body.replaceChildren(); $("rules-fail").hidden = true; $("rules-result").hidden = true;
     if (note) body.append(para("warn rules-again", note));
-    if (c === "waiting") { // a wait needs nothing from the user: no list, no instruction, Check now only
+    if (c === "unsaved") { // the one wait only the user ends: what Save my change does, then its button
+      const pj = projOf(e.path), br = pj && pj.git && pj.git.branch, many = e.unsaved.length > 1;
+      const box = document.createElement("section"); box.className = "rg rg-save";
+      const h = document.createElement("h3"); h.textContent = `What “${saveLabel(e)}” does`; box.append(h);
+      const ul = document.createElement("ul"); ul.className = "ri-sub";
+      for (const t of [`Saves ${many ? "these files" : "this file"} as ${many ? "they are" : "it is"} now, whole: ${e.unsaved.join(", ")}.`, `It becomes one commit in ${e.name}'s history${br ? `, on its current branch ${br}` : ""}.`,
+        "Nothing else is saved with it, and nothing is sent anywhere.", byItself(e) ? "APAD then goes on with the rules files at once." : "Then you can press Update rules."]) ul.append(Object.assign(document.createElement("li"), { textContent: t }));
+      box.append(ul); body.append(box);
+      rulesButtons({ close: "Not now", check: "Check now", go: saveLabel(e) }); return;
+    }
+    if (c === "waiting") { // the other waits need nothing from the user, except git's name and e-mail
       const a = rulesAction(e); if (a) { const row = document.createElement("div"); row.className = "row"; row.append(btn("", a.label, a.title, a.run)); body.append(row); }
       rulesButtons({ close: "Close", check: "Check now" }); return;
     }
-    if (c === "error") { rulesButtons({ close: "Close", check: rulesAction(e) ? "Check now" : "" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "Try again", () => rulesCheckIn(), rulesAction(e)); return; }
+    // a failure: its cause and what to do, the one action that fits, and Check now (the only thing that tries again)
+    if (c === "error") { rulesButtons({ close: "Close", check: "Check now" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "", null, rulesAction(e)); return; }
     const G = r.groups || { change: [], kept: [], choice: [] };
     const choices = G.choice.filter((i) => i.action === "choice" && !i.dirty);
     if (G.change.length) {
       const ul = rulesGroup("Will change", new Set(G.change.map((i) => i.path)).size, "rg-change");
       const sum = changeSummary(G.change); if (sum) ul.before(para("rg-sum", sum));
+      if (r.pathNote) ul.before(para("rg-sum rg-path", r.pathNote));
       const adds = G.change.filter((i) => i.kind === "file" && i.action === "add");
       if (adds.length) { // the new files, one collapsed entry
         const l = li("ri"); const d = document.createElement("details"); d.className = "ri-show"; const s = document.createElement("summary"); s.textContent = `${plural(adds.length, "new file")} from the playbook's current version (show them)`; d.append(s);
@@ -1582,19 +1629,21 @@
       G.choice.forEach((i, k) => {
         const l = li("ri"); const h = document.createElement("div"); h.className = "ri-head";
         h.append(Object.assign(document.createElement("b"), { className: "ri-path", textContent: `${midTrunc(i.path, 40)}${i.line ? `, line ${i.line}` : ""}`, title: i.path }), " ",
-          Object.assign(document.createElement("span"), { className: "ri-why", textContent: i.action === "choice" ? `You changed this line; the playbook has a newer text for it. ${lineDoes(i)}` : plainReason(i.reason) }));
+          Object.assign(document.createElement("span"), { className: "ri-why", textContent: i.action === "choice" ? `${i.reason}. ${lineDoes(i)}` : plainReason(i.reason) }));
         l.append(h);
         if (i.action === "choice" && !i.dirty) {
-          const d = document.createElement("details"); d.className = "ri-choice"; d.open = G.choice.length <= 2;
+          const d = document.createElement("details"); d.className = "ri-choice"; d.open = true;
           const s = document.createElement("summary"); s.textContent = "Your line and the new text"; d.append(s);
-          d.append(preOf("rx-neutral", "Your line", i.yours || ""), preOf("rx-neutral", "The new text", i.new || ""));
+          d.append(preOf("rx-neutral", "Your line", i.yours || "(no such line yet)"), preOf("rx-neutral", "The new text", i.new || ""));
           l.append(d);
-          const lose = String(i.loses || "").replace(/: .*$/s, "");
-          l.append(para("ri-loses", `Keep mine: your line stays as you wrote it; APAD does not ask again while it stays so, and the project then counts as up to date.${lose ? ` What you do without: ${lose}.` : ""} Use the new text: your line is replaced (it stays in the restore point).`));
+          // what each answer does, under it; a line that names a gone folder loses the rules themselves: the whole of it is said
+          const lose = i.stalePath ? String(i.loses || "") : String(i.loses || "").replace(/: .*$/s, "");
           const opts = document.createElement("div"); opts.className = "ri-opts"; opts.setAttribute("role", "radiogroup"); opts.setAttribute("aria-label", `${i.path}: your choice`);
-          for (const [v, label] of [["new", "Use the new text"], ["mine", "Keep mine"]]) {
-            const lab = document.createElement("label"); lab.className = "inline ri-opt"; const inp = document.createElement("input"); inp.type = "radio"; inp.name = `rules-c${k}`; inp.value = v; inp.dataset.id = i.id; inp.checked = v === "mine";
-            lab.append(inp, " " + label); opts.append(lab);
+          for (const [v, label, does] of [["mine", "Keep mine", `Your line stays exactly as you wrote it, and the project counts as up to date. APAD asks again only when you change that line.${lose ? ` You do without: ${lose}.` : ""}`],
+            ["new", "Use the new text", `${i.yours ? "Your line is replaced; it stays in the restore point, and Undo brings it back." : "The line is added; Undo takes it out again."}`]]) {
+            const lab = document.createElement("label"); lab.className = "ri-opt"; const inp = document.createElement("input"); inp.type = "radio"; inp.name = `rules-c${k}`; inp.value = v; inp.dataset.id = i.id; inp.checked = v === "mine";
+            const t = document.createElement("span"); t.append(Object.assign(document.createElement("b"), { textContent: label }), Object.assign(document.createElement("small"), { textContent: does }));
+            lab.append(inp, t); opts.append(lab);
           }
           l.append(opts);
         } else l.append(para("dim", "APAD leaves this as it is; it does not stop the other changes."));
@@ -1628,29 +1677,54 @@
   $("rules-go").onclick = async () => {
     if (rulesView.mode !== "plan") return;
     const path = rulesView.path, before = rulesOf(path);
+    if (before && rulesCat(before) === "unsaved") { rulesSave(before); return; }
     const all = [...$("rules-body").querySelectorAll('.ri-opts input[value="new"]')], take = all.filter((x) => x.checked).map((x) => x.dataset.id);
-    rulesView.busy = true; $("rules-go").disabled = true; $("rules-fail").hidden = true; $("rules-go").textContent = "Updating…";
+    const view = rulesView, gone = () => rulesView !== view || !$("rules").open; // closed or on another project meanwhile: the answer is on the row
+    view.busy = true; $("rules-go").disabled = true; $("rules-fail").hidden = true; $("rules-go").textContent = "Updating…";
     try {
       const r = await api("/api/project-update/apply", { method: "POST", body: JSON.stringify({ path, hash: rulesView.hash, take }) });
-      setRule(r.project);
+      setRule(r.project); if (gone()) return;
       const e = r.project, l = e.last;
       rulesView.take = { taken: take.length, kept: all.length - take.length };
       if (l && !l.undone && (!before || !before.last || before.last.at !== l.at)) rulesLast(e, true);
       else { rulesView.mode = "done"; $("rules-body").replaceChildren(); rulesHead(e); $("rules-body").append(para("rules-ok", `You kept your line${rulesView.take.kept === 1 ? "" : "s"}: ${rulesView.take.kept === 1 ? "it stays" : "they stay"} as you wrote ${rulesView.take.kept === 1 ? "it" : "them"}, nothing was written, and APAD does not ask again while ${rulesView.take.kept === 1 ? "it stays" : "they stay"} the same.`)); rulesButtons({ close: "Close" }); }
     } catch (x) {
-      if (x.message === "unauthorized") return;
+      if (x.message === "unauthorized" || gone()) return;
       if (x.body && x.body.changed && x.body.plan) rulesPlan(x.body.plan, "The rules files changed since this was shown, so nothing was written. Here is what would change now.");
       else rulesOneFail(plainFail(x), "Try again", () => { $("rules-go").click(); });
-    } finally { rulesView.busy = false; $("rules-go").disabled = false; if (rulesView.mode === "plan") $("rules-go").textContent = "Update rules"; }
+    } finally { view.busy = false; if (rulesView === view) { $("rules-go").disabled = false; if ($("rules-go").textContent === "Updating…") $("rules-go").textContent = "Update rules"; } }
   };
+  // Save my change: exactly the files shown, then whatever the project's state is after it (the update made, a choice, a wait)
+  async function rulesSave(e) {
+    const go = $("rules-go"), label = saveLabel(e), view = rulesView, gone = () => rulesView !== view || !$("rules").open; view.busy = true; go.disabled = true; $("rules-check").disabled = true; $("rules-fail").hidden = true; go.textContent = "Saving…";
+    const say = (t, cls) => $("rules-body").prepend(Object.assign(para(cls, t), { role: "status" }));
+    try {
+      const r = await api("/api/project-update/save", { method: "POST", body: JSON.stringify({ path: e.path, files: e.unsaved }) }), n = r.project, l = n.last;
+      setRule(n); if (gone()) return;
+      const said = `Saved your change${r.saved.files.length > 1 ? "s" : ""} to ${r.saved.files.join(", ")} on branch ${r.saved.branch}.`;
+      if (l && !l.undone && (!e.last || e.last.at !== l.at)) { rulesView.take = null; rulesLast(n, true); } else await openRules(e.path);
+      say(said, "rules-ok rules-saved");
+    } catch (x) {
+      if (x.message === "unauthorized") return;
+      if (x.body && x.body.changed && x.body.project) setRule(x.body.project);
+      if (gone()) return;
+      if (x.body && x.body.changed && x.body.project) { await openRules(e.path); say(x.message, "rules-again"); }
+      else rulesOneFail(plainFail(x), "Try again", () => rulesSave(rulesOf(e.path) || e), x.body && x.body.cause === "identity" ? GITID_ACTION : null);
+    } finally { view.busy = false; if (rulesView === view) { go.disabled = false; $("rules-check").disabled = false; if (go.textContent === "Saving…") go.textContent = label; } }
+  }
   // what an update did, in words: files added, lines of the instructions file changed, untouched files replaced, and what
   // happened to the user's own text (from the record; an older record without the numbers claims nothing about it)
   function doneSummary(l, kept) {
     const add = l.files.filter((f) => f.action === "add").length, known = l.files.every((f) => f.changes != null), taken = l.files.reduce((n, f) => n + (f.taken || 0), 0);
     const parts = add ? [`${filesN(add)} added`] : [];
-    for (const f of l.files) if (f.action !== "add") parts.push(isInstr(f.path) ? `${f.changes ? plural(f.changes, "line") : "lines"} of ${f.path} changed` : f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
-    const own = taken ? `you used the new text for ${plural(taken, "line")} (yours ${taken === 1 ? "is" : "are"} in the restore point)${kept ? `, and kept ${plural(kept, "line")} of yours` : ""}`
-      : kept ? `you kept your line${kept === 1 ? "" : "s"}; your own text was not changed` : known || l.how === "automatic" ? "your own text was not changed" : "";
+    for (const f of l.files) if (f.action !== "add") {
+      const n = (f.changes || 0) - (f.taken || 0); // the lines that were APAD's own before; one the user gave up is said apart
+      if (!isInstr(f.path)) parts.push(f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
+      else if (!f.changes) parts.push(`${f.path} changed`); else if (n > 0) parts.push(`${plural(n, "line")} that APAD keeps in ${f.path} changed`);
+    }
+    const inst = l.files.filter((f) => f.taken).map((f) => f.path).join(", ");
+    const own = taken ? `you used the new text for ${plural(taken, "line")} of ${inst} (yours ${taken === 1 ? "is" : "are"} in the restore point)${kept ? `, and kept ${plural(kept, "line")} of yours as you wrote ${kept === 1 ? "it" : "them"}` : ""}`
+      : [kept ? `you kept your line${kept === 1 ? "" : "s"}` : "", known ? "your own text was not changed" : ""].filter(Boolean).join("; ");
     return `${[parts.join(", "), own].filter(Boolean).join("; ")}.`.replace(/^./, (c) => c.toUpperCase());
   }
   // the result card: Updated N files · what was done · where it was recorded · See what changed · Undo
@@ -1666,6 +1740,7 @@
     else {
       box.append(para("rr-what", doneSummary(l, fresh && rulesView.take ? rulesView.take.kept : 0)));
       const pj = projOf(e.path);
+      if (l.pathNote) box.append(para("rr-path", l.pathNote));
       box.append(para("dim", l.commit ? `APAD saved this as one commit ${l.branch ? `on branch ${l.branch} of ${e.name}` : `in ${e.name}'s history`}, after a restore point.` : l.note ? `A restore point was saved first. ${l.note}` : pj && !pj.git ? `A restore point was saved first. ${e.name} keeps no history (git), so there is no commit; Undo uses the restore point.` : "A restore point was saved first."));
     }
     const list = document.createElement("ul"); list.className = "rr-files";
@@ -1715,12 +1790,14 @@
   function renderRulesNote() {
     const el = $("rules-note"), due = rulesNeed();
     if (!due.length) { el.hidden = true; el.replaceChildren(); return; }
-    el.replaceChildren(); el.hidden = false;
+    el.replaceChildren(); el.hidden = false; el.classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); // amber only for a choice
     el.append(para("", rulesNamed(due) + "."));
     if (due.length <= 2) for (const e of due) el.append(btn("banner-act quiet", `${esc(e.name)}…`, `Update rules for ${e.name}`, () => openRules(e.path)));
     else el.append(btn("banner-act quiet", "Review all…", "APAD menu → Playbook: every project's rules files", () => openMenu("playbook")));
   }
 
+  // "set up" in the list is wider: the project has instructions and notes of its own
+  const NONE_YET = "None of the projects in the list follows the playbook yet, so there are no rules files to keep current. (The tag “set up” there means a project has instructions and notes for Claude.) New projects follow it from the start; Add a project brings in one you have.";
   // the Playbook page: one line per state (the same states as the rows; the counts add up), Check all now, the switch
   function rulesCounts(list) { const m = new Map(); for (const e of list) { const c = rulesCat(e); m.set(c, (m.get(c) || 0) + 1); } return m; }
   function renderPbRules() {
@@ -1728,11 +1805,12 @@
     $("pbm-auto").checked = rulesAuto;
     if (!rulesLoaded) { ul.append(Object.assign(li("empty"), { textContent: "checking…" })); return; }
     const all = [...rulesBy.values()];
-    if (!all.length) { ul.append(Object.assign(li("empty"), { textContent: "No project here is set up with the playbook yet." })); return; }
+    $("pbm-check").className = all.length ? "primary" : ""; // nothing to check: not the page's main button
+    if (!all.length) { ul.append(Object.assign(li("empty"), { textContent: NONE_YET })); return; }
     for (const c of CAT_ORDER) {
       const es = all.filter((e) => rulesCat(e) === c).sort((a, b) => a.name.localeCompare(b.name)); if (!es.length) continue;
-      const l = li("pr-" + c + (CAT[c].need ? " pr-need" : "")); l.append(Object.assign(document.createElement("span"), { className: "pr-n", textContent: `${CAT[c].line}: ${plural(es.length, "project")}` }));
-      if (CAT[c].need || c === "undone") for (const e of es.slice(0, 6)) l.append(" ", btn("pr-go", esc(e.name), `Update rules for ${e.name}: ${rulesWhy(e)}`, () => { $("menu").close(); openRules(e.path); }));
+      const l = li("pr-" + c + (CAT[c].need ? " pr-need" : "")); l.append(Object.assign(document.createElement("span"), { className: "pr-n", textContent: `${lineOf(c, es)}: ${plural(es.length, "project")}` }));
+      if (CAT[c].need || c === "undone" || c === "unsaved") for (const e of es.slice(0, 6)) l.append(" ", btn("pr-go", esc(e.name), `Update rules for ${e.name}: ${rulesWhy(e)}`, () => { $("menu").close(); openRules(e.path); }));
       else l.append(Object.assign(document.createElement("span"), { className: "dim", textContent: " " + es.slice(0, 6).map((e) => e.name).join(", ") + (es.length > 6 ? ", …" : "") }));
       ul.append(l);
     }
@@ -1744,7 +1822,7 @@
       const r = await api("/api/project-update/check", { method: "POST", body: JSON.stringify({}) });
       setRules(r);
       const m = rulesCounts(r.projects), upd = r.projects.filter((e) => rulesWord(before.get(pkey(e.path)), e) === "Updated").length;
-      msg.textContent = r.projects.length ? `Checked ${plural(r.projects.length, "project")}: ${CAT_ORDER.filter((c) => m.get(c)).map((c) => `${m.get(c)} ${CAT_SHORT[c]}`).join("; ")}${upd ? ` (${upd} updated just now)` : ""}.` : "No project here is set up with the playbook yet.";
+      msg.textContent = r.projects.length ? `Checked ${plural(r.projects.length, "project")}: ${CAT_ORDER.filter((c) => m.get(c)).map((c) => `${m.get(c)} ${CAT_SHORT[c]}`).join("; ")}${upd ? ` (${upd} updated just now)` : ""}.` : NONE_YET;
     } catch (x) { if (x.message !== "unauthorized") msg.textContent = plainFail(x); }
     finally { $("pbm-check").disabled = false; $("pbm-check").textContent = "Check all now"; }
   };
@@ -1928,9 +2006,9 @@
   // the sidebar's Playbook tag and the menu's line say what matters to everyone (the projects' rules); the playbook's own
   // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the Playbook page under its fold (D124)
   function renderPbTag() {
-    const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", need = rulesNeed().length;
-    const text = st === "missing" || st === "no-git" ? PB_TAG[st] : !rulesLoaded ? "checking…" : need ? `${need} need${need === 1 ? "s" : ""} you` : "up to date";
-    $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : need ? "pb-uncommitted" : st === "no-git" ? "pb-no-git" : "pb-clean");
+    const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, held = [...rulesBy.values()].filter((e) => ["unsaved", "waiting", "undone"].includes(rulesCat(e))).length;
+    const text = st === "missing" || st === "no-git" ? PB_TAG[st] : !rulesLoaded ? "checking…" : need ? `${need} need${need === 1 ? "s" : ""} you` : held ? `${held} waiting` : "up to date";
+    $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : due.some((e) => rulesCat(e) === "choice") ? "pb-uncommitted" : need || held ? "" : st === "no-git" ? "pb-no-git" : "pb-clean");
     $("nav-playbook").textContent = text;
   }
   function renderPbPage() {
@@ -2622,8 +2700,9 @@
   for (const b of document.querySelectorAll("#menu [data-task]")) b.addEventListener("click", () => confirmTask(b.dataset.task));
   let gitScope = "playbook";
   function showGitId(scope) {
-    gitScope = scope || "playbook";
-    $("gitid-scope").textContent = gitScope === "playbook" ? "Name and e-mail for commits in the playbook (this repository only, unless you tick the box)." : "Name and e-mail for commits in the APAD folder.";
+    // the box is set anew each time: ticked only for the projects' sake (a form opened before leaves nothing behind)
+    const projects = scope === "projects"; gitScope = projects ? "playbook" : scope || "playbook"; $("gitid-global").checked = projects;
+    $("gitid-scope").textContent = projects ? "Name and e-mail saved with every change on this computer, also in your projects (the rules updates record themselves with them)." : gitScope === "playbook" ? "Name and e-mail for commits in the playbook (this repository only, unless you tick the box)." : "Name and e-mail for commits in the APAD folder.";
     $("gitid").hidden = false; $("gitid-msg").textContent = ""; $("gitid-name").focus();
   }
   $("gitid-cancel").onclick = () => { $("gitid").hidden = true; };
@@ -2632,6 +2711,7 @@
     try {
       await api("/api/git-identity", { method: "POST", body: JSON.stringify({ scope: $("gitid-global").checked ? "global" : gitScope, name: $("gitid-name").value, email: $("gitid-email").value }) });
       $("gitid").hidden = true; loadHealth();
+      if ($("gitid-global").checked) api("/api/project-update/check", { method: "POST", body: "{}" }).then(setRules).catch(() => {}); // projects that waited for it go on at once
     } catch (err) { if (err.message !== "unauthorized") $("gitid-msg").textContent = err.message; }
   });
   $("menu-restart").onclick = () => restartApad();
@@ -2963,7 +3043,7 @@
   function noticeDot() {
     const due = rulesNeed(), on = warnShown || due.length > 0;
     document.body.classList.toggle("has-notice", on);
-    $("home-pb").hidden = !due.length; $("home-pb").textContent = due.length ? `${rulesNamed(due)} — show me` : "";
+    $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? `${rulesNamed(due)} — show me` : "";
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");
   }
   const railTo = (id) => { document.body.classList.add("rail-open"); $("rail-toggle").setAttribute("aria-expanded", "true"); $(id).scrollIntoView({ block: "nearest" }); };

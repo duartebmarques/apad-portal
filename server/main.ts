@@ -779,7 +779,7 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
     if (!Array.isArray(files) || !files.length || files.length > 200 || !files.every((f: unknown) => typeof f === "string" && f.length > 0 && f.length < 300)) return json({ error: "files must be the list of files to save, as the project's state names them (unsaved)" }, 400);
     const r = await pu.save(pr, files);
     if ("changed" in r) return json({ error: "The files with changes are others than shown; they are shown again. Nothing was saved.", changed: true, project: r.entry }, 409);
-    return "error" in r ? json({ error: r.error }, r.status) : json({ saved: r.saved, project: r.entry });
+    return "error" in r ? json({ error: r.error, ...(r.cause ? { cause: r.cause } : {}) }, r.status) : json({ saved: r.saved, project: r.entry });
   }
   if (p === "/api/project-update/undo") {
     const pr = puProject(b?.path); if (pr instanceof Response) return pr;

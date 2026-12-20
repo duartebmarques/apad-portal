@@ -396,14 +396,15 @@ try {
     const d2 = base0(); g(d2, "add", "CLAUDE.md"); writeFileSync(join(d2, "CLAUDE.md"), txt(join(d2, "CLAUDE.md")) + "and more\n"); const s2 = await pu.save(proj(d2), ["CLAUDE.md"]);
     check("... a file partly staged is saved whole, as it is on disk", "ok" in s2 && g(d2, "show", "HEAD~1:CLAUDE.md").out.includes("and more") && !/CLAUDE/.test(g(d2, "status", "--porcelain").out), s2);
     const refused = async (name: string, d: string, re: RegExp, prep = () => {}) => { prep(); const h = head(d), st = g(d, "status", "--porcelain").out, r = await pu.save(proj(d), ["CLAUDE.md"]);
-      check(`Save my change ${name}: refused in plain words, nothing changed`, "error" in r && re.test(r.error) && !/fatal|HEAD|rebase-merge|update-project/.test(r.error) && head(d) === h && g(d, "status", "--porcelain").out === st, { r, st }); };
+      check(`Save my change ${name}: refused in plain words, nothing changed`, "error" in r && re.test(r.error) && !/fatal|HEAD|rebase-merge|update-project/.test(r.error) && head(d) === h && g(d, "status", "--porcelain").out === st, { r, st }); return r; };
     const twoSides = (d: string) => { const b0 = branch(d); g(d, "switch", "-q", "-c", "side"); writeFileSync(join(d, "x.txt"), "side\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "side"); g(d, "switch", "-q", b0); writeFileSync(join(d, "x.txt"), "main\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "main"); };
     await refused("during a merge", base0((d) => { twoSides(d); g(d, "merge", "side"); }), /a merge is in progress .* Finish or cancel it first, then save your change\.$/);
     await refused("during a rebase", base0((d) => { twoSides(d); g(d, "rebase", "side"); }), /a rebase is in progress/);
     await refused("during a cherry-pick", base0((d) => { twoSides(d); g(d, "cherry-pick", "side"); }), /a cherry-pick is in progress/);
     await refused("on no branch", base0((d) => g(d, "switch", "-q", "--detach")), /is on no branch at the moment .* Switch it to a branch first/);
     const t = base0(); busyFor = t; await refused("while a session is in the middle of a turn", t, /a session in .* is in the middle of a turn/); busyFor = "";
-    const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; await refused("without a name and e-mail in git", i, /Health \(Set name and e-mail…\), then save your change/); process.env.GIT_CONFIG_GLOBAL = GCFG;
+    const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; const ri = await refused("without a name and e-mail in git", i, /Health \(Set name and e-mail…\), then save your change/) as any; process.env.GIT_CONFIG_GLOBAL = GCFG;
+    check("Save my change refused for git's missing name and e-mail says so as its cause (the page offers the form)", ri.cause === "identity", ri);
     const c = base0(), hc = head(c), ch = await pu.save(proj(c), ["CLAUDE.md", "a.txt"]);
     check("Save my change with other files than the ones it waits for: shown again, nothing saved", "changed" in ch && ch.entry.unsaved.join() === "CLAUDE.md" && head(c) === hc, ch);
     const f = base0((d) => g(d, "switch", "-q", "-c", "feature/x")), mainAt = g(f, "rev-parse", "main").out, sf = await pu.save(proj(f), ["CLAUDE.md"]);
