@@ -6,7 +6,7 @@ import type { ServerWebSocket } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { workDir, killTreeAsync, replaceFile, WIN } from "./os";
+import { workDir, killTreeAsync, replaceFile, ResizeSpare, WIN } from "./os";
 import { fromError, logFault, noteFault, plainFault } from "./faults";
 import { testSwitch } from "./testswitch";
 import { apadPython } from "./python";
@@ -225,6 +225,7 @@ export class Session {
   // TUIs set these once at start; once the ring drops that prefix, a replay would lose them.
   private modes = new Map<string, string>();
   private modeCarry = "";
+  private spare = new ResizeSpare(false); // Windows, a Git Bash program: keeps the first key typed after a resize
   readonly viewers = new Set<Viewer>();
   // Exactly one viewer answers terminal queries (DA, DSR, OSC colour…) so the program gets one
   // reply per query (QA-01): the one that last typed or resized — the same one that owns the size.
@@ -243,6 +244,7 @@ export class Session {
 
   spawn(argv: string[], cfg: Config) {
     this.argv = argv;
+    this.spare = ResizeSpare.for(argv);
     this.proc = Bun.spawn(argv, {
       cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
       env: this.envFor(cfg),
@@ -410,7 +412,14 @@ export class Session {
     if (!this.running) return;
     if (v) this.setResponder(v);
     this.typed = true;
-    this.proc?.terminal?.write(data);
+    const first = this.spare.typing();
+    this.proc?.terminal?.write(first ? Buffer.concat([Buffer.from(first), Buffer.from(data as Uint8Array)]) : data); // one write: the spare event stays in front
+  }
+
+  /** every size change of the terminal goes through here */
+  private setSize(cols: number, rows: number) {
+    this.proc?.terminal?.resize(cols, rows);
+    const s = this.spare.resized(); if (s) this.proc?.terminal?.write(s);
   }
 
   resize(v: Viewer, colsIn: unknown, rowsIn: unknown) {
@@ -421,7 +430,7 @@ export class Session {
     this.setResponder(v);
     if (cols !== this.cols || rows !== this.rows) {
       this.cols = cols; this.rows = rows;
-      this.proc?.terminal?.resize(cols, rows); // SIGWINCH -> the TUI redraws
+      this.setSize(cols, rows); // SIGWINCH -> the TUI redraws
       // every viewer learns the PTY size; one sized differently shows a "fit here" hint (QA-08)
       const msg = JSON.stringify({ type: "size", cols, rows });
       for (const o of this.viewers) this.sendTo(o, msg);
@@ -430,8 +439,8 @@ export class Session {
       // NUDGE_MS later: a program busy when both signals land reads the same size twice and never redraws. Measured
       // with programs busy 300 ms at a time, 10 pairs each: 80 ms → 3-4 of 10 redrew; "back on the first output" →
       // 10 of 10 for a silent program but 7 of 10 for one with output still arriving; 1 s → 10 of 10 for both.
-      this.proc?.terminal?.resize(Math.max(2, cols - 1), rows);
-      this.nudgeBack = setTimeout(() => { this.nudgeBack = null; if (this.running) this.proc?.terminal?.resize(this.cols, this.rows); }, NUDGE_MS);
+      this.setSize(Math.max(2, cols - 1), rows);
+      this.nudgeBack = setTimeout(() => { this.nudgeBack = null; if (this.running) this.setSize(this.cols, this.rows); }, NUDGE_MS);
     }
   }
 

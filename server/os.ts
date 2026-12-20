@@ -2,8 +2,8 @@
 // Callers never branch on the platform themselves for these concerns.
 import { spawn } from "node:child_process";
 import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, release, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
 import { checkWrite } from "./layout";
 import { testSwitch } from "./testswitch";
@@ -186,6 +186,32 @@ export function pythonArgv(): string[] | null {
   } else for (const n of ["python3", "python"]) for (const p of which(n)) add([p]);
   const ap = apadPython(); if (ap) tries.push([ap]);
   return tries.find((a) => pythonVersion(a)) ?? null;
+}
+
+/** Windows: is this command a program of the MSYS or Cygwin runtime (Git Bash, MSYS2)? Judged by the runtime's own
+ *  file beside the program; Git's bin\bash.exe is a starter for the one in usr\bin. */
+export function runsMsys(argv: string[]): boolean {
+  if (!WIN || !argv[0]) return false;
+  const exe = Bun.which(argv[0]) ?? argv[0], dir = dirname(exe);
+  return [dir, join(dir, "..", "usr", "bin")].some((d) => ["msys-2.0.dll", "cygwin1.dll"].some((f) => existsSync(join(d, f))));
+}
+/** Does this Windows' console take key events in that form? Measured: builds 20348 and 26100 do (it typed nothing in
+ *  any program measured). Older ones (Windows 10) are not measured and could type it as text: not used there. Whether the
+ *  console announces it (mode 9001) is no measure: build 20348 takes them without saying so. */
+export const consoleTakesKeyEvents = (build = WIN ? Number(release().split(".")[2]) : 0) => build >= 20348;
+/** Releasing Shift, in the form the Windows console reads key events from a terminal (win32-input-mode,
+ *  `ESC [ Vk;Sc;Uc;Kd;Cs;Rc _`): an event that types nothing. */
+export const MSYS_SPARE_KEY = "\x1b[16;42;0;0;0;1_";
+/** The MSYS runtime throws away one key event too many when two of its threads meet at a size change, so the first key
+ *  typed after a resize is now and then lost (msys2/msys2-runtime issue 414; rates: agent/KNOWN_ISSUES.md). A spare
+ *  event gives it something else to throw away: one right after the resize, one in front of the next input (either
+ *  alone still lost or held back a line now and then). Both methods return what to write first, "" = nothing. */
+export class ResizeSpare {
+  private due = false;
+  constructor(private on: boolean) {}
+  static for(argv: string[]) { return new ResizeSpare(consoleTakesKeyEvents() && runsMsys(argv)); }
+  resized(): string { this.due = this.on; return this.due ? MSYS_SPARE_KEY : ""; }
+  typing(): string { const d = this.due; this.due = false; return d ? MSYS_SPARE_KEY : ""; }
 }
 
 /** Run briefly, capture output, never through a shell. */

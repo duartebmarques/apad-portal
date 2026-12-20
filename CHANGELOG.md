@@ -18,6 +18,7 @@ APAD can report the faults it keeps hitting to its developer, but only when you 
 - After an update, APAD no longer offers the version it has just installed as ready to update again.
 - An update cut off before it finishes keeps its downloaded copy, so *Retry* puts it in without downloading again.
 - When you come back to a session, its terminal redraws at the right size, also when the program in it is busy at that moment.
+- On Windows, a session whose command is a Git Bash program no longer loses the first key you type after the terminal changes its size. Claude Code itself was not affected.
 
 ### After updating
 - Nothing to do. Problem reports stay off until you turn them on in APAD menu → Problem reports.

@@ -1701,6 +1701,20 @@ async function r10() {
 }
 // ================= R11: path safety per OS (security) =================
 async function paths() {
+  { // a Git Bash program on Windows loses the first key typed after a resize unless a spare event goes first (server/os.ts)
+    const { Session } = await import(join(APAD_DIR, "server", "sessions.ts")), { MSYS_SPARE_KEY: K, ResizeSpare, runsMsys, consoleTakesKeyEvents } = await import(join(APAD_DIR, "server", "os.ts"));
+    const run = (on: boolean) => {
+      const did: string[] = [], s = new Session({ id: "spare", state: "live" }, {}, 100, 30), v: any = { data: {}, send() {}, getBufferedAmount: () => 0 };
+      s.proc = { terminal: { write: (d: any) => did.push(Buffer.from(d).toString()), resize: (c: number, r: number) => did.push(`${c}x${r}`) } };
+      s.spare = new ResizeSpare(on);
+      s.input(v, "a"); s.resize(v, 90, 30); s.input(v, new TextEncoder().encode("é\x1b[A")); s.input(v, "c");
+      return JSON.stringify(did);
+    };
+    const plain = JSON.stringify(["a", "90x30", "é\x1b[A", "c"]);
+    check("resize: a Git Bash program gets a spare key event after it and in front of the next input only; any other program gets none",
+      run(true) === JSON.stringify(["a", "90x30", K, K + "é\x1b[A", "c"]) && run(false) === plain, `${run(true)} ${run(false)}`);
+    check("resize: Git Bash is recognised by its runtime file, APAD's own Bun is not; only a console known to take such events (not Windows 10) gets one", consoleTakesKeyEvents(20348) && consoleTakesKeyEvents(26100) && !consoleTakesKeyEvents(19045) && consoleTakesKeyEvents() === (WINS && Number(require("node:os").release().split(".")[2]) >= 20348) && runsMsys([process.execPath]) === false && runsMsys(["bash"]) === (WINS && !/system32|windowsapps/i.test(Bun.which("bash") ?? "")), `bash: ${Bun.which("bash")} ${runsMsys(["bash"])}`);
+  }
   const fs = require("node:fs");
   const PS = await import(join(APAD_DIR, "server", "paths.ts"));
   const { Projects } = await import(join(APAD_DIR, "server", "projects.ts"));
