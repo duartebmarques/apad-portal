@@ -2,8 +2,9 @@
 // headless, no network, no model): server/projectupdate.ts around the playbook's bin/update-project on projects set
 // up by older playbooks (the playbook's own tests/fixtures/ages through the submodule; a checkout without it uses
 // projects made here), with backups, the path-limited commit, choices, Undo, the waits and the change-key cache.
-// Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+// `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
+// test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ProjectUpdates, stats, type Entry } from "../server/projectupdate";
@@ -11,6 +12,10 @@ import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
 import { pythonArgv, quietNetSelf } from "../server/os";
 import { testPort } from "./test-port";
+if (process.argv[2] === "--one") {
+  const [dir, what, backups, state, pb] = process.argv.slice(3), pu = new ProjectUpdates({ state, backups, pb: () => pb, retryMs: 0 }), p = { name: basename(dir), path: dir };
+  console.log(JSON.stringify(what === "undo" ? await pu.undo(p) : await pu.refresh(p, { auto: true }))); process.exit(0);
+}
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself (its server part listens)
 process.env.APAD_TEST = "1";
 
@@ -128,6 +133,9 @@ try {
     check("a choice that is not one of the plan's: refused naming it", "error" in bad && bad.status === 400 && /no-such-line/.test(bad.error), bad);
     const keep = await pu.apply(proj(d), e.hash!, []);
     check("keep mine: the line stays, the project reads up to date and is not asked again", "ok" in keep && keep.entry.state === "up-to-date" && txt(f) === mine && (await pu.refresh(proj(d), { force: true, auto: true })).state === "up-to-date", keep);
+    writeFileSync(f, mine + "an own line, not saved\n"); const kd = await pu.refresh(proj(d), { auto: true });
+    writeFileSync(f, mine.replace("MY OWN WORDS", "OTHER WORDS")); const nd = await pu.refresh(proj(d), { auto: true });
+    check("unsaved changes in a file whose line was kept: nothing is due, so nothing waits; a line changed again waits for the save and then for the choice, with no promise of an update", kd.state === "up-to-date" && !kd.unsaved.length && nd.state === "waiting" && /needs your choice once that change is saved or taken back\.$/.test(nd.sentence ?? ""), { kd, nd });
     writeFileSync(f, mine.replace("MY OWN WORDS", "OTHER WORDS")); g(d, "commit", "-qam", "other words");
     const e2 = await pu.refresh(proj(d), { auto: true });
     const take = await pu.apply(proj(d), e2.hash!, ["CLAUDE.md#playbook-state"]);
@@ -137,7 +145,7 @@ try {
     check("the record of an update counts what was written (one line, one of them the user's choice) and names the branch of its commit", lf2.files.length === 1 && lf2.files[0].changes === 1 && lf2.files[0].taken === 1 && lf2.branch === branch(d), lf2);
     { const bad = fixture(AGES[0]); writeFileSync(join(bad, "CLAUDE.md"), Buffer.from([0x23, 0xff, 0xfe, 0x0a])); g(bad, "commit", "-qam", "not text");
       const eb = await pu.refresh(proj(bad), { auto: true }); rmSync(bad, { recursive: true, force: true }); const eg = await pu.refresh(proj(bad), { auto: true });
-      check("a failed check names its cause in plain words: a file that is not text, then a folder that is gone", eb.state === "error" && /its CLAUDE\.md is not saved as plain text/.test(eb.sentence ?? "") && eg.state === "error" && /its folder is gone/.test(eg.sentence ?? "") && plain(eb) && plain(eg), { eb, eg }); }
+      check("a failed check names its cause in plain words: a file that is not text, then a folder that is gone", eb.state === "error" && eb.cause === "unreadable" && eg.cause === "gone" && /its CLAUDE\.md contains characters APAD cannot read\. Open it in a text editor and save it again with the encoding UTF-8/.test(eb.sentence ?? "") && eg.state === "error" && /its folder is gone/.test(eg.sentence ?? "") && plain(eb) && plain(eg), { eb, eg }); }
     const fc = pu.fileChange(d, "CLAUDE.md");
     check("what changed: before and after of the file, from the backup", !!fc && fc.before?.includes("OTHER WORDS") === true && fc.after?.includes("OTHER WORDS") === false && !fc.changedSince, fc);
   }
@@ -174,12 +182,12 @@ try {
       return e;
     };
     const d6 = fixture(AGES[0]);
-    await wait(d6, () => writeFileSync(join(d6, "CLAUDE.md"), txt(join(d6, "CLAUDE.md")) + "uncommitted\n"), /CLAUDE\.md in \S+ has changes that are not saved to the project's history yet\. APAD updates this project by itself once they are\. Nothing to do here\./, "a file with uncommitted changes: waiting, in one sentence; nothing written, no commit");
+    await wait(d6, () => writeFileSync(join(d6, "CLAUDE.md"), txt(join(d6, "CLAUDE.md")) + "uncommitted\n"), /CLAUDE\.md in \S+ has a change that is not saved to the project's history yet, so APAD leaves it alone\. The update follows by itself once that change is saved or taken back\.$/, "a file with uncommitted changes: waiting, in one sentence; nothing written, no commit");
     g(d6, "commit", "-qam", "now committed");
     const e6 = await pu.refresh(proj(d6), { auto: true });
     check("... once they are committed it updates by itself on the next scan", e6.state === "up-to-date", e6);
     const d7 = fixture(AGES[0]);
-    await wait(d7, () => { writeFileSync(join(d7, "CLAUDE.md"), txt(join(d7, "CLAUDE.md")) + "staged\n"); g(d7, "add", "CLAUDE.md"); }, /CLAUDE\.md in \S+ has changes/, "a staged change on a path it would write: waiting; the staged change is not swept into a commit");
+    await wait(d7, () => { writeFileSync(join(d7, "CLAUDE.md"), txt(join(d7, "CLAUDE.md")) + "staged\n"); g(d7, "add", "CLAUDE.md"); }, /CLAUDE\.md in \S+ has a change/, "a staged change on a path it would write: waiting; the staged change is not swept into a commit");
     const d8 = fixture(AGES[0]);
     await wait(d8, () => { const b0 = branch(d8); g(d8, "switch", "-q", "-c", "side"); writeFileSync(join(d8, "x.txt"), "side\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "side"); g(d8, "switch", "-q", b0); writeFileSync(join(d8, "x.txt"), "main\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "main"); g(d8, "merge", "side"); },
       /A merge is in progress/, "a merge in progress: waiting; nothing written");
@@ -202,7 +210,7 @@ try {
     const pu = mk(), repo = join(base, "p", `mono-${++n}`); mkdirSync(repo, { recursive: true });
     g(repo, "init", "-q"); writeFileSync(join(repo, "top.txt"), "top\n"); writeFileSync(join(repo, "other.txt"), "other\n");
     const sub = join(repo, "apps", "web"); mkdirSync(join(sub, ".."), { recursive: true });
-    require("node:fs").renameSync(fixture(AGES[0], false), sub);
+    renameSync(fixture(AGES[0], false), sub);
     g(repo, "add", "-A"); g(repo, "commit", "-qm", "mono");
     writeFileSync(join(repo, "other.txt"), "other, staged\n"); g(repo, "add", "other.txt"); // the user's own staged work elsewhere
     const clean = () => g(repo, "status", "--porcelain", "--", "apps/web").out === "";
@@ -241,11 +249,11 @@ try {
     delete process.env.UPDATE_PROJECT_TEST_EXIT_AFTER;
     const a = snap(d), bk = readdirSync(join(base, "backups")).flatMap((x) => readdirSync(join(base, "backups", x)).map((y) => join(base, "backups", x, y))).filter((x) => { try { return resolve(JSON.parse(txt(join(x, "update.json"))).folder).toLowerCase() === resolve(d).toLowerCase(); } catch { return false; } });
     check("an update stopped between a write and its record: nothing recorded as done, the backup with the only old copy kept, the state says the files go back once the stopped run's lock is free; no commit",
-      e.state === "waiting" && /stopped part-way; APAD puts its files back/.test(e.sentence ?? "") && [...b.keys()].some((f) => a.get(f) !== b.get(f)) && head(d) === hd && bk.length >= 1 && !!pu.record(d).pendingUndo, { e, bk, lock: lockSeen(d) });
+      e.state === "waiting" && /stopped part-way\. APAD finishes it or puts its files back by itself/.test(e.sentence ?? "") && [...b.keys()].some((f) => a.get(f) !== b.get(f)) && head(d) === hd && bk.length >= 1 && !!pu.record(d).pending, { e, bk, lock: lockSeen(d) });
     const lk = join(d, "agent", ".update-backup", "update.lock"); // the stopped run's lock, as it reads 31 s later
     writeFileSync(lk, txt(lk).replace(/start=\d+/, `start=${Math.floor(Date.now() / 1000) - 31}`));
     const e2 = await pu.refresh(proj(d), { auto: true });
-    check("... once that lock is free the files go back from the backup (judged by bytes) and the whole update is made and recorded", e2.state === "up-to-date" && !pu.record(d).pendingUndo && (e2.last?.files ?? []).some((f) => f.path === "CLAUDE.md") && g(d, "status", "--porcelain").out === "", { e2: e2.last, st: g(d, "status", "--porcelain").out });
+    check("... once that lock is free the files go back from the backup (judged by bytes) and the whole update is made and recorded", e2.state === "up-to-date" && !pu.record(d).pending && (e2.last?.files ?? []).some((f) => f.path === "CLAUDE.md") && g(d, "status", "--porcelain").out === "", { e2: e2.last, st: g(d, "status", "--porcelain").out });
     const pr = mk(300), d3 = fixture(AGES[0]); mkdirSync(join(d3, "agent", ".update-backup"), { recursive: true });
     const lf = join(d3, "agent", ".update-backup", "update.lock");
     writeFileSync(lf, `pid=${process.pid} start=${Math.floor(Date.now() / 1000)} limit=30 owner=test\n`);
@@ -254,6 +262,154 @@ try {
     rmSync(lf, { force: true });
     const t0 = Date.now(), by = await (async () => { while (Date.now() - t0 < 90_000) { if (pr.entry(d3)?.state === "up-to-date") return true; await Bun.sleep(100); } return false; })();
     check("a plan that waits on the lock is not kept (each look checks again), and APAD checks again by itself: up to date without anyone asking", w.state === "waiting" && again >= 1 && by, { w, again, now: pr.entry(d3), waitedMs: Date.now() - t0, lock: lockSeen(d3) });
+  }
+
+  // ---- the user's bytes, for each shape a project's instruction file and folder can have ----
+  {
+    const pu = mk(), raw = (b: Buffer | null) => (b ?? Buffer.alloc(0)).toString("latin1").match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    const theirs = (l: string) => /^(\xef\xbb\xbf)?(- )?(Playbook |Session start: read|Reusable lessons \(rules)/.test(l);
+    const A0 = HAVE_SUB ? "v1" : AGES[0];
+    const own = "Our rule: be nice.\n\nPlaybook notes of ours are elsewhere.\n```\nPlaybook state: in a code block\n```\nlast own line\n";
+    const shapes: [string, (t: string) => string][] = [
+      ["LF", (t) => t.replace(/\r\n/g, "\n") + own], ["CRLF", (t) => (t.replace(/\r\n/g, "\n") + own).replace(/\n/g, "\r\n")],
+      ["CRLF with own lines that end in LF", (t) => t.replace(/\r?\n/g, "\r\n") + own], ["LF with own lines that end in CRLF", (t) => t.replace(/\r\n/g, "\n") + own.replace(/\n/g, "\r\n")],
+      ["each line's end another than the one before", (t) => { let k = 0; return (t.replace(/\r\n/g, "\n") + own).replace(/\n/g, () => (k++ % 2 ? "\r\n" : "\n")); }],
+      ["no final newline", (t) => (t + own).replace(/\r?\n$/, "")], ["no final newline, mixed", (t) => (t.replace(/\r?\n/g, "\r\n") + own).replace(/\n$/, "")],
+      ["a byte order mark", (t) => "\ufeff" + t + own]];
+    const one = async (name: string, d: string, file: string) => {
+      const b = read(join(d, file)), e = await pu.refresh(proj(d), { auto: true }), a = read(join(d, file));
+      const mine = raw(b).filter((l) => !theirs(l)), kept = raw(a).filter((l) => !theirs(l));
+      const ok = !!e.last && !a!.equals(b!) && JSON.stringify(mine) === JSON.stringify(kept) && /\n$/.test(b!.toString("latin1")) === /\n$/.test(a!.toString("latin1"));
+      const clean = g(d, "status", "--porcelain").out === "", again = await pu.refresh(proj(d), { force: true, auto: true });
+      const u = await pu.undo(proj(d));
+      check(`bytes, ${name}: every own line keeps its bytes and its line end, the final newline stays as it was, the tree is clean, the next check finds nothing more to change, Undo gives the same bytes as before`,
+        ok && clean && again.last?.at === e.last?.at && !["can-update", "error"].includes(again.state) && "ok" in u && !u.left.length && read(join(d, file))!.equals(b!) && g(d, "status", "--porcelain").out === "", { state: e.state, s: e.sentence, mine, kept, clean, again: again.state, u: "ok" in u ? u.left : u });
+    };
+    const runs: Promise<void>[] = []; // side by side: each is a project of its own
+    for (const [name, f] of shapes) { const d = fixture(A0); writeFileSync(join(d, "CLAUDE.md"), f(txt(join(d, "CLAUDE.md")))); g(d, "commit", "-qam", "shape"); runs.push(one(name, d, "CLAUDE.md")); }
+    const mixed = (d: string, f = "CLAUDE.md") => { writeFileSync(join(d, f), txt(join(d, f)).replace(/\r?\n/g, "\r\n") + own); g(d, "add", "-A"); g(d, "commit", "-qm", "mixed"); };
+    if (process.platform !== "win32") {
+      const d = fixture(A0); renameSync(join(d, "CLAUDE.md"), join(d, "AGENTS.md")); symlinkSync("AGENTS.md", join(d, "CLAUDE.md")); mixed(d, "AGENTS.md"); runs.push(one("CLAUDE.md a link to AGENTS.md (mixed line ends)", d, "AGENTS.md").then(() =>
+        check("... and the link is still a link", realpathSync(join(d, "CLAUDE.md")) === realpathSync(join(d, "AGENTS.md")), "")));
+    }
+    const m = fixture(A0); mixed(m); const wt = join(base, "p", `wt-${++n}`); g(m, "worktree", "add", "-q", "-b", "other", wt); runs.push(one("a git worktree (mixed line ends)", wt, "CLAUDE.md"));
+    const sup = join(base, "p", `super-${++n}`); mkdirSync(sup); g(sup, "init", "-q"); g(sup, "-c", "protocol.file.allow=always", "submodule", "add", "-q", m, "lib"); g(sup, "commit", "-qm", "sub"); runs.push(one("a submodule (mixed line ends)", join(sup, "lib"), "CLAUDE.md"));
+    await Promise.all(runs);
+  }
+
+  // ---- keep mine is byte for byte, a gone playbook folder inside the line too; no text of the tool's on the page ----
+  {
+    const pu = mk(), d = fixture(AGES[AGES.length - 1]); await pu.refresh(proj(d), { auto: true });
+    const f = join(d, "CLAUDE.md"), mine = "Playbook (defaults): /gone/agentic-pipeline-playbook — OUR OWN WORDS, see @/gone/agentic-pipeline-playbook/CORE.md first";
+    writeFileSync(f, txt(f).replace(/^Playbook \(defaults\):.*$/m, mine).replace(/^(Playbook state: )/m, "$1MINE — ")); rmSync(join(d, "agent", "LEARNINGS.md")); g(d, "commit", "-qam", "ours");
+    const pn = mk(), e = await pn.refresh(proj(d), { auto: false }), v = await pn.view(proj(d)), c = v.groups.choice.find((x) => x.id === "CLAUDE.md#playbook-defaults");
+    check("a line with a gone playbook folder: shown exactly as it stands in the file; the folder is named as what keeping it loses", c?.yours === mine && c?.stalePath === "/gone/agentic-pipeline-playbook" && /\/gone\/agentic-pipeline-playbook, which holds no playbook any more/.test(c?.loses ?? ""), c);
+    const toolText = [...v.groups.change, ...v.groups.kept, ...v.groups.choice].filter((i) => i.action !== "remove" && /--|run again|commit them|adoption-check|bin\/|update-project/.test(i.reason));
+    check("no reason on the page carries a command or a program name of the playbook's tool", v.groups.choice.length === 2 && !toolText.length, { toolText, c: v.groups.choice.map((x) => x.reason) });
+    const b0 = read(f)!, a = await pn.apply(proj(d), e.hash!, []), one = "ok" in a ? a.entry.last?.files.map((x) => x.path) : null;
+    check("Keep mine while another file is updated: the kept lines and the whole CLAUDE.md are byte for byte the same; only the other file is in the update", "ok" in a && read(f)!.equals(b0) && JSON.stringify(one) === JSON.stringify(["agent/LEARNINGS.md"]) && a.entry.state === "up-to-date" && g(d, "status", "--porcelain").out === "", { a });
+    writeFileSync(f, txt(f).replace("MINE — ", "MINE TOO — ")); g(d, "commit", "-qam", "again");
+    const e2 = await pn.refresh(proj(d), { auto: false }), a2 = await pn.apply(proj(d), e2.hash!, ["CLAUDE.md#playbook-state"]);
+    check("... one line taken, the other kept: the kept line keeps its gone folder", "ok" in a2 && txt(f).includes(`${mine}\n`) && !txt(f).includes("MINE TOO") && a2.entry.state === "up-to-date", { a2, t: txt(f) });
+  }
+
+  // ---- Undo holds: an edit not saved yet, saved later, another day ----
+  {
+    const pu = mk(), d = fixture(AGES[0]), f = join(d, "CLAUDE.md"); await pu.refresh(proj(d), { auto: true });
+    writeFileSync(f, txt(f) + "my edit\n");
+    const u = await pu.undo(proj(d)), e = await pu.refresh(proj(d), { auto: true });
+    check("Undo with an edit not saved yet: the edit stays; the project is held, and no sentence promises an update by itself", "ok" in u && u.left.includes("CLAUDE.md") && txt(f).includes("my edit\n") && (e.held ? !/by itself/.test((e.sentence ?? "").replace(/does not make this update again by itself/, "")) : false), e);
+    const d2 = fixture(AGES[0]), f2 = join(d2, "CLAUDE.md"); await pu.refresh(proj(d2), { auto: true }); await pu.undo(proj(d2));
+    writeFileSync(f2, txt(f2) + "my edit\n"); const w = await pu.refresh(proj(d2), { auto: true });
+    check("... an edit made after the Undo: waiting, the sentence says the user has the update made", w.state === "waiting" && w.held && /You undid this update, so APAD leaves it to you: save the change first, then press Update rules\.$/.test(w.sentence ?? ""), w);
+    g(d2, "commit", "-qam", "my edit"); const h = head(d2), w2 = await pu.refresh(proj(d2), { auto: true });
+    check("... and once that edit is saved the update is still not made again by itself", w2.state === "can-update" && w2.held && head(d2) === h, w2);
+    const off = new ProjectUpdates({ state: join(base, "state-off"), backups: join(base, "backups-off"), pb: () => PB, auto: () => false, retryMs: 0 }), d3 = fixture(AGES[0]); writeFileSync(join(d3, "CLAUDE.md"), txt(join(d3, "CLAUDE.md")) + "x\n");
+    const o = await off.refresh(proj(d3), { auto: false });
+    check("automatic updating off: a waiting project's sentence promises nothing by itself either", o.state === "waiting" && !/by itself/.test(o.sentence ?? "") && /Automatic updating is off/.test(o.sentence ?? ""), o);
+  }
+
+  // ---- the server killed at each step of an update and of an Undo: the next start ends it ----
+  {
+    const kill = (d: string, what: "update" | "undo", env: Record<string, string>) => Bun.spawnSync([process.execPath, import.meta.path, "--one", d, what, join(base, "backups"), join(base, "state"), PB], { env: { ...process.env as any, ...env }, stdout: "pipe", stderr: "pipe" });
+    const aged = (d: string) => { const lk = join(d, "agent", ".update-backup", "update.lock"); if (existsSync(lk)) writeFileSync(lk, txt(lk).replace(/start=\d+/, `start=${Math.floor(Date.now() / 1000) - 31}`)); };
+    const mine = "my own LF line\n";
+    const mk2 = () => { const d = fixture(AGES[0]), f = join(d, "CLAUDE.md"); writeFileSync(f, txt(f).replace(/\r?\n/g, "\r\n") + mine); g(d, "commit", "-qam", "mine"); return d; };
+    const ended = (d: string, e: Entry, h: string) => e.state === "up-to-date" && !mk().record(d).pending && g(d, "status", "--porcelain").out === "" && g(d, "rev-parse", "HEAD~1").out === h && !!e.last?.commit && e.last.commit === head(d) && read(join(d, "CLAUDE.md"))!.toString("latin1").includes(`\n${mine}`);
+    for (const [point, name] of [["written", "after the tool wrote every file"], ["own-lines", "after the user's line ends were put back, before that was noted"], ["committed", "after the commit, before its record"]]) {
+      const d = mk2(), h = head(d), b = read(join(d, "CLAUDE.md"))!, k = kill(d, "update", { APAD_TEST_RULES_CUT: point });
+      const st = g(d, "status", "--porcelain").out, e = await mk().refresh(proj(d), { auto: true }), done = ended(d, e, h), u = await mk().undo(proj(d));
+      check(`killed ${name}: the next start finishes that same update (one commit, recorded, nothing called the user's change), and Undo gives the bytes of before`,
+        k.exitCode !== 0 && (point === "committed" ? head(d) !== h : st !== "" ) && done && "ok" in u && !u.left.length && read(join(d, "CLAUDE.md"))!.equals(b), { exit: k.exitCode, st, e, u, log: g(d, "log", "--oneline").out });
+    }
+    { // only some files written: waiting while the killed tool's lock is fresh, then put back and made anew
+      const d = mk2(), h = head(d); kill(d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "2" });
+      const st = g(d, "status", "--porcelain").out, w = await mk().refresh(proj(d), { auto: true }); aged(d);
+      const e = await mk().refresh(proj(d), { auto: true });
+      check("killed with only some files written: first waiting, said as APAD's own stopped update and not as the user's change; then put back and made whole, in one commit", st !== "" && w.state === "waiting" && w.cause === "stopped" && !w.unsaved.length && /was stopped part-way/.test(w.sentence ?? "") && ended(d, e, h), { st, w, e, now: g(d, "status", "--porcelain").out }); }
+    for (const part of [false, true]) { // a file the user changed after the kill
+      const d = mk2(); kill(d, "update", { APAD_TEST_RULES_CUT: "written", ...(part ? { UPDATE_PROJECT_TEST_EXIT_AFTER: "1" } : {}) }); aged(d);
+      const f = join(d, "CLAUDE.md"); writeFileSync(f, Buffer.concat([read(f)!, Buffer.from("typed after the kill\n")])); const b = read(f)!, u0 = mk();
+      const e = await u0.refresh(proj(d), { auto: true });
+      check(`... a file the user changed after the kill (${part ? "some" : "all"} files written) is not touched, only that one is called unsaved, and the rest is ended`, read(f)!.equals(b) && e.unsaved.every((x) => x === "CLAUDE.md") && !u0.record(d).pending && g(d, "status", "--porcelain").out.split("\n").every((l) => / CLAUDE\.md$/.test(" " + l)), { e, st: g(d, "status", "--porcelain").out });
+    }
+    { const d = mk2(); kill(d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "2" }); aged(d); g(d, "add", "-A"); g(d, "commit", "-qm", "the user committed it"); const h = head(d), got = g(d, "show", "--name-only", "--format=", "HEAD").out.split("\n"), e = await mk().refresh(proj(d), { auto: true });
+      check("... half an update the user committed meanwhile stays committed, nothing is put back over it; the rest follows in one commit", got.length === 2 && g(d, "rev-parse", "HEAD~1").out === h && !g(d, "show", "--name-only", "--format=", "HEAD").out.split("\n").some((x) => got.includes(x)) && e.state === "up-to-date" && g(d, "status", "--porcelain").out === "" && !mk().record(d).pending, e); }
+    { const d = mk2(), b = snap(d); await mk().refresh(proj(d), { auto: true }); const h = head(d); kill(d, "undo", { APAD_TEST_RULES_CUT: "undone" });
+      const st = g(d, "status", "--porcelain").out, e = await mk().refresh(proj(d), { auto: true }), a = snap(d);
+      check("an Undo killed before its commit: the next start ends it (one commit, recorded as undone, held)", st !== "" && e.held && !!e.last?.undone?.commit && g(d, "rev-parse", "HEAD~1").out === h && g(d, "status", "--porcelain").out === "" && [...b.keys()].every((x) => a.get(x) === b.get(x)), { st, e }); }
+    { const d = mk2(), pu = mk(), lock = join(d, ".git", "index.lock"); writeFileSync(lock, ""); await pu.refresh(proj(d), { auto: true }); rmSync(lock); const e = await pu.refresh(proj(d), { auto: true });
+      check("a commit that had to wait for another git program is made at the next check", !!e.last?.commit && e.state === "up-to-date" && g(d, "status", "--porcelain").out === "" && !pu.record(d).pending, e); }
+    { const d = mk2(), nd = fixture(AGES[0], false); kill(nd, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "1" }); aged(nd); const e = await mk().refresh(proj(nd), { auto: true });
+      check("no version history: an update killed part-way is made whole at the next start", e.state === "up-to-date" && !!e.last && !mk().record(nd).pending && !!d, e); }
+    process.env.UPDATE_PROJECT_TEST_EXIT_AFTER = "1";
+    { const d = mk2(), pu = mk(); let e = await pu.refresh(proj(d), { auto: true }); for (let i = 0; i < 3; i++) { aged(d); e = await pu.refresh(proj(d), { auto: true }); } const s0 = stats.spawns; await pu.refresh(proj(d), { auto: true });
+      check("an update that stops part-way each time is not tried for ever: after the second time the files are as before, the state says so and what to do, and only Check now tries again", e.state === "error" && e.cause === "update" && /stopped part-way 2 times.*Press Check now/.test(e.sentence ?? "") && g(d, "status", "--porcelain").out === "" && stats.spawns === s0, { e, st: g(d, "status", "--porcelain").out, n: stats.spawns - s0 }); }
+    delete process.env.UPDATE_PROJECT_TEST_EXIT_AFTER;
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+     for (const choice of [false, true]) { // alone, and beside a line that needs the user's choice
+      const d = fixture(AGES[0]), pu = mk(), dir = join(d, "agent", "ideas");
+      if (choice) { await pu.refresh(proj(d), { auto: true }); writeFileSync(join(d, "CLAUDE.md"), txt(join(d, "CLAUDE.md")).replace("Playbook state: ", "Playbook state: OURS — ")); }
+      mkdirSync(dir, { recursive: true }); rmSync(join(dir, "BACKLOG.md"), { force: true }); g(d, "commit", "-qam", "no backlog"); chmodSync(dir, 0o555);
+      const e = await pu.refresh(proj(d), { auto: true }), s0 = stats.spawns, e1 = await pu.refresh(proj(d), { auto: true }), n1 = stats.spawns - s0; chmodSync(dir, 0o755);
+      const e2 = await pu.refresh(proj(d), { force: true, auto: true });
+      check(`a file APAD may not write${choice ? " beside an open choice" : ""}: the state names the file, the cause and what to do; not tried again and again; Check now after the cause is gone makes it`, (e.state === "error" && e.cause === "update" && /agent\/ideas\/BACKLOG\.md .*not allowed to write .*press Check now/.test(e.sentence ?? "") && plain(e) && e1.state === (choice ? "needs-you" : "error") && n1 === 0 && e2.state === (choice ? "needs-you" : "up-to-date") && existsSync(join(dir, "BACKLOG.md"))), { e, e1: e1.state, n1, e2 });
+     }
+    }
+  }
+
+  // ---- Save my change ----
+  {
+    const pu = mk(), own = "my unsaved words\n";
+    const dirty = (d: string) => { writeFileSync(join(d, "CLAUDE.md"), txt(join(d, "CLAUDE.md")) + own); writeFileSync(join(d, "a.txt"), "a\n"); writeFileSync(join(d, "b.txt"), "b\n"); };
+    const base0 = (mod: (d: string) => void = () => {}) => { const d = fixture(AGES[0]); writeFileSync(join(d, "a.txt"), "0\n"); writeFileSync(join(d, "b.txt"), "0\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "ab"); mod(d); dirty(d); return d; };
+    const d = base0(); g(d, "add", "a.txt"); writeFileSync(join(d, "a.txt"), "a, more\n"); writeFileSync(join(d, "new.txt"), "new\n"); // staged, then changed again; b.txt only changed; new.txt untracked
+    const h = head(d), st0 = g(d, "status", "--porcelain").out.split("\n").filter((l) => !/CLAUDE/.test(l)).join("\n"), ix = g(d, "ls-files", "-s", "--", "a.txt", "b.txt").out, b = read(join(d, "CLAUDE.md"))!;
+    const w = await pu.refresh(proj(d), { auto: true }), s = await pu.save(proj(d), w.unsaved), log = g(d, "log", "--format=%s", `${h}..HEAD`).out.split("\n");
+    check("Save my change: one commit of only the named file as it is on disk, then the update in its own commit at once; other staged, changed and new files stay exactly as they were",
+      w.state === "waiting" && w.cause === "unsaved" && JSON.stringify(w.unsaved) === '["CLAUDE.md"]' && "ok" in s && s.entry.state === "up-to-date" && s.saved.branch === branch(d) && log.length === 2 && /^chore: save changes to CLAUDE\.md$/.test(log[1])
+      && g(d, "show", "--name-only", "--format=", "HEAD~1").out === "CLAUDE.md" && Buffer.from(Bun.spawnSync(["git", "-C", d, "show", "HEAD~1:CLAUDE.md"]).stdout).equals(b)
+      && g(d, "status", "--porcelain").out === st0 && g(d, "ls-files", "-s", "--", "a.txt", "b.txt").out === ix && txt(join(d, "a.txt")) === "a, more\n" && txt(join(d, "CLAUDE.md")).includes(own), { w, s, log, st: g(d, "status", "--porcelain").out, st0 });
+    const d2 = base0(); g(d2, "add", "CLAUDE.md"); writeFileSync(join(d2, "CLAUDE.md"), txt(join(d2, "CLAUDE.md")) + "and more\n"); const s2 = await pu.save(proj(d2), ["CLAUDE.md"]);
+    check("... a file partly staged is saved whole, as it is on disk", "ok" in s2 && g(d2, "show", "HEAD~1:CLAUDE.md").out.includes("and more") && !/CLAUDE/.test(g(d2, "status", "--porcelain").out), s2);
+    const refused = async (name: string, d: string, re: RegExp, prep = () => {}) => { prep(); const h = head(d), st = g(d, "status", "--porcelain").out, r = await pu.save(proj(d), ["CLAUDE.md"]);
+      check(`Save my change ${name}: refused in plain words, nothing changed`, "error" in r && re.test(r.error) && !/fatal|HEAD|rebase-merge|update-project/.test(r.error) && head(d) === h && g(d, "status", "--porcelain").out === st, { r, st }); };
+    const twoSides = (d: string) => { const b0 = branch(d); g(d, "switch", "-q", "-c", "side"); writeFileSync(join(d, "x.txt"), "side\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "side"); g(d, "switch", "-q", b0); writeFileSync(join(d, "x.txt"), "main\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "main"); };
+    await refused("during a merge", base0((d) => { twoSides(d); g(d, "merge", "side"); }), /a merge is in progress .* Finish or cancel it first, then save your change\.$/);
+    await refused("during a rebase", base0((d) => { twoSides(d); g(d, "rebase", "side"); }), /a rebase is in progress/);
+    await refused("during a cherry-pick", base0((d) => { twoSides(d); g(d, "cherry-pick", "side"); }), /a cherry-pick is in progress/);
+    await refused("on no branch", base0((d) => g(d, "switch", "-q", "--detach")), /is on no branch at the moment .* Switch it to a branch first/);
+    const t = base0(); busyFor = t; await refused("while a session is in the middle of a turn", t, /a session in .* is in the middle of a turn/); busyFor = "";
+    const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; await refused("without a name and e-mail in git", i, /Health \(Set name and e-mail…\), then save your change/); process.env.GIT_CONFIG_GLOBAL = GCFG;
+    const c = base0(), hc = head(c), ch = await pu.save(proj(c), ["CLAUDE.md", "a.txt"]);
+    check("Save my change with other files than the ones it waits for: shown again, nothing saved", "changed" in ch && ch.entry.unsaved.join() === "CLAUDE.md" && head(c) === hc, ch);
+    const f = base0((d) => g(d, "switch", "-q", "-c", "feature/x")), mainAt = g(f, "rev-parse", "main").out, sf = await pu.save(proj(f), ["CLAUDE.md"]);
+    check("... on another branch: saved there; main does not move", "ok" in sf && sf.saved.branch === "feature/x" && g(f, "rev-parse", "main").out === mainAt, sf);
+    const k = fixture(AGES[0]); await pu.refresh(proj(k), { auto: true }); await pu.undo(proj(k)); dirty(k); const sk = await pu.save(proj(k), ["CLAUDE.md"]);
+    check("... after an Undo: the change is saved, the update is not made again by itself", "ok" in sk && sk.entry.held && sk.entry.state === "can-update" && g(k, "log", "-1", "--format=%s").out === "chore: save changes to CLAUDE.md", sk);
+    const r = fixture(AGES[0]); g(r, "remote", "add", "origin", "https://example.invalid/x.git"); await pu.refresh(proj(r), { auto: false }); const v = await pu.view(proj(r)), er = await pu.refresh(proj(r), { auto: true });
+    const here = PB.split("\\").join("/");
+    check("a project with a server copy: before and after, one sentence says which files name this computer's playbook folder; without one nothing is said", !!v.pathNote && v.pathNote.includes("CLAUDE.md") && v.pathNote.includes(`will name the playbook's folder on this computer (${here})`) && !!er.last?.pathNote?.includes(here) && "ok" in s && s.entry.last?.pathNote === null, { v: v.pathNote, l: er.last?.pathNote });
   }
 
   // ---- automatic updating off; no git; the cache; two projects at once ----
@@ -328,7 +484,7 @@ try {
   // ---- the server: a scan at start updates by itself; the routes; opening a project; the repoint notice ----
   {
     const root = join(base, "srv-projects"), home = join(base, "srv-home"); mkdirSync(root, { recursive: true }); mkdirSync(home, { recursive: true });
-    const mv = (d: string, name: string) => { const t = join(root, name); require("node:fs").renameSync(d, t); return t; };
+    const mv = (d: string, name: string) => { const t = join(root, name); renameSync(d, t); return t; };
     const A = mv(fixture(AGES[0]), "alpha");
     const B = mv(fixture(AGES[AGES.length - 1]), "beta");
     { await mk().refresh(proj(B), { auto: true }); const f = join(B, "CLAUDE.md"), t = txt(f), i = t.indexOf("Playbook state: "); writeFileSync(f, t.slice(0, i) + "Playbook state: MINE — " + t.slice(i + 16)); g(B, "commit", "-qam", "mine"); }
@@ -369,6 +525,9 @@ try {
       const bads = [await api("/api/project-update/apply", "POST", { path: B, hash: "x" }), await api("/api/project-update/apply", "POST", { path: B, hash: pl.j.entry.hash, take: "all" }),
         await api("/api/project-update/check", "POST", { path: join(base, "nowhere") }), await api("/api/project-update/auto", "POST", { on: "yes" }), await api("/api/project-update/plan")];
       check("server: malformed input is refused with a plain reason (hash, take, a path outside the project folders, on, a missing path)", bads.map((b) => b.status).join() === "400,400,403,400,400" && bads.every((b) => typeof b.j?.error === "string"), bads.map((b) => [b.status, b.j]));
+      writeFileSync(join(B, "CLAUDE.md"), txt(join(B, "CLAUDE.md")).replace("Playbook state: ", "Playbook state: UNSAVED — ")); const wb = await api("/api/project-update/check", "POST", { path: B });
+      const sv0 = await api("/api/project-update/save", "POST", { path: B, files: ["agent/STATUS.md"] }), svBad = await api("/api/project-update/save", "POST", { path: B, files: "CLAUDE.md" }), sv = await api("/api/project-update/save", "POST", { path: B, files: wb.j.project.unsaved });
+      check("server: Save my change saves the files the state names (unsaved) and answers with the project; other files → 409 changed; a malformed list → 400", wb.j.project.cause === "unsaved" && sv0.status === 409 && sv0.j.changed === true && !!sv0.j.project && svBad.status === 400 && sv.status === 200 && sv.j.saved.files.join() === "CLAUDE.md" && sv.j.project.state === "needs-you" && g(B, "status", "--porcelain").out === "", { wb: wb.j, sv0: sv0.j, svBad: svBad.j, sv: sv.j });
       const off = await api("/api/project-update/auto", "POST", { on: false });
       const E = mv(fixture(AGES[0]), "epsilon"), hE = head(E);
       await api("/api/sessions", "POST", { path: E });
@@ -386,6 +545,17 @@ try {
       await until(async () => !(await api("/api/project-update")).j.projects.some((e: any) => e.state === "updating"), 60_000); // never stopped in the middle of an update
       try { srv.kill(); } catch {} await srv.exited;
     }
+    // the server killed the moment an update begins, then started again: every project ends updated in one commit
+    const root2 = join(base, "srv-kill"), conf2 = join(base, "srv-kill.md"), st3 = join(base, "srv-kill-state", "state"), port2 = testPort(); mkdirSync(root2, { recursive: true });
+    writeFileSync(conf2, txt(conf).split(root).join(root2).replace(/- port: \d+/, `- port: ${port2}`));
+    const ps = [...AGES, ...AGES].slice(0, 4).map((a, i) => { const d = fixture(a), t = join(root2, `k${i}`); renameSync(d, t); return { d: t, h: head(t) }; });
+    const boot = () => Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", conf2, "--state", st3], { env, stdout: "ignore", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
+    const one = boot(); await until(async () => ps.some(({ d }) => existsSync(join(d, "agent", ".update-backup"))), 60_000); one.kill("SIGKILL"); await one.exited;
+    const mid = ps.map(({ d }) => g(d, "status", "--porcelain").out.split("\n").length), two = boot(); let seen: string[] = [];
+    const list = async () => ((await (await fetch(`http://127.0.0.1:${port2}/api/project-update`, { headers: { authorization: `Bearer ${TOK}` } })).json()) as any).projects as Entry[];
+    const all = await until(async () => { const l = await list(); seen.push(...l.filter((e) => e.unsaved.length).map((e) => `${e.name}: ${e.sentence}`)); return l.length === ps.length && l.every((e) => ["up-to-date", "needs-you"].includes(e.state)); }, 120_000);
+    two.kill(); await two.exited;
+    check("server: killed the moment an update begins and started again: each project ends with exactly one update commit and a clean tree, and none was said to have unsaved changes", all && !seen.length && ps.every(({ d, h }) => g(d, "rev-parse", "HEAD~1").out === h && g(d, "status", "--porcelain").out === ""), { all, seen: seen.slice(0, 2), mid, log: ps.map(({ d }) => [g(d, "log", "--oneline").out, g(d, "status", "--porcelain").out]) });
   }
 } catch (e) { if (e !== "done") check("the test ran to its end", false, (e as Error)?.stack ?? String(e)); }
 finally { rmSync(base, { recursive: true, force: true }); }

@@ -101,7 +101,7 @@ setInterval(() => {}, 1000);
 
     // waiting: the sentence; committed, Check now updates it
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("delta")}.querySelector('.rules-due').click();return 1})()`);
-    const wait = await p.waitFor(`document.getElementById('rules').open && /^CLAUDE\\.md in delta has changes that are not saved to the project's history yet\\. APAD updates this project by itself once they are\\. Nothing to do here\\.$/.test(document.getElementById('rules-state').textContent) && !document.getElementById('rules-check').hidden && !document.getElementById('rules-check').classList.contains('primary') && document.getElementById('rules-go').hidden && !/commit|run again/i.test(document.getElementById('rules').innerText) && /waiting/.test(${row("delta")}.querySelector('.rd-chip').textContent)`, 15000);
+    const wait = await p.waitFor(`document.getElementById('rules').open && /^CLAUDE\\.md in delta has a change that is not saved to the project's history yet, so APAD leaves it alone\\. The update follows by itself once that change is saved or taken back\\.$/.test(document.getElementById('rules-state').textContent) && !document.getElementById('rules-check').hidden && !document.getElementById('rules-check').classList.contains('primary') && document.getElementById('rules-go').hidden && !/commit|run again/i.test(document.getElementById('rules').innerText) && /waiting/.test(${row("delta")}.querySelector('.rd-chip').textContent)`, 15000);
     await shot(p, "rules-waiting");
     g(delta, "commit", "-qam", "committed now");
     await p.ev(`(()=>{document.getElementById('rules-check').click();return 1})()`);
@@ -110,7 +110,7 @@ setInterval(() => {}, 1000);
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
-    const cause = await p.waitFor(`document.getElementById('rules').open && document.getElementById('rules-err').textContent==="APAD could not check theta's rules files: its CLAUDE.md is not saved as plain text (UTF-8)." && [...document.querySelectorAll('#rules-fail button')].map((b)=>b.textContent).join()==='Open folder' && !document.getElementById('rules-check').hidden && /could not check/.test(${row("theta")}.querySelector('.rd-chip').textContent)`, 15000);
+    const cause = await p.waitFor(`document.getElementById('rules').open && document.getElementById('rules-err').textContent==="APAD could not check theta's rules files: its CLAUDE.md contains characters APAD cannot read. Open it in a text editor and save it again with the encoding UTF-8, or ask a session in theta to do that, then press Check now." && [...document.querySelectorAll('#rules-fail button')].map((b)=>b.textContent).join()==='Open folder' && !document.getElementById('rules-check').hidden && /could not check/.test(${row("theta")}.querySelector('.rd-chip').textContent)`, 15000);
     await shot(p, "rules-check-failed");
     writeFileSync(join(theta, "CLAUDE.md"), readFileSync(join(theta, "CLAUDE.md")).subarray(0, -3)); g(theta, "commit", "-qam", "text again");
     await p.ev(`(()=>{document.getElementById('rules-check').click();return 1})()`);
