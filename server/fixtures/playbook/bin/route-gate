@@ -3,6 +3,7 @@
 
 usage: python3 route-gate          (the pending tool call as JSON on standard input)
        python3 route-gate --list   (print the table: route file, what triggers it)
+       python3 route-gate --rows [<project folder>]   (the guard rows in force there; exit 2: its agent/guards.json is broken)
        python3 route-gate --install <project folder>   (switch the hook on there; prints one line)
 
 An agent that has the core rules (CORE.md) often acts from the core rules alone and never opens the file its next step routes to.
@@ -16,20 +17,75 @@ file, doc or this playbook's own text) is held back once per session with one li
 DL1; the repeat goes through. A helper (a call carrying `agent_id`, or an `agent_type` other than coordinator) is
 never held for that.
 
-Self-matching process matches are refused on every call, by the coordinator and by each helper alike: a shell
-command in which `pgrep` or `pkill` (also called by path, `/usr/bin/pgrep`) with `-f` (also `-af`, `-fl`,
-`--full`) looks for a text that the calling shell's own command line holds, so it always finds that shell.
-Refused (SG8): such a `pgrep` in a `while` or `until` loop (its condition or its body: the loop never ends), and
-outside a loop, because a one-off `pgrep -f <text>` answers "running" for the caller's own shell. Refused (SG10):
-such a `pkill`, which can end the caller's own shell. Passed: a pattern with a bracket expression
-(`pgrep -f '[f]oo'`), one anchored with `^` or matched whole (`-x`), one held in a variable (`"$name"`: not
-judged), either tool without `-f`, every loop without such a call (`while kill -0 <pid>`, `timeout <s> <command>`),
-`ps | grep` (not judged), and text an editor tool writes into a file. A shell command that only writes such text
-(a heredoc, a commit message) is refused too; the refusal says to write it with the editor tool or reword it.
+Guard rows: a rule that a command can break is a row of data, checked on every call of the coordinator and of each
+helper alike (a route is told once, a guard row acts every time). A row holds the rule's id and name, a pattern, an
+exception, an action and three texts. Actions: `deny` refuses the call; `ask` hands it to the user's permission prompt
+(with nobody to answer, the harness refuses it and shows the reason); `note` lets it run and tells the agent. One form:
+  Refused (<id> <name>): <what was seen>. <why in a few words>. Instead: <what to do>.
+(`ask` opens with "Ask the user", `note` with "Note".) Several hits: the strongest action wins, every rule is counted.
+Generic rows (ROWS below): CO6 a force-push to the integration branch, also with a lease, or its deletion, or a push
+that can cover it (`--mirror`; `--all`, `:` or a `*` refspec with a force, a deletion or `--prune`) -> deny; CO6 any
+other force-push, deletion of a remote branch or tag, rewriting of history, and a push inside brackets nested too deep
+to read -> ask; AU3 an edit that adds a permission (an `- allowed:` line of agent/RULES.md, an entry of "permissions" in
+agent/guards.json, of any repository) by an editor tool or a shell command -> ask, any other edit of these files passes;
+VC7 skipping the git hooks on commit, push, pull, merge, rebase or am, and a `git config` that unsets core.hooksPath or
+sets it to nothing or /dev/null -> deny (passed: reading it, setting it to a folder, and `git -c core.hooksPath=` for
+anything but a push in a repository under the system's temp folder, where `-C <path>` names it or the call's folder is
+there and the command holds no `cd`, `pushd`, `popd` or brackets); SG8 and SG10 a `pgrep -f` or `pkill -f` (also
+`-af`, `--full`) whose pattern the calling shell's own command line holds, so that it always finds that shell -> deny
+(passed: a bracket expression `'[f]oo'`, an anchored or whole match, a variable, no `-f`).
+Project rows: agent/guards.json of the project, UTF-8 JSON, at most 64 KB:
+  {"rows": [{"id": "P1", "name": "Test network", "pattern": "^TEST_NET=host$", "action": "deny",
+             "seen": "TEST_NET=host is set", "why": "tests then open ports on this machine",
+             "instead": "leave TEST_NET unset"}]}
+  optional: "except" (a pattern; a line it matches is let through) and "on": "command" (default) or "file" (the
+  pattern is matched with the path an editor tool writes, relative to the project, forward slashes).
+The integration branch is main, master, each name in "integration": ["<branch>"] beside "rows", and the remote's default
+branch as git knows it in the folder the command runs in. The names are compared before git is asked. A push naming no
+branch is judged by the current one; where git answers that it cannot tell, the push asks like any other. All git calls of
+one tool call share 4 seconds; a git that is missing or does not answer in them refuses the push that needed its answer. No
+permission reaches the integration branch.
+They only add: no row changes a generic one and the strongest action wins. What restricts ("rows", "integration") holds as
+the union of the working tree and the files committed on the remote's integration branch (below), so a change on a branch
+takes no name and no row away; the committed ones are read for a git command that can change something and for a
+write to agent/RULES.md or agent/guards.json; any other command is judged by the rows of the working tree. A broken file is
+reported once per session and helper, naming the fault; its valid rows and all generic rows stay in force.
+One entry of that file loosens, and only what it spells out: a permission the user gave the project (CO6 takes one from
+agent/RULES.md that names the action). Beside "rows":
+  "permissions": [{"id": "CO6", "scope": "lease-own-topic", "remotes": ["<host>/<owner>/<repository>"],
+                   "recorded": "agent/RULES.md"}]
+It counts only as committed on the remote's integration branch as this clone last fetched it (the default branch of
+`origin`, else origin/main, else origin/master), and only while agent/RULES.md there holds a line `- allowed: ...` that
+names `--force-with-lease`; the files of the working tree grant nothing, and taking a permission back works once that is
+pushed and fetched too. No other id, scope or key and no wildcard is accepted. The force-push row then passes a
+`git push --force-with-lease` when git shows, in the folder the command runs in, that every address it pushes to is listed,
+and each target is a branch that is neither an integration branch nor a tag and whose remote tip, as last fetched, is in
+the history or the reflog of the local branch of that name, or of the one being pushed. An explicit
+`--force-with-lease=<branch>:<commit>` passes only when the commit is that same tip; without one, a command that also
+fetches asks. A push that names no branch is judged by `@{push}` and push.default. Whatever cannot be read or resolved asks.
+Its limit: this shows that the clone had those commits on that branch, not who made them. Another's branch that was
+checked out or merged here counts as own, worktrees of one clone share their branches, and agents and the user share one
+identity, so no author is looked at. A clone of its own, or an expired reflog, asks. A fetch by another process, or by a
+program the same command runs, between this check and the push is not seen; naming the commit closes that gap.
+
+What a pattern is matched with: the command as the shell would run it, one line per simple command, split at `;`, `&`,
+`&&`, `|`, `||`, new lines, brackets and `$(...)` (also inside double quotes), read by the rules of a POSIX shell, or of
+PowerShell for that tool. In a line: an absolute program path is its bare name without `.exe`; `sudo`, `env`, `timeout`,
+`nohup`, `xargs` and the like are a line of their own (`sudo _`), as is each `NAME=value` before a command, in `export` or in
+`$env:NAME = value`; git's options before its subcommand are dropped, but a `-c key=value` is put after the subcommand;
+`_` stands for an argument that holds a space and for a message or other free text given to git; output redirections
+end the line (`> path`). Left out: heredoc bodies, here-strings and comments. So writing about a command is no hit.
+Not seen: a command inside a script file, standard input, `eval`, an alias, a remote shell or another program's argument
+(only `sh -c '<text>'`, `cmd /c`, `wsl` and Invoke-Expression with a literal text are opened; `Start-Process` is not), a
+variable's value, git settings given by the environment (GIT_CONFIG_COUNT). For AU3: text a script or a program other
+than a redirection, `tee`, `sed -i`, `perl -i`, `cp`, `mv` and their PowerShell likes writes. It stops slips, not
+evasion.
+Each hit adds one line to the breach counter (bin/breaches: time, rule id, agent type, action; never the command).
 
 Input (the harness's hook protocol): `tool_name`, `tool_input` (`command` for a shell call, `file_path` for an
-edit, `notebook_path` for a notebook edit), `session_id`, `cwd` (the project folder), and `agent_id` / `agent_type` when the call comes from a helper or a session started as a role. Exit 0 = go on; exit 2 = held back, the reason on standard error. A failure of the hook
-itself allows the call. State: one small file per session and per helper in it (session.agent.json) in a folder of this user only: route-gate in the folder
+edit, `notebook_path` for a notebook edit), `session_id`, `cwd`, and `agent_id` / `agent_type` when the call comes from a helper or a session started as a role. The project folder is $CLAUDE_PROJECT_DIR, else
+the nearest folder at or above `cwd` with .git or agent/guards.json. Exit 0 = go on, `ask` and `note` as the protocol's
+JSON on standard output; exit 2 = held back, the reason on standard error. A failure of the hook itself allows the call. State: one small file per session and per helper in it (session.agent.json) in a folder of this user only: route-gate in the folder
 agentic-pipeline-playbook of the user's local data folder (%LOCALAPPDATA% on Windows, else $XDG_STATE_HOME, else
 .local/state in the home folder); files older than 14 days are removed.
 Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
@@ -40,20 +96,17 @@ folder or unreadable settings (nothing written).
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 
 PLAYBOOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# (route file stem, what triggers it, pattern on a shell command)
+# (route file stem, what triggers it, pattern on a shell command's lines as read_command() gives them)
 SHELL = [
     ("testing-and-evidence", "running tests",
      r"\b(pytest|unittest|(npm|bun|cargo|go|make)\s+(run\s+)?(test|check)\b|self-?test\S*|run-?tests?\S*)"),
     ("code-review", "merging, tagging, picking commits",
      r"\bgit\s+(merge|tag|cherry-pick)\b"),
-    ("autonomy-and-approval", "rewriting published history",
-     r"\bgit\s+push\b.*(--force\S*|\s-f\b)"),
     ("deploy-pipeline", "building a release, packaging, installing",
      r"\b(make\s+(all|install|release|dist)|\./(build|rebuild|deploy|install)\S*|docker\s+build)\b"),
     ("concurrency-and-safety-guards", "starting or stopping a process",
@@ -61,7 +114,7 @@ SHELL = [
     ("benchmarks", "measuring speed",
      r"\b(hyperfine|perf\s+stat)\b|^\s*time\s+\S"),
     ("adopting-a-project", "bringing a project under the playbook",
-     r"\b(adoption-check|new-project\b.*--adopt)\b"),
+     r"\b(adoption-check|update-project|new-project\b.*--adopt)\b"),
 ]
 # (route file stem, what triggers it, pattern on the path of a file about to be written)
 CODE = r"\.(ipynb|py|js|mjs|cjs|ts|tsx|jsx|c|h|cc|cpp|cs|rs|go|sh|ps1|rb|java|kt|swift|php|lua|vue|svelte|html|css)$"
@@ -71,6 +124,7 @@ FILES = [
      r"/agent/(tasks/|LEARNINGS|IDEAS|EXPERIMENTS|KNOWN_ISSUES)"),
     ("code-quality-and-change-hygiene", "changing code", CODE),
 ]
+TEXT_TOOLS = r"(echo|printf|cat|head|tail|less|grep|egrep|fgrep|rg|sed|awk|ls|wc|diff)\b"  # they run nothing they name
 HELPERS = ("delegation-and-advisers", "starting a helper")
 OWN = ("CONTRIBUTING", "changing the playbook")
 COORD = "coordinator"  # pseudo route: the first code edit of the session the user talks to
@@ -79,61 +133,1018 @@ COORD_LINE = ("This session is the coordinator (CORE.md CO20): settle the design
               "lines; then repeat the step.")
 
 
-SG_PATH = os.path.join(PLAYBOOK, "patterns", "concurrency-and-safety-guards.md")
-FALSE_ALARM = (" If the command only writes this text (a heredoc, a commit message), write the file with the editor "
-               "tool or reword it.")
-WAIT_LINE = ("Refused (SG8 in {path}): `pgrep -f {pat}` also matches the waiting shell, whose command line holds that "
-             "text, so it always answers running. Wait with a foreground `timeout <seconds> <command>`, or with "
-             "`while kill -0 <pid>` and a deadline; to find by name, use the bracket form `pgrep -f '[f]oo'`."
-             + FALSE_ALARM)
-KILL_LINE = ("Refused (SG10 in {path}): `pkill -f {pat}` also matches the calling shell, whose command line holds that "
-             "text, so it can end your own shell. Stop a process you started by its saved PID (`kill <pid>`); to "
-             "match by name, use the bracket form `pkill -f '[f]oo'`." + FALSE_ALARM)
-PGREP_RE = re.compile(r"(?<![\w.-])p(grep|kill)(?![\w.-])([^;&|)`\n]*)")
-PGREP_ARG_OPTS = set("dgGPstuUF")  # short options that take a value
+PGREP_ARG_OPTS = "dgGPstuUF"  # short options that take a value
 PGREP_LONG_ARG = ("--delimiter", "--pgroup", "--group", "--parent", "--session", "--terminal", "--euid", "--uid",
                   "--pidfile", "--signal", "--ns", "--nslist", "--runstates", "--env", "--cgroup")
 
 
-def self_matching_pgrep(cmd):
-    """(tool, pattern) of the first `pgrep -f`/`pkill -f` here whose pattern its own shell's command line holds."""
-    import shlex
-    for m in PGREP_RE.finditer(cmd):
-        raw = m.group(2)
-        try:
-            toks = shlex.split(raw)
-        except ValueError:
-            toks = raw.split()
-        full = exact = False
-        pat = None
-        i = 0
-        while i < len(toks):
-            t = toks[i]
-            if re.match(r"^\d*[<>]", t):  # a redirection ends the arguments
-                break
-            if t.startswith("--"):
-                name = t.split("=", 1)[0]
-                full |= name == "--full"
-                exact |= name == "--exact"
-                if name in PGREP_LONG_ARG and "=" not in t:
-                    i += 1
-            elif t.startswith("-") and len(t) > 1:
-                for k, c in enumerate(t[1:]):
-                    full |= c == "f"
-                    exact |= c == "x"
-                    if c in PGREP_ARG_OPTS:
-                        if k == len(t) - 2:
-                            i += 1  # the value is the next word
-                        break
-            elif pat is None:
-                pat = t
-            i += 1
-        if not full or exact or not pat:
+def self_matching(toks):
+    """True for the words of a `pgrep -f`/`pkill -f` whose pattern its own shell's command line holds."""
+    full = exact = False
+    pat = None
+    i = 1
+    while i < len(toks):
+        t = toks[i]
+        if t.startswith("--"):
+            full |= t == "--full"
+            exact |= t == "--exact"
+            i += t in PGREP_LONG_ARG
+        elif t.startswith("-") and len(t) > 1:
+            for k, c in enumerate(t[1:]):
+                full |= c == "f"
+                exact |= c == "x"
+                if c in PGREP_ARG_OPTS:
+                    i += k == len(t) - 2  # the value is the next word
+                    break
+        elif pat is None:
+            pat = t
+        i += 1
+    # a bracket form, an anchored pattern or a variable (which this hook cannot judge) passes
+    return bool(full and not exact and pat and not re.search(r"\[[^\]]+\]", pat) and pat[0] != "^" and "$" not in pat)
+
+
+def hooks_off(words):
+    """True for the words of a `git config` that switches the project's hooks off; reading or setting a folder is False."""
+    at = next((i for i, w in enumerate(words) if w.lower() == "core.hookspath"), 0)
+    if words[1:2] != ["config"] or not at:
+        return False
+    value = words[at + 1:at + 2]
+    return any(re.match(r"(--)?unset(-all)?$", w) for w in words[2:at]) or \
+        bool(value) and value[0].strip().lower() in ("", "/dev/null", "nul", "$null")
+
+
+# Guard rows. `pattern`: a regular expression, searched in each line of read_command(); or a test of the line's words,
+# with `program` its command. Project rows (agent/guards.json) have the same keys, all texts.
+_PUSH = r"^git push\b.*?\s"
+UNREAD = "_unread_push_"  # the line read_command() adds for a push in brackets nested deeper than MAX_DEPTH
+_REWRITE_WHY = "It can destroy commits others hold and cannot be undone"
+ROWS = [
+    {"id": "CO6", "name": "integration branch", "action": "deny",
+     "pattern": _PUSH + r"(--force\S*|-[46dnquv]*[fd]\w*|--delete|--mirror|--prune|[+:]\S*)(\s|$)|^gh api\b(?=.*\bDELETE\b).*\bgit/refs/heads/",
+     "except": r"^git push\b.*\s(--dry-run|-[46dfquv]*n\w*)(\s|$)",
+     "only": "integration-branch",  # a question judged with git for each line the pattern finds
+     "seen": "this push overwrites or deletes the integration branch", "why": "Everyone's work builds on it",
+     "instead": "go forward with a new commit there, such as `git revert <commit>`"},
+    {"id": "CO6", "name": "force-push", "action": "ask",
+     "pattern": _PUSH + r"(--force\S*|-[46dnquv]*f\w*|--mirror|\+\S+)(\s|$)",
+     "except": r"\s(--dry-run|-[46dfquv]*n\w*)(\s|$)",
+     "lifted_by": "lease-own-topic",  # a question too: yes passes the line; here the scope of a project permission
+     "seen": "this push overwrites what the remote holds", "why": _REWRITE_WHY,
+     "instead": "push to a new branch, or let the user approve this push"},
+    {"id": "CO6", "name": "remote deletion", "action": "ask",
+     "pattern": _PUSH + r"(--delete|-[46fnquv]*d\w*|--prune|:\S+)(\s|$)"
+                r"|^gh release delete\b.*\s--cleanup-tag\b|^gh api\b(?=.*\bDELETE\b).*\bgit/refs/",
+     "except": r"^git push\b.*\s(--dry-run|-[46dfquv]*n\w*)(\s|$)",
+     "seen": "this command deletes a branch or tag on the remote", "why": _REWRITE_WHY,
+     "instead": "leave it there and name it in your report, or let the user approve the deletion"},
+    {"id": "CO6", "name": "history rewrite", "action": "ask",
+     "pattern": r"^git(-| )filter-(branch|repo)\b", "except": r"\s(--analyze|--dry-run|--help|--version|-h)(\s|$)",
+     "seen": "this command rewrites the history", "why": _REWRITE_WHY,
+     "instead": "make a new commit, or let the user approve the rewrite"},
+    {"id": "CO6", "name": "unread push", "action": "ask", "pattern": rf"^{UNREAD}$",
+     "seen": "this command holds a push inside brackets nested too deep to read", "why": _REWRITE_WHY,
+     "instead": "run the push as a command of its own"},
+    {"id": "AU3", "name": "new permission", "action": "ask", "on": "write", "only": "adds-permission",
+     "seen": "this edit adds a lasting permission for agents", "why": "Only the user can grant one",
+     "instead": "leave the permission out, or let the user approve this edit"},
+    {"id": "VC7", "name": "git hooks", "action": "deny",
+     "pattern": r"^git (commit|push|pull|merge|rebase|am)\b.*\s--no-verify(\s|$)"
+                r"|^git commit\b.*\s-[aeiopqsvz]*n\w*(\s|$)|^git am\b.*\s-n(\s|$)",
+     "except": r"\s--dry-run(\s|$)",
+     "seen": "this command skips the project's git hooks", "why": "They are its checks",
+     "instead": "run it without that option and fix what the hook reports"},
+    {"id": "VC7", "name": "git hooks", "action": "deny", "lifted_by": "scratch-repository",
+     "pattern": r"^git (commit|push|pull|merge|rebase|am|cherry-pick|revert)\b.*\s-c (?i:core\.hookspath)=",
+     "except": r"\s--dry-run(\s|$)",
+     "seen": "this command skips the project's git hooks", "why": "They are its checks",
+     "instead": "run it without that setting and fix what the hook reports"},
+    {"id": "VC7", "name": "git hooks path", "action": "deny", "program": "git", "pattern": hooks_off,
+     "seen": "this command switches the git hooks off for every later commit and push", "why": "They are its checks",
+     "instead": "leave core.hooksPath as it is, or set it to the project's hook folder"},
+    {"id": "SG8", "name": "self-matching wait", "action": "deny", "program": "pgrep", "pattern": self_matching,
+     "seen": "this `pgrep -f` pattern also matches the calling shell, whose command line holds it",
+     "why": "So it always answers running",
+     "instead": "wait with a foreground `timeout <seconds> <command>` or with `while kill -0 <pid>` and a deadline; "
+                "to find by name use the bracket form `pgrep -f '[f]oo'`"},
+    {"id": "SG10", "name": "stop by name", "action": "deny", "program": "pkill", "pattern": self_matching,
+     "seen": "this `pkill -f` pattern also matches the calling shell, whose command line holds it",
+     "why": "So it can end your own shell",
+     "instead": "stop a process you started by its saved PID (`kill <pid>`); to match by name use the bracket form "
+                "`pkill -f '[f]oo'`"},
+]
+ACTIONS = ("note", "ask", "deny")  # weakest first
+OPENING = {"deny": "Refused", "ask": "Ask the user", "note": "Note"}
+GUARDS_REL = "agent/guards.json"
+GUARDS_MAX = 64 * 1024
+ROW_TEXTS = {"id": 6, "name": 40, "pattern": 500, "action": 4, "seen": 200, "why": 200, "instead": 300}  # max length
+ROW_OPTIONAL = {"except": 500, "on": 7}
+
+
+def row_fault(row):
+    """What is wrong with a project row, or None."""
+    if not isinstance(row, dict):
+        return "is no object"
+    for k in row:
+        if k not in ROW_TEXTS and k not in ROW_OPTIONAL:
+            return f"has the unknown key {str(k)[:40]!r}"
+    for k, most in list(ROW_TEXTS.items()) + list(ROW_OPTIONAL.items()):
+        if k in ROW_OPTIONAL and k not in row:
             continue
-        if re.search(r"\[[^\]]+\]", pat) or pat.startswith("^") or "$" in pat:
-            continue  # bracket form, anchored, or a variable this hook cannot judge
-        return "p" + m.group(1), pat
+        v = row.get(k)
+        if not isinstance(v, str) or not v.strip() or len(v) > most or re.search(r"[\x00-\x1f]", v):
+            return f"needs {k!r} as one line of 1 to {most} characters"
+    if not re.match(r"[A-Z]{1,3}\d{1,3}$", row["id"]):
+        return "needs an 'id' such as P1 or CO6"
+    if row["action"] not in ACTIONS:
+        return "needs an 'action' of deny, ask or note"
+    if row.get("on", "command") not in ("command", "file"):
+        return "needs 'on' as command or file"
+    for k in ("pattern", "except"):
+        try:
+            re.compile(row.get(k, ""))
+        except re.error as e:
+            return f"has a {k!r} that is no regular expression ({e})"
     return None
+
+
+def repository(url):
+    """`host/owner/name` of a remote address, '' when it has no such form."""
+    m = re.match(r"(?:[a-z+]+://)?(?:[^@/]*@)?([\w-]+(?:\.[\w-]+)+)(?::\d+(?=/))?[:/]/*([\w.-]+(?:/[\w.-]+)+)/*$", url)
+    return re.sub(r"\.git$", "", f"{m.group(1)}/{m.group(2)}".lower()) if m and ".." not in m.group(2) else ""
+
+
+def permission_fault(entry, rules):
+    """What is wrong with a permission, or None: it loosens a rule, so it must be exactly the known form.
+    `rules`: the text of the agent/RULES.md beside it."""
+    if not isinstance(entry, dict) or set(entry) != {"id", "scope", "remotes", "recorded"}:
+        return "needs exactly the keys id, scope, remotes and recorded"
+    if entry["id"] != "CO6" or entry["scope"] != "lease-own-topic":
+        return "may only be CO6 with the scope lease-own-topic"
+    remotes = entry["remotes"]
+    if not isinstance(remotes, list) or not 1 <= len(remotes) <= 8 or not all(
+            isinstance(r, str) and r and repository(r) == r.lower() for r in remotes):
+        return "needs 'remotes' as 1 to 8 repositories written <host>/<owner>/<repository>"
+    if entry["recorded"] != "agent/RULES.md":
+        return "needs 'recorded' as agent/RULES.md"
+    if re.search(r"^- allowed:.*--force-with-lease", rules, re.M):
+        return None
+    return "has no line `- allowed: ...` naming `--force-with-lease` in agent/RULES.md"
+
+
+def project_guards(root):
+    """(valid rows of the project's agent/guards.json, its valid permissions, the integration branches it names, the
+    first fault or None), all as the working tree has them.
+    committed_guards() says which permissions count."""
+    path = os.path.join(root, *GUARDS_REL.split("/")) if root else ""
+    if not root or not os.path.lexists(path):
+        return [], [], [], None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(GUARDS_MAX + 1)
+    except OSError as e:
+        return [], [], [], f"cannot be read ({type(e).__name__})"
+    return read_guards(raw, text_of(os.path.join(root, "agent", "RULES.md")))
+
+
+def committed_guards(root):
+    """read_guards() of the files committed on the remote's integration branch, as this clone last fetched it."""
+    for branch in ("HEAD", "main", "master") if root else ():
+        ref = git_out(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}^{{commit}}")
+        if ref:
+            raw = git_out(root, "show", f"{ref}:./{GUARDS_REL}")
+            return read_guards(raw.encode("utf-8"), git_out(root, "show", f"{ref}:./agent/RULES.md") or "") if raw else ([], [], [], None)
+    return [], [], [], None
+
+
+def text_of(path):
+    """The text of a file, '' when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def read_guards(raw, rules):
+    """project_guards() for the bytes of an agent/guards.json and the text of the agent/RULES.md beside it."""
+    if len(raw) > GUARDS_MAX:
+        return [], [], [], f"is larger than {GUARDS_MAX // 1024} KB"
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as e:
+        return [], [], [], f"is no UTF-8 JSON (line {getattr(e, 'lineno', '?')})"
+    if not isinstance(data, dict) or set(data) - {"rows", "permissions", "integration"} or not all(
+            isinstance(v, list) for v in data.values()):
+        return [], [], [], 'must hold only the lists "rows", "permissions" and "integration"'
+    good, first = {"rows": [], "permissions": [], "integration": []}, None
+    for kind in good:
+        for i, entry in enumerate(data.get(kind, []), 1):
+            if kind == "integration":
+                named = isinstance(entry, str) and re.match(r"\w[\w./-]{0,99}$", entry)
+                fault = None if named else "is no branch name"
+            else:
+                fault = row_fault(entry) if kind == "rows" else permission_fault(entry, rules)
+            if not fault:
+                good[kind].append(entry)
+            elif not first:
+                first = f"{kind.rstrip('s')} {i} {fault}"
+    return good["rows"], good["permissions"], good["integration"], first
+
+
+ALLOWED_LINE = r"(?m)^[ \t]*[-*] allowed:.*?\r?$"
+
+
+def granted(path, *texts):
+    """For each text of agent/RULES.md or agent/guards.json the permissions it grants, as a set of texts."""
+    if path.lower().endswith(".md"):
+        return [{line.strip() for line in re.findall(ALLOWED_LINE, t)} for t in texts]
+    try:
+        lists = [json.loads(t.lstrip("\ufeff") or "{}").get("permissions") or [] for t in texts]
+        return [{json.dumps(e, sort_keys=True) for e in (x if isinstance(x, list) else [x])} for x in lists]
+    except (ValueError, AttributeError, RecursionError):  # a broken file: compare the telling words
+        return [set(re.findall(r'"permissions"|"lease-own-topic"|"[\w.-]+\.\w+/[\w./-]+"', t)) for t in texts]
+
+
+PERMISSION_FILE = r"(?i)/agent/(RULES\.md|guards\.json)$"
+WRITERS = ("tee", "tee-object", "set-content", "add-content", "out-file")  # every argument that is no option may be a file
+COPIERS = ("cp", "mv", "install", "copy", "move", "copy-item", "move-item")
+
+
+def absolute(folder, path):
+    """The one form in which paths are compared: absolute, without . and .., with forward slashes."""
+    return os.path.normpath(os.path.join(folder, os.path.expanduser(path.replace("\\", "/")))).replace("\\", "/")
+
+
+def written(lines, control, cwd):
+    """[(file, the file copied there or "")] for every file the command writes by a redirection, WRITERS, `sed -i`,
+    `perl -i` or COPIERS, both absolute(). Where the folder a line runs in cannot be told, each folder named counts."""
+    out = []
+    for ln in lines:
+        name, args = (ln.words[:1] or [""])[0].lower(), [w for w in ln.words[1:] if w[:1] != "-"]
+        files = [(t, "") for t in ln.targets]
+        if name in WRITERS or name in ("sed", "perl") and any(re.match(r"-[A-Za-z]*i|--in-place", w) for w in ln.words):
+            files += [(a, "") for a in args]
+        elif name in COPIERS and args:
+            into = next((b or w.partition("=")[2] for w, b in zip(ln.words, ln.words[1:] + [""])
+                         if re.match(r"(?i)(-t|-dest\w*|--target-directory)$", w) or w.startswith("--target-directory=")), args[-1])
+            files += [x for a in args if a != into for x in ((into, a), (into + "/" + re.split(r"[\\/]", a)[-1], a))]
+        if files:
+            d = folder_of(ln, lines, control, cwd)
+            folders = [d] if d else [cwd] + [absolute(cwd, x.words[-1]) for x in lines if x.words and re.match(CHANGE_FOLDER, x.text, re.I)]
+            out += [(absolute(f, a), b and absolute(f, b)) for a, b in files for f in folders]
+    return out
+
+
+def adds_permission(path, inp, cmd, lines, control, cwd):
+    """True when the call puts a permission that is not there yet into an agent/RULES.md or agent/guards.json."""
+    def more(path, new):
+        before, after = granted(path, text_of(path), new)
+        return bool(after - before)
+    if not path:
+        said = re.search(r"""[-*] allowed:|permissions[\\`]?["']""", cmd)
+        return any(re.search(PERMISSION_FILE, f) and (said or source and more(f, text_of(source))) for f, source in written(lines, control, cwd))
+    path = absolute(cwd, path)
+    if not re.search(PERMISSION_FILE, path):
+        return False
+    new = next((inp[k] for k in ("content", "file_text") if isinstance(inp.get(k), str)), None)
+    if new is None:
+        new = text_of(path)
+        for e in inp["edits"] if isinstance(inp.get("edits"), list) else [inp]:
+            a, b = (str(e.get(k) or "") if isinstance(e, dict) else "" for k in ("old_string", "new_string"))
+            new = new.replace(a, b, -1 if e.get("replace_all") else 1) if a and a in new else new + "\n" + b
+    return more(path, new)
+
+
+def project_root(cwd):
+    env = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if env and os.path.isdir(env):
+        return env
+    d = cwd if cwd and os.path.isdir(cwd) else ""
+    while d:
+        if os.path.exists(os.path.join(d, ".git")) or os.path.exists(os.path.join(d, *GUARDS_REL.split("/"))):
+            return d
+        up = os.path.dirname(d)
+        d = up if up != d else ""
+    return cwd if cwd and os.path.isdir(cwd) else ""
+
+
+# ---- reading a command as its shell does
+KEYWORDS = ("if", "then", "elif", "else", "while", "until", "do", "!", "{", "}", "coproc")
+WRAPPERS = {  # command that runs the command after it: (its short options that take a value, its own arguments)
+    "env": ("uCS", 0), "sudo": ("ugphCDRTU", 0), "doas": ("uC", 0), "timeout": ("ks", 1), "nice": ("n", 0),
+    "ionice": ("cnp", 0), "stdbuf": ("ioe", 0), "setsid": ("", 0), "nohup": ("", 0), "exec": ("a", 0),
+    "command": ("", 0), "builtin": ("", 0), "time": ("fo", 0), "xargs": ("nIPLdsaE", 0), "winpty": ("", 0),
+    "wsl": ("du", 0)}
+SHELLS = ("sh", "bash", "dash", "zsh", "ksh")
+POWERSHELLS = ("powershell", "pwsh")
+GIT_VALUE = ("-C", "--git-dir", "--work-tree", "--namespace", "--attr-source", "--super-prefix")
+GIT_TEXT = {  # subcommand: (short, long options) whose value is free text or a name, never an option
+    "commit": ("mFCct", "message file author date template trailer reuse-message reedit-message fixup squash"),
+    "tag": ("mFu", "message file local-user"), "merge": ("mF", "message file"), "notes": ("mF", "message file"),
+    "stash": ("m", "message"), "push": ("o", "push-option receive-pack exec")}
+GIT_LONG = ("force", "force-with-lease", "force-if-includes", "mirror", "delete", "all", "atomic", "branches", "prune", "progress",
+            "dry-run", "repo", "receive-pack", "recurse-submodules", "no-verify")  # git takes any unambiguous beginning of them
+ASSIGN_RE = re.compile(r"[A-Za-z_]\w*(\[[^\]]*\])?\+?=")
+REDIRECT_RE = re.compile(r"&>>?|<<<|<<-?|[<>]\(|[<>]&|>>|>\||<>|[<>]")
+MAX_DEPTH = 40  # brackets in brackets read before giving up; far below Python's own limit
+PLAIN_RE = re.compile(r"""[^\s\\'"`$#;&|()<>{}*]+""")
+IN_QUOTES_RE = re.compile(r"""[^\\"`$]+""")
+
+
+class Line:
+    """One simple command: `text` (see the header), `words` (its words, program first), `sep` (the separator after it),
+    `deep` (in brackets, a substitution or a -c text), `wrapped` (run by sudo, env or xargs), `before` (git's options
+    before the subcommand), `targets` (the files its output is redirected to)."""
+    def __init__(self, text, words, sep="", deep=False, wrapped=False, before=(), targets=()):
+        self.text, self.words, self.sep = text, words, sep
+        self.deep, self.wrapped, self.before, self.targets = deep, wrapped, list(before), targets
+
+
+class Reader:
+    def __init__(self, text, ps=False, level=0):
+        self.s, self.ps, self.lines, self.esc = text, ps, [], "`" if ps else "\\"
+        self.level = level  # how many read() calls deep
+        self.unread = False  # some of it is nested deeper than MAX_DEPTH
+        self.deep = self.control = False  # the command at hand is nested; the text holds conditions, loops or blocks
+
+    def quoted(self, i):
+        """The text of a double-quoted string and the place after it; i is after the opening quote."""
+        s, n, out = self.s, len(self.s), []
+        while i < n:
+            c = s[i]
+            if c == self.esc:
+                nxt = s[i + 1:i + 2]
+                out.append("" if nxt == "\n" else nxt if self.ps or nxt in '$`"\\' else c + nxt)
+                i += 2
+            elif c == '"':
+                if not (self.ps and s[i + 1:i + 2] == '"'):
+                    return "".join(out), i + 1
+                out.append('"')
+                i += 2
+            elif c == "$" and s[i + 1:i + 2] == "(" or c == "`":
+                i = self.substitution(i)
+                out.append("$()")
+            else:
+                m = IN_QUOTES_RE.match(s, i)
+                i2 = m.end() if m else i + 1
+                out.append(s[i:i2])
+                i = i2
+        return "".join(out), n
+
+    def substitution(self, i):
+        """Read the `$(...)`, backquote or arithmetic that starts at i; returns the place after it."""
+        s = self.s
+        if s[i] == "`":
+            return self.read(i + 1, "`")
+        if s.startswith("$((", i) and not self.ps:
+            return self.arithmetic(i + 1)
+        return self.read(i + 2, ")")
+
+    def arithmetic(self, i):
+        depth = 0
+        for m in re.compile(r"[()]").finditer(self.s, i):
+            depth += 1 if m.group() == "(" else -1
+            if not depth:
+                return m.end()
+        return len(self.s)
+
+    def read(self, i=0, end=""):
+        """Read commands up to the closing `end` (or the end of the text) into self.lines; returns the place after."""
+        if self.level >= MAX_DEPTH:
+            self.unread = True
+            return len(self.s)
+        self.level += 1
+        try:
+            return self.read_level(i, end)
+        finally:
+            self.level -= 1
+
+    def read_level(self, i, end):
+        s, n, ps = self.s, len(self.s), self.ps
+        words, targets, heredocs = [], [], []
+        cur, was_quoted, redirect, depth = None, False, "", 0
+
+        def word():
+            nonlocal cur, was_quoted, redirect
+            if cur is not None:
+                v = "".join(cur)
+                if not redirect:
+                    words.append((v, was_quoted))
+                elif redirect.startswith("<<") and redirect != "<<<":
+                    heredocs.append((v, redirect == "<<-"))
+                elif ">" in redirect and not re.match(r"(\d+|-)$", v):
+                    targets.append(v)
+                redirect = ""
+            cur, was_quoted = None, False
+
+        def finish(sep=""):
+            nonlocal words, targets, redirect
+            word()
+            redirect = ""
+            if words or targets:
+                self.deep = self.level > 1 or depth > 0
+                self.command(words, targets, sep)
+            words, targets = [], []
+
+        while i < n:
+            c = s[i]
+            if c == end and not depth:
+                finish()
+                return i + 1
+            if c == self.esc:
+                if s[i + 1:i + 3] == "\r\n":
+                    i += 3
+                elif s[i + 1:i + 2] == "\n":
+                    i += 2
+                else:
+                    cur = (cur or []) + [s[i + 1:i + 2]]
+                    i += 2
+            elif c == "'":
+                j = s.find("'", i + 1)
+                while ps and j > 0 and s[j + 1:j + 2] == "'":
+                    j = s.find("'", j + 2)
+                j = n if j < 0 else j
+                cur = (cur or []) + [s[i + 1:j].replace("''", "'") if ps else s[i + 1:j]]
+                was_quoted, i = True, j + 1
+            elif c == '"':
+                v, i = self.quoted(i + 1)
+                cur, was_quoted = (cur or []) + [v], True
+            elif ps and c == "@" and cur is None and s[i + 1:i + 2] in ("'", '"'):
+                j = s.find("\n" + s[i + 1] + "@", i)  # a here-string
+                cur, was_quoted, i = ["_ _"], True, n if j < 0 else j + 3
+            elif c == "`" or c == "$" and s[i + 1:i + 2] == "(":
+                i, cur = self.substitution(i), (cur or []) + ["$()"]
+            elif c == "$" and s[i + 1:i + 2] == "{":
+                j = s.find("}", i)
+                j = n if j < 0 else j + 1
+                cur, i = (cur or []) + [s[i:j]], j
+            elif c == "$" and s[i + 1:i + 2] == "'" and not ps:
+                m = re.compile(r"(?:[^'\\]|\\.)*", re.S).match(s, i + 2)
+                cur, was_quoted, i = (cur or []) + [m.group()], True, m.end() + 1
+            elif ps and s.startswith("<#", i):
+                j = s.find("#>", i)
+                i = n if j < 0 else j + 2
+            elif c == "#" and cur is None:
+                j = s.find("\n", i)
+                i = n if j < 0 else j
+            elif c == "\n":
+                finish("\n")
+                i += 1
+                for delim, tabs in heredocs:
+                    m = re.compile(r"^%s%s\r?$" % (r"\t*" if tabs else "", re.escape(delim)), re.M).search(s, i)
+                    i = m.end() + 1 if m else n
+                heredocs = []
+            elif c.isspace():
+                word()
+                i += 1
+            elif c in "<>" and not (ps and c == "<") or c == "&" and s[i + 1:i + 2] == ">":
+                if cur is not None and not was_quoted and re.match(r"(\d+|\*)$", "".join(cur)):
+                    cur = None  # the stream number before the sign
+                word()
+                redirect = REDIRECT_RE.match(s, i).group()
+                i += len(redirect)
+                if redirect[1:] == "(":  # process substitution
+                    i, cur, redirect = self.read(i, ")"), ["$()"], ""
+            elif c in ";&|":
+                op = s[i:i + 2] if s[i:i + 2] in (";;", "&&", "||", "|&") else c
+                finish(op)
+                i += len(op)
+            elif c == "(":
+                if cur and cur[-1].endswith("=") and not ps:  # an array's words are data
+                    r = Reader(s, level=self.level)
+                    i, cur = r.read(i + 1, ")"), cur + ["()"]
+                    self.unread |= r.unread
+                elif s.startswith("((", i) and not words and cur is None and not ps:
+                    i = self.arithmetic(i)
+                else:
+                    finish()
+                    depth, i = depth + 1, i + 1
+            elif c == ")" or ps and c in "{}":
+                finish()
+                self.control |= c != ")"
+                depth, i = max(0, depth - (c == ")")), i + 1
+            else:
+                m = PLAIN_RE.match(s, i)
+                i2 = m.end() if m else i + 1
+                cur, i = (cur or []) + [s[i:i2]], i2
+        finish()
+        return n
+
+    def add(self, text, words=(), sep="", **facts):
+        self.lines.append(Line(text, list(words), sep, self.deep, **facts))
+
+    def command(self, w, targets, sep):
+        """One simple command: peel off what runs another command, then add its line."""
+        wrapped = False
+        while w:
+            v, was_quoted = w[0]
+            env = re.match(r"(?i)\$env:(\w+)(=.*)?$", v) if self.ps else None
+            name = program(v).lower()
+            if v in KEYWORDS and not was_quoted:
+                self.control |= v != "!"
+                w = w[1:]
+            elif env:
+                value = (env.group(2) or "") + "".join(x for x, _ in w[1:])
+                return self.add(env.group(1) + shown(value) if value[:1] == "=" else shown(v))
+            elif self.ps and v[:1] == "$" and len(w) > 2 and w[1][0] == "=":
+                w = w[2:]
+            elif ASSIGN_RE.match(v):
+                key, _, value = v.partition("=")
+                self.add(f"{key}={shown(value) if value else ''}")
+                w = w[1:]
+            elif name == "export" and len(w) > 1:
+                w = w[1:]  # its assignments, as before a command
+                if not ASSIGN_RE.match(w[0][0]):
+                    break
+            elif name in WRAPPERS:
+                self.add(name + " _")
+                wrapped |= name in ("sudo", "doas", "env", "xargs", "wsl")
+                takes, own = WRAPPERS[name]
+                i = 1
+                while i < len(w) and w[i][0][:1] == "-" and len(w[i][0]) > 1:
+                    t = w[i][0]
+                    i += 1
+                    if t == "--":
+                        break
+                    if name == "command" and t in ("-v", "-V"):
+                        return None  # it only looks the command up
+                    at = next((k for k, c in enumerate(t[1:]) if c in takes), None) if t[1] != "-" else None
+                    i += at is not None and at == len(t) - 2
+                w = w[i + own:]
+            else:
+                break
+        tail = "".join(f" > {t}" for t in targets)
+        if not w:
+            return self.add(tail[1:], [], sep, targets=targets) if tail else None
+        words = [x for x, _ in w]
+        name = words[0] = program(words[0])
+        low, before = name.lower(), []
+        if low in SHELLS or low in POWERSHELLS:
+            self.inner(words, low in POWERSHELLS)
+        elif low == "cmd":
+            at = next((i for i, t in enumerate(words) if re.match(r"(?i)//?[ck]$", t)), len(words))
+            if len(words) > at + 2:  # its words as they are; one word is a text to read
+                return self.command(w[at + 1:], targets, sep)
+            self.text(" ".join(words[at + 1:]), True)
+        elif self.ps and low in ("iex", "invoke-expression"):
+            self.text(" ".join(x for x in words[1:] if x.lower() != "-command"), True)
+        if low == "git":
+            words, before = git_words(words)
+        return self.add(" ".join([words[0]] + [shown(x) for x in words[1:]]) + tail, words, sep, wrapped=wrapped,
+                        before=before, targets=targets)
+
+    def inner(self, words, ps):
+        """The command text given to a shell with -c: read like the rest."""
+        for i, t in enumerate(words[1:], 1):
+            if ps and re.match(r"(?i)-c(ommand)?$", t) or not ps and re.match(r"-[A-Za-z]*c$", t):
+                self.text(" ".join(words[i + 1:]) if ps else "".join(words[i + 1:i + 2]), ps)
+                return
+            if not ps and t[:1] not in "-+" and words[i - 1] not in ("-o", "+o", "-O", "+O"):
+                return
+
+    def text(self, text, ps):
+        """A text another shell runs: its lines, as nested ones."""
+        r = Reader(text, ps, self.level)
+        r.read()
+        for ln in r.lines:
+            ln.deep = True
+        self.lines += r.lines
+        self.control |= r.control
+        self.unread |= r.unread
+
+
+def shown(v):
+    return "_" if not v or re.search(r"\s", v) else v
+
+
+def program(v):
+    """A program as a pattern sees it: the bare name of an absolute path, a project path with forward slashes."""
+    if re.match(r"[A-Za-z]:[\\/]|\.{0,2}\\", v):
+        v = v.replace("\\", "/")
+    if re.match(r"/|~|[A-Za-z]:/", v):
+        v = v.rsplit("/", 1)[-1]
+    return re.sub(r"(?i)\.exe$", "", v)
+
+
+def git_words(words):
+    """(git's words without the options before the subcommand, a `-c key=value` put after it and free text as `_`;
+    those options)"""
+    i, config = 1, []
+    while i < len(words) and words[i].startswith("-"):
+        t = words[i]
+        if t in ("-c", "--config-env"):
+            config += ["-c", "".join(words[i + 1:i + 2])]
+        elif t.startswith("--config-env="):
+            config += ["-c", t.split("=", 1)[1]]
+        i += 2 if t in GIT_VALUE or t in ("-c", "--config-env") else 1
+    sub, rest, out = words[i:i + 1], words[i + 1:], []
+    short, long = GIT_TEXT.get(sub[0] if sub else "", ("", ""))
+    k = 0
+    while k < len(rest):
+        t = rest[k]
+        k += 1
+        if t.startswith("--"):
+            name, eq, value = t[2:].partition("=")
+            full = [x for x in GIT_LONG if x.startswith(name)] if name and name not in GIT_LONG else []
+            if len(full) == 1:
+                t, name = f"--{full[0]}{eq}{value}", full[0]
+            if name in long.split():
+                t = f"--{name}=_" if eq else t
+                if not eq and k < len(rest):
+                    out.append(t)
+                    t, k = "_", k + 1
+        elif t.startswith("-"):
+            at = next((j for j, c in enumerate(t) if j and c in short), None)
+            if at is not None and at == len(t) - 1 and k < len(rest):
+                out.append(t)
+                t, k = "_", k + 1
+            elif at is not None:
+                t = t[:at + 1] + "_"
+        out.append(t)
+    return ["git"] + sub + config + out, words[1:i]
+
+
+def read_command(cmd, ps=False):
+    """(the lines of a command, True when it holds conditions, loops or blocks)"""
+    r = Reader(cmd, ps)
+    r.read()
+    if r.unread and re.search(r"\bpush\b", cmd):
+        r.lines.append(Line(UNREAD, [], deep=True))
+    return r.lines, r.control or r.unread
+
+
+# ---- the one permission: a lease-protected push to an own topic branch
+LEASE_OPTIONS = re.compile(r"--force-with-lease(=[^:]*(:[0-9a-f]{7,64})?)?$|--force-if-includes$|-[uqv]+$|"
+                           r"--(set-upstream|quiet|verbose|progress|no-progress|porcelain)$")
+INTEGRATION = ("main", "master", "trunk", "develop", "development")
+SAME_BRANCH = (r"git (add|commit|status|log|diff|show|rev-parse|rev-list|ls-remote|ls-files|merge-base|stash|push)\b|"
+               r"git rebase( --?[a-z][\w=-]*)* [^\s-]\S*$")  # they keep the branch, the remotes and the settings
+GIT_CHANGES = r"git (?!(status|log|diff|show|rev-parse|rev-list|ls-\w+|blame|grep|cat-file|describe)\b)"  # the others only read
+FETCH = r"git fetch( [\w./=-]+)*$"  # it also renews what a lease without a commit is compared with
+CHANGE_FOLDER = r"(cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)\b"
+
+
+GIT_SECONDS = 4.0  # for all git calls of one tool call together, the counter's too
+git_until = None  # when that time ends: the one deadline, set by find_hits()
+
+
+class NoAnswer(Exception):
+    """git is missing, or did not answer in time."""
+
+
+def git_out(folder, *args):
+    """git's output there, None when git says no; NoAnswer when it says nothing."""
+    import subprocess  # loaded only where needed: it costs a tenth of a call, and tempfile as much again
+    global git_until
+    git_until = git_until or time.monotonic() + GIT_SECONDS
+    try:  # into a file, not a pipe: on Windows a child that a stopped git leaves behind would keep a pipe open
+        if hasattr(os, "memfd_create"):
+            out = open(os.memfd_create("git"), "w+b")
+        else:
+            import tempfile
+            out = tempfile.TemporaryFile()
+        with out:
+            p = subprocess.Popen(["git", "-C", folder or ".", *args], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
+            while p.poll() is None:  # p.wait(timeout) looks less and less often: twice the time of a short call
+                if time.monotonic() > git_until:
+                    p.kill()
+                    raise NoAnswer("git did not answer")
+                time.sleep(0.0005)
+            out.seek(0)
+            return None if p.returncode else out.read().decode("utf-8", "replace").strip()
+    except OSError as e:
+        raise NoAnswer(f"git cannot run ({type(e).__name__})")
+
+
+def folder_of(ln, lines, control, cwd):
+    """The folder a line runs in, '' when the text does not tell."""
+    def move(base, to):
+        to = os.path.expanduser(to)
+        if not to or re.search(r"[$*?\[`]", to) or to == "-":
+            return ""
+        d = os.path.normpath(os.path.join(base, to))
+        return d if os.path.isdir(d) else ""
+    d, before, chained = cwd if os.path.isdir(cwd) else "", "", False
+    for x in lines:
+        if x is ln or not d:
+            break
+        if chained and x.sep != "&&":  # `a && cd b && c; d`: d runs in b or not
+            return ""
+        if re.match(CHANGE_FOLDER, x.text, re.I):
+            plain = len(x.words) == 2 and x.words[0].lower() in ("cd", "chdir", "set-location", "sl")
+            if not plain or x.deep or control or x.wrapped or before in ("||", "|", "|&", "&") or \
+                    x.sep not in ("&&", ";", "\n") or before == "&&" and x.sep != "&&":
+                return ""
+            d, chained = move(d, x.words[1]), before == "&&"
+        before = x.sep
+    i = 0
+    while d and i < len(ln.before):
+        if ln.before[i] in ("-C", "-c"):
+            d = move(d, "".join(ln.before[i + 1:i + 2])) if ln.before[i] == "-C" else d
+            i += 2
+        elif ln.before[i] in ("--no-pager", "-P"):
+            i += 1
+        else:
+            return ""  # another repository folder
+    return d
+
+
+def current_target(d):
+    """(remote, branch) a push without a branch name goes to from the folder d, ('', '') when git does not tell."""
+    m = re.match(r"refs/remotes/([^/]+)/(.+)$", git_out(d, "rev-parse", "--symbolic-full-name", "@{push}") or "")
+    return m.groups() if m else ("", "")
+
+
+def push_words(words):
+    """(the long options of a `git push` without their values, `-f` and `-d` as theirs; its remote, '' when none is named;
+    its refspecs; the commits of its explicit leases as (branch, commit))"""
+    flags, args, leases, repo, i = set(), [], [], None, 2
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w == "-c":
+            i += 1  # a setting given before the subcommand
+        elif w.startswith("--"):
+            name, eq, value = w.partition("=")
+            flags.add("--all" if name == "--branches" else "--force" if name == "--force-with-lease" else name)
+            if name == "--force-with-lease" and ":" in value:
+                leases.append(tuple(value.split(":", 1)))
+            elif name == "--repo":
+                repo, i = (value, i) if eq else ("".join(words[i:i + 1]), i + 1)
+        elif w[:1] == "-":
+            letters = re.match(r"-[^o]*", w).group()
+            flags.update(full for c, full in (("f", "--force"), ("d", "--delete")) if c in letters)
+        elif w != "_":
+            args.append(w)
+    # with --repo git takes a first bare word as the remote all the same; a branch may be meant, so it counts as one
+    return flags, (args[:1] or [""])[0] if repo is None else repo, args[1:] if repo is None else args, leases
+
+
+def forces_integration(ln, lines, control, cwd, root, named):
+    """True when this forced or deleting push (or API call) names the integration branch, can cover it or goes there by
+    default. The names known come first: what they decide needs no git."""
+    shared = {"main", "master", *named}
+    if ln.words[0] != "git":
+        names = {w.split("git/refs/heads/", 1)[-1] for w in ln.words if "git/refs/heads/" in w}
+        return bool(names & shared or names and names & set(committed_guards(root)[2]))
+    flags, remote, refs, _ = push_words(ln.words)
+    every = bool(flags & {"--force", "--delete", "--force-if-includes"})
+    if "--mirror" in flags or "--all" in flags and (every or "--prune" in flags):
+        return True
+    targets = []
+    for r in refs:
+        if every or r[:1] == "+" or r[:1] == ":" and r != ":" or "*" in r and "--prune" in flags:
+            src, colon, dst = r.lstrip("+").partition(":")
+            if colon and not src and not dst:
+                return True  # every branch both sides have
+            targets.append(re.sub(r"^(?!refs/|HEAD$|@$)(heads/)?", "refs/heads/", dst or src))
+
+    def hit():
+        return any(re.fullmatch(".*".join(map(re.escape, t.split("*"))), "refs/heads/" + b) for t in targets for b in shared if b)
+    if hit():
+        return True
+    if not targets and (refs or not every or "--tags" in flags):
+        return False
+    shared.update(committed_guards(root)[2])
+    d = folder_of(ln, lines, control, cwd)
+    if hit() or not d:
+        return hit()
+    if not targets:
+        there, branch = current_target(d)
+        targets = ["HEAD"] + (["refs/heads/" + branch] if branch and remote in ("", there) else [])
+        remote = remote or there
+    if {"HEAD", "@"} & set(targets):
+        head = git_out(d, "symbolic-ref", "-q", "HEAD") or ""
+        targets = [head if t in ("HEAD", "@") else t for t in targets]
+    if hit():
+        return True
+    at = "*" if re.search(r"[/:\\]", remote) else remote or "origin"  # an address: the default branch of any remote
+    heads = git_out(d, "for-each-ref", "--format=%(symref)", f"refs/remotes/{at}/HEAD") or ""
+    shared.update(h.split("/", 3)[-1] for h in heads.split("\n"))
+    return hit()
+
+
+def plain(ref):
+    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+
+
+def had(d, branch, tip):
+    """True when the local branch holds this commit or held it as its tip, as its reflog shows."""
+    ref = "refs/heads/" + branch
+    return git_out(d, "merge-base", "--is-ancestor", tip, ref) is not None or \
+        tip in (git_out(d, "log", "-g", "--format=%H", ref, "--") or "").split("\n")
+
+
+def own_topic_lease(ln, lines, control, cwd, root, named):
+    """True when this push is what the scope lease-own-topic names; unsure is False."""
+    if ln.words[:2] != ["git", "push"] or ln.wrapped or \
+            not any(w.startswith("--force-with-lease") for w in ln.words):
+        return False
+    others = [x.text for x in lines if x.words[:1] == ["git"] and not re.match(SAME_BRANCH, x.text)]
+    if any(re.search(r"\bGIT_\w+=", x.text) for x in lines) or not all(re.match(FETCH, x) for x in others):
+        return False
+    words = [w for w in ln.words[2:] if not LEASE_OPTIONS.match(w)]
+    if any(w.startswith("-") or not re.match(r"[\w./:@-]+$", w) for w in words):
+        return False
+    d = folder_of(ln, lines, control, cwd)
+    if not d:
+        return False
+    branch = (git_out(d, "symbolic-ref", "-q", "HEAD") or "").replace("refs/heads/", "", 1)
+    if len(words) < 2:  # no branch named: the current one, as git resolves it
+        remote, target = current_target(d)
+        if not branch or not target or words and words[0] != remote or \
+                git_out(d, "config", "--get", "push.default") not in (None, "simple", "current", "upstream") or \
+                git_out(d, "config", "--get-regexp", rf"^remote\.{re.escape(remote)}\.(push|mirror)$"):
+            return False
+        targets = {target: branch}
+    else:
+        remote, targets = words[0], {}
+        for ref in words[1:]:
+            src, colon, dst = ref.partition(":")
+            dst = dst if colon else branch if src in ("HEAD", "@") else src
+            if not src or not dst or ":" in dst:
+                return False
+            targets[plain(dst)] = branch if src in ("HEAD", "@") else plain(src)
+    leases = [(plain(ref), commit) for ref, commit in push_words(ln.words)[3]]
+    if others and set(targets) - {ref for ref, _ in leases}:
+        return False
+    _, allowed, more, _ = committed_guards(root)
+    named = {*named, *more}
+    remotes = {r.lower() for p in allowed for r in p["remotes"]}
+    urls = (git_out(d, "remote", "get-url", "--push", "--all", remote) or "").split("\n")
+    if "/" in remote or not remotes or not all(repository(u.strip()) in remotes for u in urls):
+        return False
+    base = f"refs/remotes/{remote}/"
+    known = set((git_out(d, "for-each-ref", "--format=%(refname)", base, "refs/tags/") or "").split("\n"))
+    default = (git_out(d, "symbolic-ref", "-q", base + "HEAD") or "").replace(base, "", 1)
+    shared = [b for b in dict.fromkeys((default, *INTEGRATION, *named)) if b and base + b in known]
+    if not shared:
+        return False
+    for t in targets:
+        if t in shared or t in INTEGRATION or t in named or re.match(r"refs/|HEAD$|@|gh-pages$|release\b|v?\d+(\.\d+)+", t) \
+                or "refs/tags/" + t in known or base + t not in known:
+            return False
+        tip = git_out(d, "rev-parse", "-q", "--verify", base + t + "^{commit}")
+        if not tip or not any(had(d, b, tip) for b in dict.fromkeys((t, targets[t])) if b):
+            return False
+    for ref, commit in leases:  # an explicit commit replaces git's own check, so it must be the known tip
+        tip = git_out(d, "rev-parse", "-q", "--verify", base + ref + "^{commit}")
+        if not tip or git_out(d, "rev-parse", "-q", "--verify", commit + "^{commit}") != tip:
+            return False
+    return True
+
+
+def scratch_repository(ln, lines, cwd):
+    """True when a git command other than a push surely runs under the system's temp folder, in a test's repository: its own
+    `-C` says so, or the call's folder is there and nothing in the command changes folder."""
+    import tempfile
+    options = list(zip(ln.before[::2], ln.before[1::2] + [""]))
+    named = [v for o, v in options if o == "-C"]
+    moved = ln.deep or ln.wrapped or any(re.match(CHANGE_FOLDER, x.text, re.I) for x in lines)
+    if ln.words[1] == "push" or any(o not in ("-C", "-c") for o, _ in options) or any(re.search(r"^~|[$*?`]", v) for v in named) or \
+            moved and not any(v[:1] == "/" or os.path.isabs(v) for v in named) or \
+            any(re.match(r"GIT_(DIR|WORK_TREE|COMMON_DIR)=", x.text) for x in lines):
+        return False
+    d, *temp = [os.path.normcase(os.path.realpath(x)) for x in (os.path.join(cwd, *named), tempfile.gettempdir(), "/tmp")]
+    return any(d.startswith(t + os.sep) for t in temp)
+
+
+def guard_hits(rows, lines, path, judge=lambda question, ln: False):
+    """The rows the command's lines (or the path an editor tool writes) hit, in table order. `judge` answers what the
+    text alone does not: the question of `lifted_by`, whose yes passes a line, and the one of `only`; a text as its answer to
+    `only` is yes, and replaces what the row says it saw. A row that fails loses no other."""
+    hits = []
+    for row in rows:
+        pat = row.get("pattern")
+        try:
+            if row.get("on") == "write":
+                found = judge(row["only"], None)
+            elif row.get("on") == "file":
+                found = path and re.search(pat, path) and not (row.get("except") and re.search(row["except"], path))
+            elif callable(pat):
+                found = any(ln.words[:1] == [row["program"]] and pat(ln.words) for ln in lines)
+            else:
+                found = next((yes for ln in lines if re.search(pat, ln.text)
+                              and not (row.get("except") and re.search(row["except"], ln.text))
+                              and not (row.get("lifted_by") and judge(row["lifted_by"], ln))
+                              for yes in [not row.get("only") or judge(row["only"], ln)] if yes), False)
+        except Exception as e:
+            fault_record(e)
+            continue
+        if found:
+            hits.append(dict(row, seen=found) if isinstance(found, str) and not row.get("on") else row)
+    return hits
+
+
+def find_hits(tool, inp, cwd):
+    """(the guard rows a call hits, the project folder, the fault of its guards.json, the lines of its command)"""
+    cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
+    lines, control = read_command(cmd, bool(re.match("powershell|pwsh", tool.lower()))) if cmd else ([], False)
+    path = writes_file(tool, inp)
+    if not lines and not path:
+        return [], "", None, lines
+    root = project_root(cwd)
+    own, _, named, fault = project_guards(root)
+    global git_until
+    git_until = time.monotonic() + GIT_SECONDS
+    base = os.path.abspath(root).replace("\\", "/").rstrip("/") + "/" if root else ""
+    rel = path[len(base):] if base and os.path.normcase(path).startswith(os.path.normcase(base)) else path
+
+    def judge(question, ln):
+        try:
+            if question == "adds-permission":
+                return adds_permission(path, inp, cmd, lines, control, cwd)
+            if question == "scratch-repository":
+                return scratch_repository(ln, lines, cwd)
+            if question == "integration-branch":
+                return forces_integration(ln, lines, control, cwd, root, named)
+            return own_topic_lease(ln, lines, control, cwd, root, named)
+        except Exception as e:  # unsure: a refusal stands, and so do the rows that ask
+            if not isinstance(e, NoAnswer):
+                fault_record(e)
+            return question == "integration-branch" and "git did not answer, so this push may overwrite the integration branch"
+    hits = guard_hits(ROWS + own, lines, rel, judge)
+    # what is refused already needs no look at the committed rows
+    try:
+        if not any(r["action"] == "deny" for r in hits) and (any(re.match(GIT_CHANGES, ln.text) for ln in lines) or any(
+                re.search(PERMISSION_FILE, f) for f in ([absolute(cwd, path)] if path else [f for f, _ in written(lines, control, cwd)]))):
+            hits += guard_hits(committed_rows(root, own), lines, rel, judge)
+    except Exception as e:  # the hits already found stand
+        fault_record(e)
+    return hits, root, fault, lines
+
+
+def committed_rows(root, own):
+    """The project rows only the remote's integration branch has; none when git does not answer."""
+    try:
+        return [r for r in committed_guards(root)[0] if r not in own]
+    except Exception as e:
+        fault_record(e)
+        return []
+
+
+def message(row):
+    def end(t):
+        return t.strip().rstrip(".") + "."
+    return (f"{OPENING[row['action']]} ({row['id']} {row['name']}): {end(row['seen'])} {end(row['why'])} "
+            f"Instead: {end(row['instead'])}")
+
+
+def load_tool(name):
+    """Another tool of this folder as a module, leaving no compiled file behind."""
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
+    mod = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def guard(call, hits, root):
+    """Count the rows hit and act on the strongest: (exit code, JSON for standard output or None)."""
+    hits = sorted(hits, key=lambda r: -ACTIONS.index(r["action"]))
+    row = hits[0]
+    agent = str(call.get("agent_type") or "") or ("helper" if call.get("agent_id") else "main")
+    try:  # a counter that fails must never let the call through
+        counter = load_tool("breaches")
+        actions = {}
+        for r in hits:
+            actions.setdefault(r["id"], r["action"])
+        counter.record(root, actions.items(), agent, git_out)
+    except Exception as e:
+        fault_record(e)
+    if row["action"] == "deny":
+        print(message(row), file=sys.stderr)
+        return 2, None
+    out = {"hookEventName": "PreToolUse"}
+    if row["action"] == "ask":
+        out.update(permissionDecision="ask", permissionDecisionReason=message(row))
+    else:
+        out["additionalContext"] = message(row)
+    return 0, {"hookSpecificOutput": out}
+
+
+def show_rows(folder):
+    root = project_root(os.path.abspath(folder))
+    own, allowed, named, fault = project_guards(root)
+    try:
+        more, valid, names, _ = committed_guards(root)
+    except NoAnswer:
+        more, valid, names = [], [], []
+    for where, rows in (("playbook", ROWS), (GUARDS_REL, own), (f"{GUARDS_REL}, only on the integration branch", [r for r in more if r not in own])):
+        for r in rows:
+            print(f"{r['id']} {r['name']}: {r['action']} ({where})")
+    if named or names:
+        print(f"integration branch: also {', '.join(dict.fromkeys(named + names))}")
+    for p in valid:
+        print(f"{p['id']} relaxed: {p['scope']} for {', '.join(p['remotes'])} ({p['recorded']})")
+    for p in allowed:
+        if p not in valid:
+            print(f"{p['id']} not relaxed: {p['scope']} is not on the integration branch of origin, as last fetched")
+    if fault:
+        print(f"route-gate: {GUARDS_REL} {fault}", file=sys.stderr)
+    return 2 if fault else 0
 
 
 def path_of(stem):
@@ -172,10 +1183,10 @@ def coordinator_due(call, tool, inp):
     return not re.search(NOT_CODE, rel)
 
 
-def routes_for(tool, inp):
+def routes_for(tool, inp, lines):
     want = []
-    cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
-    if cmd:
+    if lines:
+        cmd = "\n".join(ln.text + (" &" if ln.sep == "&" else "") for ln in lines if not re.match(TEXT_TOOLS, ln.text))
         want += [stem for stem, _, rx in SHELL if re.search(rx, cmd)]
     rel = writes_file(tool, inp)
     if rel:
@@ -213,6 +1224,7 @@ def prune(d, keep_s=14 * 86400):
 
 
 def install(folder):
+    import subprocess
     if not os.path.isdir(folder):
         print(f"route-gate: no folder {folder}", file=sys.stderr)
         return 2
@@ -265,19 +1277,35 @@ def main():
         try:
             return install(sys.argv[2])
         except Exception as e:
+            fault_record(e)
             print(f"route-gate: install failed ({type(e).__name__}: {e}); see the file above", file=sys.stderr)
             return 2
     if "--list" in sys.argv[1:]:
         for stem, what, _ in SHELL + FILES + [HELPERS + ("",), OWN + ("",)]:
             print(f"{stem}: {what}")
         return 0
-    call = json.load(sys.stdin)
+    if sys.argv[1:2] == ["--rows"]:
+        return show_rows(sys.argv[2] if len(sys.argv) > 2 else ".")
+    call = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))  # UTF-8 on every system
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
-    cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
-    hit = self_matching_pgrep(cmd) if cmd else None
-    if hit is not None:  # refused on every call, not once: it can never be right
-        print((KILL_LINE if hit[0] == "pkill" else WAIT_LINE).format(path=SG_PATH, pat=hit[1]), file=sys.stderr)
+    hits, root, fault, lines = find_hits(tool, inp, str(call.get("cwd") or ""))
+    code, noted = guard(call, hits, root) if hits else (0, None)
+    asks = noted and "permissionDecision" in noted["hookSpecificOutput"]
+    try:
+        told = "" if code or asks else untold(call, tool, inp, lines, fault)
+    except Exception as e:  # such as no usable state folder: nothing is told, and what the rows decided stands
+        fault_record(e)
+        told = ""
+    if told:
+        print(told, file=sys.stderr)
         return 2
+    if noted:
+        print(json.dumps(noted))
+    return code
+
+
+def untold(call, tool, inp, lines, fault):
+    """What this session or helper has to be told once before this step, '' for nothing."""
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("session_id", "session")))[:60] or "session"
     aid = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("agent_id") or ""))[:60]
     d = state_dir()
@@ -293,29 +1321,58 @@ def main():
         stem = m.group(1) or m.group(2)
         if stem not in st["read"]:
             st["read"].append(stem)
-    todo = [s for s in routes_for(tool, inp) if s not in st["read"] and s not in st["told"] and os.path.exists(path_of(s))]
+    todo = [s for s in routes_for(tool, inp, lines) if s not in st["read"] and s not in st["told"] and os.path.exists(path_of(s))]
     coord = coordinator_due(call, tool, inp) and COORD not in st["told"]
-    st["told"] += todo + ([COORD] if coord else [])
+    broken = bool(fault) and GUARDS_REL not in st["told"]
+    st["told"] += todo + ([COORD] if coord else []) + ([GUARDS_REL] if broken else [])
     tmp = f"{state_file}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         json.dump(st, f)
     os.replace(tmp, state_file)
     if new:
         prune(d)  # a new session: drop the state of sessions long gone
-    if not todo and not coord:
-        return 0
+    said = []
+    if broken:
+        said.append(f"{GUARDS_REL} {fault}: fix it (check: python3 {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
+                    "folder>). Its valid rows and every generic guard row stay in force. Told once per session: repeat the step.")
     if coord:
-        print(COORD_LINE.format(profile=os.path.join(PLAYBOOK, "agents", "coordinator", "PROFILE.md"),
-                                dl=path_of(HELPERS[0])), file=sys.stderr)
+        said.append(COORD_LINE.format(profile=os.path.join(PLAYBOOK, "agents", "coordinator", "PROFILE.md"), dl=path_of(HELPERS[0])))
     if todo:
-        print(f"Playbook route for this step: read {', '.join(path_of(s) for s in todo)} first (once per session), "
-              "then repeat the step.", file=sys.stderr)
-    return 2
+        said.append(f"Playbook route for this step: read {', '.join(path_of(s) for s in todo)} first (once per session), "
+                    "then repeat the step.")
+        if HELPERS[0] in todo:
+            said.append(f"A role's brief: python3 {os.path.join(PLAYBOOK, 'bin', 'brief')} <role> <task file> prints it and "
+                        "names what is missing.")
+    return "\n".join(said)
+
+
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     try:
         sys.exit(main())
     except Exception as e:  # a broken hook must not stop all work
+        fault_record(e)
         print(f"route-gate: could not decide ({type(e).__name__}); allowed", file=sys.stderr)
         sys.exit(0)

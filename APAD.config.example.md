@@ -39,8 +39,10 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 ## Playbook
 - playbook_sync: notify
 - playbook_sync_min_hours: 12
+- update_rules:
 > Projects distil their own lessons into the playbook as they work. The Playbook sync session is a safety net that harvests what they missed.
 > notify = the rail shows "N projects have new learnings" and you start the sync; auto = APAD opens the sync session itself (visibly, in the rail) at most once per playbook_sync_min_hours, only when something changed.
+> update_rules blank = yes: when a project's rules files (its CLAUDE.md block and agent/ files) fall behind the playbook, APAD makes the changes that cannot touch your own text by itself, with a backup, one commit of only those files and an Undo; what you changed is never rewritten and waits for your choice. no = APAD only says that an update is due.
 
 ## GitHub
 - user:

@@ -185,7 +185,7 @@ export async function excludeAgents(project: string): Promise<{ changed: boolean
   const file = resolve(project, gp.out.trim());
   const dir = join(project, ...AGENTS_DIR.split("/"));
   let cur = ""; try { cur = readFileSync(file, "utf8"); } catch {}
-  const { before, mine, after } = splitBlock(cur);
+  const { mine } = splitBlock(cur);
   const want: string[] = [];
   if (isDir(dir) && !leavesFolder(project, `${AGENTS_DIR}/x.md`)) for (const n of readdirSync(dir).sort()) {
     const rel = `${AGENTS_DIR}/${n}`, t = n.endsWith(".md") ? readText(join(dir, n)) : null;
@@ -195,7 +195,11 @@ export async function excludeAgents(project: string): Promise<{ changed: boolean
     if (ci.code === 0 && !(mine.includes("/" + rel) && samePath(resolve(project, ci.out.match(/^(.*?):\d+:/)?.[1] ?? ""), file))) continue; // ignored by another rule
     want.push("/" + rel);
   }
-  if (want.join("\n") === mine.join("\n")) return { changed: false, lines: want };
+  // the list as it is now: another program may have added a line during the git calls above (the playbook's route-gate adds
+  // its settings file while an update runs), and from here to the write nothing else of this process runs
+  let now = ""; try { now = readFileSync(file, "utf8"); } catch {}
+  const { before, mine: have, after } = splitBlock(now);
+  if (want.join("\n") === have.join("\n")) return { changed: false, lines: want };
   // every other byte of the file stays as it was; the block is the header and its lines
   const block = want.length ? [EXCLUDE_HEAD, ...want].map((l) => l + "\n").join("") : "";
   const text = (before && !before.endsWith("\n") && block ? before + "\n" : before) + block + after;

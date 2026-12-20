@@ -2,9 +2,12 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-20
-APAD can report the faults it keeps hitting to its developer, but only when you allow it, updates say plainly how they ended, and some session problems are fixed.
+APAD keeps the rules files of your projects up to date by itself, can report its own faults to its developer when you allow it, and says plainly how an update ended.
 
 ### Added
+- **Your projects' rules files stay up to date by themselves.** When APAD brings newer shared rules, it updates the copies of them in each project set up with the playbook. It writes only what you have not changed, keeps a backup, and in a Git project makes one commit of just those files. A line or file you edited is never overwritten: the project's row says that its rules need a look, and you choose there. The result names every file, and *Undo* puts them back.
+- APAD waits with such an update while you have unsaved changes in those files or Claude is in the middle of an answer. You can switch automatic updating off on the Playbook page of the APAD menu and use *Update rules* yourself.
+- **Android's Linux terminal: no more questions about ports.** APAD menu → This computer → *Stop the questions* makes Android ask only about APAD's own page, not about every program that opens a port. It is off until you turn it on; *Allow the questions again* undoes it.
 - **Problem reports, off until you turn them on.** When APAD keeps failing the same way, it can open a public report on GitHub so its developer can fix it. Turn it on in APAD menu → Problem reports, then choose *Ask me each time* (the default: you see each report and send it with a click), *Send automatically*, or *Not now*. Even in automatic mode, the first report is shown to you before it goes. Only an unchanged copy of a published release sends reports.
 - A report holds the versions of APAD, of the program it runs on and of Claude Code, your kind of system, the kind of error with its message (cut down to APAD's own words), the place in APAD's own program where it happened, and roughly how often and since when. It never holds your files, folder, project, user or machine names, sessions or secrets. *Show what a report would hold* shows the title and text of any report before it goes; the text is in English.
 - A report is a public GitHub issue under your GitHub name. Anyone can read it; you can edit it but not delete it. A problem that touches security goes to the developer privately instead, and only when you choose Send. Sending uses a GitHub sign-in that may open issues. Without one, *Open on GitHub* opens the form already filled in and you submit it yourself. Without a GitHub account, nothing is sent and the report stays on this computer.
@@ -28,7 +31,8 @@ APAD can report the faults it keeps hitting to its developer, but only when you 
 - On Windows, a session whose command is a Git Bash program no longer loses the first key you type after the terminal changes its size. Claude Code itself was not affected.
 
 ### After updating
-- Nothing to do. Problem reports stay off until you turn them on in APAD menu → Problem reports.
+- Projects set up with an older playbook get their rules files updated at the first start, as described above. To decide yourself, switch automatic updating off on the Playbook page.
+- Problem reports stay off until you turn them on in APAD menu → Problem reports.
 
 ## APAD 2026-12-13
 APAD now keeps your own copy of the pages Claude publishes, and reminds Claude to note where it stopped before a usage limit.

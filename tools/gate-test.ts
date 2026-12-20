@@ -3,7 +3,7 @@
 // copy of this checkout. One line per check; selftest phase `gate` reads them.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 import { keepOutput, resultFor, storeOf, treeOf } from "./commit-gate";
 import { isDoc } from "./doc-limits";
 import { quietNetSelf } from "../server/os";
@@ -54,6 +54,9 @@ try {
   const clone3 = join(base, "clone3"); await run(["git", "clone", "-q", src, clone3], base); await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); const h3 = await hooksOf(clone3);
   check("a fresh clone has no hooks; the development folder's command hook sets them before a `git commit` there (the session's folder, or one the command names), and so does any apad command run in it; `git status` does not",
     before === "" && h0 === "" && g0.code === 0 && g1.code === 0 && h1 === "tools/githooks" && h2 === "tools/githooks" && h3 === "tools/githooks", JSON.stringify({ before, h0, h1, h2, h3 }));
+  const spaced = ["a 1", "a 2", "a 3"].map((n) => join(base, n)), slash = (p: string) => p.split("\\").join("/"); for (const c of spaced) await run(["git", "clone", "-q", src, c], base);
+  await guard(`cd '${slash(spaced[0])}' && git commit -m x`, base); await guard(`git -C "${slash(spaced[1])}" commit -m x`, base); await guard(`cd ${slash(spaced[2]).replace(/ /g, "\\ ")} && git commit -m x`, base);
+  const hs = await Promise.all(spaced.map(hooksOf)); check("the hooks are also set in a clone whose path holds a space, quoted either way or escaped", hs.every((h) => h === "tools/githooks"), JSON.stringify(hs));
   const clone4 = join(base, "clone4"), clone5 = join(base, "clone5"); for (const c of [clone4, clone5]) await run(["git", "clone", "-q", src, c], base);
   await guard("git commit -m x", join(clone4, "server")); await guard(`cd clone5 && cd server && git commit -m x`, base); await guard(`cd ${join(clone5, "server").split("\\").join("/")} && git commit -m x`, base);
   check("the hooks are also set when the session stands in, or the command names, a folder below the clone's top", await hooksOf(clone4) === "tools/githooks" && await hooksOf(clone5) === "tools/githooks", JSON.stringify([await hooksOf(clone4), await hooksOf(clone5)]));
@@ -148,16 +151,21 @@ try {
       const w1 = await tree(on, "wt-of-online"), t1 = await viaCli(w1, "selftest", {}); edit("server/new.ts", "export const a = 78;\n", w1); const tc = await commit("feat: wt", [], w1);
       check("a worktree uses the pinned Bun of the checkout it belongs to: nothing is fetched, and a refusal there does not ask for a fetch", t1.code === 0 && t1.out.includes(`runs on Bun 9.9.9, from ${join(on, "runtime", BUN_FILE)}`) && !has(w1) && !tc.done && /no whole selftest/.test(tc.out) && !names.test(tc.out), t1.out + tc.out);
       const bare = await other("bare"), w2 = await tree(bare, "wt-of-bare"), t2 = await viaCli(w2, "selftest", { APAD_BUN_BASE_URL: mir.url });
-      const own = await other("own-pin"); writeFileSync(join(own, "server", "bun.version"), "8.8.8\n"); const w3 = await tree(own, "wt-of-own"), t3 = await viaCli(w3, "vendor-runtime", { APAD_BUN_BASE_URL: mir.url }); mir.stop();
+      const own = await other("own-pin"); writeFileSync(join(own, "server", "bun.version"), "8.8.8\n"); const w3 = await tree(own, "wt-of-own"), t3 = await viaCli(w3, "vendor-runtime", { APAD_BUN_BASE_URL: mir.url });
+      const both = await other("both"), w4 = await tree(both, "wt-1"), w5 = await tree(both, "wt-2"), hitsB = mir.stats.hits, tt = await Promise.all([w4, w5].map((w) => viaCli(w, "vendor-runtime", { APAD_BUN_BASE_URL: mir.url }))), hitsA = mir.stats.hits; mir.stop();
+      check("two worktrees that need it at the same time fetch it once, one after the other; no lock is left", tt.every((t) => t.code === 0) && hitsA - hitsB === 1 && has(both) && !has(w4) && !has(w5) && !existsSync(join(both, "runtime", "fetch.lock")) && !existsSync(join(both, "runtime", "next")), `${hitsA - hitsB} ` + tt.map((t) => t.out).join());
       check("a worktree's fetch goes to the checkout it belongs to, for its other worktrees; into the worktree when that checkout is on another pin", t2.code === 0 && has(bare) && !has(w2) && t3.code === 0 && !has(own) && has(w3), t2.out + t3.out);
     }
   }
 
   // ---- the kept output's bounds, a run stopped from outside, other repositories ----
   if (process.platform !== "win32") { const k = await selftest(src, { PLANT_KILL: "1" }), f = (k.out.match(/its output is kept: ([^;]+);/) ?? [])[1] ?? ""; check("a run stopped from outside keeps its output too", f !== "" && /^stopped \(SIGKILL\)\n[^]*about to stop/.test(readFileSync(f, "utf8")), k.out); rmSync((k.out.match(/may still use it: (.+)/) ?? [, join(base, "none")])[1]!.trim(), { recursive: true, force: true }); }
+  edit("server/new.ts", "export const a = 91;\n"); const rk = await selftest(src, { PLANT: "1" }), own = resultFor(src, treeOf(src, true))?.log ?? "", named = new Set(readdirSync(storeOf(src)).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(storeOf(src), n), "utf8")).log).filter(Boolean).map((f: string) => basename(f)));
   for (let i = 0; i < 12; i++) keepOutput(src, `run ${i}`); const big = keepOutput(src, "A" + "x".repeat(5 * 1024 * 1024) + "Z"), logs = readdirSync(join(storeOf(src), "failed"));
   const bigText = readFileSync(big, "utf8");
-  check("the last 10 outputs are kept, each at most about 2 MB with its start and its end", logs.length === 10 && bigText.length < 2.1 * 1024 * 1024 && bigText.startsWith("Ax") && bigText.endsWith("xZ") && /bytes left out/.test(bigText), `${logs.length} ${bigText.length}`);
+  const c14 = await commit("feat: pruned"), seen = existsSync(own); rmSync(own, { force: true }); const c15 = await commit("feat: pruned");
+  check("the output a stored failed result names outlives 13 later outputs; one that is gone is not named as if it were there", rk.code === 1 && seen && c14.out.includes(`output: ${own}`) && !c15.done && !c15.out.includes(own) && /its output is no longer kept/.test(c15.out), c14.out + c15.out);
+  check("the last 10 outputs are kept beside those, each at most about 2 MB with its start and its end", logs.filter((n) => !named.has(n)).length === 10 && named.size <= 10 && bigText.length < 2.1 * 1024 * 1024 && bigText.startsWith("Ax") && bigText.endsWith("xZ") && /bytes left out/.test(bigText), `${logs.length} ${bigText.length}`);
   const other = join(base, "other"); mkdirSync(other); await run(["git", "init", "-q"], other); await run(["git", "config", "core.hooksPath", join(src, "tools", "githooks").split("\\").join("/")], other); writeFileSync(join(other, "a.ts"), "x\n");
   check("another repository that shares the hooks (the playbook) is not gated", (await commit("feat: there", [], other)).done);
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

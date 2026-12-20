@@ -1,7 +1,8 @@
 // bun tools/commit-gate.ts --message FILE [-C DIR] — SPEC D126: a commit in an APAD development checkout holds code the
 // whole selftest passed on. Run by tools/githooks/commit-msg. The selftest writes its result, pass or fail, through
 // `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
-// `<code key>.json` = the newest result for that code, `failed/<time>-<tree>.log` = the output of the last failed runs.
+// `<code key>.json` = the newest result for that code, `failed/<time>-<tree>.log` = the output of the last failed
+// runs and of the last failed results.
 // The code key is a hash over the tree's entries without those the selftest does not judge as code: documents (isDoc),
 // the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
 // when the same code passed, also with other documents (the newest result for that code decides), or when its code is
@@ -10,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 import { redact } from "../server/redact";
 import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
@@ -50,14 +51,18 @@ export const storeOf = (dir: string) => join(gitPath(dir, "--git-common-dir"), "
 export const recordGreen = (dir: string, tree: string) => writeFileSync(join(gitPath(dir, "--absolute-git-dir"), "apad-green"), tree + "\n");
 const newestFirst = (dir: string, re: RegExp) => { try { return readdirSync(dir).filter((n) => re.test(n)).map((n) => ({ n, t: statSync(join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t || (a.n < b.n ? 1 : -1)).map((x) => x.n); } catch { return []; } };
 
-/** A failed run's output, secrets hidden, the middle left out past the size cap; the newest KEEP_LOGS stay. */
+const RESULT_FILE = /^[0-9a-f]{40}\.json$/;
+const readResult = (file: string): Result | null => { try { const j = JSON.parse(readFileSync(file, "utf8")); return j?.result === "pass" || j?.result === "fail" ? j : null; } catch { return null; } };
+/** A failed run's output, secrets hidden, the middle left out past the size cap. The newest KEEP_LOGS stay, and those
+ *  the newest KEEP_LOGS failed results name: partial runs never push out the output a refusal points at. */
 export function keepOutput(dir: string, text: string, tree = "unknown"): string {
   const d = join(storeOf(dir), "failed"); mkdirSync(d, { recursive: true });
   const file = join(d, `${new Date().toISOString().replace(/[:.]/g, "-")}-${tree.slice(0, 8)}-${process.pid}.log`);
   let b = Buffer.from(redact(text));
   if (b.length > LOG_CAP) b = Buffer.concat([b.subarray(0, LOG_CAP / 2), Buffer.from(`\n… ${b.length - LOG_CAP} bytes left out …\n`), b.subarray(b.length - LOG_CAP / 2)]);
   writeFileSync(file, b, { mode: 0o600 });
-  for (const n of newestFirst(d, /\.log$/).slice(KEEP_LOGS)) rmSync(join(d, n), { force: true });
+  const store = storeOf(dir), named = new Set(newestFirst(store, RESULT_FILE).map((n) => readResult(join(store, n))).filter((r) => r?.result === "fail" && r.log).slice(0, KEEP_LOGS).map((r) => basename(r!.log!)));
+  for (const n of newestFirst(d, /\.log$/).slice(KEEP_LOGS)) if (!named.has(n)) rmSync(join(d, n), { force: true });
   return file;
 }
 
@@ -71,10 +76,10 @@ export function record(dir: string, tree: string, result: Result["result"], fail
   const d = storeOf(dir), f = join(d, `${codeKey(dir, tree)}.json`); mkdirSync(d, { recursive: true });
   writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log } satisfies Result) + "\n");
   renameSync(`${f}.${process.pid}.tmp`, f);
-  for (const n of newestFirst(d, /^[0-9a-f]{40}\.json$/).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+  for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
 }
 export function resultFor(dir: string, tree: string): Result | null {
-  try { const j = JSON.parse(readFileSync(join(storeOf(dir), `${codeKey(dir, tree)}.json`), "utf8")); return j?.result === "pass" || j?.result === "fail" ? j : null; } catch { return null; }
+  try { return readResult(join(storeOf(dir), `${codeKey(dir, tree)}.json`)); } catch { return null; }
 }
 
 /** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
@@ -109,7 +114,7 @@ export function refusal(dir: string, message: string): string | null {
     const docs = docProblems(inTree(dir, tree));
     return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 600)}. Solve that, then commit again.` : null;
   }
-  const failed = r ? `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""}` : "";
+  const failed = r ? `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}` : "";
   const hint = pinHint(dir), bun = hint && !pinnedHere(dir) ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""; // the run takes a pinned Bun that is there, or fetches it, unless it cannot
   if (sameAsHead && !main) { // the cause is the commit below, not this change: say so, and both ways on
     const h = need(dir, ["log", "-1", "--format=%h", "HEAD"]);

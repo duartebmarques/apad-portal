@@ -439,7 +439,7 @@ export function noexecAt(dir: string): boolean {
 }
 
 /** One launcher at a time (QE-15), on both systems: an exclusive lock file holding our pid; a lock whose
- *  owner is gone is taken over. Returns a release function, or null when another launcher holds it. */
+ *  owner is gone is taken over; one without a pid yet is being written by its taker. Returns a release function, or null when another launcher holds it. */
 export function tryLock(file: string): (() => void) | null {
   checkWrite(file, "launcher lock");
   for (let i = 0; i < 2; i++) {
@@ -448,10 +448,12 @@ export function tryLock(file: string): (() => void) | null {
       return () => { try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {} };
     } catch (e) {
       if ((e as any)?.code !== "EEXIST") return () => {}; // cannot lock here (read-only?): go on unlocked
-      let owner = 0; try { owner = Number(readFileSync(file, "utf8")); } catch {}
-      let age = 0; try { age = Date.now() - statSync(file).mtimeMs; } catch {}
-      if (owner && alive(owner) && age < 120000) return null;
-      try { rmSync(file); } catch {}
+      // what is seen here (owner and time) must still be there when it is taken away: one taker at a time (`.take`) looks again
+      const look = () => { try { return { owner: Number(readFileSync(file, "utf8")), at: statSync(file).mtimeMs }; } catch { return { owner: 0, at: 0 }; } };
+      const seen = look(), age = seen.at ? Date.now() - seen.at : 0, take = file + ".take";
+      if (seen.owner ? alive(seen.owner) && age < 120000 : age < 5000) { if (seen.at) return null; continue; } // gone meanwhile: try again
+      try { closeSync(openSync(take, "wx", 0o600)); } catch { try { if (Date.now() - statSync(take).mtimeMs > 10000) rmSync(take); } catch {} return null; }
+      try { const now = look(); if (now.owner === seen.owner && now.at === seen.at) rmSync(file); } catch {} finally { try { rmSync(take); } catch {} }
     }
   }
   return null;

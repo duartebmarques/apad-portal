@@ -8,8 +8,8 @@ import { changelogProblems, missingHeadings } from "./release-notes";
 import { readmeForUsers, textProblems } from "./text-rules";
 
 /** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
- *  are Markdown the program uses, so they are code. */
-export const isDoc = (path: string) => /^(docs|agent)\//.test(path) || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
+ *  are Markdown the program uses, so they are code; so is agent/guards.json, which the command check reads. */
+export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && path !== "agent/guards.json") || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 /** The documents docProblems judges. */
 export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/];
 

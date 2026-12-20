@@ -10,6 +10,8 @@
 // GitHub CLI's own sign-in.
 // Completed runs are cached (their jobs, their failed-step log gzipped) under <cache>/apad/ci-ledger, at most 64 MB,
 // the oldest first out, entries older than 30 days removed; --clean empties it. Refused in a test run (APAD_NO_FETCH).
+// `--rerun <run id>` (D126): saves the output of the run's failed jobs as <cache>/<run id>-attempt-<n>.log, prints the
+// file, and only then reruns those jobs (`gh run rerun <id> --failed`); without that output it reruns nothing.
 // --json prints the whole ledger as JSON. Exit 0; 1 when gh fails; 2 on a wrong argument.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -140,16 +142,38 @@ export function trimCache(dir: string, cap = CACHE_CAP, now = Date.now()) {
   for (const f of files) if (now - f.t > CACHE_DAYS * 864e5 || total > cap) { rmSync(f.p, { force: true }); total -= f.size; }
 }
 
+export type Gh = (...args: string[]) => Promise<string>;
+const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
+const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+/** each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job */
+async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
+  let text = "";
+  for (const j of failed) text += (await gh("api", `repos/{owner}/{repo}/actions/jobs/${j.id}/logs`)).split("\n").map((l) => `${j.name}\t\t${l}`).join("\n") + "\n";
+  return text;
+}
+/** D126 (RU4): the failed jobs' output into a file of `dir`, then the rerun. Throws, with nothing rerun, when the run is
+ *  still going, has no failed job or its output cannot be had. */
+export async function rerunSaved(gh: Gh, id: string, dir: string): Promise<{ file: string; jobs: string[] }> {
+  const v = await gh("run", "view", id, "--json", "jobs,status,attempt"), r = JSON.parse(v);
+  if (r.status !== "completed") throw new Error(`run ${id} is ${r.status}: nothing to save yet, nothing was rerun`);
+  const failed = failedJobs(jobsOf(v)); if (!failed.length) throw new Error(`run ${id} has no failed job: nothing was rerun`);
+  let text = ""; for (const j of failed) { const one = await failedLog(gh, [j]); if (!one.split("\n").some((l) => logLine(l)?.text.trim())) throw new Error(`run ${id}: the output of "${j.name}" is empty, so nothing was rerun`); text += one; }
+  const file = join(dir, `${id}-attempt-${Number(r.attempt) || 1}.log`); mkdirSync(dir, { recursive: true }); writeFileSync(file, text);
+  await gh("run", "rerun", id, "--failed");
+  return { file, jobs: failed.map((j) => j.name) };
+}
+
 /** the options, every unknown argument and every option without its value refused (CQ13) */
-export function parseArgs(a: string[]): { n: number; top: number; workflow: string; branch?: string; json: boolean; clean: boolean } | string {
-  const o = { n: 100, top: 30, workflow: "pr.yml", branch: undefined as string | undefined, json: false, clean: false };
+export function parseArgs(a: string[]): { n: number; top: number; workflow: string; branch?: string; json: boolean; clean: boolean; rerun?: string } | string {
+  const o = { n: 100, top: 30, workflow: "pr.yml", branch: undefined as string | undefined, json: false, clean: false, rerun: undefined as string | undefined };
   for (let i = 0; i < a.length; i++) {
     const k = a[i];
     if (k === "--json") { o.json = true; continue; }
     if (k === "--clean") { o.clean = true; continue; }
-    if (!["-n", "--top", "--workflow", "--branch"].includes(k)) return `unknown argument ${JSON.stringify(k)} (use -n N, --workflow FILE, --branch B, --json, --top K, --clean)`;
+    if (!["-n", "--top", "--workflow", "--branch", "--rerun"].includes(k)) return `unknown argument ${JSON.stringify(k)} (use -n N, --workflow FILE, --branch B, --json, --top K, --clean, --rerun ID)`;
     const v = a[++i]; if (v === undefined || v.startsWith("-")) return `${k} needs a value`;
     if (k === "-n" || k === "--top") { const x = Number(v); if (!/^\d+$/.test(v) || x < 1 || (k === "-n" && x > 1000)) return `${k} must be a whole number from 1${k === "-n" ? " to 1000" : ""} (got ${JSON.stringify(v)})`; if (k === "-n") o.n = x; else o.top = x; }
+    else if (k === "--rerun") { if (!/^\d{1,20}$/.test(v)) return `--rerun needs a run id, a number (got ${JSON.stringify(v)})`; if (a.length > 2) return "--rerun takes no other option"; o.rerun = v; }
     else if (k === "--workflow") o.workflow = v; else o.branch = v;
   }
   return o;
@@ -161,12 +185,16 @@ if (import.meta.main) {
   const dir = cacheDir();
   if (o.clean) { rmSync(dir, { recursive: true, force: true }); console.log(`ci-ledger: cache emptied (${dir})`); process.exit(0); }
   if (process.env.APAD_NO_FETCH) { console.log("ci-ledger: refused in a test run (APAD_NO_FETCH): it reads GitHub"); process.exit(1); }
-  const gh = async (...args: string[]) => {
+  const gh: Gh = async (...args) => {
     const p = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (p.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${err.trim().slice(0, 300) || `exit ${p.exitCode}`}`);
     return out;
   };
+  if (o.rerun) {
+    try { const r = await rerunSaved(gh, o.rerun, dir); console.log(`ci-ledger: run ${o.rerun}: the output of ${r.jobs.join(", ")} is saved: ${r.file}; its failed jobs run again. Read that file.`); process.exit(0); }
+    catch (e) { console.log(`ci-ledger: ${(e as Error).message}`); process.exit(1); }
+  }
   try {
     mkdirSync(dir, { recursive: true }); trimCache(dir);
     const runs: Run[] = JSON.parse(await gh("run", "list", "--workflow", o.workflow, "-L", String(o.n), "--json", "databaseId,conclusion,status,headBranch,event,createdAt", ...(o.branch ? ["--branch", o.branch] : [])));
@@ -176,16 +204,14 @@ if (import.meta.main) {
       const jf = join(dir, `${r.databaseId}.jobs.json`), lf = join(dir, `${r.databaseId}.log.gz`);
       if (existsSync(jf)) jobs[r.databaseId] = JSON.parse(readFileSync(jf, "utf8"));
       else {
-        jobs[r.databaseId] = JSON.parse(await gh("run", "view", String(r.databaseId), "--json", "jobs")).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
+        jobs[r.databaseId] = jobsOf(await gh("run", "view", String(r.databaseId), "--json", "jobs"));
         writeFileSync(jf, JSON.stringify(jobs[r.databaseId]));
       }
-      const failed = jobs[r.databaseId].filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+      const failed = failedJobs(jobs[r.databaseId]);
       if (!failed.length) return;
       if (existsSync(lf)) { logs[r.databaseId] = new TextDecoder().decode(Bun.gunzipSync(readFileSync(lf))); return; }
-      // each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job
       try {
-        let text = "";
-        for (const j of failed) text += (await gh("api", `repos/{owner}/{repo}/actions/jobs/${j.id}/logs`)).split("\n").map((l) => `${j.name}\t\t${l}`).join("\n") + "\n";
+        const text = await failedLog(gh, failed);
         logs[r.databaseId] = text; writeFileSync(lf, Bun.gzipSync(Buffer.from(text)));
       } catch (e) { console.error(`ci-ledger: run ${r.databaseId}: its log could not be read (${(e as Error).message}); its failed jobs count as "no FAIL line"`); }
     };

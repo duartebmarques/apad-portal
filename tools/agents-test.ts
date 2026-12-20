@@ -114,6 +114,11 @@ try {
   await scan(repo, "repo"); const ex2 = read(exf);
   rmSync(join(pb, "agents", "gone"), { recursive: true }); await scan(repo, "repo"); const ex3 = read(exf);
   check("a new role adds its line, a removed role removes it (and its file)", own(ex2).includes("/.claude/agents/gone.md") && !own(ex3).includes("/.claude/agents/gone.md") && ex3 === ex1 && !existsSync(join(repo, ".claude", "agents", "gone.md")) && G(repo, "status", "--porcelain") === "", ex2 + "|" + ex3);
+  // another program adds lines to the list while the scan's git calls run (the playbook's route-gate during a rules update)
+  { const t = read(exf); put(exf, "# the user's own line\n*.tmp\n"); const scanning = scan(repo, "repo"); let on = true, n = 0; void scanning.finally(() => { on = false; });
+    while (on) { writeFileSync(exf, read(exf) + `added-${n++}.tmp2\n`); await Bun.sleep(1); }
+    await scanning; const ls = read(exf).split("\n"), lost = Array.from({ length: n }, (_, i) => `added-${i}.tmp2`).filter((l) => !ls.includes(l));
+    check("a line another program adds to the exclude list during a scan is kept (a rules update's settings file stays out of git's status)", n > 2 && !lost.length && own(read(exf)).length === 2, `${n} added, lost: ${lost.join(" ")}`); put(exf, t); }
   const trk = join(base, "tracks"); mkdirSync(trk); G(trk, "init", "-q", "-b", "main");
   put(join(trk, "CLAUDE.md"), `# t\nPlaybook (defaults): ${pb} — x\n`); writeAgents(trk, pb); G(trk, "add", "CLAUDE.md", ".claude/agents/qa.md"); G(trk, "commit", "-qm", "init");
   put(join(trk, ".gitignore"), "/.claude/agents/backend.md\n"); G(trk, "add", ".gitignore"); G(trk, "commit", "-qm", "ignore");

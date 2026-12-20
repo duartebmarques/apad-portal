@@ -124,6 +124,14 @@ export async function repoGuard(dir: string, env: Record<string, string> = proce
   if (need(/^credential\./i)) for (const scope of ["--system", "--global"]) helpers.push(...(await out([git, "config", scope, "--get-all", "credential.helper"], env)).split(/\r?\n/).filter(Boolean));
   return assemble(keys, ssh, helpers);
 }
+/** The same overrides as an environment (`GIT_CONFIG_COUNT`, which ranks as `-c` does), for a program that runs git
+ *  itself in the folder. Null when the guard refuses: that program is then not started there. */
+export function guardEnv(args: string[]): Record<string, string> | null {
+  if (args.includes(REFUSE)) return null;
+  const kv = args.filter((a) => a !== "-c"), env: Record<string, string> = { GIT_CONFIG_COUNT: String(kv.length) };
+  kv.forEach((a, i) => { const at = a.indexOf("="); env[`GIT_CONFIG_KEY_${i}`] = a.slice(0, at); env[`GIT_CONFIG_VALUE_${i}`] = a.slice(at + 1); });
+  return env;
+}
 /** repoGuard for synchronous callers (the same overrides). */
 export function repoGuardSync(dir: string, env: Record<string, string> = process.env as any, git = "git"): string[] {
   const o = ownSync(dir, env, git), keys = riskyKeys(o.settings);

@@ -1,0 +1,60 @@
+{
+  "rows": [
+    {
+      "id": "RU1",
+      "name": "test network",
+      "pattern": "^(?i:(setx?|export) )?APAD_(TEST_NET[= ]host\\b|QUIET_NET[= ]\\S)",
+      "action": "deny",
+      "seen": "this command switches the private test network off",
+      "why": "The run's ports are then open on this machine, and a phone asks its owner to forward each one",
+      "instead": "run the same command without that variable; another program that opens ports goes through `./apad testnet <command>`"
+    },
+    {
+      "id": "RU3",
+      "name": "test records",
+      "pattern": "(>|^(?i:tee|tee-object|touch|truncate|set-content|add-content|out-file|new-item|ni)\\b.*)\\s((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)",
+      "action": "deny",
+      "seen": "this command writes a record of the selftest",
+      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
+    },
+    {
+      "id": "RU3",
+      "name": "test records",
+      "pattern": "^(?i:cp|mv|install|ln|copy|move|copy-item|move-item)\\b.*\\s((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)$",
+      "action": "deny",
+      "seen": "this command writes a record of the selftest",
+      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
+    },
+    {
+      "id": "RU3",
+      "name": "test records",
+      "pattern": "^(sed|perl)\\s(.*\\s)?(-[A-Za-z]*i|--in-place)\\S*\\s(.*\\s)?((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)|^dd\\b.*\\sof=((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)",
+      "action": "deny",
+      "seen": "this command writes a record of the selftest",
+      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
+    },
+    {
+      "id": "RU3",
+      "name": "test records",
+      "on": "file",
+      "pattern": "(^|/)\\.git/(worktrees/[^/]+/)?apad-(green$|selftest/)",
+      "action": "deny",
+      "seen": "this edit writes a record of the selftest",
+      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
+    },
+    {
+      "id": "RU4",
+      "name": "failure first",
+      "pattern": "^gh (-R \\S+ |--repo[= ]\\S+ )?run rerun\\b|^gh api\\b.*/(runs|jobs)/\\d+/rerun",
+      "except": "\\s(--help|-h)(\\s|$)",
+      "action": "deny",
+      "seen": "this command reruns a hosted run",
+      "why": "The output of the failure is lost when nobody saved it first",
+      "instead": "`./apad ci-ledger --rerun <run id>` (Windows: `apad.cmd ci-ledger --rerun <run id>`): it saves the failed jobs' output, names the file, then reruns them; read that file"
+    }
+  ]
+}

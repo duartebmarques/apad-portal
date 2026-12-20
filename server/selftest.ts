@@ -39,7 +39,7 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "ci-tools", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
@@ -469,7 +469,7 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase)] : []), timed("ci-tools", ciToolsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase), timed("project update", projectUpdatePhase), timed("guards", guardsPhase)] : []), timed("ci-tools", ciToolsPhase), timed("port-filter", portFilterPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -923,8 +923,8 @@ async function configChecks() {
     const fx = join(APAD_DIR, "server", "fixtures", "playbook");
     const list = (d: string): string[] => require("node:fs").readdirSync(d, { recursive: true }).map(String).filter((f: string) => require("node:fs").statSync(join(d, f)).isFile()).sort();
     const a = list(join(REAL_PB, "templates")), b = list(join(fx, "templates"));
-    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => readFileSync(join(REAL_PB, "templates", f)).equals(readFileSync(join(fx, "templates", f)))) && ["new-project", "adoption-check", "stages"].every((f) => { try { return readFileSync(join(REAL_PB, "bin", f)).equals(readFileSync(join(fx, "bin", f))); } catch { return false; } }); // adoption-check loads stages (A14)
-    check("test fixture playbook matches the real playbook's stamp sources, adoption check and the stages tool it loads (re-copy when the playbook changes)", same);
+    const same = JSON.stringify(a) === JSON.stringify(b) && a.every((f) => readFileSync(join(REAL_PB, "templates", f)).equals(readFileSync(join(fx, "templates", f)))) && ["new-project", "adoption-check", "stages", "update-project", "stamp-history", "lock", "route-gate"].every((f) => { try { return readFileSync(join(REAL_PB, "bin", f)).equals(readFileSync(join(fx, "bin", f))); } catch { return false; } }); // adoption-check loads stages (A14)
+    check("test fixture playbook matches the real playbook's stamp sources, adoption check, rules update tools and the stages tool it loads (re-copy when the playbook changes)", same);
   }
   const runBad = async (name: string, body: string, extra: string[] = []) => {
     const f = join(tmp, name); writeFileSync(f, body);
@@ -2017,6 +2017,8 @@ function reportsPhase() { return suitePhase("reports", "report-test.ts"); }
 function receivePhase() { return suitePhase("receive", "report-receive-test.ts"); }
 function sendingPhase() { return suitePhase("sending", "reports-send-test.ts"); }
 function reportsDevPhase() { return suitePhase("reports-dev", "reports-dev-test.ts"); }
+function guardsPhase() { return suitePhase("guards", "guards-test.ts"); } // D126 (e): this project's guard rows and the development folder's hooks
+function portFilterPhase() { return suitePhase("port-filter", "port-filter-test.ts"); } // D125
 function ciToolsPhase() { return suitePhase("ci-tools", "ci-tools-test.ts"); } // the developer's CI tools (tools/ci-tools-test.ts)
 
 // ================= D108 the playbook's own local changes: tools/suggest-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================
@@ -2026,6 +2028,17 @@ async function suggestPhase() {
   const lines = out.split("\n").filter((l) => /^(ok  |FAIL) suggest: /.test(l));
   for (const l of lines) { const m = l.match(/^(ok  |FAIL) (suggest: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
   if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("suggest: the suggestion test ran", false, (out + err).slice(-600));
+}
+
+// ================= D124 rules files kept current: tools/project-update-test.ts (the playbook's age fixtures, temp projects), its checks as ours =================
+async function projectUpdatePhase() { await Promise.all([1, 2, 3].map(projectUpdatePart)); }
+async function projectUpdatePart(part: number) { // side by side: one after the other they take over 10 minutes on a hosted Windows
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "project-update-test.ts"), "--part", String(part)], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 600_000);
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) project-update: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (project-update: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check(`project-update: the rules update test ran (part ${part})`, false, (out + err).slice(-600));
 }
 
 // ================= D103 hosted checks kept current: tools/workflow-test.ts (sample workflows, a stand-in GitHub), its checks as ours =================
@@ -3179,9 +3192,9 @@ console.log(JSON.stringify(r));`;
     const g = (command: string) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "cli.ts"), "__guard"], { stdin: new TextEncoder().encode(JSON.stringify({ tool_name: "Bash", tool_input: { command } })), stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, err: r.stderr.toString() }; };
     const blocked = ["cat PERSONAL/APAD.config.md", "ls ./PERSONAL/state", "grep token state/url", "cp APAD.config.md /tmp/x", "tar c PERSONAL\\state", "head -1 'state/token'"].map((c) => [c, g(c)] as const);
     const passed = ["./apad selftest", "git status", "grep -rn statefile server/", "cat server/state.ts", "ls tools/", "cat APAD.config.example.md"].map((c) => [c, g(c)] as const);
-    let hook = ""; try { hook = JSON.parse(readFileSync(join(APAD_DIR, ".claude", "settings.json"), "utf8")).hooks.PreToolUse.find((h: any) => h.matcher === "Bash").hooks[0].command; } catch {}
+    let hook = ""; try { hook = JSON.parse(readFileSync(join(APAD_DIR, ".claude", "settings.json"), "utf8")).hooks.PreToolUse.find((h: any) => h.matcher === "Bash|PowerShell").hooks[0].command; } catch {}
     check("__guard: the development folder's Bash hook blocks a command naming PERSONAL/, state/ or APAD.config.md (exit 2, reason given) and passes the rest; .claude/settings.json runs it",
-      blocked.every(([, r]) => r.code === 2 && /Blocked/.test(r.err)) && passed.every(([, r]) => r.code === 0) && /apad" __guard$/.test(hook), JSON.stringify([...blocked, ...passed].filter(([, r], i)=> (i < blocked.length) !== (r.code === 2)).map(([c, r]) => [c, r.code]).concat([[hook, 0] as any])));
+      blocked.every(([, r]) => r.code === 2 && /Blocked/.test(r.err)) && passed.every(([, r]) => r.code === 0) && /apad" __guard \|\| /.test(hook), JSON.stringify([...blocked, ...passed].filter(([, r], i)=> (i < blocked.length) !== (r.code === 2)).map(([c, r]) => [c, r.code]).concat([[hook, 0] as any])));
   });
   // the Linux launcher under Git Bash (it runs the development folder's Bash hook there): a folder used on both systems
   // holds Linux's runtime/bun beside runtime/bun.exe, and a mount keeping Windows permissions shows the Linux one as
@@ -3473,7 +3486,7 @@ async function gitCheckPhase() {
   const s5 = await gc.check(a, { fetch: true });
   writeFileSync(join(b, "h.txt"), "y\n"); G(b, "add", "-A"); G(b, "commit", "-qm", "theirs"); G(b, "pull", "-q", "--rebase"); G(b, "push", "-q");
   const s6 = await gc.check(a, { fetch: true });
-  check("git check: up to date / behind 2 (with the newest commit, Bring up to date offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
+  check("git check: up to date / behind 2 (with the newest commit, Get newer code offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
     s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
     && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /merge or rebase/.test(s6.text),
@@ -3521,7 +3534,7 @@ async function gitCheckPhase() {
   const subGit = join(sup, "sub"); writeFileSync(join(subGit, "z"), "1"); G(subGit, "add", "-A"); G(subGit, "commit", "-qm", "moved on");
   const ss = await gc.check(sup);
   check("git check: a submodule not at the version the project records is named, and left as it is (D96)", ss.submodules.join() === "sub" && /sub \(a submodule\) is not at the version/.test(ss.text), JSON.stringify([ss.submodules, ss.text]));
-  // Bring up to date takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
+  // Get newer code takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
   const subUp = join(d, "subup.git"), supUp = join(d, "supup.git"), seed = join(d, "seed"), here = join(d, "here"), there = join(d, "there");
   G(d, "init", "-q", "--bare", subUp); G(d, "init", "-q", "--bare", supUp); G(d, "clone", "-q", subUp, seed);
   writeFileSync(join(seed, "s"), "1\n"); G(seed, "add", "-A"); G(seed, "commit", "-qm", "s1"); G(seed, "push", "-q", "origin", "HEAD:main");
@@ -3531,7 +3544,7 @@ async function gitCheckPhase() {
   G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s2"); G(there, "push", "-q");
   await gc.check(here, { fetch: true });
   const subFf = await gc.fastForward(here), sAfter = gc.get(here)!, pbHere = join(here, "pb");
-  check("git check: Bring up to date takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
+  check("git check: Get newer code takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
     subFf === null && sAfter.state === "up-to-date" && sAfter.submodules.length === 0 && readFileSync(join(pbHere, "s"), "utf8") === "2\n" && G(pbHere, "symbolic-ref", "--short", "HEAD") === "main",
     JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1"), readFileSync(join(pbHere, "s"), "utf8"), G(pbHere, "symbolic-ref", "--short", "HEAD")]));
   // a submodule with changes of its own is left as it is, and said
@@ -3539,7 +3552,7 @@ async function gitCheckPhase() {
   writeFileSync(join(pbHere, "s"), "mine\n");
   await gc.check(here, { fetch: true });
   const subKeep = await gc.fastForward(here), sKept = gc.get(here)!;
-  check("git check: Bring up to date leaves a submodule with changes of its own as it is, and names it",
+  check("git check: Get newer code leaves a submodule with changes of its own as it is, and names it",
     subKeep === null && sKept.state === "up-to-date" && sKept.submodules.join() === "pb" && readFileSync(join(pbHere, "s"), "utf8") === "mine\n", JSON.stringify([subKeep, sKept.state, sKept.submodules]));
 }
 
@@ -3629,7 +3642,7 @@ async function gitSafetyPhase() {
   const gc = new GitChecker(() => "");
   const st = await gc.check(q, { fetch: true }), ff = await gc.fastForward(q);
   const st2 = await gc.check(q2, { fetch: true }), ff2 = await gc.fastForward(q2);
-  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Bring up to date (R10-11)",
+  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Get newer code (R10-11)",
     !existsSync(marker) && st.state === "behind" && ff === null && readFileSync(join(q, "a.txt"), "utf8").trim() === "2" && st2.state === "behind" && ff2 === null && readFileSync(join(q2, "a.txt"), "utf8").trim() === "2",
     JSON.stringify({ ran: existsSync(marker) ? readFileSync(marker, "utf8") : "", st: st.state, ff, st2: st2.state, ff2 }));
   await hostileGitConfig(d);

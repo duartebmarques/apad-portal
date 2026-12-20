@@ -15,6 +15,7 @@ import { UsageStore } from "./usage";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
+import { parsePort, PortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
 import { addUserBin, askWindow, dirKey, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
@@ -30,10 +31,11 @@ import { probeHud, readChoice, readHudJournal, hudDir, type HudProbe } from "./h
 import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
+import { ProjectUpdates } from "./projectupdate";
 import { testSwitch } from "./testswitch";
 import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
 import { Reporter } from "./reports";
-import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, loadSync, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
+import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
 const args = process.argv.slice(2);
@@ -208,6 +210,16 @@ const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
 function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitPush, () => {}); }
 // D60: the helper's and the tasks' working folder — PERSONAL/work (with --state: beside that folder; never the program part)
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
+// D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
+const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
+const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
+  onChange: (e) => broadcast({ type: "project-update", project: e }) });
+/** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
+const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
+async function scanRules(force = false) {
+  const ps = updatable(); pu.forget(new Set(ps.map((p) => p.path)));
+  for (const p of ps) await pu.refresh(p, { force, auto: cfg.updateRules }).catch((e) => console.error(`rules update ${p.name}:`, (e as Error).message));
+}
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
 setFaultSink((rec, run) => { faults.add(rec, run ?? RUN); });
@@ -420,7 +432,7 @@ const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -704,9 +716,14 @@ async function integrationView(r: pih.Rec) {
   return { ...r, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
     listed: !!projects.resolve(r.workDir), done: !!r.steps.check?.ok };
 }
+/** The check the record was judged by (D62 (i): a folder set up before it was added, by what an update can fix), run
+ *  again; its answer goes into the record as it is by then (one removed from the list meanwhile stays removed). */
 async function recheck(r: pih.Rec) {
   checking.add(r.id);
-  try { const c = await pih.adoptionCheck(PLAYBOOK, r.workDir); r.steps.check = { line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") }; pih.saveRec(STATE, r); }
+  try {
+    r.steps.check = pih.verdictStep(await pih.adoptionCheck(PLAYBOOK, r.workDir, pih.checkArgs(r)));
+    const now = pih.loadRec(STATE, r.id); if (now) { now.steps.check = r.steps.check; pih.saveRec(STATE, now); }
+  }
   finally { checking.delete(r.id); }
 }
 /** Add `dir` (a folder outside every project folder) to the project folders (the user confirmed it in the dialog). */
@@ -722,6 +739,71 @@ function addRoot(dir: string): string | null {
   broadcast({ type: "config", info: configInfo() }); broadcast({ type: "projects" });
   return null;
 }
+// ---- D124: the projects' rules files (server/projectupdate.ts) ----
+/** A listed project whose rules files APAD keeps current, from a `path` (body or query); or why not. */
+function puProject(path: unknown): { name: string; path: string } | Response {
+  if (typeof path !== "string" || !path) return json({ error: "path (string) is required" }, 400);
+  const proj = projects.resolve(path);
+  if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+  if (holdsOwnPointers(proj.path)) return json({ error: `${proj.name} is an APAD folder or a playbook: it keeps its own playbook, so APAD does not update its rules files.` }, 409);
+  return { name: proj.name, path: proj.path };
+}
+async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Response | null> {
+  if (p === "/api/project-update" && req.method === "GET") return json({ auto: cfg.updateRules, projects: pu.list() });
+  if (p === "/api/project-update/plan" && req.method === "GET") {
+    const pr = puProject(url.searchParams.get("path")); if (pr instanceof Response) return pr;
+    return json(await pu.view(pr));
+  }
+  if (p === "/api/project-update/file" && req.method === "GET") {
+    const pr = puProject(url.searchParams.get("path")); if (pr instanceof Response) return pr;
+    const f = url.searchParams.get("file");
+    if (!f) return json({ error: "file (string) is required" }, 400);
+    const r = pu.fileChange(pr.path, f);
+    return r ? json(r) : json({ error: `${f} is not a file of ${pr.name}'s last rules update.` }, 404);
+  }
+  if (req.method !== "POST") return null;
+  const b = await body(req);
+  if (p === "/api/project-update/check") { // Check now: one project, or all (no path)
+    if (b?.path == null) { await scanRules(true); return json({ auto: cfg.updateRules, projects: pu.list() }); }
+    const pr = puProject(b.path); if (pr instanceof Response) return pr;
+    return json({ project: await pu.refresh(pr, { force: true, auto: cfg.updateRules }) });
+  }
+  if (p === "/api/project-update/apply") {
+    if (!b) return json({ error: "invalid JSON" }, 400);
+    const pr = puProject(b.path); if (pr instanceof Response) return pr;
+    if (typeof b.hash !== "string" || !/^[a-z2-7]{16}$/.test(b.hash)) return json({ error: "hash must be the plan's hash (16 characters) as the plan showed it" }, 400);
+    const take = b.take ?? [];
+    if (!Array.isArray(take) || !take.every((t: unknown) => typeof t === "string" && t.length > 0 && t.length < 300) || take.length > 200) return json({ error: "take must be a list of choice ids" }, 400);
+    const r = await pu.apply(pr, b.hash, take);
+    if ("changed" in r) return json({ error: "The update changed since it was shown; it is shown again.", changed: true, plan: await pu.view(pr) }, 409);
+    if ("error" in r) return json({ error: r.error }, r.status);
+    return json({ project: r.entry });
+  }
+  if (p === "/api/project-update/save") { // Save my change: one commit of the files the project waits for, then its update
+    const pr = puProject(b?.path); if (pr instanceof Response) return pr;
+    const files = b.files;
+    if (!Array.isArray(files) || !files.length || files.length > 200 || !files.every((f: unknown) => typeof f === "string" && f.length > 0 && f.length < 300)) return json({ error: "files must be the list of files to save, as the project's state names them (unsaved)" }, 400);
+    const r = await pu.save(pr, files);
+    if ("changed" in r) return json({ error: "The files with changes are others than shown; they are shown again. Nothing was saved.", changed: true, project: r.entry }, 409);
+    return "error" in r ? json({ error: r.error, ...(r.cause ? { cause: r.cause } : {}) }, r.status) : json({ saved: r.saved, project: r.entry });
+  }
+  if (p === "/api/project-update/undo") {
+    const pr = puProject(b?.path); if (pr instanceof Response) return pr;
+    const r = await pu.undo(pr);
+    return "error" in r ? json({ error: r.error }, r.status) : json(r);
+  }
+  if (p === "/api/project-update/auto") {
+    if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
+    try { setConfigValues(CONFIG_PATH, "update_rules", [b.on ? "yes" : "no"], "Playbook"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
+    cfg.updateRules = b.on; configState.mtime = -1; pollConfig();
+    void scanRules(); // on: the updates due; off: each state's sentence said anew (no process for an unchanged project)
+    return json({ auto: cfg.updateRules });
+  }
+  return null;
+}
+/** Projects whose request to be added is being answered: the checks before its task starts take a while, and a second
+ *  request (a double click, another page) must not start a second one in the same repository. */
+const adding = new Set<string>();
 async function integrateApi(req: Request, p: string): Promise<Response | null> {
   if (p === "/api/integrations" && req.method === "GET") return json({ integrations: await Promise.all(pih.listRecs(STATE).map(integrationView)), playbook: existsSync(join(PLAYBOOK, "templates", "project")) });
   if (req.method !== "POST") return null;
@@ -735,7 +817,8 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
     if (!b || (b.source !== "local" && b.source !== "github")) return json({ error: "source must be local or github" }, 400);
     if (!existsSync(join(PLAYBOOK, "templates", "project"))) return json({ error: playbookMissingMsg() }, 409);
     const id = randomBytes(8).toString("hex"), now = new Date().toISOString();
-    let rec: pih.Rec;
+    let rec: pih.Rec, mine = "";
+    try {
     if (b.source === "github") {
       const l = pih.parseRepoLink(b.link); if ("error" in l) return json({ error: l.error }, 400);
       if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
@@ -765,14 +848,19 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
         proj = projects.resolve(rp);
         if (!proj) return json({ error: "The folder was added to your project folders, but the project is still not listed." }, 500);
       }
-      if (pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
+      if (adding.has(proj.path) || pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
+      mine = proj.path; adding.add(mine);
+      const was = await pu.setUp(proj.path);
+      if (was.why) return json({ error: was.why }, 409);
+      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);
     try {
-      const [s] = sessions.task(intTask(id), `Integrate ${rec.name}: plain steps`, [process.execPath, join(APAD_DIR, "server", "integrate-cli.ts"), "prepare", "--config", CONFIG_PATH, "--state", STATE, "--id", id], b.cols, b.rows);
+      const [s] = sessions.task(intTask(id), `Integrate ${rec.name}: plain steps`, [process.execPath, join(APAD_DIR, "server", "integrate-cli.ts"), "prepare", "--config", CONFIG_PATH, "--state", STATE, "--backups", PU_BACKUPS, "--id", id], b.cols, b.rows);
       return json({ integration: await integrationView(rec), session: s.info() }, 201);
     } catch (e) { return startError(e); }
+    } finally { adding.delete(mine); }
   }
   const r = typeof b?.id === "string" ? pih.loadRec(STATE, b.id) : null;
   if (!r) return json({ error: "no such integration" }, 404);
@@ -812,10 +900,12 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       // D110: a fetch GitHub refuses (no such repository, or this GitHub user may not read it) is said, not just "offline"
       if (!notAuto && state.fetchError && /not found|does not exist|authentication|could not read username|askpass|terminal prompts disabled|permission denied|\b40[134]\b/i.test(state.fetchError))
         notAuto = `The playbook cannot be brought up to date: GitHub does not let this computer read its repository${state.remote ? ` (${state.remote})` : ""}, which does not exist there or is private to another GitHub user`;
-      // D107: a project whose stamped files fell behind the playbook it points at (its CLAUDE.md pointer first)
-      const behind = await pih.behindStandards(ptrs.flatMap((p) => { const ok = p.pointers.filter((x) => x.state !== "stale"), x = ok.find((y) => y.file === "CLAUDE.md") ?? ok[0];
-        return x ? [{ name: p.name, path: p.path, pb: x.state === "ok" || x.state === "ok-symlink" ? pbDir() : x.resolved }] : []; })).catch((e) => { console.error("standards check:", (e as Error).message); return []; });
-      const stale = ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "stale").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text })));
+      // D124: every project's rules files checked (a lookup when nothing changed), the safe changes made by themselves
+      await scanRules();
+      // D124: the instruction file's playbook line (and its @…/CORE.md import) is the rules update's to fix; repoint keeps the rest
+      const fixedByUpdate = (p: { path: string }, x: { file: string; line: number }) => { const e = pu.entry(p.path); if (!e || !["up-to-date", "can-update", "needs-you", "waiting", "updating"].includes(e.state) || !/^(CLAUDE|AGENTS)\.md$/.test(x.file)) return false;
+        try { const l = readFileSync(join(p.path, x.file), "utf8").split("\n")[x.line - 1].replace(/^- /, ""); return l.startsWith("Playbook (defaults):") || /^@\S*CORE\.md\s*$/.test(l); } catch { return false; } };
+      const stale = ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "stale" && !fixedByUpdate(p, x)).map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text })));
       const g = globalPointers(cfg);
       // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
       const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
@@ -826,7 +916,7 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
       pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
-        updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto, behind };
+        updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
       broadcast({ type: "playbook", playbook: pbCache });
       const sync = loadSync(STATE);
       const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
@@ -907,7 +997,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!fresh) void gitc.check(proj.path, { fetch: true }).then(gitPush, () => {});
     return json({ git: known, checking: !fresh });
   }
-  if (p === "/api/git/update" && req.method === "POST") { // D96 "Bring up to date": a fast-forward of a clean folder only
+  if (p === "/api/git/update" && req.method === "POST") { // D96 "Get newer code": a fast-forward of a clean folder only
     const b = await body(req);
     const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
     if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
@@ -977,6 +1067,9 @@ async function api(req: Request, url: URL): Promise<Response> {
         }
         return json({ argv, line: argv.map((x, i) => (argv[i - 1] === "--settings" ? "'<APAD status-line settings>'" : shellQuote(x))).join(" "), short: short.join(" ") });
       }
+      // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that
+      // takes longer than 15 s goes on while the session starts)
+      if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]);
       const s = sessions.create(opts);
       return json({ session: s.info() }, 201);
     } catch (e) {
@@ -1042,7 +1135,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     try { return json({ session: (await sessions.resume(m[1], b.cols, b.rows)).info() }, 201); }
     catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
   }
-  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", ...configInfo() });
+  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", portQuestions: portFilter.applies, ...configInfo() });
   if (p === "/api/helper" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const why = await safeguardsMissing("helper"); if (why) return json({ error: why, fallback: "settings-form" }, 409);
@@ -1265,6 +1358,14 @@ async function api(req: Request, url: URL): Promise<Response> {
       return json(integration.setFeature(STATE, b.feature, b.on));
     } catch (e) { return json({ error: (e as Error).message }, 500); }
   }
+  if (p === "/api/port-filter" && req.method === "GET") return json(await portFilter.view()); // D125 (Android's Linux terminal only)
+  if (p === "/api/port-filter" && req.method === "POST") { // {on} = the card's button; {expose|unexpose: port} = the developer command
+    const b = await body(req), k = typeof b?.on === "boolean" ? "on" : b?.expose !== undefined ? "expose" : "unexpose", port = k === "on" ? 1 : parsePort(b?.[k]);
+    if (port === null) return json({ error: "body: {on: boolean}, {expose: port} or {unexpose: port} (a port is a number from 1 to 65535)" }, 400);
+    if ((await portFilter.view()).state === "unavailable") return json({ error: "Not needed here: this device does not ask these questions." }, 409);
+    let ok; try { ok = k === "on" ? portFilter.set(b.on) : portFilter.expose(port, k === "expose"); } catch (e) { return json({ error: (e as Error).message }, 400); }
+    return ok ? json(await portFilter.view()) : json({ error: "The last change is still being made; try again in a few seconds." }, 409);
+  }
   if (p === "/api/update" && req.method === "GET") {
     if (url.searchParams.get("auto") === "1" && existsSync(join(APAD_DIR, ".git"))) return json({ checkout: true, skipped: true }); // a checkout is checked on demand only
     if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
@@ -1407,7 +1508,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     void scanPlaybook(false);
     return json(r, r.ok ? 200 : 409);
   }
-  // D108 (a): "Bring in the newer versions" — the local changes, uncommitted ones too, put back on top (no model)
+  // D108 (a): "Get the newer playbook" — the local changes, uncommitted ones too, put back on top (no model)
   if (p === "/api/playbook/combine" && req.method === "POST") {
     if ([...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running)) return json({ error: "A playbook session is open. Close it first, so no file changes under it." }, 409);
     const st = await playbookState(true);
@@ -1423,6 +1524,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (b.dryRun === false) void scanPlaybook(false);
     return json(r);
   }
+  if (p.startsWith("/api/project-update")) { const r = await projectUpdateApi(req, url, p); if (r) return r; }
   if (p === "/api/playbook/session" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (!pbCache.state?.present && !existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
@@ -1490,6 +1592,9 @@ const serveOptions = {
       if (req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) return json({ error: "forbidden origin" }, 403); // QC-17
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
       portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
+      // D124: a rules update (and a session start that waits for one) may take longer than Bun's default 10 s idle
+      // timeout, after which Bun closes the connection: these requests get 130 s (the tool's own limit is 120 s)
+      if (url.pathname.startsWith("/api/project-update") || url.pathname === "/api/sessions") srv.timeout(req, 130);
       try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
         noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
         const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
@@ -1547,6 +1652,7 @@ const BOUND_PORT = server.port;
 // QE-13: remember the last port that worked, for safe mode with an unreadable config
 if (!SAFE && cfg.port !== 0) { try { writeFileSync(join(STATE, "last-port"), String(BOUND_PORT), { mode: 0o600 }); } catch {} }
 let restartFailed = "";
+const portFilter = new PortFilter(join(STATE, "port-filter.json"), () => BOUND_PORT!, (t) => console.error(t)); // D125
 const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
 writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
 { // D123 G2: the last server run here ended without a clean stop or a recorded crash; G10: an update put back for APAD's own cause
@@ -1565,6 +1671,7 @@ const shown = !args.includes("--daemon") && process.stdout.isTTY ? loginUrl : lo
 rawOut(`APAD listening on ${cfg.bind}:${server.port} (${cfg.source ? shortPath(cfg.source) : "default settings, none saved yet"}) — open ${shown}`);
 // D77: the folder always carries both systems' runtime (filled in and kept in step in the background; an update is a restart)
 startKeeper((t) => console.error(t));
+void portFilter.start(); // D125: the user's setting, put back after a restart of the machine
 
 let stopping = false;
 // D69 no hidden processes: a server started by double-click (--daemon) shows a small window while it runs.

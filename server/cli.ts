@@ -266,6 +266,27 @@ async function cmdSelftest(a: string[]): Promise<number> {
   return testSub("server/selftest.ts", a, false, bun);
 }
 
+/** D125: a port opened on purpose joins the allow-list of "Port requests on this device"; the running server applies it
+ *  at once (it alone writes its record then), else its next start does. */
+async function cmdExpose(cmd: string, a: string[]): Promise<number> {
+  const F = await import("./portfilter"), port = F.parsePort(a[0]);
+  if (a.length !== 1 || port === null) { say(`usage: ./apad ${cmd} <port>   (1 to 65535)`); return 2; }
+  if (!F.world().android) { say("apad: nothing to do: only Android's Linux terminal asks about ports"); return 0; }
+  const r = await running();
+  if (r) {
+    const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
+    try {
+      const x = await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/port-filter`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? ""), "content-type": "application/json" }, body: JSON.stringify({ [cmd]: port }), signal: AbortSignal.timeout(10000) });
+      const j = await x.json() as any; if (!x.ok) { say(`apad: FAIL — ${j.error}`); return 1; }
+      say(`apad: allowed ports: ${j.ports.join(", ")} (${j.state})`); if (j.detail) say(`apad: left out of the list: ${j.detail}`); return 0;
+    } catch (e) { say(`apad: FAIL — the running APAD did not answer (${(e as Error).message})`); return 1; }
+  }
+  try {
+    const x = F.setExposed(join(W().state, "port-filter.json"), port, cmd === "expose");
+    say(`apad: allowed besides APAD's own port: ${x.exposed.join(", ") || "none"} (used at the next start)`); if (x.left) say(`apad: left out of the list: ${x.left}`); return 0; }
+  catch (e) { say(`apad: FAIL — ${(e as Error).message}`); return 1; }
+}
+
 const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   open                                           what the APAD icon runs: start if needed, open the browser (graphical messages)
   start [-d] [--port N] [--bind ADDR] [--safe]   start the portal (-d = in the background; --safe = defaults, loopback, to repair a broken config)
@@ -277,7 +298,9 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha>   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
+  ci-ledger --rerun <run id>                     save a failed hosted run's output, then rerun its failed jobs (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
+  expose <port> | unexpose <port>                let Android's port requests through for this port too (developer command)
   vendor-runtime                                 this system's Bun into runtime/ (a development checkout: the pinned version; the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
   runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
@@ -286,11 +309,12 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   integrate status|autostart on|off|menu on|off|repair   per-machine integration (also in the portal menu)
   selftest [-v] [--only <phase>[,<phase>…]] [--list] | uicheck [-v] [--shots DIR] | launchtest [-v] | sticktest [--keep] | ui-shot <url> <out-prefix> [--phone] | ui-tour [--out DIR] [--only desktop|phone] [--coverage]`;
 
-/** D60, development checkout only: the PreToolUse hook of `.claude/settings.json` for Bash. A command that
+/** D60, development checkout only: the PreToolUse hook of `.claude/settings.json` for Bash and PowerShell. A command that
  *  names the PERSONAL folder, an old folder's root `state/` or an `APAD.config.md` is blocked (exit 2, reason on
  *  stderr — Claude Code shows it to the session); everything else passes. Defence in depth next to the deny rules. */
 export const GUARD_PATTERNS = [/(^|[^\w.-])PERSONAL[\\/]/, /(^|[\s'"=;&|(<>`])(\.[\\/])?state[\\/]/, /APAD\.config\.md/i];
-export function guardBlocks(command: string): boolean { return GUARD_PATTERNS.some((re) => re.test(command)); }
+/** `anyCase`: for PowerShell, whose paths ignore upper and lower case. */
+export function guardBlocks(command: string, anyCase = false): boolean { return GUARD_PATTERNS.some((re) => (anyCase ? new RegExp(re.source, "i") : re).test(command)); }
 /** D126, development checkout only: the SubagentStart hook of `.claude/settings.json` for Explore and Plan, the two
  *  built-in helpers Claude Code starts without CLAUDE.md: the same rules files go to them as context. A missing file
  *  is left out; with none, nothing is printed. */
@@ -304,14 +328,34 @@ function cmdRules(): number {
 async function hooksBeforeCommit(cmd: string, cwd: string): Promise<void> {
   if (!/\bgit\b[^\n]*\bcommit\b/.test(cmd)) return;
   const home = process.env.HOME || process.env.USERPROFILE || "";
-  const named = cmd.split(/[\s;&|()'"`=]+/).map((t) => t.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, home)).filter(Boolean).slice(0, 200);
+  // a path with a space is one word when quoted or escaped; the plain split also finds one behind a `=`
+  const words = (cmd.match(/(?:"[^"\n]*"|'[^'\n]*'|\\ |[^\s;&|()'"`])+/g) ?? []).map((w) => w.replace(/\\ /g, " ").replace(/["']/g, ""));
+  const named = [...words.filter((w) => w.includes(" ")), ...cmd.split(/[\s;&|()'"`=]+/)].map((t) => t.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, home)).filter(Boolean).slice(0, 200);
   const { ensureHooks } = await import("../tools/commit-gate");
   for (const d of new Set([cwd, ...named.map((t) => resolve(cwd, WIN ? t.replace(/^\/([a-z])\//i, "$1:/") : t))])) { try { if (statSync(d).isDirectory()) ensureHooks(d); } catch {} }
 }
+/** D126, development checkout only: the SessionStart hook: one line (at most 300 characters) that Claude Code adds to the
+ *  session's context: are the guard rows on, the rules broken most, the rules that need a mechanism (the playbook's
+ *  `bin/breaches line`). "guards: OFF" also when Python is missing or the routing hook cannot decide: a hook that fails
+ *  lets every command through, so nothing else would tell. */
+async function cmdSession(): Promise<number> {
+  const off = (why: string) => { say(`guards: OFF: ${why.replace(/\s+/g, " ").trim()}`.slice(0, 300)); return 0; };
+  let sid = "session"; try { sid = String(JSON.parse(await new Response(Bun.stdin.stream()).text())?.session_id || sid); } catch {}
+  const bin = join(process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook"), "bin"), gate = join(bin, "route-gate"), counter = join(bin, "breaches");
+  if (!existsSync(gate) || !existsSync(counter)) return off("the playbook folder has no bin/route-gate or bin/breaches (git submodule update --init)");
+  const py = (await import("./os")).pythonArgv(); if (!py) return off("no Python 3 runs here, which the playbook's route-gate needs");
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: APAD_DIR }, go = (argv: string[], input: string) => { const r = Bun.spawnSync([...py, ...argv], { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", env, timeout: 10000, windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
+  const probe = go([gate], JSON.stringify({ tool_name: "Bash", tool_input: { command: "true" }, session_id: sid, cwd: APAD_DIR })); // a call no row refuses: the hook itself has to work
+  if (probe.code !== 0 && !/agent\/guards\.json/.test(probe.err) || /could not decide/.test(probe.err)) return off(`the playbook's route-gate failed (${probe.err.split("\n").pop() || `exit ${probe.code}`})`);
+  const line = go([counter, "line", "--project", APAD_DIR], "");
+  if (line.code !== 0 || !/^guards: /.test(line.out)) return off(`the playbook's bin/breaches failed (${(line.out || line.err).split("\n").pop() || `exit ${line.code}`})`);
+  say(line.out.split("\n")[0].slice(0, 300)); return 0;
+}
 async function cmdGuard(): Promise<number> {
-  let cmd = "", cwd = "";
-  try { const j = JSON.parse(await new Response(Bun.stdin.stream()).text()); cmd = String(j?.tool_input?.command ?? ""); cwd = String(j?.cwd || APAD_DIR); } catch { return 0; }
-  if (!guardBlocks(cmd)) { try { await hooksBeforeCommit(cmd, cwd); } catch {} return 0; }
+  let cmd = "", cwd = "", ps = false;
+  try { const j = JSON.parse(await new Response(Bun.stdin.stream()).text()); cmd = String(j?.tool_input?.command ?? ""); cwd = String(j?.cwd || APAD_DIR); ps = j?.tool_name === "PowerShell"; }
+  catch { say(JSON.stringify({ systemMessage: "guards off: the development folder's command hook could not read the call; the command was let through" })); return 0; }
+  if (!guardBlocks(cmd, ps)) { try { await hooksBeforeCommit(cmd, cwd); } catch {} return 0; }
   console.error("Blocked: this command names the PERSONAL folder, the old state/ folder or APAD.config.md — they hold the owner's settings and secrets, and sessions in the development folder never touch them. Search the code with the Grep tool, or leave those files out of the command.");
   return 2;
 }
@@ -346,8 +390,10 @@ export async function main(argv: string[]): Promise<number> {
     case "launchtest": return testSub("tools/launch-test.ts", a);
     case "ci-ledger": return sub("tools/ci-ledger.ts", a); // the hosted runs' failure ledger (developer command)
     case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
+    case "expose": case "unexpose": return cmdExpose(cmd, a); // D125 (developer command)
     case "__guard": return cmdGuard();
     case "__rules": return cmdRules();
+    case "__session": return cmdSession();
     default: say(USAGE); return 2;
   }
 }

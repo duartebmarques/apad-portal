@@ -2,6 +2,9 @@
   "attribution": {
     "sessionUrl": false
   },
+  "env": {
+    "APAD_TEST_NO_OPEN": "1"
+  },
   "permissions": {
     "deny": [
       "Read(./PERSONAL/**)",
@@ -11,13 +14,24 @@
     ]
   },
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/apad\" __guard"
+            "command": "\"$CLAUDE_PROJECT_DIR/apad\" __session || echo \"guards: OFF: the development folder's session hook failed; nothing checks the rules before a command. Run ./apad __session to see why.\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/apad\" __guard || { [ $? = 2 ] && exit 2; echo \"guards off: the development folder's command hook failed; the command was let through\" >&2; exit 1; }"
           }
         ]
       }

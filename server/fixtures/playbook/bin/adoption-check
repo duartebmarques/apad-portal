@@ -4,7 +4,15 @@
 usage: python3 adoption-check <project folder> [--new] [--templates] [--list] [--help]
 --new   the project was created by bin/new-project: no adoption plan is required (A2 is skipped).
 --templates  only the checks a newer playbook can make fail in a project that passed before: the playbook
-        block in CLAUDE.md, the stamped state files, the CORE.md import and the routing hook (A3 A4 A5 A12 A13). A tool that keeps projects current runs this.
+        block in the instruction file, the stamped state files, the CORE.md import and the routing hook (A3 A4 A5 A12
+        A13). bin/update-project, which keeps projects current, passes it after an update.
+The instruction file: the first of CLAUDE.md and AGENTS.md with a `Playbook (defaults):` line outside code blocks;
+else the first that exists; else CLAUDE.md. A3, A4 and A12 read it and skip fenced code blocks. A4 accepts a block
+line that holds the whole current template line followed by more text of the user's, and finds a retired stamp line
+only where it is exactly as a playbook version wrote it (also with a leading `- `). With the block in AGENTS.md, A12
+also fails while a CLAUDE.md (or .claude/CLAUDE.md, CLAUDE.local.md) exists that neither is a link to AGENTS.md nor
+imports it (`@AGENTS.md`): an agent program that reads CLAUDE.md files then reads only that one. A set-up project is repaired by bin/update-project;
+bin/new-project --adopt hands such a project to it.
 --list  first print one line per check: PASS|FAIL|BLOCKED|SKIP <id> <text>.
 Last line, always exactly one:
   adoption-check: OK — <p>/<n> checks[, <b> blocked]                        exit 0: adoption is done
@@ -23,13 +31,18 @@ TPL = os.path.join(PB, "templates", "project")
 STATE = ["agent/README.md", "agent/RULES.md", "agent/STATUS.md", "agent/TOOLS.md", "agent/LEARNINGS.md",
          "agent/KNOWN_ISSUES.md", "agent/ideas/BACKLOG.md", "agent/review/REVIEW_PROMPT.md", "agent/PIPELINE.md"]
 COMPARED = ["agent/STATUS.md", "agent/TOOLS.md", "agent/review/REVIEW_PROMPT.md"]  # must differ from templates
-RETIRED = ("Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.",)
-RETIRED_PREFIX = ("Reusable lessons (rules, workflows, tools another project could use)",)
+# retired stamp lines, each exactly as a playbook version wrote it (also with a leading `- `); any other line is the user's
+RETIRED = ("Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.",
+           "Reusable lessons (rules, workflows, tools another project could use) go to the playbook.")
+INSTR_FILES = ("CLAUDE.md", "AGENTS.md")
 RULE = re.compile(r"^- ([A-Z]{2})(\d{1,2})( HARD)? WHEN (.+?) -> (.+)\. Why: (.+)\.$")
 VERIFIED = re.compile(r"(?<![A-Za-z])verified \d{4}-\d{2}-\d{2}")
 UNVERIFIED = re.compile(r"(?<![A-Za-z])unverified:")
 PLACEHOLDER = re.compile(r"\{\{[A-Z_]*\}\}")
-ADOPT = "run `<playbook>/bin/new-project <folder> --adopt`"
+ADOPT = ("run `<playbook>/bin/new-project <folder> --adopt` (a project already set up: `python3 "
+         "<playbook>/bin/update-project <folder>`)")
+UPDATE = ("run `python3 <playbook>/bin/update-project <folder>`: it shows each difference, `--take <id>` uses the new "
+          "line, and a line you keep stays yours")
 MAX_TEXT = 2_000_000
 
 
@@ -62,10 +75,80 @@ def read_lines(path):
         return None
 
 
-def pattern_of(template_line):
-    """A template line as a regex: placeholders match any text, trailing space ignored."""
+def pattern_of(template_line, extended=False):
+    """A template line as a regex: placeholders match any text, trailing space ignored; extended: the whole line
+    followed by white space and more text also matches (a block line the user added to)."""
     parts = re.split(r"(\{\{[A-Z_]+\}\})", template_line.rstrip())
-    return re.compile("^" + "".join(".+?" if PLACEHOLDER.fullmatch(p) else re.escape(p) for p in parts) + "$")
+    return re.compile("^" + "".join(".+?" if PLACEHOLDER.fullmatch(p) else re.escape(p) for p in parts)
+                      + (r"(?:\s.*)?$" if extended else "$"))
+
+
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def outside_fences(lines):
+    """(index, line) of each line not inside a fenced code block; the fence lines themselves are left out."""
+    fence = None
+    for i, l in enumerate(lines):
+        m = FENCE.match(l)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+                continue
+            yield i, l
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not l[m.end():].strip():
+            fence = None
+
+
+def is_retired(line):
+    """A retired stamp line exactly as a playbook version wrote it, also with a leading `- `."""
+    s = line.rstrip()
+    return (s[2:] if s.startswith("- ") else s) in RETIRED
+
+
+def instruction_file(root):
+    """The project's instruction file that holds (or gets) the playbook block: the first of CLAUDE.md, AGENTS.md
+    with a `Playbook (defaults):` line outside code blocks; else the first that exists; else CLAUDE.md."""
+    for rel in INSTR_FILES:
+        lines = read_lines(os.path.join(root, rel)) or []
+        if any(l.startswith(("Playbook (defaults):", "- Playbook (defaults):")) for _, l in outside_fences(lines)):
+            return rel
+    return next((rel for rel in INSTR_FILES if os.path.lexists(os.path.join(root, rel))), INSTR_FILES[0])
+
+
+CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+IMPORT_AGENTS = re.compile(r"^@(?:\./|\.\./)?AGENTS\.md\s*$")
+
+
+def claude_skips_agents(root):
+    """With the block in AGENTS.md: the file an agent program that reads CLAUDE.md files reads instead of it (a CLAUDE.md, .claude/CLAUDE.md or
+    CLAUDE.local.md that exists, is not a link to AGENTS.md and imports it on no line of its own), else None.
+    Such a program reads AGENTS.md only when none of those exists, or through such an import."""
+    agents = os.path.join(root, "AGENTS.md")
+    found = [r for r in CLAUDE_FILES if os.path.lexists(os.path.join(root, r))]
+    for rel in found:
+        p = os.path.join(root, rel)
+        if os.path.normcase(os.path.realpath(p)) == os.path.normcase(os.path.realpath(agents)):
+            return None
+        if any(IMPORT_AGENTS.match(l.strip()) for _, l in outside_fences(read_lines(p) or [])):
+            return None
+    return found[0] if found else None
+
+
+def hook_state(text):
+    """True when route-gate is a pre-tool hook command in this settings text, False when not, None when the text is
+    not a JSON object (bin/route-gate --install refuses such a file)."""
+    import json
+    try:
+        cfg = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    hooks = cfg.get("hooks") if isinstance(cfg.get("hooks"), dict) else {}
+    pre = hooks.get("PreToolUse") if isinstance(hooks.get("PreToolUse"), list) else []
+    return any("route-gate" in str(h.get("command", "")) for e in pre if isinstance(e, dict)
+               for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else []) if isinstance(h, dict))
 
 
 def is_heading(line):
@@ -88,6 +171,7 @@ def git(proj, *args):
 class Project:
     def __init__(self, root, new):
         self.root, self.new = root, new
+        self.instr = instruction_file(root)
         missing = [p for p in ["CLAUDE.md"] + COMPARED if not os.path.isfile(os.path.join(TPL, p))]
         if missing:
             raise Setup("templates missing in %s: %s" % (TPL, ", ".join(missing)))
@@ -136,54 +220,65 @@ class Project:
                 return "the adoption plan is approved"
         raise Fail("get the user's approval of the plan, then add the line `Approved: <date>`", rel + ":1")
 
+    def at(self, i):
+        return "%s:%d" % (self.instr, i + 1)
+
     def a3(self):
-        lines = self.need("CLAUDE.md")
-        hits = [(i, l) for i, l in enumerate(lines) if l.startswith("Playbook (defaults): ")]
+        lines = self.need(self.instr)
+        hits = [(i, l) for i, l in outside_fences(lines) if l.startswith("Playbook (defaults): ")]
         if len(hits) != 1:
             if not hits:
-                raise Fail("add the playbook block to CLAUDE.md: " + ADOPT, "CLAUDE.md:1")
-            raise Fail("keep exactly one `Playbook (defaults):` line in CLAUDE.md: " + ADOPT,
-                       "CLAUDE.md:%d" % (hits[1][0] + 1))
+                raise Fail("add the playbook block to %s: %s" % (self.instr, ADOPT), self.at(0))
+            raise Fail("keep exactly one `Playbook (defaults):` line in %s: %s" % (self.instr, UPDATE),
+                       self.at(hits[1][0]))
         i, l = hits[0]
         path = l[len("Playbook (defaults): "):].split(" — ")[0].strip().strip("`").strip()
         full = os.path.join(self.root, os.path.expanduser(path))
         if not path or not (os.path.isfile(os.path.join(full, "CORE.md"))
                             and os.path.isdir(os.path.join(full, "patterns"))):
             raise Fail("correct the path on the `Playbook (defaults):` line: no playbook (CORE.md and "
-                       "patterns/) at %s" % (path or "<empty>"), "CLAUDE.md:%d" % (i + 1))
-        return "CLAUDE.md names an existing playbook folder"
+                       "patterns/) at %s" % (path or "<empty>"), self.at(i))
+        return "%s names an existing playbook folder" % self.instr
 
     def a4(self):
-        lines = self.need("CLAUDE.md")
-        for i, l in enumerate(lines):
-            if l in RETIRED or l.startswith(RETIRED_PREFIX):
-                raise Fail("remove the retired stamp line: " + ADOPT, "CLAUDE.md:%d" % (i + 1))
-        got = [(i, l) for i, l in enumerate(lines) if l.startswith("Playbook ")]
-        want = [pattern_of(b) for b in self.block]
+        lines = self.need(self.instr)
+        body = list(outside_fences(lines))
+        for i, l in body:
+            if is_retired(l):
+                raise Fail("remove the retired stamp line: " + UPDATE, self.at(i))
+        got = [(i, l) for i, l in body if l.startswith("Playbook ")]
+        want = [pattern_of(b, extended=True) for b in self.block]
         for k in range(max(len(got), len(want))):
             if k >= len(got) or k >= len(want) or not want[k].match(got[k][1]):
-                at = got[k][0] + 1 if k < len(got) else (got[-1][0] + 1 if got else 1)
-                raise Fail("the `Playbook ` lines differ from the current template: " + ADOPT, "CLAUDE.md:%d" % at)
-        return "the playbook block in CLAUDE.md is current"
+                at = got[k][0] if k < len(got) else (got[-1][0] if got else 0)
+                raise Fail("the `Playbook ` lines differ from the current template: " + UPDATE, self.at(at))
+        return "the playbook block in %s is current" % self.instr
 
     def a12(self):
-        lines = self.need("CLAUDE.md")
-        for i, l in enumerate(lines):
+        lines = self.need(self.instr)
+        skip = claude_skips_agents(self.root) if self.instr == "AGENTS.md" else None
+        if skip:
+            raise Fail("the agent program reads %s and not AGENTS.md, which holds the playbook block, so its sessions load no "
+                       "playbook rules: add the line `@AGENTS.md` to %s (%s)" % (skip, skip, UPDATE), skip + ":1")
+        for i, l in outside_fences(lines):
             for m in re.finditer(r"(?<![\w`])@(\S+?/CORE\.md)(?![\w.])", l):
                 target = os.path.join(self.root, os.path.expanduser(m.group(1)))
                 if os.path.isfile(target):
-                    return "CLAUDE.md loads the playbook's CORE.md (@-import)"
+                    return "%s loads the playbook's CORE.md (@-import)" % self.instr
                 raise Fail("the @-import names no file: correct it to `@<playbook>/CORE.md` (no spaces in the path)",
-                           "CLAUDE.md:%d" % (i + 1))
-        at = next((i + 1 for i, l in enumerate(lines) if l.startswith("Playbook (defaults): ")), 1)
+                           self.at(i))
+        at = next((i for i, l in outside_fences(lines) if l.startswith("Playbook (defaults): ")), 0)
         raise Fail("load the core rules into every session: put `@<playbook>/CORE.md` on the `Playbook (defaults):` "
-                   "line (%s)" % ADOPT, "CLAUDE.md:%d" % at)
+                   "line (%s)" % UPDATE, self.at(at))
 
     def a13(self):
         rel = os.path.join(".claude", "settings.local.json")
-        text = "\n".join(self.lines(rel) or [])
-        if "route-gate" in text:
+        state = hook_state("\n".join(self.lines(rel) or []))
+        if state:
             return "route-gate is the pre-tool hook (.claude/settings.local.json)"
+        if state is None:
+            raise Fail("make .claude/settings.local.json a JSON object, then switch the routing hook on: run "
+                       "`python3 <playbook>/bin/route-gate --install <folder>`", rel.replace(os.sep, "/") + ":1")
         raise Fail("switch the routing hook on: run `python3 <playbook>/bin/route-gate --install <folder>`",
                    rel.replace(os.sep, "/") + ":1")
 
@@ -311,13 +406,13 @@ class Project:
             raise Skip("git is not available")
         if ign.returncode == 0:
             raise Skip("agent/ is ignored on purpose")
-        st = git(self.root, "status", "--porcelain", "--", "CLAUDE.md", "agent", ":(exclude)agent/review/runs")
+        st = git(self.root, "status", "--porcelain", "--", self.instr, "agent", ":(exclude)agent/review/runs")
         if st is None or st.returncode != 0:
             raise Skip("git status does not run here: %s" % ((st.stderr.strip().splitlines() or ["?"])[0] if st else "?"))
         if st.stdout.strip():
             first = st.stdout.splitlines()[0][3:].strip().strip('"')
-            raise Fail("commit CLAUDE.md and agent/ (`git status` lists uncommitted changes)", first + ":1")
-        return "CLAUDE.md and agent/ are committed"
+            raise Fail("commit %s and agent/ (`git status` lists uncommitted changes)" % self.instr, first + ":1")
+        return "%s and agent/ are committed" % self.instr
 
 
 def load_stages():
@@ -343,7 +438,7 @@ def squash(s):
 
 
 CHECKS = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14"]
-TEMPLATE_CHECKS = ["a3", "a4", "a5", "a12", "a13"]  # what bin/new-project --adopt repairs; --templates runs only these
+TEMPLATE_CHECKS = ["a3", "a4", "a5", "a12", "a13"]  # what bin/update-project repairs; --templates runs only these
 
 
 def main(argv):

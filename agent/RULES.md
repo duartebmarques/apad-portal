@@ -1,5 +1,6 @@
 # RULES — the user's standing rules and permissions for this project; they override the playbook. One line each: `- WHEN <situation> -> <action>.` or `- allowed: <action>`
 - allowed: this project's sessions develop the playbook: its development clone is the nested agentic-pipeline-playbook/ folder; they commit and push there under its CONTRIBUTING.md, after its reviewer stage.
+- allowed: git push --force-with-lease to your own topic branch of this project's repositories.
 - RU1 WHEN you run what opens a port -> start it plainly: nothing listens on 1024 or above. Check: `APAD_TEST_NET` is unset (D109).
 - RU2 WHEN you commit -> its code passed the whole selftest; unfinished: a `wip:` subject on a topic branch, never main.
 - RU3 WHEN a check wants a record (`.git/apad-*`) -> only the selftest writes it.

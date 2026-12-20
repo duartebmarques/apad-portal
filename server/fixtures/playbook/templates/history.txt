@@ -1,0 +1,43 @@
+# history.txt — fingerprints of templates/project in every playbook version, oldest first; written by bin/stamp-history (do not edit), read by update-project (in bin/)
+retired-line Session start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.
+retired-line Reusable lessons (rules, workflows, tools another project could use) go to the playbook.
+version 1 feat(playbook): rules, routing, tools and templates
+file agent/KNOWN_ISSUES.md 42vu776uukhcif2d
+file agent/LEARNINGS.md 2nubvjwwccktuxqg
+file agent/PIPELINE.md lgvpnz7qkcgast2c
+file agent/README.md 5x53katpksutv75l
+file agent/RULES.md pfdqgbw32grvptuz
+file agent/STATUS.md gvwva6c3q6zrjttw
+file agent/TOOLS.md q7g2pgtxq73i77h2
+file agent/ideas/BACKLOG.md viupbscapnobow7z
+file agent/results.csv uohgzi7ctuh5mjyi
+file agent/review/REVIEW_PROMPT.md yn2ncd4dnmenpfek
+file agent/review/runs/.gitignore eqfd4djx2lugwyka
+first agent/KNOWN_ISSUES.md 7ldby3fq3aqr2hue
+first agent/LEARNINGS.md c3rw7a7krkgr6mlz
+first agent/PIPELINE.md rwle6dmsuwhn7ncl
+first agent/README.md msus5r3axtpf6tss
+first agent/RULES.md ahuzbe5gxzukpnia
+first agent/STATUS.md 2umxlzineqxzow3a
+first agent/TOOLS.md fircgmf7jhme3wko
+first agent/ideas/BACKLOG.md ygpp4irtpkyjatm6
+first agent/results.csv vmlcrecvrja6r6co
+first agent/review/REVIEW_PROMPT.md q23e2a5afoygpr7x
+first agent/review/runs/.gitignore nbeirqhlwf7toquy
+block Playbook (defaults): yy4o7o7g7r3xxrrh
+block Playbook missing: 6jvmpnykdwky4xf7
+block Playbook state: ayf6oofdta27kf5f
+version 2 docs(core): CLAUDE.md loads the core rules from CORE.md; README.md is for people
+block Playbook (defaults): asj3dw7ytpfdrmhm
+version 3 docs(templates): the stamped stage map sends README.md to docs and product
+file agent/PIPELINE.md vu5xal5tw2q5yk4o
+first agent/PIPELINE.md c34ymnnhat733hzi
+version 4 docs(templates): the stage map anchors README.md and adds CHANGELOG.md
+file agent/PIPELINE.md ddixl5ojkrvc337r
+version 5 docs(templates): LEARNINGS.md names the proposal; trims for room undone
+file agent/LEARNINGS.md pbpfsdmyjfx34mbx
+file agent/PIPELINE.md 5lf3vqwkh3fdty6a
+first agent/LEARNINGS.md rsy54w6st52yls2h
+first agent/PIPELINE.md rwle6dmsuwhn7ncl
+version 6 current
+block Playbook state: t3hvj34jm2yt2422

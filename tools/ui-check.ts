@@ -490,7 +490,7 @@ try {
     rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
   }
 
-  // ---- D96: the project against its git server — the launch dialog's line, the chip, Bring up to date ----
+  // ---- D96: the project against its git server — the launch dialog's line, the chip, Get newer code ----
   {
     await p1.waitFor(`[...document.querySelectorAll('#projects button.item')].some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
     await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='gitproj').click(); 0`);
@@ -498,7 +498,7 @@ try {
     await shot(p1, "launch-git-behind");
     await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
     const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
-    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Bring up to date fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
+    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get newer code fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
       JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
     await p1.ev(`document.getElementById('launch').close(); 0`);
     pushOther("second from the other device");
@@ -507,12 +507,12 @@ try {
     const chipBehind = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='↓1' && c.classList.contains('warn')})()`, 15000);
     await shot(p1, "session-git-behind");
     await p1.ev(`document.getElementById('git-chip').click(); 0`);
-    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Bring up to date')`, 5000);
-    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Bring up to date').click(); 0`);
+    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
+    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
     const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
     const chipOk = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='✓ git' && c.classList.contains('ok')})()`, 15000);
-    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Bring up to date, which asks first while Claude works there, then fast-forwards (D96)",
+    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
       chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, t: await p1.ev(`document.getElementById('topnote').textContent`) }));
     await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
     await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
@@ -773,6 +773,81 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const removed = await until(() => !existsSync(unitDir) || !require("node:fs").readdirSync(unitDir).some((n: string) => n.toLowerCase().startsWith("apad-")), WINU ? 20000 : 4000);
   const sl = existsSync(shimLog) ? readFileSync(shimLog, "utf8") : "";
   check("APAD menu: start-with-this-computer toggle installs + removes a user service (redirected home, shimmed systemctl)", enabled && removed && (WINU || (/--user enable apad-/.test(sl) && /--user disable apad-/.test(sl))), sl.slice(-200));
+  { // D125 Port requests on this device: hidden on this stand-in computer; staged answers for Android's Linux terminal's
+    const PF = await import("../server/portfilter"), J = JSON.stringify, N = "Port requests on this device (D125)";
+    const hidden = await p1.ev(`document.getElementById('pf-box').hidden`);
+    // __pfDrop: answers to lose; __pfLose: presses to lose; __pfInfo: what /api/info says of this machine
+    const stub = `(()=>{const f=window.__pfFetch=window.fetch;window.__pf=window.__pf||${J({ state: "off", ports: [7717], sentence: PF.SENTENCE.off })};window.__pfSent=[];window.__pfDrop=window.__pfDrop||0;window.__pfLose=0;window.__pfErr=0;window.__pfHold=0;window.__pfGo=()=>{}; // __pfHold: answers wait for __pfGo()
+      const cut=()=>Promise.reject(new TypeError('Failed to fetch'));
+      window.fetch=async(u,o)=>{if(String(u)!=='/api/port-filter')return f(u,o);const asked=JSON.stringify(window.__pf);if(o&&o.method==='POST'){window.__pfSent.push(o.body);if(window.__pfLose){window.__pfLose--;return cut()}if(window.__pfErr){window.__pfErr--;return new Response(JSON.stringify({error:'The last change is still being made; try again in a few seconds.'}),{status:409})}}else{if(window.__pfHold)await new Promise((r)=>{window.__pfGo=r});if(window.__pfDrop){window.__pfDrop--;return cut()}}
+        return new Response(asked,{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+    await p1.ev(stub);
+    const stage = (state: keyof typeof PF.SENTENCE, more: object = {}) => p1.ev(`window.__pf=${J({ state, ports: [7717], sentence: PF.SENTENCE[state], ...more })}; 1`);
+    const open = async () => { await p1.ev(`(()=>{const m=document.getElementById('menu');if(m.open)m.close();document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=computer]').click();return 1})()`); };
+    const card = async () => JSON.parse(String(await p1.ev(`(()=>{const g=(i)=>document.getElementById(i),seen=(i)=>!!g(i).getClientRects().length,b=g('pf-go'),x=g('pf-box');return JSON.stringify({shown:seen('pf-box'),badge:g('pf-badge').textContent,text:g('pf-state').textContent,title:x.querySelector('h4').firstChild.textContent.trim(),bold:g('pf-state').querySelector('b').textContent,result:seen('pf-result')?g('pf-result').textContent:'',button:seen('pf-go')?b.textContent:'',primary:b.className==='primary',off:b.disabled,cut:seen('pf-cut'),all:x.innerText,first:x.innerText.indexOf(g('pf-state').textContent)<x.innerText.indexOf('Android asks “')})})()`)));
+    const says = (t: string, ms = 6000) => p1.waitFor(`document.getElementById('pf-state').textContent===${J(t)}`, ms), results = (t: string, ms = 6000) => p1.waitFor(`document.getElementById('pf-result').getClientRects().length>0&&document.getElementById('pf-result').textContent===${J(t)}`, ms);
+    // state -> the word beside the title, the button ("" = none), the main one or not, whether a press cuts the page
+    const want = { off: ["Off", "Stop the questions", true, true], on: ["On", "Allow the questions again", false, true], waiting: ["Almost on", "Cancel", false, false], "needs-admin": ["Not possible here", "", null, false], ineffective: ["Off", "Try again", false, true], stuck: ["Needs attention", "Try again", true, true], differs: ["Needs attention", "Switch to this APAD", true, true] } as const, wrong: unknown[] = [];
+    for (const [state, [badge, label, main, cut]] of Object.entries(want) as [keyof typeof want, readonly [string, string, boolean | null, boolean]][]) { await stage(state); await open(); await says(PF.SENTENCE[state]); const c = await card(), plain = c.all.replaceAll(PF.ANDROID_ASKS, "");
+      if (!c.shown || c.title !== "Stop Android's questions" || !c.text.startsWith(c.bold) || (c.bold !== c.text && !c.bold.endsWith(".")) || c.badge !== badge || c.text !== PF.SENTENCE[state] || c.button !== label || (label && (c.off || c.primary !== main)) || c.cut !== cut || !c.first || !c.all.includes(PF.ANDROID_ASKS) || /\d{4}|systemd|sudo|service|wrapper|\bports?\b/i.test(plain)) wrong.push({ state, c }); await shot(p1, `port-requests-${state}`); }
+    check(`${N}: no card on another machine; each state comes first, with its word, and the one button that fits it (none where a press cannot work); a press that cuts the page is announced; Android's question in its own words, no other developer's word`, hidden === true && !wrong.length, J({ hidden, wrong }));
+    await stage("off"); await open(); await says(PF.SENTENCE.off);
+    await stage("working"); await p1.click("#pf-go"); await says(PF.SENTENCE.working); const busy = await card();
+    await p1.ev(`window.__pfDrop=2; 1`); await stage("on"); const done = await results("Done: the questions have stopped.", 8000), on = await card();
+    await stage("off"); await p1.click("#pf-go"); const undone = await results("Done: everything is as it was before."); const sent = await p1.ev(`window.__pfSent.join(' ')+' '+window.__pfDrop`);
+    check(`${N}: the button switches it on and off; while it works there is no button, and the page finds the end by itself although its connection was cut meanwhile, and says the result`, !busy.button && done === true && undone === true && on.text === PF.SENTENCE.on && sent === '{"on":true} {"on":false} 0', J({ busy, on, done, undone, sent }));
+    await stage("stuck"); await open(); await says(PF.SENTENCE.stuck); await stage("off"); await p1.click("#pf-go"); await results("Done: everything is as it was before."); const retry = await p1.ev(`window.__pfSent.at(-1)`);
+    check(`${N}: "Try again" after a failed undo asks for the undo, not for the switch`, retry === '{"on":false}', String(retry));
+    // the press itself is cut off, or refused
+    const raw = async () => /Failed to fetch|abort|TypeError/i.test((await card()).all);
+    await p1.ev(`window.__pfLose=1;window.__pfDrop=1; 1`); await p1.click("#pf-go"); const cutSaid = await p1.waitFor(`/^This page lost its connection before APAD answered/.test(document.getElementById('pf-state').textContent)`, 4000), raw1 = await raw(); const nothing = await results("Nothing has changed. Press the button again."), again = await card();
+    await p1.ev(`window.__pfErr=1; 1`); await p1.click("#pf-go"); const refused = await results("The last change is still being made; try again in a few seconds."), back = await card();
+    // refused while it waits: what is at work then ends, and the card finds it by itself (the looks come after at most 3 s)
+    await stage("waiting"); await open(); await says(PF.SENTENCE.waiting); await p1.ev(`window.__pfErr=1; 1`); await p1.click("#pf-go"); const refused2 = await results("The last change is still being made; try again in a few seconds."); await stage("on"); const found = await says(PF.SENTENCE.on, 8000), after = await card();
+    check(`${N}: a press refused while it waits does not end the asking: the card turns to on by itself, and the refusal's words go`, refused2 === true && found === true && after.badge === "On" && after.result === "", J({ refused2, found, after })); await stage("off"); await open(); await says(PF.SENTENCE.off);
+    check(`${N}: a press whose answer is cut off never shows the browser's own error: the card asks on and says that nothing has changed; a refusal is said in APAD's words; the button works again after both`, cutSaid === true && !raw1 && nothing === true && again.button === "Stop the questions" && !again.off && refused === true && !back.off, J({ cutSaid, raw1, nothing, again, refused, back }));
+    // the connection is down while the card is open
+    await p1.ev(`window.__pfDrop=1; 1`); await open(); const off = await p1.waitFor(`/^APAD is not answering/.test(document.getElementById('pf-state').textContent)`, 4000), o = await card(); const live = await says(PF.SENTENCE.off, 8000);
+    check(`${N}: with APAD out of reach the card says so, offers no button and finds the way back by itself`, off === true && o.badge === "Not connected" && !o.button && live === true, J({ off, o, live }));
+    // the 10 s between two looks is cut short here; two answers in a row fail (the connection is down for a moment)
+    await p1.ev(`(()=>{const t=window.__pfTimeout=window.setTimeout;window.setTimeout=(f,ms,...a)=>t(f,ms===10000||ms===3000?150:ms,...a);return 1})()`);
+    await stage("waiting"); await open(); await says(PF.SENTENCE.waiting); await p1.ev(`window.__pfDrop=2; 1`); await p1.waitFor(`window.__pfDrop===0`, 4000);
+    await stage("on"); const went = await says(PF.SENTENCE.on, 4000), left = await p1.ev(`window.__pfDrop`); await p1.ev(`window.setTimeout=window.__pfTimeout; 1`);
+    await stage("waiting", { cut: true }); await open(); await p1.waitFor(`document.getElementById('pf-go').textContent==='Allow the questions again'`, 4000); const live1 = await card();
+    check(`${N}: waiting while an earlier filter is in effect: the press is named as what it does, and announced as cutting the page`, live1.button === "Allow the questions again" && live1.cut === true, J(live1));
+    // the time without a connection counts, as this page saw it: not the time since the press, nor the time a phone slept
+    // (the 10 s and 1 s between two looks are cut short from before the press on, so the first look after the wait is one of them; how many answers were lost says where the page is)
+    const GONE = "This page has had no connection for over a minute.", UNDER = "The switch is under way: this page has lost its connection for about 10 seconds and comes back by itself. The result then shows here."; await stage("off"); await open(); await says(PF.SENTENCE.off);
+    await p1.ev(`(()=>{const t=window.__pfT2=window.setTimeout;window.setTimeout=(f,ms,...a)=>t(f,ms===10000||ms===1000?150:ms,...a);return 1})()`); await stage("waiting"); await p1.click("#pf-go"); await says(PF.SENTENCE.waiting);
+    await p1.ev(`(()=>{const n=window.__pfNow=Date.now;window.__pfSkip=300000;window.__pfTick=0;Date.now=()=>n.call(Date)+window.__pfSkip;const l=window.__pfTexts=[],e=document.getElementById('pf-state');window.__pfObs=new MutationObserver(()=>{if(l.at(-1)!==e.textContent)l.push(e.textContent)});window.__pfObs.observe(e,{childList:true,characterData:true,subtree:true});window.__pfDrop=1e6;return 1})()`);
+    await p1.waitFor(`window.__pfDrop<=1e6-2`, 6000); const early = (await card()).text; const lost = Number(await p1.ev(`window.__pfSkip+=600000; window.__pfDrop`)); await p1.waitFor(`window.__pfDrop<=${lost - 2}`, 6000); const slept = (await card()).text;
+    await p1.ev(`window.__pfTick=setInterval(()=>{window.__pfSkip+=7000},150); 1`); const gone1 = await says(GONE, 15000), g1 = await card(), list = await p1.ev(`[...document.querySelectorAll('#pf-steps li')].map((x)=>x.textContent).join(' | ')`);
+    await stage("on"); await p1.ev(`clearInterval(window.__pfTick);window.__pfDrop=0;Date.now=window.__pfNow;window.setTimeout=window.__pfT2; 1`); const home = await results("Done: the questions have stopped.", 8000), all = JSON.parse(String(await p1.ev(`window.__pfObs.disconnect();JSON.stringify(window.__pfTexts)`))).filter((t: string, i: number) => i || t !== PF.SENTENCE.waiting);
+    check(`${N}: the announced cut after a long wait is shown as that; "reload, close the Terminal" comes only after a minute without a connection, in steps, and goes once it is back`, /^The switch is under way/.test(early) && /^The switch is under way/.test(slept) && gone1 === true && g1.badge === "Not connected" && /^Reload this page\. \| If it does not load: close Android's Terminal .*ends APAD and every session/.test(String(list)) && home === true && J(all) === J([UNDER, GONE, PF.SENTENCE.on]), J({ early, slept, gone1, g1, list, home, all }));
+    // an answer asked for before the press comes after it
+    await stage("off"); await open(); await says(PF.SENTENCE.off); await p1.ev(`window.__pfGo=null;window.__pfHold=1; 1`); await open(); await p1.waitFor(`!!window.__pfGo`, 4000); await p1.ev(`window.__pfHold=0; 1`); await stage("working"); await p1.click("#pf-go"); await says(PF.SENTENCE.working);
+    await p1.ev(`window.__pfGo(); 1`); await Bun.sleep(300); const late = await card(); await stage("on"); const fine = await results("Done: the questions have stopped.", 8000);
+    check(`${N}: an answer asked for before the press is never taken as its result`, late.badge === "Switching" && late.result === "" && fine === true, J({ late, fine }));
+    await stage("stuck", { steps: PF.STUCK_STEPS }); await open(); await says(PF.SENTENCE.stuck); const steps = JSON.parse(String(await p1.ev(`JSON.stringify({steps:[...document.querySelectorAll('#pf-steps li')].map((x)=>[x.textContent,getComputedStyle(x).display]),bold:document.querySelectorAll('#pf-state b').length})`)));
+    await stage("on"); await open(); await says(PF.SENTENCE.on); const noSteps = await p1.ev(`document.getElementById('pf-steps').hidden`);
+    check(`${N}: a failed undo is one bold sentence and numbered steps, and no state after it keeps them`, J(steps) === J({ steps: PF.STUCK_STEPS.map((x) => [x, "list-item"]), bold: 1 }) && noSteps === true, J({ steps, noSteps }));
+    check(`${N}: while it waits for another program, an answer that fails does not end the asking: the card still turns to on by itself`, went === true && left === 0, J({ went, left }));
+    const lo = PF.leftOut([8032], 1); await stage("on", lo); await open(); const said = await p1.waitFor(`(()=>{const n=document.getElementById('pf-note'),m=document.getElementById('pf-more');return !!n.getClientRects().length&&n.textContent===${J(lo.note)}&&!!m.getClientRects().length&&!m.open&&document.getElementById('pf-detail').textContent===${J(lo.detail)}})()`, 4000);
+    await stage("on"); await open(); const quiet = await p1.waitFor(`document.getElementById('pf-note').hidden&&document.getElementById('pf-more').hidden`, 4000);
+    check(`${N}: what was left out of a record someone changed is said in the card, which ones behind "Which ones", and goes with it`, said === true && quiet === true, J({ said, quiet }));
+    await stage("unavailable"); await open(); const gone = await p1.waitFor(`document.getElementById('pf-box').hidden`, 4000);
+    check(`${N}: the card goes when the answer is that it is not needed here`, gone === true, String(gone));
+    // the page is loaded again after a press: a page of its own, whose answers are staged before its program runs
+    await p1.ev(`window.fetch=window.__pfFetch;document.getElementById('menu').close(); 1`);
+    const infoStub = `(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u)!=='/api/info')return r;const j=await r.json();j.portQuestions=true;return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+    const loads: string[] = []; const reload = async (press: object | null, hold = 0) => { const q = await b.page(String(await p1.ev(`location.origin`)) + "/", `${press ? `localStorage.setItem('apad.questions',${J(J(press))});` : `localStorage.removeItem('apad.questions');`}window.__pf=${J({ state: "on", ports: [7717], sentence: PF.SENTENCE.on })};${stub};${infoStub};window.__pfHold=${hold}`);
+      const t = Date.now(), ok = await q.waitFor(`/demo/.test(document.getElementById('projects').textContent)`, 30000); loads.push(`${ok} ${Date.now() - t} ms`); return q; };
+    const snap = (q: Page) => q.ev(`JSON.stringify({menu:document.getElementById('menu').open,page:document.getElementById('pf-box').closest('.m-page').hidden,box:document.getElementById('pf-box').hidden,badge:document.getElementById('pf-badge').textContent,dialogs:[...document.querySelectorAll('dialog[open]')].map((d)=>d.id),hold:window.__pfHold})`);
+    const now = Date.now(), r1 = await reload({ on: true, at: now - 8000 }); const opened = await r1.waitFor(`document.getElementById('menu').open&&document.getElementById('pf-result').getClientRects().length>0&&document.getElementById('pf-result').textContent==='Done: the questions have stopped.'`, 8000), kept = await r1.ev(`localStorage.getItem('apad.questions')`); await r1.close();
+    const r2 = await reload({ on: true, at: now - 3600e3 }); await Bun.sleep(800); const old = await r2.ev(`document.getElementById('menu').open`); await r2.close();
+    check(`${N}: a page loaded again after a press opens the card by itself with the result, once; an old press opens nothing`, opened === true && kept === null && old === false && loads.every((x) => x.startsWith("true")), J({ opened, kept, old, loads }));
+    const r3 = await reload(null, 1); await r3.ev(`document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=computer]').click(); 1`); const reading = await r3.waitFor(`document.getElementById('pf-box').getClientRects().length>0&&document.getElementById('pf-badge').textContent==='Checking'&&!document.getElementById('pf-go').getClientRects().length`, 8000), was = await snap(r3); await r3.ev(`window.__pfHold=0;window.__pfGo(); 1`); const then = await r3.waitFor(`document.getElementById('pf-badge').textContent==='On'`, 8000); await r3.close();
+    check(`${N}: while the state is being read the card says so, without a button`, reading === true && then === true, J({ reading, then, was, loads })); }
   // the doctor task ended → task wording + "Check again" (QE-05/14)
   await p1.ev(`document.getElementById('menu').close(); 0`);
   const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
@@ -1012,6 +1087,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
+  await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   await (await import("./ui-check-update")).updatePageChecks({ b, tmp, check, shot });

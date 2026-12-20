@@ -8,12 +8,12 @@
 // verified) into runtime/next/, proven by a self-check (this APAD started on it: terminal, server, an answer), and
 // only then used — from the NEXT start, never under a running server. The version before stays in runtime/previous/;
 // a start that fails on the new one goes back to it and that version is not tried again.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
-import { BUN_NAME, bunAsset, killTree, runQuiet, samePath, WIN } from "./os";
+import { BUN_NAME, bunAsset, killTree, runQuiet, samePath, tryLock, WIN } from "./os";
 import { testSwitch } from "./testswitch";
 
 export type Sys = "linux" | "windows";
@@ -84,9 +84,11 @@ function sweep(dir: string) {
 /** D79: runtime/next/<name> becomes runtime/<name>; the one it replaces is kept as runtime/previous/<name> (one step back). */
 function promote(dir: string, name: string) {
   const cur = join(runtimeDir(dir), name), nxt = join(runtimeDir(dir, "next"), name), prev = join(runtimeDir(dir, "previous"), name);
-  const to = versions(dir, "next")[name] ?? "";
-  if (existsSync(cur)) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev); renameSync(cur, prev); record(dir, name, versions(dir)[name] ?? "", "previous"); }
-  renameSync(nxt, cur); if (name === "bun") { try { chmodSync(cur, 0o755); } catch {} }
+  const to = versions(dir, "next")[name] ?? "", had = existsSync(cur);
+  if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev); renameSync(cur, prev); record(dir, name, versions(dir)[name] ?? "", "previous"); }
+  try { renameSync(nxt, cur); }
+  catch (e) { if (had) { renameSync(prev, cur); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
+  if (name === "bun") { try { chmodSync(cur, 0o755); } catch {} }
   record(dir, name, to); record(dir, name, null, "next");
 }
 const clearNext = (dir: string) => { try { rmSync(runtimeDir(dir, "next"), { recursive: true, force: true }); } catch {} };
@@ -156,11 +158,24 @@ export const pinnedHere = (dir = APAD_DIR): string => [dir, mainCheckout(dir)].m
 /** D126, a development checkout: the pinned Bun, for a run that counts only on it (the selftest). One that is already
  *  there is used; else the official release is downloaded like the keeper's, asked for its version, and put in place. A
  *  worktree's goes to the checkout it belongs to, so that its other worktrees find it, unless that one has a runtime or a
- *  pin of its own: another checkout's runtime is never replaced. No self-check: the selftest is one. */
+ *  pin of its own: another checkout's runtime is never replaced. No self-check: the selftest is one. Runs in several
+ *  worktrees take turns by one lock in the checkout they belong to: the second finds what the first fetched. */
 export async function fetchPinned(dir = APAD_DIR): Promise<{ bin: string; fetched: boolean } | { why: string }> {
-  const want = pinned(dir), there = pinnedHere(dir); if (there) return { bin: there, fetched: false };
+  const there = pinnedHere(dir); if (there) return { bin: there, fetched: false };
   if (!mayFetch()) return { why: "downloads are switched off" };
-  const main = mainCheckout(dir), to = main && pinned(main) === want && !existsSync(join(runtimeDir(main), BUN_NAME)) ? main : dir;
+  const main = mainCheckout(dir), lock = join(runtimeDir(main ?? dir), "fetch.lock"), until = Date.now() + FETCH_WAIT_MS;
+  let release: (() => void) | null = null;
+  try {
+    mkdirSync(dirname(lock), { recursive: true });
+    while (!(release = tryLock(lock))) { if (Date.now() > until) return { why: "another run is still fetching it" }; await Bun.sleep(200); }
+  } catch (e) { return { why: (e as Error).message.split("\n")[0] }; }
+  const beat = setInterval(() => { try { utimesSync(lock, new Date(), new Date()); } catch {} }, 20000); // a lock older than two minutes counts as left behind
+  try { return await fetchUnderLock(dir, main); } finally { clearInterval(beat); release(); }
+}
+const FETCH_WAIT_MS = 15 * 60_000; // longer than one download may take
+async function fetchUnderLock(dir: string, main: string | null): Promise<{ bin: string; fetched: boolean } | { why: string }> {
+  const want = pinned(dir), there = pinnedHere(dir); if (there) return { bin: there, fetched: false }; // fetched by the run this one waited for
+  const to = main && pinned(main) === want && !existsSync(join(runtimeDir(main), BUN_NAME)) ? main : dir;
   try {
     const e = await fetchBun(THIS, true, want, to, "next"); if (e) return { why: e };
     const got = saysVersion(join(runtimeDir(to, "next"), BUN_NAME)); if (got !== want) { clearNext(to); return { why: got ? `the download is Bun ${got}` : "the download does not start on this computer" }; }

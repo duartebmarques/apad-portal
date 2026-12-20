@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""lock: take, check and release named locks and the machine-wide hold; one verdict line.
+
+usage: python3 lock take <name> --limit SECS [--owner LABEL] [--pid PID] [--wait SECS] [-- COMMAND ...]
+       python3 lock check <name>
+       python3 lock release <name> [--owner LABEL] [--pid PID] [--force]
+       python3 lock hook [<name>] [--tools NAME,...]   (pre-tool hook; default name: hold)
+<name>   a bare name (`build`, `hold`) means <locks folder>/<name>.lock; a name with / or \\ is a file path.
+         The hold is the lock named `hold`: while it is valid, no agent on this machine starts a heavy job.
+Locks folder: $PLAYBOOK_LOCK_DIR, else locks/ in the folder agentic-pipeline-playbook of the user's
+configuration folder (%APPDATA% on Windows, else $XDG_CONFIG_HOME, else .config in the home folder).
+A lock is a folder holding one file, named for its owner alone (<PID>-<start>-<random>), with one line
+`pid=<PID> start=<unix seconds> limit=<seconds> owner=<label>`. It is stale only when start + limit has passed
+AND process PID is not running; a stale lock counts as free, and so does an empty folder (what a release cut short
+leaves). Each step is one operation of the file system with one winner, also where there are no hard links (exFAT):
+  taken       the folder is written in full beside the lock, then renamed to its name: refused while a file is there;
+  taken over  the stale owner's file is deleted by its own name, which no later owner has, then the empty folder;
+  released    the same, by the own name.
+An older version of this tool wrote a single file with that line: it counts as held or stale in the same way, and an
+older version prints ERROR, never OK, for a folder (its hook then allows the call: update every copy in use).
+take     takes a free or stale lock: of any number of takers one wins. With COMMAND: runs it with the lock held
+         (PID = this process), releases it when it ends, and exits with the command's exit code.
+         Without COMMAND: PID = --pid, else the calling process; release it yourself.
+         --wait SECS: retry a BUSY verdict until free, at most SECS seconds.
+release  release only a lock you took: it deletes the lock when it is stale, or names the --owner or
+         --pid you took it with (default PID: the calling process); otherwise BUSY. --force deletes
+         another owner's lock: only when the user says so.
+Verdict lines and exit codes (take without COMMAND, check, release):
+  lock: OK — <what>       exit 0: taken, free (or stale) or released
+  lock: BUSY — <holder>   exit 1: held (by another owner, for release); start nothing it covers
+  lock: ERROR — <why>     exit 2: bad usage or the check itself failed; never a pass
+hook     reads the pending tool call as JSON on standard input (`tool_name`, `tool_input.command`). While
+         the lock is valid it blocks every shell command and the helper-launch tools named by --tools
+         (exact names, default Agent,Task,Workflow): reason on standard error, exit 2 (the usual pre-tool
+         hook protocol). Allowed: a whole command that is only `lock check|hook ...` or `lock release ...`
+         without --force (no `take`, no chaining), a command that starts with `HOLD_OVERRIDE=1 `
+         (emergency override: only to stop or repair, and report it), any tool without a `command` field
+         that is not listed, and every tool whose name contains Stop, Kill or Cancel. Exit 0 = allow; any
+         failure of the hook itself allows the call. Run it as the project's pre-tool hook command,
+         matching the shell tool and the helper-launch tools. Standard library only; Linux and Windows.
+"""
+import json, os, random, re, secrets, subprocess, sys, time
+
+HELPER_TOOLS = "Agent,Task,Workflow"
+STOP_TOOL = re.compile(r"(?i)stop|kill|cancel")
+# a whole command that only runs this tool's check, hook or release (never take, never chained)
+_W = r"""[^\s;&|`$()<>"'\\]"""   # one word character that is no shell separator, quote or escape
+_P = r"""[^\s;&|`$()<>"']"""       # the same inside a path (backslash allowed)
+SELF_CALL = re.compile(rf"""^\s*(?:"?{_P}*python3?(?:\.exe)?"?[ \t]+(?:-[BEIOSsu]+[ \t]+)*)?"?{_P}*lock(?:\.py)?"?[ \t]+"""
+                       rf"""(check|hook|release)(?:[ \t]+{_W}+)*[ \t]*$""")
+OVERRIDE = "HOLD_OVERRIDE=1 "
+
+
+class Usage(Exception):
+    pass
+
+
+def lock_dir():
+    named = os.environ.get("PLAYBOOK_LOCK_DIR")
+    if named:
+        return named
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "agentic-pipeline-playbook", "locks")
+
+
+def path_of(name):
+    if not name:
+        raise Usage("a lock name is required")
+    return name if ("/" in name or "\\" in name) else os.path.join(lock_dir(), name + ".lock")
+
+
+def alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.GetLastError() == 5   # access denied: it exists
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259   # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+OWNER = re.compile(r"^(\d+)-(\d+)-[0-9a-f]{16}$")   # the file in a lock's folder: <PID>-<start>-<random>
+WRITING = 10   # seconds an old-format file without a line may still be in the making: its taker wrote it after creating it
+
+
+def parse(text):
+    return dict(kv.split("=", 1) for kv in text.split() if "=" in kv)
+
+
+def look(path):
+    """-> None when nothing is there, else (kind, name, fields): ("folder", the owner's file, its line), ("empty", None,
+    {}) or ("file", None, its line), the last for a lock of an older version of this tool."""
+    for tries in range(100):
+        if tries:
+            time.sleep(0.02)
+        try:
+            names = os.listdir(path)
+        except FileNotFoundError:
+            return None
+        except NotADirectoryError:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    return "file", None, parse(f.read())
+            except FileNotFoundError:
+                return None
+            except (IsADirectoryError, PermissionError) as e:   # replaced by a folder meanwhile, or (Windows) going
+                err = e
+                continue
+        except PermissionError as e:   # Windows: being deleted at this moment
+            err = e
+            continue
+        name = next((n for n in names if OWNER.match(n)), None)
+        if name is None:
+            if names:   # never emptied: it may be a folder of the user's, named by mistake
+                raise Usage(f"{path} is a folder that is no lock (it holds {names[0]})")
+            return "empty", None, {}
+        try:
+            with open(os.path.join(path, name), encoding="utf-8", errors="replace") as f:
+                fields = parse(f.read())
+        except (FileNotFoundError, NotADirectoryError, PermissionError) as e:   # released at this moment: look again
+            err = e
+            continue
+        pid, start, _ = name.split("-")
+        return "folder", name, {"pid": pid, "start": start, **fields}
+    raise err
+
+
+def read_lock(path):
+    """-> dict of the fields, {} for an unreadable or empty lock, None when there is none."""
+    seen = look(path)
+    return None if seen is None else seen[2]
+
+
+def judge(path, seen):
+    """What look() saw -> ("free" | "stale" | "held", description)"""
+    if seen is None:
+        return "free", f"{path} is not held"
+    kind, _, f = seen
+    if kind == "empty":
+        return "stale", f"{path} is stale (an empty folder, left by a release)"
+    if kind == "file" and "pid" not in f:
+        try:
+            fresh = abs(time.time() - os.path.getmtime(path)) < WRITING
+        except OSError:
+            fresh = True   # it changed this moment
+        if fresh:
+            return "held", f"{path} held by a taker that is still writing it"
+    try:
+        pid, start, limit = int(f.get("pid", "0")), float(f.get("start", "0")), float(f.get("limit", "0"))
+    except ValueError:
+        pid, start, limit = 0, 0.0, 0.0   # malformed: treated as an old lock of a dead process
+    age = time.time() - start
+    if age > limit and not alive(pid):
+        return "stale", f"{path} is stale (pid {pid} not running, {age:.0f}s > limit {limit:.0f}s)"
+    return "held", f"{path} held by pid {pid} ({f.get('owner', '-')}) for {age:.0f}s of limit {limit:.0f}s"
+
+
+def state(path):
+    """-> ("free" | "stale" | "held", description)"""
+    return judge(path, look(path))
+
+
+def unlink(path):
+    """Delete a file that may be gone already. A folder in its place stays."""
+    end = time.monotonic() + 2
+    while True:
+        try:
+            return os.remove(path)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return
+        except PermissionError:
+            if os.path.isdir(path):   # what a folder gives on Windows and macOS
+                return
+            if os.name != "nt" or time.monotonic() > end:
+                raise
+            time.sleep(0.02)   # Windows: another process reads it at this moment
+
+
+def delete(path, seen):
+    """Delete exactly the lock look() saw; a folder put in its place meanwhile stays (a stale file: clear_stale)."""
+    kind, name, _ = seen
+    if kind == "file":
+        return unlink(path)   # never a lock of this version: that is a folder
+    if name:
+        unlink(os.path.join(path, name))
+    try:
+        os.rmdir(path)   # refused while it holds a file: then it is another owner's
+    except OSError:
+        pass
+
+
+def clear_stale(path, seen):
+    """Delete the stale lock look() saw. A file is an older version's: its takers delete and create it again under the
+    same name, so it goes only under the mutex they use, and only if it is still stale there."""
+    if seen[0] != "file":
+        return delete(path, seen)
+    mutex = path + ".take"
+    try:
+        os.close(os.open(mutex, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except OSError:
+        try:   # a taker that died inside the mutex leaves it; it is never held for seconds
+            if time.time() - os.path.getmtime(mutex) > 30:
+                os.remove(mutex)
+        except OSError:
+            pass
+        return
+    try:
+        seen = look(path)
+        if seen and seen[0] == "file" and judge(path, seen)[0] == "stale":
+            delete(path, seen)
+    finally:
+        try:
+            unlink(mutex)
+        except OSError:
+            pass
+
+
+def discard(folder):
+    """Delete a folder a taker wrote and did not put in place."""
+    try:
+        for n in os.listdir(folder):
+            if OWNER.match(n):
+                os.remove(os.path.join(folder, n))
+        os.rmdir(folder)
+    except OSError:
+        pass
+
+
+def sweep(path):
+    """Delete what takers of this lock that were killed half-way left beside it."""
+    parent, prefix = os.path.dirname(os.path.abspath(path)), os.path.basename(path) + ".new-"
+    for n in os.listdir(parent):
+        m = re.fullmatch(r"(\d+)-[0-9a-f]{16}", n[len(prefix):]) if n.startswith(prefix) else None
+        if m and not alive(int(m.group(1))):
+            discard(os.path.join(parent, n))
+
+
+def try_take(path, pid, limit, owner):
+    st, desc = state(path)
+    if st == "held":
+        return False, desc
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    sweep(path)
+    start, own = int(time.time()), f"{path}.new-{os.getpid()}-{secrets.token_hex(8)}"
+    t0, tries = time.monotonic(), 0
+    try:
+        os.mkdir(own)
+        with open(os.path.join(own, f"{pid}-{start}-{secrets.token_hex(8)}"), "x", encoding="utf-8") as fh:
+            fh.write(f"pid={pid} start={start} limit={int(limit)} owner={owner}\n")
+        while True:
+            try:
+                os.rename(own, path)   # the one step that takes the lock
+                return True, f"took {path} (pid {pid}, limit {int(limit)}s)"
+            except OSError as e:
+                err = e
+            seen = look(path)
+            st, desc = judge(path, seen)
+            if st == "held":
+                return False, desc
+            if st == "stale":
+                clear_stale(path, seen)
+            # refused though nothing holds it: another taker is at work or, on Windows, a program has the folder open
+            tries, spent = tries + 1, time.monotonic() - t0
+            if spent > 10 or (tries >= 50 and spent > 2):
+                if seen is None:
+                    raise err
+                return False, f"{path} could not be taken (it changed while trying)"
+            if tries > 2:
+                time.sleep(random.uniform(0.005, 0.025))
+    finally:
+        discard(own)
+
+
+def release(path, pid=None):
+    """Internal release after a command run under the lock: only when the lock still names `pid`."""
+    seen = look(path)
+    if seen is None:
+        return f"{path} was not held"
+    if pid is not None and seen[2].get("pid") != str(pid):
+        return f"{path} now belongs to pid {seen[2].get('pid')}: left in place"
+    delete(path, seen)
+    return f"released {path}"
+
+
+def release_cmd(args):
+    name, owner, pid, force = None, None, None, False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--force":
+            force, i = True, i + 1
+            continue
+        if a in ("--owner", "--pid"):
+            if i + 1 >= len(args):
+                raise Usage(f"{a} needs a value")
+            v, i = args[i + 1], i + 2
+            if a == "--pid":
+                try:
+                    pid = int(v)
+                except ValueError:
+                    raise Usage(f"--pid: not a number: {v}")
+            else:
+                owner = re.sub(r"\s+", "_", v) or "-"
+            continue
+        if a.startswith("-") or name is not None:
+            raise Usage(f"unexpected argument: {a}")
+        name, i = a, i + 1
+    path = path_of(name)
+    seen = look(path)
+    if seen is None:
+        return f"lock: OK — {path} was not held", 0
+    f, (st, desc) = seen[2], judge(path, seen)
+    mine = (f.get("pid") == str(pid if pid is not None else os.getppid())
+            or (owner is not None and owner != "-" and f.get("owner") == owner))
+    if st == "held" and not mine and not force:
+        return f"lock: BUSY — {desc}; not yours: release only a lock you took", 1
+    if st == "stale":
+        clear_stale(path, seen)
+        st2, desc = state(path)
+        if st2 == "stale":   # an older version's file whose mutex another taker holds, or left
+            return f"lock: OK — {desc}: it counts as free, and the next taker clears it", 0
+    else:
+        delete(path, seen)
+    return f"lock: OK — released {path}" + (" (forced)" if st == "held" and not mine else ""), 0
+
+
+def take(args):
+    name, limit, owner, pid, wait, cmd = None, None, "-", None, 0.0, []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            cmd = args[i + 1:]
+            break
+        if a in ("--limit", "--owner", "--pid", "--wait"):
+            if i + 1 >= len(args):
+                raise Usage(f"{a} needs a value")
+            v = args[i + 1]
+            i += 2
+            try:
+                if a == "--limit":
+                    limit = float(v)
+                elif a == "--pid":
+                    pid = int(v)
+                elif a == "--wait":
+                    wait = float(v)
+                else:
+                    owner = re.sub(r"\s+", "_", v) or "-"
+            except ValueError:
+                raise Usage(f"{a}: not a number: {v}")
+            continue
+        if a.startswith("-") or name is not None:
+            raise Usage(f"unexpected argument: {a}")
+        name = a
+        i += 1
+    if limit is None or limit <= 0:
+        raise Usage("take needs --limit SECS (> 0)")
+    path = path_of(name)
+    if cmd and pid is not None:
+        raise Usage("--pid is only for take without a command")
+    if pid is not None and pid <= 0:
+        raise Usage(f"--pid: not a process id: {pid}")
+    holder = os.getpid() if cmd else (pid if pid is not None else os.getppid())
+    t0 = time.time()
+    while True:
+        ok, desc = try_take(path, holder, limit, owner)
+        if ok or time.time() - t0 >= wait:
+            break
+        time.sleep(min(5.0, max(0.5, wait - (time.time() - t0))))
+    if not ok:
+        return f"lock: BUSY — {desc}", 1
+    if not cmd:
+        return f"lock: OK — {desc}", 0
+    try:
+        rc = subprocess.run(cmd).returncode
+    except OSError as e:
+        print(f"lock: ERROR — cannot start {cmd[0]}: {type(e).__name__}", flush=True)
+        rc = 2
+    finally:
+        release(path, holder)
+    return None, rc
+
+
+def hook(args):
+    name, tools = None, HELPER_TOOLS
+    i = 0
+    while i < len(args):
+        if args[i] == "--tools" and i + 1 < len(args):
+            tools, i = args[i + 1], i + 2
+        else:
+            name, i = (args[i] if name is None else name), i + 1
+    helpers = {t.strip().lower() for t in tools.split(",") if t.strip()}
+    path = path_of(name or "hold")
+    try:
+        call = json.loads(sys.stdin.read() or "{}")
+        if not isinstance(call, dict):
+            return 0
+        st, desc = state(path)
+        if st != "held":
+            return 0
+        tool = str(call.get("tool_name", ""))
+        if STOP_TOOL.search(tool):
+            return 0
+        ti = call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
+        command = ti.get("command")
+        if isinstance(command, str):
+            c = command.lstrip()
+            if c.startswith(OVERRIDE):
+                return 0
+            m = SELF_CALL.match(c)
+            if m and not (m.group(1) == "release" and "--force" in c):
+                return 0
+        elif tool.lower() not in helpers:
+            return 0
+        print(f"lock: BUSY — {desc}. Heavy tools are blocked while it holds; wait, or for an emergency stop "
+              f"or repair start the command with `{OVERRIDE}` and report it.", file=sys.stderr, flush=True)
+        return 2
+    except Exception as e:   # a broken hook must not stop all work
+        fault_record(e)
+        print(f"lock: hook could not decide ({type(e).__name__}); allowed", file=sys.stderr)
+        return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "hook":
+        return hook(rest)
+    try:
+        if cmd == "take":
+            line, code = take(rest)
+        elif cmd == "release":
+            line, code = release_cmd(rest)
+        elif cmd == "check":
+            if len(rest) != 1:
+                raise Usage(f"{cmd} takes exactly one name")
+            st, desc = state(path_of(rest[0]))
+            line, code = (f"lock: BUSY — {desc}", 1) if st == "held" else (f"lock: OK — {desc}", 0)
+        else:
+            raise Usage(f"unknown command {cmd} (take, check, release, hook)")
+    except Usage as e:
+        line, code = f"lock: ERROR — usage: {e} (see --help)", 2
+    except Exception as e:   # a crash must never look like a verdict
+        fault_record(e)
+        line, code = f"lock: ERROR — {type(e).__name__}: {' '.join(str(e).split())}", 2
+    if line:
+        print(line, flush=True)
+    return code
+
+
+def fault_record(e):
+    """With $PLAYBOOK_FAULT_DIR set: one crash record there, written by bin/report-defect. Never raises."""
+    import os
+    if not os.environ.get("PLAYBOOK_FAULT_DIR"):
+        return
+    try:
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        sys.dont_write_bytecode = True
+        here = os.path.dirname(os.path.abspath(__file__))
+        loader = SourceFileLoader("report_defect", os.path.join(here, "report-defect"))
+        mod = module_from_spec(spec_from_loader("report_defect", loader))
+        loader.exec_module(mod)
+        mod.crash(e, os.path.basename(__file__))
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    sys.exit(main(sys.argv[1:]))

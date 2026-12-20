@@ -9,7 +9,7 @@ import { quietNetSelf, waitExit } from "../server/os";
 import { keepTree } from "./keep-tree";
 import { handMadeServerStarts, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
-import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, trimCache, type Job, type Run } from "./ci-ledger";
+import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, rerunSaved, trimCache, type Job, type Run } from "./ci-ledger";
 
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
@@ -130,6 +130,16 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
     check("repeat: --only all is the whole selftest (no --only passed on); --temp-length gives a temp path of that length", code === 0 && lt[lt.length - 1] === "repeat: 0/1 failed — the whole selftest, temp path of 120 characters" && seen === "-v 120", JSON.stringify([o, lt, seen])); }
   check("repeat: a count outside 1-50, an option without its value, a selection that is not phase names and an unknown argument are refused by name",
     rbad.every((r) => typeof r === "string") && /-n must be a whole number from 1 to 50/.test(String(rbad[0])) && /unknown argument "--count"/.test(String(rbad[5])), JSON.stringify(rbad));
+
+  { // ---- a rerun saves the failure first (D126, RU4), with a stand-in for the GitHub CLI ----
+    const dir = join(base, "reruns"), J = (o: object = {}) => JSON.stringify({ status: "completed", attempt: 2, jobs: [{ databaseId: 7, name: "linux", conclusion: "failure", steps: [] }, { databaseId: 8, name: "windows", conclusion: "success", steps: [] }], ...o });
+    const go = async (view: string, log: string | Error) => { const calls: string[] = []; let saved = false; try { const r = await rerunSaved(async (...a) => { calls.push(a.join(" ")); if (a[1] === "view") return view; if (a[0] === "api") { if (log instanceof Error) throw log; return log; } saved = existsSync(join(dir, "55-attempt-2.log")); return ""; }, "55", dir); return { calls, saved, r, why: "" }; } catch (e) { return { calls, saved, r: null, why: (e as Error).message }; } };
+    const ok = await go(J(), "2026-01-01T00:00:00Z FAIL planted check\n"), text = ok.r ? readFileSync(ok.r.file, "utf8") : ""; rmSync(dir, { recursive: true, force: true });
+    const no = [await go(J({ status: "in_progress" }), "x"), await go(J({ jobs: [] }), "x"), await go(J(), "\n"), await go(J(), new Error("HTTP 404"))];
+    check("ledger --rerun: the failed jobs' output is saved before the rerun, which names only them; a run still going, one without a failed job and one whose output is empty or cannot be had are not rerun",
+      ok.saved && ok.calls[ok.calls.length - 1] === "run rerun 55 --failed" && text === "linux\t\t2026-01-01T00:00:00Z FAIL planted check\nlinux\t\t\n" && !ok.calls.some((c) => c.includes("/8/")) && no.every((n) => n.why && !n.calls.some((c) => c.startsWith("run rerun"))), JSON.stringify({ ok, text, no }));
+    check("ledger --rerun takes one run id and nothing else", typeof parseArgs(["--rerun", "x"]) === "string" && typeof parseArgs(["--rerun", "5", "--json"]) === "string" && typeof parseArgs(["--rerun"]) === "string" && (parseArgs(["--rerun", "5"]) as any).rerun === "5");
+  }
 
   // ---- a test tool's server: started and awaited in one place ----
   const tools = Object.fromEntries(readdirSync(join(APAD_DIR, "tools")).filter((n) => n.endsWith(".ts")).map((n) => [n, readFileSync(join(APAD_DIR, "tools", n), "utf8")])), hand = handMadeServerStarts(tools);
