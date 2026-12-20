@@ -211,7 +211,7 @@ function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, {
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
 const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
-const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d),
+const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules,
   onChange: (e) => broadcast({ type: "project-update", project: e }) });
 /** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
 const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
@@ -773,6 +773,14 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
     if ("error" in r) return json({ error: r.error }, r.status);
     return json({ project: r.entry });
   }
+  if (p === "/api/project-update/save") { // Save my change: one commit of the files the project waits for, then its update
+    const pr = puProject(b?.path); if (pr instanceof Response) return pr;
+    const files = b.files;
+    if (!Array.isArray(files) || !files.length || files.length > 200 || !files.every((f: unknown) => typeof f === "string" && f.length > 0 && f.length < 300)) return json({ error: "files must be the list of files to save, as the project's state names them (unsaved)" }, 400);
+    const r = await pu.save(pr, files);
+    if ("changed" in r) return json({ error: "The files with changes are others than shown; they are shown again. Nothing was saved.", changed: true, project: r.entry }, 409);
+    return "error" in r ? json({ error: r.error }, r.status) : json({ saved: r.saved, project: r.entry });
+  }
   if (p === "/api/project-update/undo") {
     const pr = puProject(b?.path); if (pr instanceof Response) return pr;
     const r = await pu.undo(pr);
@@ -782,7 +790,7 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
     if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
     try { setConfigValues(CONFIG_PATH, "update_rules", [b.on ? "yes" : "no"], "Playbook"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
     cfg.updateRules = b.on; configState.mtime = -1; pollConfig();
-    if (b.on) void scanRules();
+    void scanRules(); // on: the updates due; off: each state's sentence said anew (no process for an unchanged project)
     return json({ auto: cfg.updateRules });
   }
   return null;

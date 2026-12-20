@@ -1409,7 +1409,7 @@
     const s = e.sentence || "";
     if (/no name and e-mail/.test(s)) return { label: "Set name and e-mail…", title: "The Health page's form for the name and e-mail saved with every change", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openGitIdForProjects(); } };
     if (/is gone \(moved or deleted\)/.test(s)) return { label: "Project folders…", title: "APAD menu → Settings: the folders APAD lists projects from", run: () => { for (const d of ["rules", "launch"]) if ($(d).open) $(d).close(); openMenu("settings"); } };
-    if (/cannot read its |is not saved as plain text/.test(s)) return { label: "Open folder", title: "Opens the project's folder in your file manager", run: async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: e.path }) }); } catch {} } };
+    if (e.cause === "unreadable") return { label: "Open folder", title: "Opens the project's folder in your file manager", run: async () => { try { await api("/api/projects/open", { method: "POST", body: JSON.stringify({ path: e.path }) }); } catch {} } };
     return null;
   }
   async function openGitIdForProjects() { await openMenu("health"); showGitId("playbook"); $("gitid-global").checked = true; $("gitid-scope").textContent = "Name and e-mail saved with every change on this computer, also in your projects (the rules updates record themselves with them)."; }
