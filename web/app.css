@@ -368,7 +368,8 @@ body:not(.has-session) #keys, body:not(.has-session) #keys-toggle, body:not(.has
 body.has-notice #rail-toggle { position: relative; }
 body.has-notice #rail-toggle::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 #home-warn { display: none; margin-top: 12px; border-color: var(--warn2); color: var(--warn); }
-#home-pb { margin-top: 12px; border-color: var(--warn2); color: var(--warn); } #home-pb[hidden] { display: none; } /* desktop too (D124) */
+#home-pb { margin-top: 12px; border-color: var(--warn2); color: var(--warn); } #home-pb[hidden] { display: none; } #home-pb.calm { border-color: var(--field); color: var(--fg); }
+@media (min-width: 721px) { #home-pb { display: none; } } /* the sidebar beside it says the same there (D124) */
 @media (max-width: 720px) { #home-warn:not([hidden]), #home-pb:not([hidden]) { display: block; } }
 body.offline #size-hint { display: none; }
 .u-limit { flex-basis: 100%; color: var(--bad); font-weight: 600; }
@@ -696,16 +697,23 @@ dialog#artview [hidden] { display: none !important; }
 .rd-chip { display: inline-block; border: 1px solid var(--line2); color: var(--dim); border-radius: 3px; padding: 0 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; }
 /* amber only where the user is needed (D124 (j)); waiting grey; will update / updating calm */
 .rd-need .rd-chip, .rd-chip.rd-need { border-color: var(--warn); color: var(--warn); } .rd-need .rd-why { color: var(--fg); }
+/* a failure red, an update that only waits for a click plain */
+.rd-bad .rd-chip, .rd-chip.rd-bad { border-color: var(--bad); color: var(--bad); } .rd-bad .rd-why { color: var(--fg); }
+.rd-ready .rd-chip, .rd-chip.rd-ready { border-color: var(--field); color: var(--fg); }
+#rail li.proj .tag.rd-ok { flex: none; margin: 0 2px 0 0; padding: 0 4px; color: var(--dim); font-size: 11px; line-height: 1.5; white-space: nowrap; } #rail li.proj .tag.rd-ok:hover { color: var(--fg); background: var(--hover); }
+#rail li.proj .rd-acts { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 5px 20px; font-size: 11.5px; color: var(--dim); }
+#rail li.proj .rd-now { color: var(--fg); font-size: 11.5px; text-decoration: underline; padding: 1px 2px; border-radius: 4px; } #rail li.proj .rd-now:hover { background: var(--hover); }
+#rail li.proj .rules-due:has(+ .rd-acts) { padding-bottom: 1px; }
 .rd-wait .rd-chip, .rd-chip.rd-wait { border-style: dashed; }
 .rd-why { color: var(--dim); }
 #rail li.proj .rules-doing { flex-basis: 100%; padding: 0 12px 5px 20px; font-size: 11.5px; color: var(--dim); font-style: italic; }
 #rail li.proj .rules-done { flex-basis: 100%; display: flex; align-items: center; gap: 2px; padding: 0 6px 4px 14px; font-size: 11.5px; color: var(--dim); }
 #rail li.proj .rules-done button { color: var(--dim); padding: 2px 6px; border-radius: 4px; font-size: 11.5px; }
 #rail li.proj .rules-done button:hover { color: var(--fg); background: var(--hover); }
-#rail li.proj .rules-done .rd-undo { text-decoration: underline; }
+#rail li.proj .rules-done .rd-what { text-align: left; } #rail li.proj .rules-done .rd-undo { text-decoration: underline; }
 #rail li.proj .rules-done .rd-x { margin-left: auto; }
 #rules-note { margin: 6px 8px; padding: 6px 8px; border: 1px solid var(--warn2); border-radius: 5px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#rules-note p { margin: 0; flex-basis: 100%; color: var(--warn); line-height: 1.35; }
+#rules-note p { margin: 0; flex-basis: 100%; color: var(--warn); line-height: 1.35; } #rules-note.calm { border-color: var(--field); } #rules-note.calm p { color: var(--fg); }
 #rules #rules-fail[hidden], #rules #rules-result[hidden], #rules-note[hidden], #launch-rules[hidden], #rules-fail[hidden], #rules-result[hidden], #pbm-maint[hidden] { display: none; }
 #launch-rules { margin: 4px 0 10px; font-size: 13px; }
 #launch-rules .lr-text { margin: 0 0 4px; }
@@ -728,11 +736,12 @@ dialog#rules::backdrop { background: #0008; }
 #rules .rx { margin: 4px 0; } #rules .rx small { color: var(--dim); }
 #rules .rx pre { margin: 2px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 40vh; overflow: auto; }
 #rules .rx-old pre { border-left: 3px solid var(--line2); } #rules .rx-new pre { border-left: 3px solid var(--accent); } #rules .rx-neutral pre { border-left: 3px solid var(--line2); }
-#rules .ri-loses { margin: 6px 0 2px; font-size: 12px; color: var(--fg); }
+#rules .rg-path, #rules .rr-path { border-left: 3px solid var(--field); padding-left: 8px; overflow-wrap: anywhere; } #rules .rg-save .ri-sub li { margin: 4px 0; overflow-wrap: anywhere; } #rules .rules-saved { font-weight: 600; }
 #rules .rg-sum { margin: 0 0 6px; font-size: 13px; } #rules .ri-sub { margin: 4px 0 0 18px; padding: 0; font-size: 12.5px; } #rules .ri-sub li { margin: 2px 0; }
 #rules #rules-btns { position: sticky; bottom: -14px; background: var(--panel); padding: 8px 0 2px; margin-top: 8px; border-top: 1px solid var(--line); }
 #pbm-msg { margin: 6px 0; } #pbm-msg[hidden] { display: none; }
-#rules .ri-opts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; } #rules .ri-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+#rules .ri-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; } #rules .ri-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; border: 1px solid var(--line2); border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+#rules .ri-opt:has(input:checked) { border-color: var(--accent); } #rules .ri-opt input { margin: 2px 0 0; flex: none; } #rules .ri-opt b { color: var(--fg); } #rules .ri-opt small { display: block; color: var(--dim); font-size: 12px; line-height: 1.4; margin-top: 2px; }
 #rules .row { display: flex; flex-wrap: wrap; gap: 8px; } #rules .row.end { justify-content: flex-end; margin-top: 12px; }
 #rules button { border: 1px solid var(--field); border-radius: 4px; padding: 6px 10px; }
 #rules button:hover:not(:disabled) { background: var(--hover); }
@@ -747,7 +756,7 @@ dialog#rules::backdrop { background: #0008; }
 #menu .pbm-rules li { padding: 3px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px; }
 #menu .pbm-rules li > span:last-child.dim { flex: 1 1 auto; text-align: left; }
 #menu .pbm-rules .pr-n { font-weight: 600; margin-right: 4px; }
-#menu .pbm-rules li.pr-need .pr-n { color: var(--warn); }
+#menu .pbm-rules li.pr-choice .pr-n { color: var(--warn); } #menu .pbm-rules li.pr-error .pr-n { color: var(--bad); }
 #menu .pbm-rules .pr-go { border: 1px solid var(--field); border-radius: 4px; padding: 2px 8px; }
 #menu h4 { margin: 14px 0 4px; font-size: 13.5px; }
 #pbm-maint { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 12.5px; }
@@ -756,9 +765,10 @@ dialog#rules::backdrop { background: #0008; }
 @media (max-width: 720px), (pointer: coarse) {
   #rail li.proj .rules-due { min-height: 40px; }
   #rail li.proj .rules-done button { min-height: 44px; min-width: 44px; }
-  #rules .row.end { flex-direction: column-reverse; } #rules .row.end button, #rules #rules-fail button { width: 100%; min-height: 44px; }
+  #rail li.proj .tag.rd-ok, #rail li.proj .rd-now { min-height: 44px; min-width: 44px; }
+  #rail li.proj .rules-done .rd-undo { border: 1px solid var(--field); padding: 0 10px; text-decoration: none; color: var(--fg); }
+  #rules .row.end { flex-wrap: nowrap; gap: 6px; margin-top: 6px; } #rules #rules-btns { bottom: -12px; padding: 6px 0 10px; } #rules .row.end button { flex: 1 1 auto; min-height: 44px; padding: 4px 6px; } #rules #rules-fail button { width: 100%; min-height: 44px; } /* one row: the answers above stay in view */
   #rules .row button, #rules .ri-opt, #rules details > summary, #launch-rules button, #menu .pbm-rules .pr-go, #rules-note .banner-act { min-height: 44px; }
-  #rules .ri-opts { flex-direction: column; } #rules .ri-opt { min-height: 44px; }
   dialog#rules { width: calc(100vw - 16px); max-height: calc(100vh - 16px); padding: 12px; }
 }
 #launch-rules .lr-go { border-color: var(--warn2); color: var(--fg); font-weight: 600; }

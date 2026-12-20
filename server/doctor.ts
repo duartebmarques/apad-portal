@@ -107,7 +107,7 @@ else line(pbOk, "playbook", pbOk ? "in place" : playbookMissingMsg(), pbOk ? und
 if (pbOk && git && existsSync(join(pb, ".git"))) {
   // commits to the playbook (projects distilling lessons, the sync session) need an identity
   const id = run(["git", "-C", pb, "config", "--get", "user.email"]).out && run(["git", "-C", pb, "config", "--get", "user.name"]).out;
-  line(id ? true : "warn", "git id", id ? "set for saving playbook lessons" : "no name and e-mail for saving playbook lessons yet: lessons cannot be saved", id ? undefined : "form:git-identity:playbook");
+  line(id ? true : "warn", "git id", id ? "set for saving playbook lessons" : "no name and e-mail for saving playbook lessons yet: lessons, and the updates of projects' rules files, cannot be saved", id ? undefined : "form:git-identity:playbook");
 }
 if (git && existsSync(join(APAD_DIR, ".git"))) { // APAD's own commits (recording the playbook version)
   const id = run(["git", "-C", APAD_DIR, "config", "--get", "user.email"]).out && run(["git", "-C", APAD_DIR, "config", "--get", "user.name"]).out;

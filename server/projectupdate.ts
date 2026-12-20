@@ -745,7 +745,7 @@ export class ProjectUpdates {
   /** "Save my change" (D124 (k)): one commit on the current branch of exactly `files`, the files the project waits for as
    *  the page showed them, each as it is on disk; everything else staged or changed stays as it is, nothing is pushed.
    *  Then the waiting update follows at once (with automatic updating on, and not after an Undo). */
-  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number }> {
+  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; cause?: "identity" }> {
     return this.serial(p.path, async () => {
       const no = (why: string) => ({ error: `Your change was not saved: ${why}`, status: 409 });
       const ch = playbookFor(p.path, this.o.pb()); if (!ch.pb) return no("APAD does not update this project's rules files, so there is nothing it waits for.");
@@ -759,7 +759,7 @@ export class ProjectUpdates {
       if (!branch) return no(`${p.name} is on no branch at the moment (it shows an older or single version), and a change saved there is easily lost. Switch it to a branch first (a session there can do that), then save your change.`);
       if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "has" : "have"} a conflict from combining two versions. Settle it first (a session there can do that), then save your change.`);
       if (this.o.busy?.(p.path)) return no(`a session in ${p.name} is in the middle of a turn and may still be changing files. Try again when it has finished.`);
-      if (!(await hasIdentity(p.path))) return no("git has no name and e-mail on this computer yet. Set them once in Health (Set name and e-mail…), then save your change.");
+      if (!(await hasIdentity(p.path))) return { ...no("git has no name and e-mail on this computer yet. Set them once in Health (Set name and e-mail…), then save your change."), cause: "identity" as const };
       const c = await commitPaths(p.path, j.unsaved, `chore: save changes to ${names}\n\nSaved from APAD at the user's request (Save my change); only: ${j.unsaved.join(", ")}`, this.scratch, true);
       if (!c.commit && !c.same) return { error: (c.note ?? "Your change was not saved: git made no commit.").replace(/git program\.$/, "git program. Try again in a moment."), status: 409 };
       return { ok: true as const, saved: { files: j.unsaved, branch }, entry: await this.refreshNow(p, { force: true, auto: this.auto() }).catch((e) => this.threw(p, e)) };
