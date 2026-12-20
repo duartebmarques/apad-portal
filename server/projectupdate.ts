@@ -174,7 +174,15 @@ function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
   return { ...env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
     GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: NO_HOOKS, ...extra };
 }
-async function git(dir: string, args: string[], extra: Record<string, string> = {}) { return run(["git", ...(await repoGuard(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: 30_000 }); }
+/** The overrides for what a folder's own git settings name (R10-11), read once for the calls of one step: reading them
+ *  starts git programs of its own, and one commit here is some twenty calls. */
+const guards = new Map<string, { at: number; args: Promise<string[]> }>();
+function guardOf(dir: string): Promise<string[]> {
+  const g = guards.get(dir); if (g && Date.now() - g.at < 2_000) return g.args;
+  for (const [k, v] of guards) if (Date.now() - v.at >= 2_000) guards.delete(k);
+  const args = repoGuard(dir); guards.set(dir, { at: Date.now(), args }); return args;
+}
+async function git(dir: string, args: string[], extra: Record<string, string> = {}) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: 30_000 }); }
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
 async function tool(pb: string, args: string[], timeout = 60_000) {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
