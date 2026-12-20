@@ -69,7 +69,7 @@ try {
     const u = new URL(req.url), p = u.pathname; seen.push(`${p}${u.search} ${req.headers.get("authorization") ?? "-"}`);
     const j = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
     let m = p.match(/^\/repos\/([^/]+\/[^/]+)\/releases\/latest$/); if (m && latest[m[1]]) return j({ tag_name: latest[m[1]] });
-    if (p === "/repos/test-owner/demo/actions/workflows") return j({ workflows: [{ id: 1, path: ".github/workflows/good.yml" }, { id: 2, path: ".github/workflows/manual.yml" }] });
+    if (p === "/repos/test-owner/demo/actions/workflows") return j({ workflows: [{ id: 1, path: ".github/workflows/good.yml" }, { id: 2, path: ".github/workflows/manual.yml" }, { id: 3, path: ".github/workflows/repeat.yml" }, { id: 4, path: ".github/workflows/pr.yml" }] });
     m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: runs[Number(m[1])] ? [runs[Number(m[1])]] : [] });
     m = p.match(/^\/repos\/test-owner\/demo\/actions\/runs\/(\d+)\/jobs$/); if (m) return j({ jobs: [{ name: "a (ubuntu-24.04)", check_run_url: `https://x/check-runs/${m[1]}0` }] });
     if (/\/check-runs\/\d+\/annotations$/.test(p)) return j(notes);
@@ -92,6 +92,15 @@ try {
   runs[1] = run(13, g.head, null);
   const o5 = await tool(g.d, ENV, "--release");
   check("release: the run for HEAD still running → refused", o5.code === 1 && /still running/.test(o5.out), o5.out);
+  { // a diagnostic run (repeat.yml) measures a failure rate: red on HEAD is its purpose and never stops a release; any other hand-started workflow red on HEAD does
+    const rp = repoWith("repeat", { "good.yml": GOOD, "repeat.yml": MANUAL, "pr.yml": MANUAL });
+    runs = { 1: run(14, rp.head, "success"), 3: run(31, rp.head, "failure"), 4: run(41, "2".repeat(40), "failure") };
+    const a = await tool(rp.d, ENV, "--release"), line = await tool(rp.d, ENV, "--online");
+    runs[3] = run(32, rp.head, null); const b = await tool(rp.d, ENV, "--release");
+    runs[4] = run(42, rp.head, "failure"); const c = await tool(rp.d, ENV, "--release");
+    check("release: a red or still running repeat.yml run on HEAD does not stop it (--online still names it); a red pr.yml run on HEAD does",
+      a.code === 0 && b.code === 0 && /repeat\.yml.*is red/.test(line.out) && c.code === 1 && /pr\.yml.*the latest run is red/.test(c.out) && !/repeat\.yml/.test(c.out), [a, line, b, c].map((x) => x.out).join(" | "));
+  }
   const before = seen.length; const o6 = await tool(g.d, { APAD_NO_FETCH: "1" }, "--online");
   check("a test run (APAD_NO_FETCH, no stand-in): the online part is skipped and says so; nothing is asked", o6.code === 0 && /online part skipped/.test(o6.out) && seen.length === before, o6.out);
   api.stop(true);
