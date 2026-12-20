@@ -228,12 +228,14 @@ async function cmdOpen(): Promise<number> {
 // ---- the runtimes (D77: the folder always carries Bun for Linux and Windows; server/runtimes.ts) ----
 export { fetchBun } from "./runtimes";
 
+/** A runtime file as a message names it: by its place in this folder, or whole when it is another checkout's (a worktree). */
+const runtimeName = (bin: string) => (samePath(bin, join(RUNTIME, BUN_NAME)) ? `runtime/${BUN_NAME}` : bin);
 async function cmdVendor(a: string[]): Promise<number> {
   if (a.includes("--with-claude")) { say("apad: Claude Code is no longer carried in the APAD folder (D77): a computer without it gets Anthropic's official installer on the first start."); return 2; }
   const R = await import("./runtimes");
   if (R.pinHint() && kind(APAD_DIR) === "dev") { // D126: a checkout is tested on the pinned Bun, so that one is fetched, not this one copied
     const r = await R.fetchPinned(); if ("why" in r) { say(`apad: FAIL — Bun ${R.pinned()} could not be fetched: ${r.why}`); return 1; }
-    say(`apad: runtime/${BUN_NAME} = Bun ${R.pinned()}, the version this APAD is tested on${r.fetched ? " (checksum verified)" : ""}`); return 0;
+    say(`apad: ${runtimeName(r.bin)} = Bun ${R.pinned()}, the version this APAD is tested on${r.fetched ? " (checksum verified)" : ""}`); return 0;
   }
   const e = await R.vendorThis(); if (e) { say(`apad: FAIL — ${e}`); return 1; }
   say(`apad: runtime/${BUN_NAME} = Bun ${Bun.version} (${Math.round(statSync(join(RUNTIME, BUN_NAME)).size / 1e6)} MB), ${OS_NAME} ${process.arch}`);
@@ -259,7 +261,7 @@ async function cmdSelftest(a: string[]): Promise<number> {
   if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.includes("--list")) {
     const r = await R.fetchPinned();
     if ("why" in r) say(`apad: Bun ${R.pinned()} could not be fetched (${r.why}); ${R.pinHint()}`);
-    else { bun = r.bin; say(`apad: the selftest runs on Bun ${R.pinned()}, ${r.fetched ? "fetched into runtime/ (checksum verified)" : "from runtime/"}; this is ${Bun.version}`); }
+    else { bun = r.bin; say(`apad: the selftest runs on Bun ${R.pinned()}, ${r.fetched ? `fetched into ${runtimeName(r.bin)} (checksum verified)` : `from ${runtimeName(r.bin)}`}; this is ${Bun.version}`); }
   }
   return testSub("server/selftest.ts", a, false, bun);
 }

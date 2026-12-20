@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { redact } from "../server/redact";
-import { pinHint } from "../server/runtimes";
+import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
 
 export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null }
@@ -100,20 +100,24 @@ const RUN = process.platform === "win32" ? "apad.cmd selftest" : "./apad selftes
 /** Why the commit under way is refused, or null. */
 export function refusal(dir: string, message: string): string | null {
   const main = isMain(branchOf(dir)), isWip = (subject: string) => /^wip:/i.test(subject);
-  if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "") && !main) return null;
-  const tree = treeOf(dir, false), r = resultFor(dir, tree), head = git(dir, ["log", "-1", "--format=%s", "HEAD"]);
+  if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "")) return main ? `Refused (D126): on main unfinished work is never committed. Run \`git switch -c <topic branch>\` and commit there: the change, staged or not, comes along, and the \`wip:\` subject passes.` : null;
+  const tree = treeOf(dir, false), r = resultFor(dir, tree), head = git(dir, ["log", "-1", "--format=%s", "HEAD"]), onWip = head.ok && isWip(head.out);
   // no code differs from HEAD (documents, the playbook's pointer): HEAD's code was judged when it was committed. Not so
   // when HEAD is a `wip:` commit: a commit on it, or an amend of it, under a normal subject would pass its code as tested
-  const sameAsHead = () => head.ok && !isWip(head.out) && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
-  if (r?.result === "pass" || sameAsHead()) { // the documents were not part of a run: what the selftest asks of them is asked here
+  const sameAsHead = r?.result !== "pass" && head.ok && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
+  if (r?.result === "pass" || (sameAsHead && !onWip)) { // the documents were not part of a run: what the selftest asks of them is asked here
     const docs = docProblems(inTree(dir, tree));
     return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 600)}. Solve that, then commit again.` : null;
   }
-  const why = r ? `the newest selftest of this code failed (${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""})`
-    : "no whole selftest has passed on the code of this commit";
+  const failed = r ? `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""}` : "";
+  const hint = pinHint(dir), bun = hint && !pinnedHere(dir) ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""; // the run takes a pinned Bun that is there, or fetches it, unless it cannot
+  if (sameAsHead && !main) { // the cause is the commit below, not this change: say so, and both ways on
+    const h = need(dir, ["log", "-1", "--format=%h", "HEAD"]);
+    return `Refused (CO13): this change adds no code, but the code it stands on, the \`wip:\` commit ${h}, ${r ? `failed its newest selftest (${failed})` : "never passed a whole selftest"}. ${bun}Either start this subject with \`wip:\` too, or ${r ? "fix that code, " : ""}run \`${RUN}\` once and commit again.`;
+  }
+  const why = r ? `the newest selftest of this code failed (${failed})` : "no whole selftest has passed on the code of this commit";
   const todo = r ? `Fix it, run \`${RUN}\` and commit again` : `Run \`${RUN}\` in a checkout holding exactly this change, then commit again`;
-  const hint = pinHint(dir); // a clone whose only Bun is another version: the run fetches the right one itself, unless it cannot
-  return `Refused (CO13): ${why}. ${hint ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""}${todo}${main ? "; on main unfinished work is never committed" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
+  return `Refused (CO13): ${why}. ${bun}${todo}${main ? "; unfinished work goes on a topic branch (`git switch -c <topic branch>`), with a subject that starts with `wip:`" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
 }
 
 if (import.meta.main) {

@@ -61,7 +61,7 @@ try {
   check("a commit of documents alone passes in a fresh clone where no selftest ever ran: its code is HEAD's", d0.done && !existsSync(join(fresh, ".git", "apad-selftest")), d0.out);
   edit("server/new.ts", "export const a = 1;\n", fresh);
   const c0 = await commit("feat: a", [], fresh);
-  check("no selftest ran → a code commit is refused, saying what to do in one sentence", !c0.done && /Refused \(CO13\): no whole selftest has passed on the code of this commit\. Run `.*selftest` in a checkout holding exactly this change, then commit again; on main unfinished work is never committed\./.test(c0.out), c0.out);
+  check("no selftest ran → a code commit is refused, saying what to do in one sentence", !c0.done && /Refused \(CO13\): no whole selftest has passed on the code of this commit\. Run `.*selftest` in a checkout holding exactly this change, then commit again; unfinished work goes on a topic branch \(`git switch -c <topic branch>`\), with a subject that starts with `wip:`\./.test(c0.out), c0.out);
 
   // ---- results of the real selftest ----
   await G("config", "core.hooksPath", "tools/githooks"); await G("switch", "-q", "-c", "feat/x");
@@ -114,11 +114,13 @@ try {
   check("the playbook's pointer alone passes without a run of its own (the selftest cannot see it)", (await commits()) === n8 + 1, c8.out);
   edit("server/new.ts", "export const a = 5;\n"); const c8w = await commit("wip: untested"), am = await G("commit", "-q", "--amend", "-m", "feat: done"), subj = (await G("log", "-1", "--format=%s")).out.trim();
   edit("agent/STATUS.md", "# STATUS\non a wip\n"); const onWip = await commit("docs: on a wip"); await G("reset", "-q", "--hard");
-  check("a `wip:` commit amended under a normal subject is refused, and so is a normal commit of documents on top of it: its code was never tested", c8w.done && am.code !== 0 && subj === "wip: untested" && !onWip.done && /no whole selftest/.test(am.out) && /no whole selftest/.test(onWip.out), am.out + onWip.out);
+  check("a `wip:` commit amended under a normal subject is refused, and so is a normal commit of documents on top of it: its code was never tested; the text names that commit as the cause and both ways on", c8w.done && am.code !== 0 && subj === "wip: untested" && !onWip.done && [am.out, onWip.out].every((o) => /this change adds no code, but the code it stands on, the `wip:` commit [0-9a-f]{7,}, never passed a whole selftest\. Either start this subject with `wip:` too, or run `.*selftest` once and commit again\./.test(o)), am.out + onWip.out);
   const wt = join(base, "wt"); await G("worktree", "add", "-q", "-b", "feat/wt", wt); edit("server/wt.ts", "export {};\n", wt); const cw0 = await commit("feat: wt", [], wt); await selftest(wt); const cw1 = await commit("feat: wt", [], wt);
   check("a worktree: refused before its run, accepted after it, and the result is shared with the main checkout", !cw0.done && cw1.done && storeOf(wt) === storeOf(src), cw0.out + cw1.out);
   await G("switch", "-q", "main"); edit("server/m.ts", "export {};\n"); const cm = await commit("wip: on main");
-  check("`wip:` on main is refused", !cm.done && /on main unfinished work is never committed/.test(cm.out), cm.out);
+  const sw = await G("switch", "-q", "-c", "feat/moved"), cm2 = await commit("wip: on main"); await G("switch", "-q", "main");
+  await selftest(src); edit("server/m.ts", "export {};\n"); await G("add", "-A"); await selftest(src); const cm3 = await commit("wip: tested"); // also when the code passed
+  check("`wip:` on main is refused with the one command that moves the change to a topic branch, and there it passes", !cm.done && /on main unfinished work is never committed\. Run `git switch -c <topic branch>` and commit there/.test(cm.out) && sw.code === 0 && cm2.done && !cm3.done, cm.out + cm2.out + cm3.out);
   await G("reset", "-q", "--hard"); const remote = join(base, "remote.git"); await run(["git", "init", "-q", "--bare", remote], base); await G("remote", "add", "o", remote);
   const pb = await G("push", "-q", "o", "feat/x"), pm = await G("push", "-q", "o", "feat/x:main");
   check("pushing a `wip:` commit to a topic branch passes, to main it is refused", pb.code === 0 && pm.code !== 0 && /main takes no unfinished commit/.test(pm.out), pb.out + pm.out);
@@ -127,11 +129,11 @@ try {
     const { bunMirror, fakeBin } = await import("./bun-mirror"), BUN_FILE = process.platform === "win32" ? "bun.exe" : "bun", mark = join(base, "ran-on-pinned");
     const other = async (name: string) => { const d = join(base, name); await run(["git", "clone", "-q", src, d], base); writeFileSync(join(d, "server", "bun.version"), "9.9.9\n"); await run(["git", "config", "core.hooksPath", "tools/githooks"], d); return d; };
     const viaCli = (d: string, cmd: string, extra: Record<string, string>) => run([process.execPath, join(d, "server", "cli.ts"), cmd], d, { APAD_NO_FETCH: "1", ...extra });
-    const has = (d: string) => existsSync(join(d, "runtime", BUN_FILE)), names = /vendor-runtime` fetches it into runtime/;
+    const offline = /without one, commit on a topic branch with a subject that starts with `wip:`/, has = (d: string) => existsSync(join(d, "runtime", BUN_FILE)), names = /vendor-runtime` fetches it into runtime/;
     const off = await other("offline"), o1 = await viaCli(off, "selftest", {}), oc = await commit("feat: pin", [], off);
-    check("no internet: the selftest still runs, and its message and the commit's refusal name `vendor-runtime`", /Bun 9\.9\.9 could not be fetched \(downloads are switched off\)/.test(o1.out) && names.test(o1.out) && /apad selftest: PASS/.test(o1.out) && !has(off), o1.out);
+    check("no internet: the selftest still runs, and its message and the commit's refusal name `vendor-runtime`", /Bun 9\.9\.9 could not be fetched \(downloads are switched off\)/.test(o1.out) && names.test(o1.out) && offline.test(o1.out) && /apad selftest: PASS/.test(o1.out) && !has(off), o1.out);
     await selftest(off, { PLANT: "1" }); edit("server/new.ts", "export const a = 77;\n", off); const oc2 = await commit("feat: pin 2", [], off);
-    check("the commit gate's refusal names it too, only while the Bun is not the pinned one", !oc2.done && names.test(oc2.out) && !names.test(c3.out), oc.out + oc2.out);
+    check("the commit gate's refusal names it too, only while the Bun is not the pinned one", !oc2.done && names.test(oc2.out) && offline.test(oc2.out) && !names.test(c3.out), oc.out + oc2.out);
     const badSum = bunMirror(fakeBin("x"), { bad: true }), b = await viaCli(await other("bad-sum"), "selftest", { APAD_BUN_BASE_URL: badSum.url }); badSum.stop();
     const wrong = bunMirror(fakeBin("not a program")), w = await viaCli(await other("wrong"), "vendor-runtime", { APAD_BUN_BASE_URL: wrong.url });
     check("a download with a wrong checksum, or one that does not start as the pinned version, is not used", /did not match its published checksum/.test(b.out) && !has(join(base, "bad-sum")) && w.code === 1 && /does not start|is Bun/.test(w.out) && !has(join(base, "wrong")), b.out + w.out);
@@ -139,9 +141,15 @@ try {
     check("a folder that is no checkout fetches nothing for the selftest", wrong.stats.hits === h0 && !has(inst) && !/fetched/.test(i1.out), i1.out);
     if (process.platform !== "win32") { // the stand-in is a shell script that answers 9.9.9 and otherwise is this Bun
       const bytes = fakeBin("#!/bin/sh\n" + `[ "$1" = --version ] && { echo 9.9.9; exit 0; }\necho "$*" >> '${mark}'\nexec '${process.execPath}' "$@"\n`), mir = bunMirror(bytes), on = await other("online");
-      const a1 = await viaCli(on, "selftest", { APAD_BUN_BASE_URL: mir.url }), ran1 = existsSync(mark) ? readFileSync(mark, "utf8") : "", a2 = await viaCli(on, "selftest", {}); mir.stop();
-      check("a checkout started on another Bun fetches the pinned one first, says so in one line and runs on it; the next run uses the one that is there", a1.code === 0 && /^apad: the selftest runs on Bun 9\.9\.9, fetched into runtime\/ \(checksum verified\)/m.test(a1.out) && /server\/selftest\.ts/.test(ran1) && has(on)
-        && a2.code === 0 && /runs on Bun 9\.9\.9, from runtime\//.test(a2.out) && mir.stats.hits === 1, a1.out + ran1 + a2.out);
+      const a1 = await viaCli(on, "selftest", { APAD_BUN_BASE_URL: mir.url }), ran1 = existsSync(mark) ? readFileSync(mark, "utf8") : "", a2 = await viaCli(on, "selftest", {}), hits1 = mir.stats.hits;
+      check("a checkout started on another Bun fetches the pinned one first, says so in one line and runs on it; the next run uses the one that is there", a1.code === 0 && /^apad: the selftest runs on Bun 9\.9\.9, fetched into runtime\/bun \(checksum verified\)/m.test(a1.out) && /server\/selftest\.ts/.test(ran1) && has(on)
+        && a2.code === 0 && /runs on Bun 9\.9\.9, from runtime\//.test(a2.out) && hits1 === 1, a1.out + ran1 + a2.out);
+      const tree = async (of: string, name: string) => { const d = join(base, name); await run(["git", "worktree", "add", "-q", "-b", `feat/${name}`, d], of); writeFileSync(join(d, "server", "bun.version"), "9.9.9\n"); return d; };
+      const w1 = await tree(on, "wt-of-online"), t1 = await viaCli(w1, "selftest", {}); edit("server/new.ts", "export const a = 78;\n", w1); const tc = await commit("feat: wt", [], w1);
+      check("a worktree uses the pinned Bun of the checkout it belongs to: nothing is fetched, and a refusal there does not ask for a fetch", t1.code === 0 && t1.out.includes(`runs on Bun 9.9.9, from ${join(on, "runtime", BUN_FILE)}`) && !has(w1) && !tc.done && /no whole selftest/.test(tc.out) && !names.test(tc.out), t1.out + tc.out);
+      const bare = await other("bare"), w2 = await tree(bare, "wt-of-bare"), t2 = await viaCli(w2, "selftest", { APAD_BUN_BASE_URL: mir.url });
+      const own = await other("own-pin"); writeFileSync(join(own, "server", "bun.version"), "8.8.8\n"); const w3 = await tree(own, "wt-of-own"), t3 = await viaCli(w3, "vendor-runtime", { APAD_BUN_BASE_URL: mir.url }); mir.stop();
+      check("a worktree's fetch goes to the checkout it belongs to, for its other worktrees; into the worktree when that checkout is on another pin", t2.code === 0 && has(bare) && !has(w2) && t3.code === 0 && !has(own) && has(w3), t2.out + t3.out);
     }
   }
 

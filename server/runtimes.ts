@@ -11,7 +11,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
 import { BUN_NAME, bunAsset, killTree, runQuiet, samePath, WIN } from "./os";
 import { testSwitch } from "./testswitch";
@@ -137,22 +137,38 @@ export async function vendorThis(dir = APAD_DIR): Promise<string | null> {
 /** May the keeper download? Tests switch the network off (APAD_NO_FETCH) unless they bring a stand-in mirror. */
 const mayFetch = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_BUN_BASE_URL");
 
-/** D126, a development checkout: the pinned Bun in runtime/, for a run that counts only on it (the selftest). The one
- *  that is there is used when it is that version; else the official release is downloaded like the keeper's, asked for
- *  its version, and put in place (the one before stays in runtime/previous/). No self-check: the selftest is one. */
-export async function fetchPinned(dir = APAD_DIR): Promise<{ bin: string; fetched: boolean } | { why: string }> {
-  const want = pinned(dir), bin = join(runtimeDir(dir), BUN_NAME), next = join(runtimeDir(dir, "next"), BUN_NAME);
-  const says = (p: string) => { if (!isFile(p)) return ""; if (!WIN) { try { chmodSync(p, 0o755); } catch {} } try { return Bun.spawnSync([p, "--version"], { stdout: "pipe", stderr: "ignore", timeout: 30000, windowsHide: true } as any).stdout.toString().trim(); } catch { return ""; } };
-  if (says(bin) === want) return { bin, fetched: false };
-  if (!mayFetch()) return { why: "downloads are switched off" };
+/** The version a runtime file answers with; "" = not there or it does not start here. */
+function saysVersion(p: string): string {
+  if (!isFile(p)) return "";
+  if (!WIN) { try { chmodSync(p, 0o755); } catch {} }
+  try { return Bun.spawnSync([p, "--version"], { stdout: "pipe", stderr: "ignore", timeout: 30000, windowsHide: true } as any).stdout.toString().trim(); } catch { return ""; }
+}
+/** The checkout a git worktree belongs to (the folder of the common git folder); null for a checkout of its own. */
+function mainCheckout(dir: string): string | null {
   try {
-    const e = await fetchBun(THIS, true, want, dir, "next"); if (e) return { why: e };
-    const got = says(next); if (got !== want) { clearNext(dir); return { why: got ? `the download is Bun ${got}` : "the download does not start on this computer" }; }
-    promote(dir, BUN_NAME); clearNext(dir); return { bin, fetched: true };
+    const r = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--git-common-dir"], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any), g = r.exitCode === 0 ? r.stdout.toString().trim() : "";
+    const common = g ? resolve(dir, g) : "", main = dirname(common);
+    return common && basename(common) === ".git" && !samePath(main, dir) && pinned(main) ? main : null;
+  } catch { return null; }
+}
+/** D126, a development checkout: the pinned Bun that is already there, its own or the one of the checkout it is a worktree of; "" = none. */
+export const pinnedHere = (dir = APAD_DIR): string => [dir, mainCheckout(dir)].map((d) => (d ? join(runtimeDir(d), BUN_NAME) : "")).find((b) => b && saysVersion(b) === pinned(dir)) ?? "";
+/** D126, a development checkout: the pinned Bun, for a run that counts only on it (the selftest). One that is already
+ *  there is used; else the official release is downloaded like the keeper's, asked for its version, and put in place. A
+ *  worktree's goes to the checkout it belongs to, so that its other worktrees find it, unless that one has a runtime or a
+ *  pin of its own: another checkout's runtime is never replaced. No self-check: the selftest is one. */
+export async function fetchPinned(dir = APAD_DIR): Promise<{ bin: string; fetched: boolean } | { why: string }> {
+  const want = pinned(dir), there = pinnedHere(dir); if (there) return { bin: there, fetched: false };
+  if (!mayFetch()) return { why: "downloads are switched off" };
+  const main = mainCheckout(dir), to = main && pinned(main) === want && !existsSync(join(runtimeDir(main), BUN_NAME)) ? main : dir;
+  try {
+    const e = await fetchBun(THIS, true, want, to, "next"); if (e) return { why: e };
+    const got = saysVersion(join(runtimeDir(to, "next"), BUN_NAME)); if (got !== want) { clearNext(to); return { why: got ? `the download is Bun ${got}` : "the download does not start on this computer" }; }
+    promote(to, BUN_NAME); clearNext(to); return { bin: join(runtimeDir(to), BUN_NAME), fetched: true };
   } catch (e) { return { why: (e as Error).message.split("\n")[0] }; }
 }
 /** What to do when this run is not on the pinned Bun; "" when it is (or nothing is pinned). */
-export const pinHint = (dir = APAD_DIR) => { const want = pinned(dir); return !want || want === Bun.version ? "" : `this is Bun ${Bun.version} and the selftest passes only on ${want}: with an internet connection, \`${WIN ? "apad.cmd" : "./apad"} vendor-runtime\` fetches it into runtime/`; };
+export const pinHint = (dir = APAD_DIR) => { const want = pinned(dir); return !want || want === Bun.version ? "" : `this is Bun ${Bun.version} and the selftest passes only on ${want}: with an internet connection, \`${WIN ? "apad.cmd" : "./apad"} vendor-runtime\` fetches it into runtime/; without one, commit on a topic branch with a subject that starts with \`wip:\` and test later`; };
 
 /** D79 self-check: does `bin` run THIS APAD? It is started on `bin` in a scratch folder — a terminal child, the server
  *  with its own settings and state, one answered request — and nothing of the user's is touched. null = yes. */
