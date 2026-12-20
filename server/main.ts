@@ -211,7 +211,7 @@ function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, {
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
 const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
-const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules,
+const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
   onChange: (e) => broadcast({ type: "project-update", project: e }) });
 /** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
 const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
@@ -715,9 +715,14 @@ async function integrationView(r: pih.Rec) {
   return { ...r, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
     listed: !!projects.resolve(r.workDir), done: !!r.steps.check?.ok };
 }
+/** The check the record was judged by (D62 (i): a folder set up before it was added, by what an update can fix), run
+ *  again; its answer goes into the record as it is by then (one removed from the list meanwhile stays removed). */
 async function recheck(r: pih.Rec) {
   checking.add(r.id);
-  try { const c = await pih.adoptionCheck(PLAYBOOK, r.workDir); r.steps.check = { line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") }; pih.saveRec(STATE, r); }
+  try {
+    r.steps.check = pih.verdictStep(await pih.adoptionCheck(PLAYBOOK, r.workDir, pih.checkArgs(r)));
+    const now = pih.loadRec(STATE, r.id); if (now) { now.steps.check = r.steps.check; pih.saveRec(STATE, now); }
+  }
   finally { checking.delete(r.id); }
 }
 /** Add `dir` (a folder outside every project folder) to the project folders (the user confirmed it in the dialog). */
@@ -795,6 +800,9 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
   }
   return null;
 }
+/** Projects whose request to be added is being answered: the checks before its task starts take a while, and a second
+ *  request (a double click, another page) must not start a second one in the same repository. */
+const adding = new Set<string>();
 async function integrateApi(req: Request, p: string): Promise<Response | null> {
   if (p === "/api/integrations" && req.method === "GET") return json({ integrations: await Promise.all(pih.listRecs(STATE).map(integrationView)), playbook: existsSync(join(PLAYBOOK, "templates", "project")) });
   if (req.method !== "POST") return null;
@@ -808,7 +816,8 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
     if (!b || (b.source !== "local" && b.source !== "github")) return json({ error: "source must be local or github" }, 400);
     if (!existsSync(join(PLAYBOOK, "templates", "project"))) return json({ error: playbookMissingMsg() }, 409);
     const id = randomBytes(8).toString("hex"), now = new Date().toISOString();
-    let rec: pih.Rec;
+    let rec: pih.Rec, mine = "";
+    try {
     if (b.source === "github") {
       const l = pih.parseRepoLink(b.link); if ("error" in l) return json({ error: l.error }, 400);
       if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
@@ -838,8 +847,11 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
         proj = projects.resolve(rp);
         if (!proj) return json({ error: "The folder was added to your project folders, but the project is still not listed." }, 500);
       }
-      if (pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
-      if (await pu.setUp(proj.path)) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
+      if (adding.has(proj.path) || pih.listRecs(STATE).some((r) => r.state === "preparing" && samePath(r.dir, proj!.path) && [...sessions.sessions.values()].some((s) => s.meta.taskId === intTask(r.id) && s.running))) return json({ error: `${proj.name} is being prepared already.` }, 409);
+      mine = proj.path; adding.add(mine);
+      const was = await pu.setUp(proj.path);
+      if (was.why) return json({ error: was.why }, 409);
+      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);
@@ -847,6 +859,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
       const [s] = sessions.task(intTask(id), `Integrate ${rec.name}: plain steps`, [process.execPath, join(APAD_DIR, "server", "integrate-cli.ts"), "prepare", "--config", CONFIG_PATH, "--state", STATE, "--backups", PU_BACKUPS, "--id", id], b.cols, b.rows);
       return json({ integration: await integrationView(rec), session: s.info() }, 201);
     } catch (e) { return startError(e); }
+    } finally { adding.delete(mine); }
   }
   const r = typeof b?.id === "string" ? pih.loadRec(STATE, b.id) : null;
   if (!r) return json({ error: "no such integration" }, 404);

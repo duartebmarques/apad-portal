@@ -10,7 +10,7 @@ import { nameProblem } from "./paths";
 import { stamp } from "./playbook";
 import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
-import { repoGuard } from "./gitsafe";
+import { guardEnv, repoGuard } from "./gitsafe";
 import { testSwitch } from "./testswitch";
 import type { ProjectUpdates } from "./projectupdate";
 
@@ -112,9 +112,9 @@ export async function clone(o: { link: Link; dest: string; token?: string; git?:
 }
 
 // ---------------- the user's work ----------------
-async function run(argv: string[], cwd?: string, timeout = 60_000) {
+async function run(argv: string[], cwd?: string, timeout = 60_000, env: Record<string, string> = {}) {
   try {
-    const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: gitEnv(), windowsHide: true } as any);
+    const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...gitEnv(), ...env }, windowsHide: true } as any);
     const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeout);
     const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
     clearTimeout(t);
@@ -193,7 +193,9 @@ export function stampFailNote(r: { out: string; wrongKind?: { path: string; want
  *  with the playbook is handed to the rules update (D124, `updates`): its safe changes with backup and commit; the block
  *  merge has one owner, the playbook's bin/update-project. */
 export async function stampAdopt(pb: string, dir: string, isGit: boolean, updates?: ProjectUpdates): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
-  if (updates && await updates.setUp(dir)) return rulesUpdate(updates, dir);
+  const was = await updates?.setUp(dir);
+  if (was?.why) return { ok: false, out: "", committed: false, note: was.why };
+  if (updates && was?.setUp) return rulesUpdate(updates, dir);
   const r = stamp(pb, dir, false, true);
   const ag = r.ok ? agentsAfterStamp(dir, pb) : []; // D104: the role agents of the playbook the project now points at
   if (ag.length) r.out = [r.out, ...stampLines(ag)].filter(Boolean).join("\n");
@@ -237,16 +239,24 @@ export async function adoptionCheck(pb: string, dir: string, extra: string[] = [
   if (!existsSync(tool)) return { line: null, code: 2, why: "The playbook in the APAD folder has no adoption check." };
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Health → Install Python does it now)" : " (install it with your system's own installer)"}.` };
-  const r = await run([...py, tool, dir, ...extra], dir, 120_000);
+  const guard = guardEnv(await repoGuard(dir)); // the check runs git in the folder itself (R10-11)
+  if (!guard) return { line: null, code: 2, why: "The playbook's adoption check was not run: this project's own git settings name a file or a setting APAD cannot check." };
+  const r = await run([...py, tool, dir, ...extra], dir, 120_000, guard);
   const line = (r.out.split(/\r?\n/).filter((l) => l.startsWith("adoption-check:")).pop() ?? "").trim();
   return line ? { line, code: r.code } : { line: null, code: r.code, why: `The adoption check did not give a verdict${r.err.trim() ? ` (${r.err.trim().split("\n").pop()})` : ""}.` };
 }
+
+/** Which parts of the check judge a record's folder, and its answer as the record keeps it. */
+export const checkArgs = (r: Rec) => (r.setUp ? ["--templates"] : []);
+export const verdictStep = (c: { line: string | null; why?: string }) => ({ line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") });
 
 // ---------------- the integration record (PERSONAL/state/integrations/<id>.json) ----------------
 export interface Rec {
   id: string; createdAt: string; source: "local" | "github"; link?: string; owner?: string; untrusted: boolean;
   dir: string; workDir: string; name: string;
   state: "preparing" | "failed" | "ready";
+  /** it was set up with the playbook before it was added: judged by what a rules update can fix, no helper suggested */
+  setUp?: boolean;
   steps: { clone?: { ok: boolean; message: string }; protect?: { ok: boolean; note: string; branch: string | null; worktree?: boolean };
     stamp?: { ok: boolean; out: string; committed: boolean; note: string }; check?: { line: string | null; why?: string; at: string; ok: boolean } };
   error?: string;
@@ -291,7 +301,9 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
     try { await installPython(say); } catch (e) { say(`${(e as Error).message}\n`); }
   }
   // D124: first adoption only — a folder already set up keeps its branch; its rules files are updated, nothing else
-  const setUp = !!o.updates && await o.updates.setUp(r.dir);
+  const was = await o.updates?.setUp(r.dir);
+  if (was?.why) return fail(was.why);
+  const setUp = r.setUp = !!was?.setUp;
   if (setUp) {
     const w = await workState(r.dir);
     const s = await rulesUpdate(o.updates, r.dir);
@@ -316,8 +328,8 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
     }
   }
   // a set-up folder is judged by what an update can fix (--templates), never sent into a whole adoption
-  const c = await adoptionCheck(pb, r.workDir, setUp ? ["--templates"] : []);
-  r.steps.check = { line: c.line, why: c.why, at: new Date().toISOString(), ok: !!c.line && c.line.startsWith("adoption-check: OK") };
+  const c = await adoptionCheck(pb, r.workDir, checkArgs(r));
+  r.steps.check = verdictStep(c);
   r.state = "ready"; delete r.error; saveRec(state, r);
   say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " Start the integration helper from the Integrate dialog in the portal."}\n`);
   return r;

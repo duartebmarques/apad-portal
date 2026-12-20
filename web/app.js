@@ -1273,6 +1273,7 @@
     $("integ-error").textContent = "";
     const b = integSrc() === "github" ? { source: "github", link: $("integ-link").value.trim(), root: $("integ-root").value || undefined }
       : { source: "local", path: $("integ-path").value.trim(), untrusted: $("integ-untrusted").checked, addRoot: integAddRoot };
+    $("integ-go").disabled = true; // one request at a time: a double click asks once
     try {
       fit.fit();
       const r = await api("/api/integrate", { method: "POST", body: JSON.stringify({ ...b, cols: term.cols, rows: term.rows }) });
@@ -1284,7 +1285,7 @@
         integAddRoot = true; $("integ-ask").hidden = false; $("integ-go").textContent = "Add the folder and the project";
         $("integ-ask").textContent = `${err.body.needsRoot.folder} is not in your project folders. APAD can add its folder ${err.body.needsRoot.parent} to your project folders, so this project (and the other folders in it) appear in the list.`;
       } else { $("integ-error").classList.remove("info"); $("integ-error").textContent = err.message; }
-    }
+    } finally { $("integ-go").disabled = false; }
   });
   // a folder set up with the playbook already: no second set-up; its rules files are kept current from its own line
   function integSetUp(path) {
@@ -1304,7 +1305,7 @@
     if (!r.integrations.length) { const l = li("empty"); l.textContent = "none yet"; ul.append(l); }
     for (const x of r.integrations) {
       const l = li("integ"), s = x.steps || {};
-      const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : "ready for the helper";
+      const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : x.setUp ? "set up" : "ready for the helper";
       const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `rules files added${s.stamp.committed ? " (a restore point was saved)" : ""}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
         s.check && (s.check.line || s.check.why), x.state === "failed" && x.error].filter(Boolean);
       l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("");
@@ -1313,7 +1314,7 @@
       if (x.task && x.task.running) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Watch", () => { const t = lastSessions.find((q) => q.id === x.task.id); if (t) { $("integ").close(); attach(t); } }, true));
       if (x.state === "ready" && x.helper && x.helper.running) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Open the helper", () => { const t = lastSessions.find((q) => q.id === x.helper.id); if (t) { $("integ").close(); attach(t); } }, true));
       else if (x.state === "ready" && x.helper && x.helper.canResume) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Continue the helper", () => integAct(`/api/sessions/${x.helper.id}/resume`, {}), !x.done));
-      if (x.state === "ready" && !(x.helper && x.helper.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add(x.helper ? "New helper session" : "Start the set-up helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done));
+      if (x.state === "ready" && !x.setUp && !(x.helper && x.helper.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add(x.helper ? "New helper session" : "Start the set-up helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done));
       if (x.state === "ready") covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Check again", () => integAct("/api/integrate/check", { id: x.id })));
       if (!(x.task && x.task.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Remove from this list", () => integAct("/api/integrate/forget", { id: x.id })));
       l.append(row); ul.append(l);
@@ -1407,7 +1408,7 @@
     if (c === "waiting") return WAIT_FOR[e.cause] ? `Waiting: ${WAIT_FOR[e.cause]}` : "Waiting";
     return updFailed(e) ? "Could not update" : CAT[c].word;
   }
-  const plainFail = (e) => (/^(Failed to fetch|NetworkError|Load failed|network)/i.test(e.message || "") ? "APAD did not answer; it may be restarting." : e.message || "APAD could not do that.");
+  const plainFail = (e) => e.message || "APAD could not do that."; // no answer at all: api() words it
   async function rulesCheck(path) {
     const before = rulesOf(path);
     const r = await api("/api/project-update/check", { method: "POST", body: JSON.stringify({ path }) });
@@ -1539,18 +1540,23 @@
     st.textContent = c === "ok" ? "Its rules files are up to date." : c === "choice" || c === "off" || c === "undone" ? [rulesWhy(e), e.consequence && e.consequence !== e.sentence ? e.consequence : ""].filter(Boolean).join(" ") : c === "error" ? "" : e.sentence || ""; // a failure is said once, in its own box with its action
     st.hidden = !st.textContent;
   }
+  // The dialog as it was when a request began: an answer is shown only in that one, still open (`gone`: closed, or on
+  // another project meanwhile; then the answer is on the project's row).
+  const goneFrom = (view) => () => rulesView !== view || !$("rules").open;
+  // answers true when the dialog is still on this project when its plan (or why there is none) is shown
   async function openRules(path, mode = "plan") {
-    const e = rulesOf(path); if (!e) return;
+    const e = rulesOf(path); if (!e) return false;
     rulesView = { path, mode, hash: "", plan: null, busy: false, take: null };
     $("rules-go").disabled = $("rules-check").disabled = false; // another project's step may still run
     $("rules-fail").hidden = true; $("rules-result").hidden = true; $("rules-body").replaceChildren();
     rulesHead(e);
     if (!$("rules").open) { if ($("launch").open) $("launch").close(); $("rules").showModal(); }
-    if (mode === "last") { rulesLast(e); return; }
+    if (mode === "last") { rulesLast(e); return true; }
+    const gone = goneFrom(rulesView);
     rulesButtons({ close: "Close" });
     const wait = document.createElement("p"); wait.className = "dim"; wait.textContent = "Reading what would change…"; $("rules-body").append(wait);
-    try { const r = await api("/api/project-update/plan?path=" + encodeURIComponent(path)); if (rulesView.path === path) rulesPlan(r); }
-    catch (x) { if (x.message === "unauthorized") return; wait.remove(); rulesOneFail(plainFail(x), "Try again", () => openRules(path)); }
+    try { const r = await api("/api/project-update/plan?path=" + encodeURIComponent(path)); if (gone()) return false; rulesPlan(r); return true; }
+    catch (x) { if (x.message === "unauthorized" || gone()) return false; wait.remove(); rulesOneFail(plainFail(x), "Try again", () => openRules(path)); return true; }
   }
   const stateKey = (e) => JSON.stringify([e.state, e.cause, e.unsaved]);
   const saveLabel = (e) => ((e.unsaved || []).length > 1 ? "Save my changes" : "Save my change");
@@ -1668,11 +1674,11 @@
     rulesButtons({ close: "Not now", go: "Update rules", check: choices.length ? "Check now" : "" });
   }
   async function rulesCheckIn() {
-    const path = rulesView.path; $("rules-fail").hidden = true;
-    $("rules-check").disabled = true; $("rules-check").textContent = "Checking…"; rulesView.busy = true;
-    try { const w = await rulesCheck(path); const e = rulesOf(path); if (w === "Updated") { rulesLast(e, true); return; } await openRules(path); $("rules-body").prepend(Object.assign(para("dim rules-word", `Checked: ${w}.`), { role: "status" })); }
-    catch (x) { if (x.message !== "unauthorized") rulesOneFail(plainFail(x), "Try again", rulesCheckIn); }
-    finally { $("rules-check").disabled = false; if ($("rules-check").textContent === "Checking…") $("rules-check").textContent = "Check now"; rulesView.busy = false; }
+    const view = rulesView, path = view.path, gone = goneFrom(view); $("rules-fail").hidden = true;
+    $("rules-check").disabled = true; $("rules-check").textContent = "Checking…"; view.busy = true;
+    try { const w = await rulesCheck(path); if (gone()) return; const e = rulesOf(path); if (w === "Updated") { rulesLast(e, true); return; } if (await openRules(path)) $("rules-body").prepend(Object.assign(para("dim rules-word", `Checked: ${w}.`), { role: "status" })); }
+    catch (x) { if (x.message !== "unauthorized" && !gone()) rulesOneFail(plainFail(x), "Try again", rulesCheckIn); }
+    finally { view.busy = false; if (rulesView === view) { $("rules-check").disabled = false; if ($("rules-check").textContent === "Checking…") $("rules-check").textContent = "Check now"; } }
   }
   $("rules-check").onclick = rulesCheckIn;
   $("rules-close").onclick = () => $("rules").close();
@@ -1681,7 +1687,7 @@
     const path = rulesView.path, before = rulesOf(path);
     if (before && rulesCat(before) === "unsaved") { rulesSave(before); return; }
     const all = [...$("rules-body").querySelectorAll('.ri-opts input[value="new"]')], take = all.filter((x) => x.checked).map((x) => x.dataset.id);
-    const view = rulesView, gone = () => rulesView !== view || !$("rules").open; // closed or on another project meanwhile: the answer is on the row
+    const view = rulesView, gone = goneFrom(view);
     view.busy = true; $("rules-go").disabled = true; $("rules-fail").hidden = true; $("rules-go").textContent = "Updating…";
     try {
       const r = await api("/api/project-update/apply", { method: "POST", body: JSON.stringify({ path, hash: rulesView.hash, take }) });
@@ -1698,19 +1704,19 @@
   };
   // Save my change: exactly the files shown, then whatever the project's state is after it (the update made, a choice, a wait)
   async function rulesSave(e) {
-    const go = $("rules-go"), label = saveLabel(e), view = rulesView, gone = () => rulesView !== view || !$("rules").open; view.busy = true; go.disabled = true; $("rules-check").disabled = true; $("rules-fail").hidden = true; go.textContent = "Saving…";
+    const go = $("rules-go"), label = saveLabel(e), view = rulesView, gone = goneFrom(view); view.busy = true; go.disabled = true; $("rules-check").disabled = true; $("rules-fail").hidden = true; go.textContent = "Saving…";
     const say = (t, cls) => $("rules-body").prepend(Object.assign(para(cls, t), { role: "status" }));
     try {
       const r = await api("/api/project-update/save", { method: "POST", body: JSON.stringify({ path: e.path, files: e.unsaved }) }), n = r.project, l = n.last;
       setRule(n); if (gone()) return;
       const said = `Saved your change${r.saved.files.length > 1 ? "s" : ""} to ${r.saved.files.join(", ")} on branch ${r.saved.branch}.`;
-      if (l && !l.undone && (!e.last || e.last.at !== l.at)) { rulesView.take = null; rulesLast(n, true); } else await openRules(e.path);
+      if (l && !l.undone && (!e.last || e.last.at !== l.at)) { rulesView.take = null; rulesLast(n, true); } else if (!(await openRules(e.path))) return;
       say(said, "rules-ok rules-saved");
     } catch (x) {
       if (x.message === "unauthorized") return;
       if (x.body && x.body.changed && x.body.project) setRule(x.body.project);
       if (gone()) return;
-      if (x.body && x.body.changed && x.body.project) { await openRules(e.path); say(x.message, "rules-again"); }
+      if (x.body && x.body.changed && x.body.project) { if (await openRules(e.path)) say(x.message, "rules-again"); }
       else rulesOneFail(plainFail(x), "Try again", () => rulesSave(rulesOf(e.path) || e), x.body && x.body.cause === "identity" ? GITID_ACTION : null);
     } finally { view.busy = false; if (rulesView === view) { go.disabled = false; $("rules-check").disabled = false; if (go.textContent === "Saving…") go.textContent = label; } }
   }
@@ -1772,13 +1778,15 @@
     const n = l.files.length, git = !!l.commit;
     const ok = await ask(`Undo the rules update of ${e.name}? APAD puts back ${n === 1 ? `the file ${l.files[0].path}` : `the ${n} files it changed`} as ${n === 1 ? "it was" : "they were"} before (${l.files.map((f) => f.path).slice(0, 4).join(", ")}${n > 4 ? ", …" : ""})${git ? " and records that as a new commit in the project's history (nothing is removed from it)" : ""}. A file you changed since then stays as you have it. APAD then does not make this update again by itself.`, "Undo the update", false, true);
     if (!ok) return;
+    // asked from the row: the answer opens the dialog; asked from the dialog: it is shown there while that one is open
+    const was = $("rules").open, view = rulesView, gone = () => ($("rules").open ? !was || rulesView !== view : was);
     try {
       const r = await api("/api/project-update/undo", { method: "POST", body: JSON.stringify({ path: e.path }) });
-      setRule(r.entry);
+      setRule(r.entry); if (gone()) return;
       if (!$("rules").open) { $("rules").showModal(); rulesView = { path: e.path, mode: "last", hash: "", plan: null, busy: false, take: null }; }
       rulesLast(r.entry);
     } catch (x) {
-      if (x.message === "unauthorized") return;
+      if (x.message === "unauthorized" || gone()) return;
       if (!$("rules").open) { rulesView = { path: e.path, mode: "last", hash: "", plan: null, busy: false, take: null }; rulesHead(e); $("rules-body").replaceChildren(); $("rules-result").hidden = true; rulesButtons({ close: "Close" }); $("rules").showModal(); }
       rulesOneFail(plainFail(x), "Try again", () => rulesUndo(rulesOf(e.path) || e));
     }

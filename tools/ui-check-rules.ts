@@ -153,7 +153,7 @@ setInterval(() => {}, 1000);
     const okTag = await p.ev(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');if(!b||!/^rules ok/.test(b.textContent)||!/up to date. Check now/.test(b.getAttribute('aria-label')))return false;b.focus();b.click();return true})()`);
     const okSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules checked/.test(b.textContent)&&document.activeElement===b})()`, 30000), at1 = (await entry(gamma))?.checkedAt;
     await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${row("gamma")}.querySelector('button.rd-ok').click();return 1})()`);
-    const notSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules not checked/.test(b.textContent)&&/did not answer/.test(b.title)})()`, 10000);
+    const notSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules not checked/.test(b.textContent)&&/APAD is not answering/.test(b.title)})()`, 10000);
     const still = await p.ev(`(()=>{const b=${row("lambda")}.querySelector('.rd-now');if(!b||b.textContent!=='Check now')return false;b.click();return true})()`) && await p.waitFor(`/Checked just now/.test((${row("lambda")}.querySelector('.rd-word')||{}).textContent||'')`, 30000);
     await shot(p, "rules-row-check");
     g(lambda, "commit", "-qam", "committed now");

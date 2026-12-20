@@ -4,7 +4,7 @@
 // projects made here), with backups, the path-limited commit, choices, Undo, the waits and the change-key cache.
 // `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ProjectUpdates, stats, type Entry } from "../server/projectupdate";
@@ -382,6 +382,38 @@ try {
     }
   }
 
+  // ---- what a step read before it waited is looked at again where it acts ----
+  if (on(3)) {
+    { const d = fixture(AGES[0]), f = join(d, "CLAUDE.md"), mark = join(base, `filter-ran-${n}`).split("\\").join("/");
+      writeFileSync(join(d, ".gitattributes"), "CLAUDE.md filter=x\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "attributes"); g(d, "config", "filter.x.clean", `touch "${mark}"; cat`);
+      const touch = () => utimesSync(f, new Date(), new Date(Date.now() - 100_000)); touch(); // the same bytes, another time: git reads the file again
+      await mk().refresh(proj(d), { force: true, auto: false }); touch(); await pih.adoptionCheck(PB, d, ["--templates"]); const ran = existsSync(mark);
+      touch(); g(d, "status", "--porcelain"); check("a filter program the project's own git settings name never runs in a check (a plain git status there runs it)", !ran && existsSync(mark), { ran }); }
+    { let auto = true; const pu = new ProjectUpdates({ state: join(base, "state"), backups: join(base, "backups"), pb: () => PB, auto: () => auto, retryMs: 500 }), d = fixture(AGES[0]), h = head(d), lk = join(d, "agent", ".update-backup", "update.lock");
+      mkdirSync(join(lk, ".."), { recursive: true }); writeFileSync(lk, `pid=${process.pid} start=${Math.floor(Date.now() / 1000)} limit=30 owner=test\n`);
+      const w = await pu.refresh(proj(d), { auto: true }); auto = false; rmSync(lk, { force: true });
+      const t0 = Date.now(); while (pu.entry(d)?.state === "waiting" && Date.now() - t0 < 60_000) await Bun.sleep(50);
+      const e = await pu.refresh(proj(d), { auto: false }), d2 = fixture(AGES[0]), h2 = head(d2); auto = true; const going = pu.refresh(proj(d2), { auto: true }); auto = false; const e2 = await going;
+      check("automatic updating switched off while a project waits, or while its check runs: the next try and that check write nothing", w.state === "waiting" && e.state === "can-update" && head(d) === h && e2.state === "can-update" && head(d2) === h2, { w, e, e2 }); }
+    { const d = fixture(AGES[0]), f = join(d, "CLAUDE.md"); writeFileSync(f, Buffer.from("# Caf\xe9\n", "latin1")); rmSync(join(d, "agent"), { recursive: true, force: true }); const s = await mk().setUp(d);
+      const no = fixture(AGES[0]); rmSync(join(no, "agent"), { recursive: true, force: true }); writeFileSync(join(no, "CLAUDE.md"), "# Ours\n"); const sn = await mk().setUp(no), sy = await mk().setUp(fixture(AGES[0]));
+      check("is it set up: a file APAD cannot read is said as the cause, never as \"set up already\"", !s.setUp && /contains characters APAD cannot read.*then add the project again\.$/.test(s.why ?? "") && !sn.setUp && !sn.why && sy.setUp && !sy.why, { s, sn, sy }); }
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const d = fixture(AGES[0]), pu = mk(), b = snap(d); await pu.refresh(proj(d), { auto: true }); const inAgent = pu.record(d).last!.files.some((f) => /^agent\/[^/]+$/.test(f.path));
+      chmodSync(join(d, "agent"), 0o555); const u = await pu.undo(proj(d)), r = pu.record(d); chmodSync(join(d, "agent"), 0o755);
+      const held = await pu.refresh(proj(d), { auto: true }), u2 = await pu.undo(proj(d)), a = snap(d);
+      check("an Undo that may not write some files: an error naming them and the cause, not recorded as undone, not updated over; pressed again once it may, it puts back the rest", inAgent && "error" in u && /could not put back agent\/.*not allowed to write .*press Undo again/.test(u.error) && !r.last?.undone && !r.pending && held.held && "ok" in u2 && !u2.left.length && !!pu.record(d).last?.undone && [...b.keys()].every((f) => a.get(f) === b.get(f)) && g(d, "status", "--porcelain").out === "", { u, held, u2, st: g(d, "status", "--porcelain").out });
+      // another git program at the worst moment: a stand-in git that acts once, right before APAD's own step
+      const real = Bun.which("git")!, bin = join(base, "bin"), path0 = process.env.PATH; mkdirSync(bin);
+      writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *"$RACE_AT"*) if [ ! -e "$RACE_DONE" ]; then : > "$RACE_DONE"; (unset GIT_INDEX_FILE; cd "$RACE_DIR" && eval "$RACE_DO"); fi;; esac\nexec "${real}" "$@"\n`); chmodSync(join(bin, "git"), 0o755);
+      const race = async (at: string, act: string) => { const d = fixture(AGES[0]); Object.assign(process.env, { PATH: `${bin}:${path0}`, RACE_AT: at, RACE_DIR: d, RACE_DO: act, RACE_DONE: join(base, `race-${n}`) }); const e = await mk().refresh(proj(d), { auto: true }); process.env.PATH = path0; return { d, e, ran: existsSync(process.env.RACE_DONE!) }; };
+      const c = await race("apad: rules files update HEAD", `"${real}" commit -qm theirs`), st = g(c.d, "status", "--porcelain").out;
+      check("a plain commit of the user's right before APAD's: it took the update in, and the index is not turned back to the old files (a staged revert)", c.ran && st === "" && g(c.d, "log", "-1", "--format=%s").out === "theirs" && !mk().record(c.d).pending && c.e.state === "up-to-date", { st, e: c.e });
+      const t = await race("update-index --add --remove -- CLAUDE.md", "echo typed >> CLAUDE.md");
+      check("a file the user changes while APAD commits: their words are in no commit of APAD's", t.ran && txt(join(t.d, "CLAUDE.md")).endsWith("typed\n") && !g(t.d, "log", "-p").out.includes("typed"), t.e);
+    }
+  }
+
   // ---- Save my change ----
   if (on(2)) {
     const pu = mk(), own = "my unsaved words\n";
@@ -550,6 +582,10 @@ try {
       check("server: opening a project brings its rules files up to date (before the session starts, when that takes under 15 s)", ["up-to-date", "updating"].includes(opened?.state) && settled && !!of(await api("/api/project-update"), F)?.last?.commit, { opened, now: of(await api("/api/project-update"), F) });
       const ia = await api("/api/integrate", "POST", { source: "local", path: B });
       check("server: the integration (first adoption) refuses a project set up already, saying its rules files are kept current", ia.status === 409 && ia.j.setUp === true && /already set up/.test(ia.j.error), ia.j);
+      const G = join(root, "gamma"); mkdirSync(G); writeFileSync(join(G, "CLAUDE.md"), "# Ours\n"); g(G, "init", "-q"); g(G, "add", "-A"); g(G, "commit", "-qm", "ours");
+      const two = await Promise.all([1, 2].map(() => api("/api/integrate", "POST", { source: "local", path: G })));
+      check("server: a project added twice at once is prepared once; the second request is told so", two.map((x) => x.status).sort().join() === "201,409" && two.some((x) => /being prepared already/.test(x.j.error ?? "")), two.map((x) => [x.status, x.j.error]));
+      await until(async () => (await api("/api/integrations")).j.integrations.every((x: any) => x.state !== "preparing"), 60_000);
     } finally {
       await until(async () => !(await api("/api/project-update")).j.projects.some((e: any) => e.state === "updating"), 60_000); // never stopped in the middle of an update
       try { srv.kill(); } catch {} await srv.exited;
