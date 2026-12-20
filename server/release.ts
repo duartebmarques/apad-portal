@@ -387,7 +387,7 @@ async function downloadOnce(dir: string, o: Opts): Promise<{ ok: boolean; error?
     const want2 = new Set(programFiles(join(tmp, "APAD"), "install")), extra = Object.keys(u.manifest.files).filter((f) => !want2.has(f));
     if (extra.length) return no(`it carries files that are not part of an installed APAD (${extra.slice(0, 3).join(", ")}${extra.length > 3 ? ", …" : ""})`);
     if (i.committed && cm && Date.parse(cm) < Date.parse(i.committed)) return { ok: false, error: `That release is older than this APAD (version ${i.version}). Nothing was changed.` };
-    return stage(join(tmp, "APAD"), dir, { from: `GitHub release ${r.tag}` });
+    return await stage(join(tmp, "APAD"), dir, { from: `GitHub release ${r.tag}` });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

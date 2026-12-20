@@ -6,7 +6,7 @@
 // tools/update-test.ts. The product is asked through its exports only. Exit 1 on any failure; leaves nothing behind.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 const verbose = process.argv.includes("-v"), WIN = process.platform === "win32", results: boolean[] = [];
@@ -20,6 +20,8 @@ const word = (t: string) => writeFileSync(wordsFile, t);
 const procs: Bun.Subprocess[] = [], run = (...a: string[]) => { const p = Bun.spawn([process.execPath, ...a], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any); procs.push(p); return p; };
 /** the argument that makes a stand-in process (a sleeper, a lock holder: never a server) look like the server of folder `d` */
 const asServerOf = (d: string) => join(d, "server", "main.ts");
+/** an answer in the form Windows' query gives: program name, line break, command line, as Base64 */
+const answer = (line: string, name = basename(process.execPath)) => Buffer.from(`${name}\n${line}`).toString("base64");
 const deadPid = () => Bun.spawnSync([process.execPath, "-e", ""]).pid;
 const until = async (f: () => boolean | Promise<boolean>, ms: number) => { for (const t = Date.now(); Date.now() - t < ms;) { if (await f()) return true; await Bun.sleep(50); } return !!(await f()); };
 
@@ -33,7 +35,7 @@ try {
   const P = { swapper: run(sleeper, join(U, "swap.ts"), D).pid, unrelated: run(sleeper).pid, otherSwapper: run(sleeper, join(other, "PERSONAL", "update", "swap.ts"), other).pid, server: run(sleeper, asServerOf(D)).pid, otherServer: run(sleeper, asServerOf(other)).pid, dead: deadPid() };
   const started = (pid: number, has: string) => until(() => !!SW.commandLine(pid)?.includes(has), 20000); // a process just begun has no command line of its own yet
   for (const p of [P.swapper, P.unrelated, P.otherSwapper, P.server, P.otherServer]) if (!(await started(p, "sleeper.ts"))) throw new Error(`setup: ${p} did not start`);
-  const st0 = core.stage(src, D); if (!st0.ok) throw new Error(`setup: ${st0.error}`);
+  const st0 = await core.stage(src, D); if (!st0.ok) throw new Error(`setup: ${st0.error}`);
   const staged = { json: read(join(U, "staged.json")), dir: join(base, "staged") }; renameSync(join(U, "staging"), staged.dir);
   const cp = (a: string, b: string) => require("node:fs").cpSync(a, b, { recursive: true });
 
@@ -74,7 +76,7 @@ try {
       } else {
         await core.waitFinished(D, 300); // as the routes do
         if (who === "status") { const c = core.status(D); got = c.busy ? "busy" : c.interrupted === CUT ? "interrupted" : c.interrupted ? String(c.interrupted) : "free"; }
-        else if (who === "stage") { const r = core.stage(src, D); got = r.ok ? "ok" : String(r.error); }
+        else if (who === "stage") { const r = await core.stage(src, D); got = r.ok ? "ok" : String(r.error); }
         else got = (who === "apply" ? core.apply([], P.dead, D) : core.undo([], P.dead, D)) ?? "ok";
       }
       asks++; if (got !== want[who]) wrong.push(`${state} / ${name} / ${who}: ${got} (wanted ${want[who]})`);
@@ -100,10 +102,12 @@ try {
     for (const end of ["done", "rolledback", "another update"] as const) {
       reset("swapping", SWAPPERS.ended, false); const j = JSON.parse(read(J));
       // the swapper: runs, then finishes its own work and ends, while the start waits for it
-      const f = join(base, "ends.ts"); writeFileSync(f, `const { readFileSync, writeFileSync, renameSync } = require("node:fs"), f = ${JSON.stringify(J)};\nconst j = JSON.parse(readFileSync(f, "utf8")); j.swapPid = process.pid; writeFileSync(f + ".a", JSON.stringify(j)); renameSync(f + ".a", f);\nawait Bun.sleep(1500); ${end === "another update" ? `j.at = new Date().toISOString(); delete j.swapPid;` : `j.state = ${JSON.stringify(end)}; j.error = "its own words";`} writeFileSync(f + ".a", JSON.stringify(j)); renameSync(f + ".a", f);\n`);
-      process.env.APAD_TEST_RECOVER_WAIT_MS = "60000"; const p = run(f, join(U, "swap.ts")); await until(() => { try { return JSON.parse(read(J)).swapPid === p.pid; } catch { return false; } }, 20000);
+      // (saved as the swapper saves, with its retry: Windows refuses to replace the journal while somebody reads it)
+      const f = join(base, "ends.ts"); writeFileSync(f, `const { readJournal, saveJournal } = require(${JSON.stringify(join(import.meta.dir, "swap.ts"))}), D = ${JSON.stringify(D)};\nconst j = readJournal(D); j.swapPid = process.pid; saveJournal(D, j);\nawait Bun.sleep(1500); ${end === "another update" ? `j.at = new Date().toISOString(); delete j.swapPid;` : `j.state = ${JSON.stringify(end)}; j.error = "its own words";`} saveJournal(D, j);\n`);
+      process.env.APAD_TEST_RECOVER_WAIT_MS = "60000"; const p = run(f, join(U, "swap.ts")), began = await until(() => { try { return JSON.parse(read(J)).swapPid === p.pid; } catch { return false; } }, 60000);
       const r = SW.recover(D) as any; process.env.APAD_TEST_RECOVER_WAIT_MS = "600"; await p.exited;
       const k = JSON.parse(read(J)), x = read(join(D, "docs", "x.txt"));
+      if (!began || p.exitCode !== 0) { bad.push(`${end}: setup: the stand-in swapper ${began ? "began" : "did not begin"} and ended with ${p.exitCode}`); continue; }
       if (x !== "new\n" || (end === "another update" ? k.state !== "swapping" || k.at === j.at || !r?.hold : k.state !== end || k.error !== "its own words" || r?.hold)) bad.push(`${end}: file ${x.trim()} journal ${k.state} (${k.error ?? ""}) answer ${JSON.stringify(r)}`);
     }
     check("a start that waits for a running swapper leaves what that swapper finished as it is (done; put back with its own reason; another update begun meanwhile)", bad.length === 0, bad.join(" || ")); }
@@ -131,12 +135,16 @@ try {
   { // how Windows' answer travels (a stand-in for PowerShell, on both systems): a name in any script arrives whole; a line that lost letters is "cannot be read", never "another program"
     const bad: string[] = [], D2 = join(base, "Омега 日本 APAD ü"), U2 = join(D2, "PERSONAL", "update"), line = `"bun" "${join(U2, "swap.ts")}" "${D2}"`, b64 = (b: Buffer) => b.toString("base64");
     const at: At = { D: D2, U: U2, J: join(U2, "journal.json") }, oem = Buffer.from(line.replace(/[^\x00-\x7f]/g, "?"), "latin1"), cut = Buffer.concat([Buffer.from(line.slice(0, 20)), Buffer.from([0x81, 0xff]), Buffer.from(line.slice(20))]);
-    const answers: [string, Buffer, boolean][] = [["whole, Base64 of UTF-8", Buffer.from(b64(Buffer.from(line))), true], ["decomposed accents", Buffer.from(b64(Buffer.from(line.normalize("NFD")))), true], ["plain text in an OEM code page", cut, true], ["plain text with ? for its letters", oem, true],
-      ["Base64 of bytes that are no UTF-8", Buffer.from(b64(cut)), true], ["Base64 of a line with U+FFFD", Buffer.from(b64(Buffer.from(line.replace("Омега", "\uFFFD\uFFFD")))), true], ["another program", Buffer.from(b64(Buffer.from('"C:\\x\\Ünrelated.exe" ü'))), false], ["nothing (ended, or another account's)", Buffer.from(""), false]];
+    const text = (t: string) => Buffer.from(t), raw = (b: Buffer) => text(b64(Buffer.concat([text("bun.exe\n"), b])));
+    const answers: [string, Buffer, boolean][] = [["whole", text(answer(line)), true], ["decomposed accents", text(answer(line.normalize("NFD"))), true], ["plain text in an OEM code page", cut, true], ["plain text with ? for its letters", oem, true],
+      ["bytes that are no UTF-8", raw(cut), true], ["a line with U+FFFD", text(answer(line.replace("Омега", "\uFFFD\uFFFD"))), true], ["another program", text(answer('"C:\\x\\Ünrelated.exe" ü', "Ünrelated.exe")), false], ["our runtime with another program's line", text(answer("bun other.ts")), false],
+      ["no command line, our runtime's name (more rights than we have, starting or ending)", text(answer("", "bun.exe")), true], ["no command line, another name (a system process)", text(answer("", "svchost.exe")), false], ["no such process", text("-\r\n"), false], ["nothing at all", text(""), true]];
     for (const [i, [what, bytes, live]] of answers.entries()) {
       const f = join(base, `answer-${i}.ts`); writeFileSync(f, `process.stdout.write(Buffer.from(${JSON.stringify(b64(bytes))}, "base64"));\n`);
       reset("swapping", { pid: P.unrelated, live, words: "", at: () => old - 1000 * (i + 1) }, false, at); word(`askby:${f}`);
-      await core.waitFinished(D2, 300); const c = core.status(D2), r = SW.recover(D2) as any; if (c.busy !== live || !!r?.hold !== live) bad.push(`${what}: busy ${c.busy} hold ${r?.hold} (wanted ${live})`);
+      await core.waitFinished(D2, 300); const c = core.status(D2); // the server: asked in the background
+      reset("swapping", { pid: P.unrelated, live, words: `askby:${f}`, at: () => old - 500 - 1000 * (i + 1) }, false, at); const r = SW.recover(D2) as any; // a start: asked anew (another journal), blocking
+      if (c.busy !== live || !!r?.hold !== live) bad.push(`${what}: busy ${c.busy} hold ${r?.hold} (wanted ${live})`);
     }
     word(""); check(`a process's command line arrives whole in any script; one that lost letters on the way reads as "cannot be read", not as another program (${answers.length} answers)`, bad.length === 0, bad.join("; ")); }
   { // the swapper's sign of life while it waits: a command line nobody can read still counts after 10 minutes
@@ -182,20 +190,24 @@ try {
     check(`staging lock: ${N} processes taking it at the same moment, ${ROUNDS} rounds, every other one over a dead owner's lock: exactly one has it each time, only its holder lets it go, nothing is left`, bad.length === 0 && left.length === 0, `winners per round ${JSON.stringify(count)}; left ${left.join(",")}; ${bad.length} bad: ${bad.slice(0, 6).join(" || ")}`); }
   { const bad: string[] = [];
     // an owner's pid that is another program's by now: taken over; this folder's live server: respected
-    const t = startTaker(); await t.line(); t.say("take 0"); await t.line(); const a = rel(SW.takeStageLock(D)), s1 = (await core.waitFinished(D, 300), core.stage(src, D)); if (a || s1.ok || s1.error !== FIN) bad.push(`held by a live server: taken ${!!a}, stage ${s1.error ?? "ok"}`);
-    t.say("exit"); await t.p.exited; const s2 = (await core.waitFinished(D, 300), core.stage(src, D)); if (!s2.ok) bad.push(`its owner ended: ${s2.error}`);
-    for (const pid of [P.unrelated, P.otherServer]) { rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${pid}-${Date.now()}-00ff00ff`), ""); else writeFileSync(LOCK, String(pid)); await core.waitFinished(D, 300); const s = core.stage(src, D); if (!s.ok) bad.push(`pid ${pid === P.unrelated ? "of another program" : "of another folder's server"}: ${s.error}`); }
+    const t = startTaker(); await t.line(); t.say("take 0"); await t.line(); const a = rel(SW.takeStageLock(D)), s1 = (await core.waitFinished(D, 300), await core.stage(src, D)); if (a || s1.ok || s1.error !== FIN) bad.push(`held by a live server: taken ${!!a}, stage ${s1.error ?? "ok"}`);
+    t.say("exit"); await t.p.exited; const s2 = (await core.waitFinished(D, 300), await core.stage(src, D)); if (!s2.ok) bad.push(`its owner ended: ${s2.error}`);
+    for (const pid of [P.unrelated, P.otherServer]) { rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${pid}-${Date.now()}-00ff00ff`), ""); else writeFileSync(LOCK, String(pid)); await core.waitFinished(D, 300); const s = await core.stage(src, D); if (!s.ok) bad.push(`pid ${pid === P.unrelated ? "of another program" : "of another folder's server"}: ${s.error}`); }
     // it cannot be written: said as what it is, recorded as a fault, no lock left; not "still being finished" for ever
     const faults: any[] = []; F.setFaultSink((r) => { faults.push(r); }); const ro = folder("full drive", "new\n"); put(join(ro, "PERSONAL", "update"), "a file where the folder belongs\n");
-    const s3 = core.stage(src, ro); F.setFaultSink(null); if (s3.ok || !/^APAD could not write in its own update folder \(.+\), so the new version was not copied\. Nothing was changed\.$/.test(s3.error ?? "") || faults.length !== 1 || faults[0]?.kind !== "update") bad.push(`not writable: ${s3.error} faults ${faults.length}`);
+    const s3 = await core.stage(src, ro); F.setFaultSink(null); if (s3.ok || !/^APAD could not write in its own update folder \(.+\), so the new version was not copied\. Nothing was changed\.$/.test(s3.error ?? "") || faults.length !== 1 || faults[0]?.kind !== "update") bad.push(`not writable: ${s3.error} faults ${faults.length}`);
     // a first try that takes longer than the whole limit (a stalled computer, a slow query about the owner) is no write error
-    const slow = join(base, "slow-answer.ts"); writeFileSync(slow, `await Bun.sleep(2500); console.log(Buffer.from("bun other.ts").toString("base64"));\n`);
+    const slow = join(base, "slow-answer.ts"); writeFileSync(slow, `await Bun.sleep(2500); console.log("${answer("bun other.ts")}");\n`);
     rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${P.unrelated}-${Date.now()}-00aa00aa`), ""); word(`askby:${slow}`);
     const l4 = SW.takeStageLock(D) as any; word(""); if (!rel(l4)) bad.push(`a slow first try: ${l4?.error ? `error ${l4.error.message}` : "held"}`); rel(l4)?.();
+    // a lock nobody can take (its dead owner's entry cannot be deleted): an error after a bounded wait, and the server answers meanwhile
+    reset("none", SWAPPERS.ended, false); put(join(LOCK, `${P.dead}-${Date.now()}-00bb00bb`, "x"), ""); let gap = 0, last = performance.now(); const tick = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 20);
+    const t5 = Date.now(), s5 = await core.stage(src, D), ms5 = Date.now() - t5; await Bun.sleep(60); clearInterval(tick); rmSync(LOCK, { recursive: true, force: true });
+    if (s5.ok || !/^APAD could not write in its own update folder/.test(s5.error ?? "") || ms5 > 12000 || gap > 700) bad.push(`a lock nobody can take: ${s5.error ?? "ok"} after ${ms5} ms, the event loop held up for ${Math.round(gap)} ms`);
     check("staging lock: a live server of this folder keeps it, an owner that ended or whose pid is another's loses it; a lock that cannot be written is said as that and recorded as a fault", bad.length === 0, bad.join(" || ")); }
 
   // ---- 5: a slow or blocked query never holds the server up (Windows asks PowerShell; here a slow stand-in for it on both systems) ----
-  { const bad: string[] = [], ask = join(base, "ask.ts"); writeFileSync(ask, `await Bun.sleep(1500); console.log(Buffer.from(process.argv[2] === "${P.swapper}" ? ${JSON.stringify(`"bun" "${join(U, "swap.ts")}" "x"`)} : "bun other.ts").toString("base64"));\n`);
+  { const bad: string[] = [], ask = join(base, "ask.ts"); writeFileSync(ask, `await Bun.sleep(1500); console.log(process.argv[2] === "${P.swapper}" ? "${answer(`"bun" "${join(U, "swap.ts")}" "x"`)}" : "${answer("bun other.ts")}");\n`);
     let longest = 0; const status = () => { const t = performance.now(), b = core.status(D).busy; longest = Math.max(longest, performance.now() - t); return b; };
     for (const [what, pid, end] of [["reused", P.unrelated, false], ["running", P.swapper, true]] as const) {
       reset("done", { pid, live: end, words: `askby:${ask}`, at: () => old - pid }, false); const first = status(), t = Date.now(); let last = first; while (Date.now() - t < 8000 && (last = status()) !== end) await Bun.sleep(50); await Bun.sleep(2500); last = status();

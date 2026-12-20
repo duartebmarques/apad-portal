@@ -71,16 +71,17 @@ export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_
     if (Date.now() >= end) return false; await Bun.sleep(200);
   }
 }
-export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): { ok: boolean; error?: string; staged?: Staged } {
+export async function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
   // the refusals that need nothing written come first: a development folder gets no update folder from asking
   if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
-  const why = blocked(dir, readJournal(dir)); if (why) return { ok: false, error: why === "finishing" ? STILL_FINISHING : why === "swapping" ? `${SWAPPING} Wait until APAD has restarted.` : INTERRUPTED };
-  const l = SW().takeStageLock(dir, false);
+  const no = () => { const why = blocked(dir, readJournal(dir)); return why && { ok: false, error: why === "finishing" ? STILL_FINISHING : why === "swapping" ? `${SWAPPING} Wait until APAD has restarted.` : INTERRUPTED }; };
+  const before = no(); if (before) return before;
+  const l = await SW().takeStageLockAsync(dir);
   if ("held" in l) return { ok: false, error: STILL_FINISHING };
   if ("error" in l) { noteFault(fromError(l.error, "update")); return { ok: false, error: `APAD could not write in its own update folder (${l.error.message.split("\n")[0]}), so the new version was not copied. Nothing was changed.` }; }
-  try { return stageLocked(src, dir, o); } finally { l.release(); }
+  try { return no() ?? stageLocked(src, dir, o); } finally { l.release(); } // asked again: an update may have begun while the lock was waited for
 }
 function stageLocked(src: string, dir: string, o: { from?: string }): { ok: boolean; error?: string; staged?: Staged } {
   const U = upd(dir), S = join(U, "staging");

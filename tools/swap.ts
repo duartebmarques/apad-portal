@@ -207,20 +207,24 @@ export function names(args: string[], role: Role, apad: string, cwd: string | nu
   return unsure ? null : false;
 }
 const words = (line: string) => [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
-/** Windows' process table (PowerShell, about a second). Nothing printed = the process has just ended, or belongs to
- *  another account, which this folder's processes do not; a query that fails ends with an error. The line comes as the
- *  Base64 of its UTF-8 bytes: PowerShell prints text in the console's code page, which loses a folder name's letters.
- *  Test word `askby:<script>`: that script answers, in the same form. */
+/** Windows' process table (PowerShell, about a second): the process's program name and its command line, as the Base64
+ *  of their UTF-8 bytes (PowerShell prints text in the console's code page, which loses a folder name's letters), or
+ *  `-` for no such process. A query that fails ends with an error. Test word `askby:<script>`: that script answers, in the same form. */
 function query(pid: number): string[] | null {
   const by = testSet().find((x) => x.startsWith("askby:")); if (by) return [process.execPath, by.slice(6), String(pid)];
-  return WIN ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$c = (Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}' -ErrorAction Stop).CommandLine; if ($c) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)) }`] : null;
+  return WIN ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}' -ErrorAction Stop; if ($p) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p.Name + [char]10 + $p.CommandLine)) } else { '-' }`] : null;
 }
-/** A query's answer as the command line; null = not readable: anything but clean Base64 of clean UTF-8, or a letter
- *  already lost (U+FFFD). Such a line can only fail to match, and must not read as "another program". */
+/** A query's answer as the command line. "" = certainly not ours: no such process, or a program of another name without
+ *  a command line (a system's). null = not readable, which is never "another program": an empty answer, anything but
+ *  clean Base64 of clean UTF-8, a letter already lost (U+FFFD), and no command line for a program of our runtime's
+ *  name (Windows keeps it from a start with fewer rights than the swapper has, and for a process starting or ending). */
 export function decoded(out: string): string | null {
-  const t = out.replace(/\s+/g, ""); if (!t) return "";
-  if (t.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(t)) return null;
-  try { const s = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(t, "base64")); return s.includes("\uFFFD") ? null : s.trim(); } catch { return null; }
+  const t = out.replace(/\s+/g, ""); if (t === "-") return "";
+  if (!t || t.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(t)) return null;
+  let s: string; try { s = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(t, "base64")); } catch { return null; }
+  const i = s.indexOf("\n"), name = s.slice(0, Math.max(i, 0)).trim(), line = s.slice(i + 1).trim();
+  if (i < 0 || !name || s.includes("\uFFFD")) return null;
+  return line || ([basename(process.execPath), "bun.exe"].some((x) => x.toLowerCase() === name.toLowerCase()) ? null : "");
 }
 const ASK_MS = 15000;
 /** a live process's arguments at once (/proc), null = not readable, undefined = only a query can tell */
@@ -384,8 +388,16 @@ const mine = new Set<string>(); // the locks this process holds
 const tryFs = (f: () => void) => { try { f(); } catch {} };
 export type StageLock = { release: () => void } | { held: true } | { error: Error };
 /** `held`: an APAD server or swapper of this folder has it. `error`: it could not be written (a full or read-only
- *  drive, no access). `wait`: see is(). */
-export function takeStageLock(apad: string, wait = true): StageLock {
+ *  drive, no access). It blocks while it waits: for the swapper and the launcher; the server uses the one below. */
+export function takeStageLock(apad: string): StageLock {
+  const g = taking(apad, true); for (;;) { const r = g.next(); if (r.done) return r.value; sleep(r.value); }
+}
+/** The same without blocking: its pauses are the event loop's, and no query is waited for (settle() first). */
+export async function takeStageLockAsync(apad: string): Promise<StageLock> {
+  const g = taking(apad, false); for (;;) { const r = g.next(); if (r.done) return r.value; const ms = r.value; await new Promise((ok) => setTimeout(ok, ms)); }
+}
+/** One try after another; yields the pause before the next (ms). */
+function* taking(apad: string, wait: boolean): Generator<number, StageLock, void> {
   const D = lockDir(apad), name = `${process.pid}-${Date.now()}-${randomBytes(8).toString("hex")}`, own = `${D}.${name}`;
   const gone = (n: string) => { tryFs(() => unlinkSync(join(D, n))); tryFs(() => rmdirSync(D)); };
   try { mkdirSync(upd(apad), { recursive: true, mode: 0o700 }); mkdirSync(own, { mode: 0o700 }); writeFileSync(join(own, name), "", { flag: "wx", mode: 0o600 }); }
@@ -404,9 +416,10 @@ export function takeStageLock(apad: string, wait = true): StageLock {
         tryFs(() => rmdirSync(D));
       }
       // the owner's own folder could be written, so a refused rename is another taker or, on Windows, something that holds
-      // the folder for a moment: an error only after 2 s AND 50 tries (a stall or a slow answer uses up the time alone)
-      if (Date.now() - t >= 2000 && tries >= 50) return { error: err };
-      if (tries > 2) sleep(5 + Math.floor(Math.random() * 20));
+      // the folder for a moment: an error only after 2 s AND 50 tries (a stall or a slow answer uses up the time alone),
+      // and at the latest after 10 s (never on the first tries)
+      const ms = Date.now() - t; if (tries >= 50 ? ms >= 2000 : tries > 3 && ms >= 10_000) return { error: err };
+      yield tries > 2 ? 5 + Math.floor(Math.random() * 20) : 0;
     }
   } finally { if (!mine.has(name)) tryFs(() => rmSync(own, { recursive: true, force: true })); }
 }
