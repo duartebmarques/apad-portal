@@ -1,8 +1,8 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD 2026-12-19
-APAD can report the faults it keeps hitting to its developer, but only when you allow it, and some update and session problems are fixed.
+## APAD 2026-12-20
+APAD can report the faults it keeps hitting to its developer, but only when you allow it, updates say plainly how they ended, and some session problems are fixed.
 
 ### Added
 - **Problem reports, off until you turn them on.** When APAD keeps failing the same way, it can open a public report on GitHub so its developer can fix it. Turn it on in APAD menu → Problem reports, then choose *Ask me each time* (the default: you see each report and send it with a click), *Send automatically*, or *Not now*. Even in automatic mode, the first report is shown to you before it goes. Only an unchanged copy of a published release sends reports.
@@ -13,8 +13,11 @@ APAD can report the faults it keeps hitting to its developer, but only when you 
 
 ### Changed
 - New colours: one dark theme with a new palette. Button outlines are easier to see, and lime is kept for the brand and for status.
+- The result of an update comes first on the page and stays until you answer it: done, undone, or not updated. If it did not go in, APAD names the version that still runs, the reason (such as a file another program is using) and one thing to do, with *Retry*. It also tells you how many sessions were paused and how many you can resume.
+- Before an update, APAD names the version and tells you when it is older than yours or the one you already have. If another version was made ready meanwhile, it says so and changes nothing until you choose.
 
 ### Fixed
+- An update that was cut off, for example by a power cut or by closing APAD too early, is put right at the next start, and the page no longer says *busy* when nothing is under way.
 - After an update, APAD no longer offers the version it has just installed as ready to update again.
 - An update cut off before it finishes keeps its downloaded copy, so *Retry* puts it in without downloading again.
 - The result of an update is always the first thing you see, until you answer it: done, with a way back, or not put in, with the reason, what to do and *Retry*. The Update page keeps saying it until an update goes in.
