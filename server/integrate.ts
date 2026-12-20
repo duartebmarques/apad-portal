@@ -220,11 +220,15 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean, update
 
 /** D124: a folder already set up: its rules files brought up to date on its current branch, in the step's shape. */
 async function rulesUpdate(updates: ProjectUpdates, dir: string): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
-  const e = await updates.updateNow({ name: basename(dir), path: dir });
+  // the running server's own scan may be updating the folder at this moment (it lists it as soon as it is there): its end
+  // is waited for, so the step reports, and the check after it judges, the finished state
+  const p = { name: basename(dir), path: dir }, busy = (x: { state: string; cause: string | null }) => x.state === "waiting" && ["lock", "stopped", "history"].includes(x.cause ?? "");
+  let e = await updates.updateNow(p);
+  for (const t = Date.now(); busy(e) && Date.now() - t < 60_000; e = await updates.updateNow(p)) await Bun.sleep(500);
   const last = e.last && !e.last.undone && Date.now() - Date.parse(e.last.at) < 600_000 ? e.last : null;
   const out = last ? last.files.map((f) => `${f.action === "add" ? "new  " : "update"} ${f.path}`).join("\n") : "";
   const say = e.state === "up-to-date" ? "Its rules files are up to date." : e.state === "needs-you" ? `${e.sentence} APAD shows the choice on the Playbook page.` : e.sentence ?? "";
-  return { ok: e.state !== "error", out, committed: !!last?.commit, note: [`Already set up with the playbook: ${last ? `APAD updated ${last.files.length} of its rules file${last.files.length === 1 ? "" : "s"}${last.commit ? " in one commit on its current branch" : ""}` : "nothing needed updating"}.`, say, last?.note ?? ""].filter(Boolean).join(" ") };
+  return { ok: e.state !== "error", out, committed: !!last?.commit, note: [`Already set up with the playbook: ${last ? `APAD updated ${last.files.length} of its rules file${last.files.length === 1 ? "" : "s"}${last.commit ? " in one commit on its current branch" : ""}` : e.state === "waiting" ? "its rules files are not updated yet" : "nothing needed updating"}.`, say, last?.note ?? ""].filter(Boolean).join(" ") };
 }
 
 /** The playbook's own adoption check; its last line is the verdict. `line` null = it could not run (`why`). */

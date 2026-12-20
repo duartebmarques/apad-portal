@@ -1392,7 +1392,7 @@
   // the reason under the chip: the server's sentence, else a line for the state
   function rulesWhy(e, row = false) {
     const c = rulesCat(e);
-    if (c === "unsaved" && row) return `${e.unsaved.join(", ")} not saved yet: open to save.`;
+    if (c === "unsaved" && row) return `${e.unsaved.join(", ")}: open to save it.`;
     if (c === "off") return "Automatic updating is off — Update rules.";
     if (c === "undone") return "You undid the last update; Update rules does it again.";
     return e.sentence || e.consequence || "";

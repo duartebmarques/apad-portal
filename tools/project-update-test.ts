@@ -480,6 +480,11 @@ try {
     check("friction 5: it is judged by what an update fixes (--templates), and no helper session is suggested", /--templates|adoption-check: (OK|TODO)/.test(r?.steps.check?.line ?? "") && !/Start the integration helper/.test(said) && !/A1 |A2 /.test(r?.steps.check?.line ?? ""), r?.steps.check);
     const s = await pih.stampAdopt(PB, d, true, pu);
     check("stampAdopt on a set-up folder: handed to the rules update (no second block merge), the edited line kept", s.ok && txt(f).includes("EDITED —") && /Already set up/.test(s.note), s);
+    // another process (the server's scan) is updating the folder: the step waits for its end
+    const w = fixture(AGES[0]), lk = join(w, "agent", ".update-backup", "update.lock"), line = `pid=${process.pid} start=${Math.floor(Date.now() / 1000)}\n`;
+    mkdirSync(join(lk, ".."), { recursive: true }); writeFileSync(join(lk, "..", ".gitignore"), "*\n"); writeFileSync(lk, line);
+    const free = setTimeout(() => rmSync(lk, { force: true }), 2500), sw = await pih.stampAdopt(PB, w, true, pu); clearTimeout(free);
+    check("stampAdopt while another update of the folder runs: waits for its end, then reports the finished state", sw.ok && sw.committed && /APAD updated \d+ of its rules files/.test(sw.note), sw);
     const [a, b] = ["sa", "sb"].map((x) => { const p = fixture(AGES[0]); writeFileSync(join(p, "CLAUDE.md"), txt(join(p, "CLAUDE.md")) + "my line\n"); return p; });
     const ts = stamp(PB, a, false, true);
     check("the TypeScript stamp in adopt mode follows the new contract: a set-up project goes to bin/update-project, which keeps the user's lines", ts.ok && /already set up with the playbook: bin\/update-project updates it/.test(ts.out) && txt(join(a, "CLAUDE.md")).includes("my line\n") && !!b, ts.out);

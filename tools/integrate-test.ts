@@ -27,7 +27,7 @@ const PB = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(AP
 if (PB !== REAL_PB) process.env.APAD_PLAYBOOK_DIR = PB;
 const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} integrate: ${name}${!ok || verbose ? ` — ${String(detail).slice(0, 900)}` : ""}`); };
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} integrate: ${name}${!ok || verbose ? ` — ${String(detail).slice(0, 3000)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-int-")));
@@ -282,7 +282,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
     const gr = await recOf(id), cl = join(projects, "demo");
     check("portal: a GitHub link → a visible task downloads it into the new-projects folder; a repository set up already keeps its branch and gets its rules files updated (D124) + check; listed like any project",
       a1.status === 201 && a1.j.session?.mode === "task" && gr?.state === "ready" && gr.listed && gr.untrusted && existsSync(join(cl, "agent", "STATUS.md")) && g(cl, "symbolic-ref", "--short", "HEAD").out === "main"
-      && (await api("/api/projects")).j.projects.some((p: any) => p.name === "demo"), JSON.stringify({ a1: a1.j, gr }) + log.slice(-800));
+      && (await api("/api/projects")).j.projects.some((p: any) => p.name === "demo"), JSON.stringify({ status: a1.status, gr, branch: g(cl, "symbolic-ref", "--short", "HEAD").out }) + log.slice(-800));
     { const m1 = await api("/api/integrate", "POST", { source: "github", link: "https://github.com/me-owner/mine" });
       await until(async () => (await recOf(m1.j.integration?.id))?.state !== "preparing", 30000);
       const mr = await recOf(m1.j.integration?.id);
