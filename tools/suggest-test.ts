@@ -63,8 +63,8 @@ try {
   st = await state();
   const a3 = await PB.autoUpdate(st);
   const c3 = await PB.combine(await state(), true);
-  check("uncommitted changes: not taken by itself (the reason names the button); the button combines and keeps them, untracked files too",
-    !!a3 && "why" in a3 && /"Get the newer playbook"/.test(a3.why) && c3.ok && read(join(pb, "notes.md")).includes("unsaved") && read(join(pb, "new.md")) === "an untracked file\n" && read(join(pb, "rules.md")).includes("theirs")
+  check("uncommitted changes: not taken by itself (the reason says why; its button stands beside it on the page); the button combines and keeps them, untracked files too",
+    !!a3 && "why" in a3 && /not brought in by itself because of your 2 unsaved changes here$/.test(a3.why) && c3.ok && read(join(pb, "notes.md")).includes("unsaved") && read(join(pb, "new.md")) === "an untracked file\n" && read(join(pb, "rules.md")).includes("theirs")
     && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "0" && g(pb, "stash", "list").out === "", JSON.stringify({ a3, c3 }));
   up("notes.md", "a local lesson\ntheir different line\n", "docs: a clashing notes line");
   g(pb, "fetch", "-q");

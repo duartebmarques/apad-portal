@@ -543,9 +543,9 @@ try {
     const of = (l: any, d: string) => (l?.j?.projects ?? []).find((e: any) => samePathish(e.path, d));
     const samePathish = (a: string, b: string) => resolve(a).toLowerCase() === resolve(realpathSync(b)).toLowerCase();
     try {
-      const up = await until(async () => { const x = await api("/api/project-update"); return of(x, A)?.state === "up-to-date" && !!of(x, B) && !!of(x, D) && !!(await api("/api/playbook")).j?.at; }, 60_000);
+      const t1 = Date.now(), up = await until(async () => { const x = await api("/api/project-update"); return of(x, A)?.state === "up-to-date" && !!of(x, B) && !!of(x, D) && !!(await api("/api/playbook")).j?.at; }, 150_000), upMs = Date.now() - t1; // ends as soon as it is so; the limit is for a hang (a slow hosted machine took over a minute)
       const l = await api("/api/project-update");
-      check("server: at start the scan updates a project by itself; the list gives state, sentence, counts, last update", up && l.j.auto === true && !!of(l, A)?.last?.commit && of(l, B)?.state === "needs-you" && of(l, D)?.state === "waiting" && !l.j.projects.some((e: any) => e.state === "not-set-up"), { states: l.j.projects.map((e: any) => [e.name, e.state, e.sentence]), log: log.slice(-800) });
+      check("server: at start the scan updates a project by itself; the list gives state, sentence, counts, last update", up && l.j.auto === true && !!of(l, A)?.last?.commit && of(l, B)?.state === "needs-you" && of(l, D)?.state === "waiting" && !l.j.projects.some((e: any) => e.state === "not-set-up"), { up, upMs, auto: l.j.auto, commit: !!of(l, A)?.last?.commit, states: l.j.projects.map((e: any) => [e.name, e.state, e.sentence]), log: log.slice(-800) });
       const pbs = await api("/api/playbook");
       const st2 = (pbs.j.stale ?? []).filter((x: any) => x.project === "delta");
       check("server: the playbook line of CLAUDE.md is the rules update's to fix (not in the repoint notice); a stale path elsewhere stays there", txt(join(D, "CLAUDE.md")).includes("Playbook (defaults): /gone/") && st2.length >= 1 && st2.every((x: any) => x.file !== "CLAUDE.md") && st2.some((x: any) => x.file === "agent/TOOLS.md"), { stale: pbs.j.stale, st: pbs.status });

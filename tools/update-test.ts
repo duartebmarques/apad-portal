@@ -234,7 +234,7 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start.", "Restart the computer") && info3.error.startsWith(`APAD was not updated: version ${version()} is still the one that runs, and nothing of yours was changed. `), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start.", "Restart the computer") && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
   check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
 
   // ---- a program file held by another program → rolled back, named; Retry once it is free ----
@@ -251,8 +251,8 @@ try {
   } else writeFileSync(lockFile, held);
   const ok4 = await restartVia("/api/update/apply", "rolledback");
   const info4 = (await api("/api/info")).j.update;
-  const by4 = WIN ? info4?.error?.match(/changed\. (.+) is using a file of APAD/)?.[1] : null; // Windows names the program that holds it: the test's PowerShell
-  check("a held program file: rolled back; the folder in full, the program that holds it where the system tells it, one next step", ok4 && info4?.file === held && (!WIN || /powershell/i.test(by4 ?? "")) && info4?.error === SWP.whyNot(String(version()), new SWP.Locked(held, join(A, "web", "index.html"), by4)) && info4.error.includes(join(A, "web")) && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
+  const by4 = WIN ? info4?.error?.match(/^(.+) is using a file of APAD/)?.[1] : null; // Windows names the program that holds it: the test's PowerShell
+  check("a held program file: rolled back; the program that holds it where the system tells it, else the folder in full, one next step", ok4 && info4?.file === held && (!WIN || /powershell/i.test(by4 ?? "")) && info4?.error === SWP.whyNot(String(version()), new SWP.Locked(held, join(A, "web", "index.html"), by4)) && info4.error.includes(join(A, "web")) === !by4 && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
   if (holder) { holder.kill(); await holder.exited; holder = null; heldNow = ""; } else rmSync(lockFile, { force: true });
   const ok5 = await restartVia("/api/update/apply", "done");
   check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }).slice(0, 1500));
@@ -262,12 +262,16 @@ try {
     const back = await restartVia("/api/update/undo", "undone"); await api("/api/update/stage", "POST", { source: B });
     const web = join(A, "web"), TW = tree(A), acl = (...a: string[]) => Bun.spawnSync(["icacls", web, ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any).exitCode === 0;
     const lock = () => (WIN ? acl("/deny", "*S-1-1-0:(OI)(CI)(WD,AD,DE,DC)") : (chmodSync(web, 0o555), true)), free = () => (WIN ? acl("/remove:d", "*S-1-1-0") : (chmodSync(web, 0o755), true));
-    const set = lock(); let okR = false, note: any = null, freed = false;
-    try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }
-    const want = `APAD was not updated: version ${version()} is still the one that runs, and nothing of yours was changed. Your user may not change the folder ${web}. Find that folder in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change that folder and everything in it, then choose Retry.`;
-    check("a folder of the program the user may not write in: rolled back, the file named with that reason (never \"in use\"), Retry offered", back && set && okR && note?.file === held && note?.error === want && note.retry === true && note.cause === "environment" && diff(TW, tree(A), true).length === 0, JSON.stringify({ back, set, okR, note, apply: okR ? null : lastApply, diff: diff(TW, tree(A), true) }));
-    const okW = await restartVia("/api/update/apply", "done");
-    check("Retry once the folder is writable: the update goes in", freed && okW && diff(tree(B), tree(A)).length === 0, JSON.stringify({ freed, okW, apply: okW ? null : lastApply }));
+    const set = lock(), bound = !set || !WIN || (() => { const f = join(web, "probe"); try { writeFileSync(f, ""); rmSync(f, { force: true }); return false; } catch { return true; } })();
+    if (!bound) { free(); await restartVia("/api/update/apply", "done"); console.log("ok   update: skip: this session holds backup rights (an elevated remote one), so no folder refuses it; the folder the user may not write in is not tested here"); }
+    else {
+      let okR = false, note: any = null, freed = false;
+      try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }
+      const want = `Your user may not change the folder ${web}. Find that folder in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change that folder and everything in it, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`;
+      check("a folder of the program the user may not write in: rolled back, the file named with that reason (never \"in use\"), Retry offered", back && set && okR && note?.file === held && note?.error === want && note.retry === true && note.cause === "environment" && diff(TW, tree(A), true).length === 0, JSON.stringify({ back, set, okR, note, apply: okR ? null : lastApply, diff: diff(TW, tree(A), true) }));
+      const okW = await restartVia("/api/update/apply", "done");
+      check("Retry once the folder is writable: the update goes in", freed && okW && diff(tree(B), tree(A)).length === 0, JSON.stringify({ freed, okW, apply: okW ? null : lastApply }));
+    }
     // the same codes stand for both on Windows: the evidence decides
     const SWo = await import("./swap"), f = join(A, held), err = (code: string) => Object.assign(new Error("test"), { code });
     const o = [SWo.obstacle(err("EBUSY"), f, held), SWo.obstacle(err("EPERM"), f, held), SWo.obstacle(err("ENOSPC"), f, held)];
@@ -277,7 +281,7 @@ try {
 
   { // the sentences of the other reasons: another user's folder (named when the system has a name), a full drive, an unknown one
     const U2 = (o?: string) => SWP.whyNot("1", new SWP.Unwritable("a/b", "/x/a", "folder", o)), code = (c?: string) => SWP.whyNot("1", Object.assign(new Error("boom /x/secret"), c ? { code: c } : {})), all = [U2(), U2("ana"), U2("root"), U2(""), code("ENOSPC"), code("EIO"), code()];
-    check("why an update did not go in: every sentence starts with what is so now and ends with Retry; another user by name and what to ask for; a full drive; an unknown reason without the raw error", all.every((t) => t.startsWith("APAD was not updated: version 1 is still the one that runs, and nothing of yours was changed. ") && t.endsWith(", then choose Retry.") && !/boom|secret/.test(t))
+    check("why an update did not go in: every sentence says what to do first, Retry, then what is so now; another user by name and what to ask for; a full drive; an unknown reason without the raw error", all.every((t) => t.endsWith(", then choose Retry. Version 1 still runs; nothing of yours was changed.") && !/boom|secret/.test(t))
       && /another user of this computer, ana, .*Ask ana or an administrator of this computer to allow your user to change that folder/.test(all[1]) && /administrator \(root\).*Ask an administrator/.test(all[2]) && /belongs to another user, .*Ask an administrator/.test(all[3]) && /drive APAD is on is full/.test(all[4]) && all.slice(5).every((t) => /does not know why/.test(t)), all.join(" | ")); }
 
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----

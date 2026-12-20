@@ -13,8 +13,8 @@
 //  path:       a project with a git server: the sentence on the playbook's path before and after the update
 //  changed:    the plan changed after it was shown: 409, the plan shown again, nothing written
 //  switch:     "Update rules files by themselves" off on the Playbook page: Check all now writes nothing
-//  words:      the renamed labels, and the phone's start screen names the project
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+//  words:      the renamed labels, and the phone's start screen
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { pythonArgv } from "../server/os";
@@ -89,17 +89,19 @@ setInterval(() => {}, 1000);
 
     // a choice: chip → dialog → Use the new text → result card
     const openChip = async (n: string) => { await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row(n)}.querySelector('.rules-due').click();return 1})()`); return p.waitFor(`document.getElementById('rules').open && !!document.querySelector('#rules .rg-choice .ri-opts')`, 15000); };
-    const chip = await p.waitFor(`(()=>{const l=${row("beta")};const c=l&&l.querySelector('.rules-due');return !!c&&/needs your choice/.test(c.textContent)&&!/set up/.test([...l.querySelectorAll('.tag')].map((t)=>t.textContent).join(' '))})()`, 10000);
-    const dlg = await openChip("beta");
+    const chip = await p.waitFor(`(()=>{const l=${row("beta")};const c=l&&l.querySelector('.rules-due');return !!c&&/^needs your choice$/.test(c.textContent)&&l.querySelector('.rd-now').textContent==='Choose…'&&!/set up/.test([...l.querySelectorAll('.tag')].map((t)=>t.textContent).join(' '))})()`, 10000);
+    // the visible action opens the dialog, as the chip does
+    await p.ev(`(()=>{${row("beta")}.querySelector('.rd-now').click();return 1})()`);
+    const dlg = await p.waitFor(`document.getElementById('rules').open && !!document.querySelector('#rules .rg-choice .ri-opts')`, 15000);
     const groups = await p.ev(`[...document.querySelectorAll('#rules .rg h3')].map((h)=>h.textContent).join('|')`);
-    const shown = await p.ev(`(()=>{const t=${rulesText};return /Update rules for beta/.test(t)&&/Your line/.test(t)&&/BETA WORDS/.test(t)&&/The new text/.test(t)&&document.querySelector('#rules .ri-choice').open&&/Your line stays exactly as you wrote it, and the project counts as up to date\\. APAD asks again only when you change that line\\./.test(document.querySelector('#rules .ri-opt:has(input[value=mine])').textContent)&&/Your line is replaced; it stays in the restore point/.test(document.querySelector('#rules .ri-opt:has(input[value=new])').textContent)&&/This line tells sessions/.test(t)&&!/--take|update-project|bin\\//.test(t)})()`);
+    const shown = await p.ev(`(()=>{const t=${rulesText};return /Update rules for beta/.test(t)&&/Your line/.test(t)&&/BETA WORDS/.test(t)&&/The new text/.test(t)&&document.querySelectorAll('#rules .rg-choice .rx').length===2&&!/needs? your choice\\./.test(t)&&/Your line stays exactly as you wrote it, and the project counts as up to date\\. APAD asks again only when you change that line\\./.test(document.querySelector('#rules .ri-opt:has(input[value=mine])').textContent)&&/Your line is replaced; it stays in the restore point/.test(document.querySelector('#rules .ri-opt:has(input[value=new])').textContent)&&/This line tells sessions/.test(t)&&!/--take|update-project|bin\\//.test(t)})()`);
     await shot(p, "rules-dialog-choice");
     await p.ev(`(()=>{document.querySelector('#rules .ri-opts input[value=new]').click();document.getElementById('rules-go').click();return 1})()`);
     const cardText = `document.getElementById('rules-result').textContent`;
-    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file\\./.test(${cardText}) && /\\.You used the new text for 1 line of CLAUDE\\.md \\(yours is in the restore point\\)\\./.test(${cardText}) && /APAD saved this as one commit on branch main of beta/.test(${cardText})`, 30000);
+    const card = await p.waitFor(`!document.getElementById('rules-result').hidden && /Updated 1 file\\./.test(${cardText}) && document.getElementById('rules-title').textContent==='Rules of beta' && !document.getElementById('rules-state').getClientRects().length && /\\.You used the new text for 1 line of CLAUDE\\.md \\(yours is in the restore point\\)\\./.test(${cardText}) && /APAD saved this as one commit on branch main of beta/.test(${cardText})`, 30000);
     await shot(p, "rules-result");
     const chipGone = await p.waitFor(`!${row("beta")}.querySelector('.rules-due')`, 10000);
-    check("a choice: the row's amber chip \"needs your choice\" (no \"set up\" beside it) opens one dialog with Needs your choice (your line, the new text, what keeping yours loses); Use the new text writes it, the result card says Updated 1 file, what was done to whose text and that it is one commit on branch main of beta, the chip goes",
+    check("a choice: the row says \"needs your choice\" once (an amber chip, no \"set up\" beside it) and its Choose… opens one dialog with Needs your choice (your line, the new text, what keeping yours loses); Use the new text writes it, the result card says Updated 1 file, what was done to whose text and that it is one commit on branch main of beta, the chip goes",
       chip && dlg && /Needs your choice \(1\)/.test(String(groups)) && shown === true && card && chipGone && !txt(join(beta, "CLAUDE.md")).includes("BETA WORDS") && g(beta, "status", "--porcelain") === "", J({ chip, dlg, groups, shown, card, chipGone, text: await p.ev(cardText) }));
     // Keep mine
     await openChip("gamma");
@@ -121,7 +123,7 @@ setInterval(() => {}, 1000);
     const closeAll = `for(const d of document.querySelectorAll('dialog[open]'))d.close();`, dlgText = `document.getElementById('rules').innerText`;
     const openWait = async (n: string) => { await p.ev(`(()=>{${closeAll}${row(n)}.querySelector('.rules-due').click();return 1})()`); return p.waitFor(`document.getElementById('rules').open && !!document.querySelector('#rules .rg-save') && document.getElementById('rules-go').textContent==='Save my change'`, 15000); };
     const hm = g(mu, "rev-parse", "HEAD"); g(mu, "checkout", "-q", "--detach");
-    const offered = await openWait("mu"); const what = String(await p.ev(`document.querySelector('#rules .rg-save').innerText`));
+    const offered = await openWait("mu"); const what = String(await p.ev(`document.querySelector('#rules .rg-save').innerText`)), which = String(await p.ev(`document.getElementById('rules-state').textContent`));
     await shot(p, "rules-save-change");
     await p.ev(`(()=>{document.getElementById('rules-go').click();return 1})()`);
     const refused = await p.waitFor(`/^Your change was not saved: mu is on no branch at the moment/.test(document.getElementById('rules-err').textContent) && !document.getElementById('rules-fail').hidden && !document.getElementById('rules-go').disabled`, 30000), hr = g(mu, "rev-parse", "HEAD");
@@ -132,8 +134,8 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-save-result");
     const mine = g(mu, "show", "--name-only", "--format=", "HEAD~1");
     check("Save my change: the dialog says which file it saves, as one commit on the current branch, nothing else with it and nothing sent; a refusal stands there with Try again and changes nothing; then one commit of that file alone, the update at once, and both are said; other work stays as it was",
-      offered && /as it is now, whole: CLAUDE\.md\./.test(what) && /one commit in mu's history/.test(what) && /nothing is sent anywhere/.test(what) && refused && hr === hm && savedOk && mine === "CLAUDE.md" && g(mu, "rev-parse", "HEAD~2") === hm && txt(join(mu, "CLAUDE.md")).includes("A line not committed yet.") && g(mu, "status", "--porcelain") === "?? notes.txt",
-      J({ offered, what, refused, savedOk, mine, log: g(mu, "log", "--oneline"), st: g(mu, "status", "--porcelain"), text: await p.ev(dlgText) }));
+      offered && /^CLAUDE\.md in mu has a change/.test(which) && /one commit in mu's history/.test(what) && /nothing is sent anywhere/.test(what) && refused && hr === hm && savedOk && mine === "CLAUDE.md" && g(mu, "rev-parse", "HEAD~2") === hm && txt(join(mu, "CLAUDE.md")).includes("A line not committed yet.") && g(mu, "status", "--porcelain") === "?? notes.txt",
+      J({ offered, what, which, refused, savedOk, mine, log: g(mu, "log", "--oneline"), st: g(mu, "status", "--porcelain"), text: await p.ev(dlgText) }));
     // saved elsewhere while the dialog was open: shown again, nothing more saved
     const openNu = await openWait("nu"); g(nu, "commit", "-qam", "saved elsewhere"); const hn = g(nu, "rev-parse", "HEAD");
     await p.ev(`(()=>{document.getElementById('rules-go').click();return 1})()`);
@@ -154,12 +156,16 @@ setInterval(() => {}, 1000);
     const okSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules checked/.test(b.textContent)&&document.activeElement===b})()`, 30000), at1 = (await entry(gamma))?.checkedAt;
     await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${row("gamma")}.querySelector('button.rd-ok').click();return 1})()`);
     const notSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules not checked/.test(b.textContent)&&/APAD is not answering/.test(b.title)})()`, 10000);
+    // a wait the user has no choice in: a merge in progress (the marker git writes), gone before the commit below
+    const merging = join(lambda, ".git", "MERGE_HEAD"), saves = await p.ev(`${row("lambda")}.querySelector('.rd-now').textContent`);
+    writeFileSync(merging, g(lambda, "rev-parse", "HEAD") + "\n"); await call("POST", "/api/project-update/check", { path: lambda }); await p.ev(`window.dispatchEvent(new Event('focus'))`);
+    await p.waitFor(`/^waiting/.test(${row("lambda")}.querySelector('.rd-chip').textContent) && ${row("lambda")}.querySelector('.rd-now').textContent==='Check now'`, 15000);
     const still = await p.ev(`(()=>{const b=${row("lambda")}.querySelector('.rd-now');if(!b||b.textContent!=='Check now')return false;b.click();return true})()`) && await p.waitFor(`/Checked just now/.test((${row("lambda")}.querySelector('.rd-word')||{}).textContent||'')`, 30000);
     await shot(p, "rules-row-check");
-    g(lambda, "commit", "-qam", "committed now");
+    rmSync(merging, { force: true }); g(lambda, "commit", "-qam", "committed now");
     await p.ev(`(()=>{${row("lambda")}.querySelector('.rd-now').click();return 1})()`);
     const rowUpd = await p.waitFor(`!!${row("lambda")}.querySelector('.rules-done') && !${row("lambda")}.querySelector('.rules-due')`, 60000);
-    check("Check now on the row itself: up to date (\"rules ok\", its answer there, the focus kept; APAD not answering reads \"not checked\"), still waiting (\"Checked just now.\"), and once the change is saved it brings the update", okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
+    check("Check now on the row itself: up to date (\"rules ok\", its answer there, the focus kept; APAD not answering reads \"not checked\"), still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
@@ -185,13 +191,13 @@ setInterval(() => {}, 1000);
     const real = () => p.ev(`(()=>{if(window.__rf)window.fetch=window.__rf;window.dispatchEvent(new Event('focus'));return 1})()`);
     const col = (sel: string) => `getComputedStyle(document.querySelector(${J(sel)})||document.body).color`, AMBER = "rgb(227, 179, 65)", RED = "rgb(252, 165, 165)";
     const chipCol = (n: string) => `getComputedStyle(${row(n)}.querySelector('.rd-chip')).color`;
-    const amberChoice = await p.ev(`${chipCol("eps")}===${J(AMBER)} && ${col("#rules-note p")}===${J(AMBER)}`);
+    const amberChoice = await p.ev(`${chipCol("eps")}===${J(AMBER)} && ${col("#home-pb")}===${J(AMBER)}`);
     await fake2(`(w)=>{for(const e of w.projects){if(e.name==='eps'){e.state='error';e.cause='update';e.sentence="APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now."}if(e.name==='gamma')e.state='can-update'}w.auto=false}`);
-    const red = await p.waitFor(`${chipCol("eps")}===${J(RED)} && /^update failed The disk is full\\. Free some space/.test(${row("eps")}.querySelector('.rd-in').textContent) && /^update ready/.test(${row("gamma")}.querySelector('.rd-chip').textContent) && ![${J(AMBER)},${J(RED)}].includes(${chipCol("gamma")}) && ${col("#rules-note p")}!==${J(AMBER)}`, 15000);
+    const red = await p.waitFor(`${chipCol("eps")}===${J(RED)} && /^update failed The disk is full\\. Free some space/.test(${row("eps")}.querySelector('.rd-in').textContent) && /^update ready/.test(${row("gamma")}.querySelector('.rd-chip').textContent) && ![${J(AMBER)},${J(RED)}].includes(${chipCol("gamma")}) && ${col("#home-pb")}!==${J(AMBER)}`, 15000);
     await shot(p, "rules-row-failed");
     await p.ev(`(()=>{${row("eps")}.querySelector('.rules-due').click();return 1})()`);
     const failDlg = await p.waitFor(`document.getElementById('rules').open && /the disk is full/.test(document.getElementById('rules-err').textContent) && !document.getElementById('rules-check').hidden && ![...document.querySelectorAll('#rules button')].some((b)=>b.textContent==='Try again'&&b.getClientRects().length)`, 15000);
-    check("amber only for \"needs your choice\": a failed update is red, names its cause on the row and in its dialog and offers Check now; an update ready is plain", amberChoice === true && red && failDlg, J({ amberChoice, red, failDlg, row: await p.ev(`${row("eps")}.textContent`), eps: await p.ev(chipCol("eps")), gamma: await p.ev(chipCol("gamma")), note: await p.ev(col("#rules-note p")) }));
+    check("amber only for \"needs your choice\": a failed update is red, names its cause on the row and in its dialog and offers Check now; an update ready is plain", amberChoice === true && red && failDlg, J({ amberChoice, red, failDlg, row: await p.ev(`${row("eps")}.textContent`), eps: await p.ev(chipCol("eps")), gamma: await p.ev(chipCol("gamma")), note: await p.ev(col("#home-pb")) }));
     // git's name and e-mail from a waiting project: the box is ticked for every repository, and only then
     await fake2(`(w)=>{for(const e of w.projects)if(e.name==='gamma'){e.state='waiting';e.cause='identity';e.sentence='Git has no name and e-mail on this computer yet.'}else if(e.name!=='alpha'){e.state='up-to-date';e.sentence=null;e.cause=null}}`);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>String(u)!=='/api/health'?f(u,o):new Response(JSON.stringify({results:[{name:'git id',ok:'warn',detail:'no name and e-mail',fix:'form:git-identity:playbook'}]}),{status:200,headers:{'content-type':'application/json'}});${closeAll}return 1})()`);
@@ -219,10 +225,10 @@ setInterval(() => {}, 1000);
     const zeta = age("before-history", "zeta"), hz = g(zeta, "rev-parse", "HEAD"), z0 = txt(join(zeta, "CLAUDE.md"));
     await until(async () => ((await call("GET", "/api/projects")).j?.projects ?? []).some((x: any) => x.name === "zeta"), 10000);
     await p.ev(`(()=>{document.getElementById('pbm-check').click();return 1})()`);
-    const answered = await p.waitFor(`/^Checked \\d+ projects: .*1 need your choice.*1 ready, automatic updating off/.test(document.getElementById('pbm-check-msg').textContent) && /automatic updating is off/i.test(${row("zeta")}.textContent)`, 60000);
+    const answered = await p.waitFor(`document.getElementById('pbm-check-msg').textContent==='Checked just now.' && /Need your choice: 1 project/.test(document.getElementById('pbm-rules').textContent) && /Update ready, automatic updating is off: 1 project/.test(document.getElementById('pbm-rules').textContent) && /automatic updating is off/i.test(${row("zeta")}.textContent)`, 60000);
     await shot(p, "rules-playbook-page");
-    check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now answers in the page's words and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
-      J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent`), z: (await entry(zeta))?.state }));
+    check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now brings the page's lines up to date and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
+      J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent+' | '+document.getElementById('pbm-rules').textContent`), z: (await entry(zeta))?.state }));
     const fresh = await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=health]').click();document.querySelector('#menu .m-go[data-page=playbook]').click();return document.getElementById('pbm-check-msg').textContent===''})()`);
     check("the Playbook page opened again does not show the answer of an earlier Check all now", fresh === true);
     // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
@@ -242,9 +248,9 @@ setInterval(() => {}, 1000);
     // the words: renamed labels; the phone's start screen names the project
     const words = await p.ev(`(()=>({add:document.getElementById('integrate-project').textContent, np:/It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(document.getElementById('rail').textContent+document.getElementById('launch').textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
-    const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^(eps|zeta|eps and zeta) needs? (its|their) rules looked at/.test(h.textContent)&&!/thing/.test(h.textContent)})()`, 10000);
+    const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^⚠ (1 project needs|2 projects need) (you|a choice): show me$/.test(h.textContent)})()`, 10000);
     await shot(p, "rules-home-phone");
-    check("words: \"Add a project\", New project says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the phone's start screen names the projects, never \"N things\"", words?.add === "Add a project" && !!words.np && !words.old && homeOk,
+    check("words: \"Add a project\", New project says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the phone's start screen says how many projects need the user, in the settings notice's form", words?.add === "Add a project" && !!words.np && !words.old && homeOk,
       J({ words, home: await p.ev(`document.getElementById('home-pb').textContent`) }));
     // a phone: the choice's answers stay in view above one row of buttons
     const foot = await openChip("eps") && await p.ev(`(()=>{const b=document.getElementById('rules-btns').getBoundingClientRect(),bs=[...document.querySelectorAll('#rules-btns button')].filter((x)=>x.getClientRects().length).map((x)=>x.getBoundingClientRect());return {h:Math.round(b.height),n:bs.length,row:new Set(bs.map((x)=>Math.round(x.top))).size,tap:bs.every((x)=>x.height>=44),inside:bs.every((x)=>x.left>=0&&x.right<=innerWidth)}})()`) as any;

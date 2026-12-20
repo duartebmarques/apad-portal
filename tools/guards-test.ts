@@ -6,8 +6,9 @@
 // One line per check; selftest phase `guards` reads them.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pythonArgv, quietNetSelf, WIN } from "../server/os";
+import { apadPython, apadPythonDir } from "../server/python";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, ".."), CLI = join(APAD_DIR, "server", "cli.ts");
@@ -19,6 +20,9 @@ const py = pythonArgv(), REAL = join(APAD_DIR, "agentic-pipeline-playbook"), PB 
 const state = join(base, "local"), home = join(base, "home"); mkdirSync(home);
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, XDG_STATE_HOME: state, LOCALAPPDATA: state, CLAUDE_PROJECT_DIR: APAD_DIR };
 for (const k of ["PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR"]) delete env[k];
+// APAD's own Python lies in the folders redirected above: the session-start line under test has to find it there too. On
+// Windows a copy, never a link: the folder is deleted at the end. Elsewhere its own variable names the place.
+if (apadPython()) { if (WIN) cpSync(apadPythonDir(), join(state, "Programs", "apad-python"), { recursive: true }); else env.XDG_DATA_HOME = dirname(apadPythonDir()); }
 const run = (argv: string[], input: string, extra: Record<string, string> = {}, cwd = APAD_DIR) => { const r = Bun.spawnSync(argv, { cwd, stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", env: { ...env, ...extra }, windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
 const call = (tool: string, what: string, more: object = {}) => JSON.stringify({ tool_name: tool, tool_input: /^(Bash|PowerShell)$/.test(tool) ? { command: what } : { file_path: what, content: "x" }, session_id: "t1", agent_id: "a1", agent_type: "backend", cwd: APAD_DIR, ...more });
 const gateOf = (pb: string) => [...py!, join(pb, "bin", "route-gate")];

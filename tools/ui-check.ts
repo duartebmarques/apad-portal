@@ -341,6 +341,9 @@ try {
       await Bun.sleep(150);
     };
     const vy = () => p1.ev(`window.apad.term.buffer.active.viewportY`);
+    // what of the finger reaches the page, for the detail of a failure (all the touch checks fail together in some runs)
+    await p1.ev(`(()=>{window.__touch=[];for(const k of ['touchstart','touchmove','touchend','touchcancel'])document.addEventListener(k,e=>{const t=e.changedTouches[0];window.__touch.push([k.slice(5),t&&Math.round(t.clientX),t&&Math.round(t.clientY),e.cancelable,e.target.className||e.target.id].join(' '));window.__touch=window.__touch.slice(-24)},{capture:true,passive:true});return 0})()`);
+    const touches = async () => JSON.stringify(await p1.ev(`({t:window.__touch,mouse:window.apad.term.modes.mouseTrackingMode,buf:window.apad.term.buffer.active.type,scale:visualViewport.scale,coarse:matchMedia('(pointer: coarse)').matches})`));
     await p1.ev(`new Promise(r=>window.apad.term.write(Array.from({length:200},(_,i)=>'history '+i).join('\\r\\n')+'\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
     const bottom = await vy();
     await drag(3); // a tap that wobbles
@@ -349,7 +352,7 @@ try {
     const up = await vy();
     await drag(-80);
     const down = await vy();
-    check("touch: a finger drag scrolls the screen history (down = older, up = newer; a tap does not)", bottom > 0 && afterTap === bottom && up < bottom - 3 && down > up && down < bottom, `${bottom} ${afterTap} ${up} ${down}`);
+    check("touch: a finger drag scrolls the screen history (down = older, up = newer; a tap does not)", bottom > 0 && afterTap === bottom && up < bottom - 3 && down > up && down < bottom, `${bottom} ${afterTap} ${up} ${down} ${box} ${await touches()}`);
     // a program that takes the mouse gets the drag as wheel reports, as from a real wheel
     await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000h\\x1b[?1006h',()=>{window.apad.term.scrollToBottom();r(1)}))`);
     const m2 = recText().length;
@@ -784,13 +787,13 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(stub);
     const stage = (state: keyof typeof PF.SENTENCE, more: object = {}) => p1.ev(`window.__pf=${J({ state, ports: [7717], sentence: PF.SENTENCE[state], ...more })}; 1`);
     const open = async () => { await p1.ev(`(()=>{const m=document.getElementById('menu');if(m.open)m.close();document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=computer]').click();return 1})()`); };
-    const card = async () => JSON.parse(String(await p1.ev(`(()=>{const g=(i)=>document.getElementById(i),seen=(i)=>!!g(i).getClientRects().length,b=g('pf-go'),x=g('pf-box');return JSON.stringify({shown:seen('pf-box'),badge:g('pf-badge').textContent,text:g('pf-state').textContent,title:x.querySelector('h4').firstChild.textContent.trim(),bold:g('pf-state').querySelector('b').textContent,result:seen('pf-result')?g('pf-result').textContent:'',button:seen('pf-go')?b.textContent:'',primary:b.className==='primary',off:b.disabled,cut:seen('pf-cut'),all:x.innerText,first:x.innerText.indexOf(g('pf-state').textContent)<x.innerText.indexOf('Android asks “')})})()`)));
+    const card = async () => JSON.parse(String(await p1.ev(`(()=>{const g=(i)=>document.getElementById(i),seen=(i)=>!!g(i).getClientRects().length,b=g('pf-go'),x=g('pf-box');return JSON.stringify({shown:seen('pf-box'),badge:g('pf-badge').textContent,text:g('pf-state').textContent,title:x.querySelector('h4').firstChild.textContent.trim(),bold:(g('pf-state').querySelector('b')||{textContent:''}).textContent,result:seen('pf-result')?g('pf-result').textContent:'',button:seen('pf-go')?b.textContent:'',primary:b.className==='primary',off:b.disabled,cut:seen('pf-cut'),all:x.innerText})})()`)));
     const says = (t: string, ms = 6000) => p1.waitFor(`document.getElementById('pf-state').textContent===${J(t)}`, ms), results = (t: string, ms = 6000) => p1.waitFor(`document.getElementById('pf-result').getClientRects().length>0&&document.getElementById('pf-result').textContent===${J(t)}`, ms);
     // state -> the word beside the title, the button ("" = none), the main one or not, whether a press cuts the page
     const want = { off: ["Off", "Stop the questions", true, true], on: ["On", "Allow the questions again", false, true], waiting: ["Almost on", "Cancel", false, false], "needs-admin": ["Not possible here", "", null, false], ineffective: ["Off", "Try again", false, true], stuck: ["Needs attention", "Try again", true, true], differs: ["Needs attention", "Switch to this APAD", true, true] } as const, wrong: unknown[] = [];
     for (const [state, [badge, label, main, cut]] of Object.entries(want) as [keyof typeof want, readonly [string, string, boolean | null, boolean]][]) { await stage(state); await open(); await says(PF.SENTENCE[state]); const c = await card(), plain = c.all.replaceAll(PF.ANDROID_ASKS, "");
-      if (!c.shown || c.title !== "Stop Android's questions" || !c.text.startsWith(c.bold) || (c.bold !== c.text && !c.bold.endsWith(".")) || c.badge !== badge || c.text !== PF.SENTENCE[state] || c.button !== label || (label && (c.off || c.primary !== main)) || c.cut !== cut || !c.first || !c.all.includes(PF.ANDROID_ASKS) || /\d{4}|systemd|sudo|service|wrapper|\bports?\b/i.test(plain)) wrong.push({ state, c }); await shot(p1, `port-requests-${state}`); }
-    check(`${N}: no card on another machine; each state comes first, with its word, and the one button that fits it (none where a press cannot work); a press that cuts the page is announced; Android's question in its own words, no other developer's word`, hidden === true && !wrong.length, J({ hidden, wrong }));
+      if (!c.shown || c.title !== "Stop Android's questions" || !c.text.startsWith(c.bold) || (state === "off" ? c.bold !== "" : c.bold !== c.text && !c.bold.endsWith(".")) || c.badge !== badge || c.text !== PF.SENTENCE[state] || c.button !== label || (label && (c.off || c.primary !== main)) || c.cut !== cut || c.all.includes(PF.ANDROID_ASKS) !== (state === "off") || /\d{4}|systemd|sudo|service|wrapper|\bports?\b/i.test(plain)) wrong.push({ state, c }); await shot(p1, `port-requests-${state}`); }
+    check(`${N}: no card on another machine; each state comes first, with its word, and the one button that fits it (none where a press cannot work); a press that cuts the page is announced; Android's question in its own words where it can be switched off and nowhere else, no other developer's word`, hidden === true && !wrong.length, J({ hidden, wrong }));
     await stage("off"); await open(); await says(PF.SENTENCE.off);
     await stage("working"); await p1.click("#pf-go"); await says(PF.SENTENCE.working); const busy = await card();
     await p1.ev(`window.__pfDrop=2; 1`); await stage("on"); const done = await results("Done: the questions have stopped.", 8000), on = await card();

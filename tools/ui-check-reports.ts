@@ -90,7 +90,7 @@ setInterval(() => {}, 1000);
     // ---- off: the consent card, rows to look at, nothing sendable, nothing to GitHub ----
     const off = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, text: [...document.querySelectorAll('#rep-consent > dd')].map((d)=>{ const c = d.cloneNode(true); c.querySelectorAll('dt').forEach((x)=>x.remove()); return c.textContent; }).join(' ').replace(/\\s+/g, ' ').trim(), dangling: [...document.querySelectorAll('#rep-consent > dd')].filter((d)=>/:\\s*$/.test(d.textContent)).length, labels: [...document.querySelectorAll('#rep-consent dt')].map((d)=>d.textContent), strong: [...document.querySelectorAll('#rep-consent strong')].map((d)=>d.textContent), badges: [...document.querySelectorAll('#rep-list .rep-st')].map((b)=>b.textContent),
       buttons: [...document.querySelectorAll('#rep-optin button')].map((b)=>b.textContent+(b.classList.contains('primary')?'*':'')), sends: document.querySelectorAll('#rep-list .rep-send, #rep-list .rep-pv-send').length,
-      shows: document.querySelectorAll('#rep-list .rep-show').length, on: !document.getElementById('rep-on').hidden, stop: !document.getElementById('rep-stop-end').hidden })`)));
+      shows: document.querySelectorAll('#rep-list .rep-show').length, on: !document.getElementById('rep-on').hidden, stop: document.getElementById('rep-stop').getClientRects().length > 0 })`)));
     await shot(p, "reports-optin");
     await clickIn(rowSel(sigReady, "rep-show"));
     const pvOff = await p.waitFor(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}')`, 5000);
@@ -275,7 +275,7 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{ window.__repTweak = (j) => { j.signin.refused = true; for (const x of j.rows) x.state = "signin"; }; const el = document.getElementById('rep-mode-auto'); el.dispatchEvent(new Event('change')); return 1; })()`);
     const autoRefused = await p.waitFor(`/did not accept the saved sign-in/.test(document.getElementById('rep-state').textContent) && !/sends them by itself/.test(document.getElementById('rep-state').textContent) && /did not accept the saved sign-in/.test(document.getElementById('rep-signin').textContent) && !/posted under your GitHub account/.test(document.getElementById('rep-signin').textContent)`, 5000);
     await p.ev(`(()=>{ window.__repTweak = null; const el = document.getElementById('rep-mode-ask'); el.checked = true; el.dispatchEvent(new Event('change')); return 1; })()`);
-    const backAsk = await p.waitFor(`/only when you choose Send/.test(document.getElementById('rep-state').textContent)`, 5000);
+    const backAsk = await p.waitFor(`document.getElementById('rep-state').textContent==='Problem reports are on.' && document.getElementById('rep-mode-ask').checked && /only when you choose Send/.test(document.getElementById('rep-on').textContent)`, 5000);
     check("problem reports page: automatic mode without any GitHub sign-in says each report still needs you to open it on GitHub; with a sign-in, one row refused in one repository leaves it saying APAD sends them by itself; a sign-in GitHub refused everywhere (signin.refused) says so in the state line and the account line",
       autoNone && autoRow && autoRefused && backAsk, JSON.stringify({ autoNone, autoRow, autoRefused, backAsk, text: await p.ev(`document.getElementById('rep-state').textContent`) }));
 

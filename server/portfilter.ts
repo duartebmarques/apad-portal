@@ -191,7 +191,7 @@ export const STUCK_STEPS = ["Press “Try again”. It puts everything back as i
 /** what the card says in each state: what is so now, then what to do about it. No word the user does not meet elsewhere. */
 export const SENTENCE: Record<State, string> = {
   unavailable: "Not needed here: this device does not ask these questions.",
-  off: "Android asks about every program.",
+  off: `Android asks “${ANDROID_ASKS}” each time a program on this device opens one. This stops those questions, except for APAD's own page.`,
   on: "Android asks only about APAD's page.",
   working: "This page loses its connection for about 10 seconds and comes back by itself. The result then shows here. Still nothing after a minute? Reload this page.",
   waiting: "Nothing to do: APAD waits until another program on this device has ended, and then finishes by itself. It looks again every 30 seconds. This page then loses its connection for about 10 seconds.",

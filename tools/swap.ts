@@ -100,15 +100,15 @@ export function obstacle(e: unknown, cur: string, rel: string): unknown {
 }
 /** What is wrong with a program file, as a sentence, and what the user can do about it without a terminal; null = another kind of error. */
 export function inTheWay(e: unknown): { what: string; fix: string } | null {
-  if (e instanceof Locked) return { what: `${e.by ?? "Another program"} is using a file of APAD${e.at ? ` in the folder ${dirname(e.at)}` : ""}.`, fix: e.by ? `Close ${e.by}` : "Close other programs that may use this folder, or restart the computer" };
+  if (e instanceof Locked) return { what: `${e.by ?? "Another program"} is using a file of APAD${e.at && !e.by ? ` in the folder ${dirname(e.at)}` : ""}.`, fix: e.by ? `Close ${e.by}` : "Close other programs that may use this folder, or restart the computer" };
   if (!(e instanceof Unwritable)) return null;
   const all = e.what === "folder" ? "that folder and everything in it" : "that file";
   if (e.owner !== undefined) { const admin = "an administrator of this computer", root = e.owner === "root";
     return { what: `The ${e.what} ${e.at} belongs to ${root ? "the system's administrator (root)" : e.owner ? `another user of this computer, ${e.owner}` : "another user"}, and your user may not change it.`, fix: `Ask ${root || !e.owner ? admin : `${e.owner} or ${admin}`} to allow your user to change ${all}` }; }
   return { what: `Your user may not change the ${e.what} ${e.at}.`, fix: `Find that ${e.what} in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change ${all}` };
 }
-/** How every failed update starts: what is so now; then the reason and one next step. */
-export const notUpdated = (from: string, why: string, next: string) => `APAD was not updated: ${from && from !== "unknown" ? `version ${from}` : "the version you had"} is still the one that runs, and nothing of yours was changed. ${why} ${next}, then choose Retry.`;
+/** How every failed update reads: the reason and what to do first; then what is so now. */
+export const notUpdated = (from: string, why: string, next: string) => `${why} ${next}, then choose Retry. ${from && from !== "unknown" ? `Version ${from}` : "The version you had"} still runs; nothing of yours was changed.`;
 /** The sentence for an error of any kind. */
 export function whyNot(from: string, e: unknown): string {
   const way = inTheWay(e); if (way) return notUpdated(from, way.what, way.fix);
