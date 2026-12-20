@@ -17,7 +17,8 @@ const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pf-")));
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 
 /** A stand-in machine: `mode` says how its service behaves with the filter in place: ok | dead (never comes back) |
- *  deaf (starts the watcher without the PATH, so without -L) */
+ *  deaf (starts the watcher without the PATH, so without -L) | cut (never comes back, and root's rights are gone from
+ *  then on) | down (never comes back, with or without the filter) */
 let n = 0;
 function machine() {
   const root = join(base, `m${++n}`), p = (...x: string[]) => join(root, ...x);
@@ -44,6 +45,8 @@ esac
 rm -rf "$D"/proc/[0-9]*; mode=$(cat "$D/ctl/mode"); i=$(($(cat "$D/ctl/n")+1)); echo $i > "$D/ctl/n"; rm -f "$D/ctl/active"
 conf="$D${F.DROPIN}"
 [ -f "$conf" ] && [ "$mode" = dead ] && exit 0
+[ -f "$conf" ] && [ "$mode" = cut ] && { touch "$D/ctl/refuse"; exit 0; }
+[ "$mode" = down ] && exit 0
 mkdir "$D/proc/$i"; echo "0::/system.slice/linux_vm_manager.service" > "$D/proc/$i/cgroup"; touch "$D/ctl/active"
 if [ -f "$conf" ] && [ "$mode" = ok ]; then sed "s#/usr/bin/stdbuf#$D/bin/stdbuf#g" "$D${F.WRAPPER}" > "$D/ctl/wrapper"; sh "$D/ctl/wrapper" -oL /usr/sbin/tcpstates-libbpf > "$D/proc/$i/cmdline"
 else printf '/usr/sbin/tcpstates-libbpf\\0' > "$D/proc/$i/cmdline"; fi
@@ -123,6 +126,28 @@ try {
       check("tried in this boot and without effect: the next start takes the files away, no restart", m.clean() && m.restarts() === r && (await a.view()).state === "ineffective", await a.view()); }
     { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("dead"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); await filter(m).start();
       check("the same with a service that is down: it is started again as it was", m.clean() && existsSync(m.p("ctl/active")) && m.watcher() === "", m.log()); }
+    // taking it back fails too: never "put everything back", and what is left is named with its way out
+    for (const [x, why, files] of [["cut", "the files could not be taken away", 2], ["down", "the service did not start again", 0]] as const) { const m = machine(), a = filter(m); m.mode(x); a.set(true); await a.idle();
+      const v = await a.view(), again = await filter(m).view(), n = m.restarts(); await filter(m).start();
+      check(`it did not work and ${why}: the card says it is not undone, also after a new start, and nothing is tried by itself`, v.state === "stuck" && again.state === "stuck" && !/put everything back/.test(v.sentence) && /not completely undone.*restart this device/.test(v.sentence) && m.files() === files && m.restarts() === n, { v, again, files: m.files() });
+      a.set(false); await a.idle(); const still = (await a.view()).state;
+      m.mode("ok"); m.refuse(false); a.set(false); await a.idle(); const w = await a.view();
+      check(`${why}: "Turn off" tries the undo again, and says off only once nothing is left`, still === "stuck" && w.state === "off" && m.clean() && m.watcher() === "", { still, w, w2: m.watcher() }); }
+    { const m = machine(), a = filter(m); m.mode("cut"); a.set(true); await a.idle(); m.refuse(false); m.mode("ok"); for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]);
+      const b = filter(m); await b.start(); const v = await b.view(); check("the restart of the machine the card names clears it: put back, and off", v.state === "ineffective" && m.files() === 0, v); }
+    { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.refuse(true); a.set(false); await a.idle();
+      check("turned off, and the undo fails: the card says so, not just \"on\"", (await a.view()).state === "stuck" && m.files() === 2, await a.view()); }
+
+    // a record changed by hand
+    { const many = Array.from({ length: 40 }, (_, i) => 8001 + i), m = machine(); writeFileSync(m.p("rec.json"), JSON.stringify({ on: true, exposed: [...many, "9001", "x;id", 0] }));
+      let threw = ""; const a = filter(m); try { await a.start(); } catch (e) { threw = String(e); } const v = await a.view().catch((e) => ({ state: "threw", note: String(e), ports: [] }));
+      check("a record with more ports than fit, changed by hand: the start goes on with the first 31 and APAD's own, and the card names what was left out", !threw && v.state === "on" && v.ports.length === 32 && m.watcher() === `-L ${F.allowList([7717, ...many.slice(0, 31)])}` && v.note === "Left out of the ports opened on purpose: ports 8032, 8033, 8034, 8035, 8036 and 5 more (at most 32 fit, APAD's own included), and 2 entries that are not port numbers.", { threw, v, w: m.watcher() });
+      check("one more port is refused then; taking one out makes room", throws(() => a.expose(9100, true)) && a.expose(8001, false) && (await a.idle(), a.expose(9100, true)) && (await a.idle(), m.watcher()?.endsWith(",9100")) === true, m.watcher());
+      a.set(false); await a.idle(); check("the next click takes the words about it away", (await a.view()).note === undefined); }
+    { const m = machine(), odd: unknown[] = []; let n = 0;
+      for (const t of ["", "{", "null", "[]", "7", '"on"', '{"on":true,"exposed":{"a":1}}', '{"on":true,"exposed":"8000;id","tried":5}', '{"on":true,"exposed":[[8000],{},null,1e9,-1]}']) { const f = m.p(`odd${n++}.json`); writeFileSync(f, t);
+        try { const a = filter(m, f); await a.start(); const v = await a.view(); if (!v.note || JSON.stringify(v.ports) !== "[7717]") odd.push({ t, v }); } catch (e) { odd.push({ t, e: String(e) }); } }
+      check("any other record changed by hand: never a failure, and the card says something was left out", !odd.length && (await filter(m, m.p("none.json")).view()).note === undefined, odd); }
     { const m = machine(), a = filter(m); m.refuse(true); check("no administrator rights are told before any click", (await a.view()).state === "needs-admin"); }
 
     // the routes, with a real server
@@ -145,6 +170,9 @@ try {
       for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true, force: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r0 = m.restarts();
       const s2 = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); for (let i = 0; i < 200 && !m.watcher(); i++) await Bun.sleep(50);
       check("the server puts it back at its start after a restart of the machine", m.watcher() === `-L ${F.allowList([s2.port, 8000])}` && m.restarts() === r0 + 1, m.watcher()); await s2.stop(); }
+    { const m = machine(); m.listen(-1); mkdirSync(join(base, "full")); writeFileSync(join(base, "full", "port-filter.json"), JSON.stringify({ on: true, exposed: Array.from({ length: 40 }, (_, i) => 8001 + i) }));
+      const s = await serve("full", { APAD_TEST_PORT_FILTER: m.root }).catch(() => null); let v = await s?.call(); for (let i = 0; i < 200 && v?.state === "working"; i++) { await Bun.sleep(50); v = await s!.call(); }
+      check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^Left out /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
     { const s = await serve("other", {}); const g = await s.call(), p = await s.call({ on: true }); check("any other machine: unavailable, and turning it on is refused", g.state === "unavailable" && p.status === 409, { g, p }); await s.stop(); }
   }
   const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString() }; };

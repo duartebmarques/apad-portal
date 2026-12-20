@@ -226,8 +226,9 @@
     <p id="int-msg" class="dim"></p>
     <div id="pf-box" class="rep-card" hidden><h4>Port requests on this device</h4>
       <p class="dim">Android asks you before it lets any program's port reach your browser. APAD can keep those questions to its own page. Switching this on or off disconnects the page for a few seconds.</p>
-      <p class="dim">Turning it off leaves nothing behind. A restart of this device clears it too; APAD then sets it up again when it starts.</p>
+      <p class="dim" id="pf-clean">Turning it off leaves nothing behind. A restart of this device clears it too; APAD then sets it up again when it starts.</p>
       <p id="pf-state" role="status"></p>
+      <p id="pf-note" class="dim" role="status" hidden></p>
       <div class="row end"><button type="button" id="pf-go">Ask only for APAD</button></div></div>
     <div id="daily-box" hidden><h4>Create my daily APAD</h4><p class="dim">This is the development folder, for tests only. A daily APAD is a separate folder for everyday use: your settings, sign-in and sessions move there. This APAD stops while they move; the new one opens by itself.</p>
       <label>Folder for the daily APAD <input type="text" id="daily-target" placeholder="leave empty for APAD in your home folder"></label>

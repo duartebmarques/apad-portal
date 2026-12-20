@@ -2190,17 +2190,20 @@
   }
   // D125 Port requests on this device (Android's Linux terminal only). A switch cuts this page's own connection for a
   // few seconds, so the state is asked again until the work is done, whatever a single answer does meanwhile.
-  let pfTimer = 0, pfOn = false;
+  let pfTimer = 0, pfOn = false, pfWait = 0; // pfWait: ask again after this long (0 = nothing under way)
+  const pfAgain = () => { clearTimeout(pfTimer); if (pfWait && $("menu").open) pfTimer = setTimeout(loadPortFilter, pfWait); };
   function showPortFilter(r) {
     $("pf-box").hidden = r.state === "unavailable"; $("pf-state").textContent = r.sentence;
-    pfOn = r.state === "on" || r.state === "waiting"; const b = $("pf-go");
+    $("pf-note").textContent = r.note || ""; $("pf-note").hidden = !r.note;
+    $("pf-clean").hidden = r.state === "stuck"; // "leaves nothing behind" is not true then
+    pfOn = r.state === "on" || r.state === "waiting" || r.state === "stuck"; const b = $("pf-go");
     if (r.state !== "working") { b.textContent = pfOn ? "Turn off" : "Ask only for APAD"; b.className = pfOn ? "" : "primary"; }
     b.disabled = r.state === "working";
-    clearTimeout(pfTimer); if ((r.state === "working" || r.state === "waiting") && $("menu").open) pfTimer = setTimeout(loadPortFilter, r.state === "working" ? 1000 : 10000);
+    pfWait = r.state === "working" ? 1000 : r.state === "waiting" ? 10000 : 0; pfAgain();
   }
   async function loadPortFilter() {
     try { showPortFilter(await api("/api/port-filter", { signal: AbortSignal.timeout(5000) })); } // a cut connection may never answer
-    catch { if ($("pf-go").disabled && $("menu").open) pfTimer = setTimeout(loadPortFilter, 1000); }
+    catch { pfAgain(); } // one answer that failed never ends the asking
   }
   $("pf-go").onclick = async () => {
     const b = $("pf-go"); b.disabled = true;
