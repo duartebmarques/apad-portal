@@ -4,8 +4,8 @@
 // the tool's own `-L <allow-list>` to exactly that command, so the service never learns of any other port.
 // Both files live under /run: a restart of the VM removes them, and APAD puts them back at its start while the user's
 // setting is on. Every other machine: inert. Never a user-writable file in a path root runs.
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { ANDROID_VM, replaceFile } from "./os";
 import { inTestRun, testSwitch } from "./testswitch";
 
@@ -61,14 +61,23 @@ function watcher(w: World): { pid: string; list: string } | null {
   }
   return null;
 }
-/** Ports >= 1024 something listens on here, outside `list` (the service reports every port already open when it starts). */
-function othersOpen(w: World, list: string): number[] {
-  const allow = new Set(list.split(",").map(Number)), out = new Set<number>();
+/** Ports >= 1024 something listens on here, outside `list` (the service reports every port already open when it starts):
+ *  port -> its socket's inode. */
+function othersOpen(w: World, list: string): Map<number, string> {
+  const allow = new Set(list.split(",").map(Number)), out = new Map<number, string>();
   for (const f of ["tcp", "tcp6"]) for (const l of (rd(`${w.root}/proc/net/${f}`) ?? "").split("\n").slice(1)) {
     const c = l.trim().split(/\s+/); if (c[3] !== "0A") continue;
-    const p = parseInt(c[1].split(":")[1], 16); if (p >= 1024 && !allow.has(p)) out.add(p);
+    const p = parseInt(c[1].split(":")[1], 16); if (p >= 1024 && !allow.has(p)) out.set(p, c[9] ?? "");
   }
-  return [...out].sort((a, b) => a - b);
+  return out;
+}
+/** The names of the programs that hold these sockets, as far as this user may see them (another user's stay unknown). */
+function programs(w: World, inodes: string[]): string[] {
+  const want = new Set(inodes.filter((x) => /^[1-9]\d*$/.test(x)).map((x) => `socket:[${x}]`)), out = new Set<string>();
+  let pids: string[] = []; if (want.size) try { pids = readdirSync(`${w.root}/proc`).filter((n) => /^\d+$/.test(n)); } catch {}
+  for (const pid of pids) { let fds: string[] = []; try { fds = readdirSync(`${w.root}/proc/${pid}/fd`); } catch { continue; }
+    if (fds.some((n) => { try { return want.has(readlinkSync(`${w.root}/proc/${pid}/fd/${n}`)); } catch { return false; } })) { const n = (rd(`${w.root}/proc/${pid}/comm`) ?? "").replace(/[^\x20-\x7e]/g, "").trim(); if (n) out.add(n); } }
+  return [...out].sort();
 }
 const bootId = (w: World) => (rd(`${w.root}/proc/sys/kernel/random/boot_id`) ?? "").trim();
 
@@ -119,7 +128,7 @@ export type Outcome = "on" | "waiting" | "needs-admin" | "ineffective" | "stuck"
 export async function apply(ports: unknown[], w = world(), beforeRestart = () => {}): Promise<Outcome> {
   const list = allowList(ports);
   if (status(ports, w) === "on") return "on";
-  if (othersOpen(w, list).length) return "waiting"; // nothing written yet; tried again later
+  if (othersOpen(w, list).size) return "waiting"; // nothing written yet; tried again later
   if (!(await adminOk(w))) return "needs-admin";
   const own = ["-o", "root", "-g", "root"];
   const put = async (path: string, text: string, mode: string) => await root(w, ["/usr/bin/install", ...own, "-m", mode, "/dev/stdin", w.root + path], text) && verified(w, path, text, parseInt(mode, 8));
@@ -147,39 +156,63 @@ export async function remove(w = world(), restart = false): Promise<boolean> {
  *  work; left = the boot in which taking it back failed (a restart of the machine clears what was left) */
 interface Rec { on: boolean; exposed: number[]; tried?: { boot: string; list: string }; failed?: boolean; left?: string }
 export type State = Seen | "waiting" | "working" | "needs-admin" | "stuck";
-/** what the card says in each state */
-export const SENTENCE: Record<State, string> = {
-  unavailable: "Not needed here: this device does not ask about ports.",
-  off: "Off: Android asks about every program on this device that opens a port.",
-  on: "On: Android asks only about APAD's page.",
-  working: "Switching… this page may disconnect for a few seconds.",
-  waiting: "Almost on: another program on this device has a port open. APAD finishes this by itself once that program has ended.",
-  "needs-admin": "Not possible here: this device wants an administrator password for it. Android keeps asking about every program.",
-  ineffective: "It did not work on this device, so APAD put everything back. Android keeps asking about every program.",
-  stuck: "Something went wrong, and APAD's change is not completely undone. Until it is, Android may ask about every program, and this page may not open in your browser next time. Press “Turn off” to try the undo again. If this message stays, restart this device: that clears what is left.",
-  differs: "On, but for another list of programs than this APAD's, so this page may not open in your browser next time.",
+/** Android's own words (the Terminal app's texts), so the user finds the same on the screen */
+export const ANDROID_ASKS = "Terminal is requesting to open a new port";
+export const RESTART = "close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. That also ends APAD and every session running in it";
+/** what the card says in each state: what is so now, then what to do about it. No word the user does not meet elsewhere. */
+const STUCK_END = `“Try again” puts everything back as it was before APAD changed it, and this card then says Off. Until then, do not close this page: it may not open again. If this message stays, ${RESTART}.`;
+export const STUCK = {
+  on: `Stopping the questions did not work, and APAD could not put everything back. ${STUCK_END}`,
+  off: `Allowing the questions again did not work completely. ${STUCK_END}`,
+  live: `The questions were stopped, but that no longer works as it should. ${STUCK_END}`,
 };
+export const SENTENCE: Record<State, string> = {
+  unavailable: "Not needed here: this device does not ask these questions.",
+  off: "Android asks about every program.",
+  on: "Android asks only about APAD's page.",
+  working: "This page loses its connection for about 10 seconds and comes back by itself. The result then shows here. Still nothing after a minute? Reload this page.",
+  waiting: "Nothing to do: APAD waits until another program on this device has ended, and then finishes by itself. It looks again every 30 seconds. This page then loses its connection for about 10 seconds.",
+  "needs-admin": "This device wants an administrator password for this, and APAD cannot give one. Android keeps asking about every program. There is nothing to do here: it becomes possible only if the device stops wanting that password.",
+  ineffective: "It did not work on this device, and APAD put everything back. Android asks about every program, as before. Trying again is safe, but may end the same way.",
+  stuck: STUCK.on,
+  differs: "The questions are stopped for another copy of APAD on this device, or for this one as it was set up before, so this page may not open the next time; “Switch to this APAD” makes it this page instead of that one.",
+};
+/** "on" with more allowed besides APAD's own page */
+export const ON_WITH_OPENED = "Android asks only about APAD's page and what you allowed besides it.";
+/** "waiting" with what is known now: the programs' names, or that none is left */
+export function waitingText(names: string[], open: boolean): string {
+  if (!open) return "Nothing to do: the other program has ended, and APAD finishes this within 30 seconds. This page then loses its connection for about 10 seconds.";
+  const shown = names.slice(0, 3).map((n) => `“${n}”`), more = names.length - shown.length, all = more > 0 ? [...shown, `${more} more`] : shown;
+  return all.length ? SENTENCE.waiting.replace("another program on this device has ended", `${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)} have` : `${all[0]} has`} ended`) : SENTENCE.waiting;
+}
+/** In words, what of a record could not be used: how many, why, what follows; `detail` = which. */
+export function leftOut(over: number[], bad: number): { note: string; detail: string } {
+  const n = over.length + bad, MAX = MAX_PORTS - 1; if (!n) return { note: "", detail: "" };
+  const why = [...(over.length ? [`only ${MAX} fit`] : []), ...(bad ? [`APAD could not read ${bad === n ? (n === 1 ? "it" : "them") : "some of them"}`] : [])].join(" and ");
+  return { note: `${n} of the programs allowed besides APAD's page ${n === 1 ? "was" : "were"} left out: ${why}. Android asks about ${n === 1 ? "it" : "them"} again. Nothing else changes, and there is nothing to do.`,
+    detail: [...(over.length ? [`${over.length === 1 ? "Port" : "Ports"} ${over.slice(0, 100).join(", ")}${over.length > 100 ? ` and ${over.length - 100} more` : ""}`] : []), ...(bad ? [bad === 1 ? "1 entry that is not a number Android could ask about" : `${bad} entries that are not numbers Android could ask about`] : [])].join("; ") + "." };
+}
+export const UNREADABLE = "APAD could not read whether this was on, so it counts as off. Stopping the questions is safe. What you had allowed besides APAD's page is no longer allowed: Android asks about it again.";
 /** The record as it can be used, and in words what of it cannot (a file changed by hand): never a reason to fail. */
-function readRec(file: string): { rec: Rec; note: string } {
+function readRec(file: string): { rec: Rec; note: string; detail: string; unreadable?: boolean } {
   const none: Rec = { on: false, exposed: [] }, text = rd(file);
-  if (text === null && !lstatSync(file, { throwIfNoEntry: false })) return { rec: none, note: "" };
+  if (text === null && !lstatSync(file, { throwIfNoEntry: false })) return { rec: none, note: "", detail: "" };
   let r: any = null; try { r = JSON.parse(text ?? ""); } catch {}
-  if (!r || typeof r !== "object" || Array.isArray(r)) return { rec: none, note: "APAD's record of this setting could not be read, so it was left out: the setting counts as off, with no port opened on purpose." };
+  if (!r || typeof r !== "object" || Array.isArray(r)) return { rec: none, note: UNREADABLE, detail: "", unreadable: true };
   const raw: unknown[] = Array.isArray(r.exposed) ? r.exposed : r.exposed === undefined ? [] : [r.exposed];
   const good = [...new Set(raw.map(parsePort).filter((p) => p !== null))], exposed = good.slice(0, MAX_PORTS - 1), over = good.slice(MAX_PORTS - 1), bad = raw.filter((x) => parsePort(x) === null).length;
-  const out = [...(over.length ? [`${over.length === 1 ? "port" : "ports"} ${over.slice(0, 5).join(", ")}${over.length > 5 ? ` and ${over.length - 5} more` : ""} (at most ${MAX_PORTS} fit, APAD's own included)`] : []), ...(bad ? [bad === 1 ? "1 entry that is not a port number" : `${bad} entries that are not port numbers`] : [])];
   return { rec: { on: r.on === true, exposed, ...(r.tried?.boot ? { tried: r.tried } : {}), ...(r.failed === true ? { failed: true } : {}), ...(typeof r.left === "string" ? { left: r.left } : {}) },
-    note: out.length ? `Left out of the ports opened on purpose: ${out.join(", and ")}.` : "" };
+    ...leftOut(over, bad) };
 }
-/** "on" with ports opened on purpose besides APAD's own */
-export const ON_WITH_OPENED = "On: Android asks only about APAD's page and what was opened on purpose.";
 const loadRec = (file: string) => readRec(file).rec;
 const saveRec = (file: string, r: Rec) => { writeFileSync(file + ".tmp", JSON.stringify(r) + "\n", { mode: 0o600 }); replaceFile(file + ".tmp", file); };
-/** The exposed ports with `port` added or taken out. */
-export function setExposed(file: string, port: number, on: boolean): number[] {
-  const r = loadRec(file), l = r.exposed.filter((p) => p !== port);
+/** The exposed ports with `port` added or taken out, and in words what of the record was left out by it. A record that
+ *  cannot be read is not written over: what the user had in it would be gone without a word. */
+export function setExposed(file: string, port: number, on: boolean): { exposed: number[]; left: string } {
+  const { rec: r, detail, unreadable } = readRec(file), l = r.exposed.filter((p) => p !== port);
+  if (unreadable) throw new Error(`the saved setting (${basename(file)}) cannot be read, so nothing was changed; a press of the card's button (APAD menu → This computer) starts it anew`);
   if (on) { if (l.length >= MAX_PORTS - 1) throw new Error(`at most ${MAX_PORTS} ports can be allowed, APAD's own included`); l.push(port); }
-  r.exposed = l.sort((a, b) => a - b); saveRec(file, r); return r.exposed;
+  r.exposed = l.sort((a, b) => a - b); saveRec(file, r); return { exposed: r.exposed, left: detail };
 }
 
 export class PortFilter {
@@ -187,10 +220,10 @@ export class PortFilter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** `own`: the port this portal listens on; `delayMs`: the answer reaches the page before its connection is cut */
   constructor(private file: string, private own: () => number, private log: (t: string) => void, private w = world(), private retryMs = 30000, private delayMs = 400) {}
-  private note = ""; // what was left out of a record changed by hand: kept when APAD writes the record anew, until the next click
+  private note = ""; private detail = ""; // what was left out of a record someone changed: kept when APAD writes the record anew, until the next click
   private rec(): Rec {
-    const { rec, note } = readRec(this.file);
-    if (note && note !== this.note) { this.note = note; this.log(`apad: port requests on this device: ${note}`); }
+    const { rec, note, detail } = readRec(this.file);
+    if (note && note + detail !== this.note + this.detail) { this.note = note; this.detail = detail; this.log(`apad: port requests on this device: ${note}${detail ? ` (${detail})` : ""}`); }
     return rec;
   }
   /** Takes the filter away and records whether something of it is left. */
@@ -199,15 +232,23 @@ export class PortFilter {
   }
   private keepLeft(left: boolean) { const r = this.rec(); if (left || r.left !== undefined) saveRec(this.file, { ...r, left: left ? bootId(this.w) : undefined }); }
   private ports() { return [this.own(), ...this.rec().exposed]; }
-  async view(): Promise<{ state: State; ports: number[]; sentence: string; note?: string }> {
-    const ports = this.ports(), out = (state: State) => ({ state, ports, sentence: state === "on" && ports.length > 1 ? ON_WITH_OPENED : SENTENCE[state], ...(this.note && state !== "unavailable" ? { note: this.note } : {}) });
+  /** this machine asks these questions (the page shows the card while its state is still being read) */
+  get applies() { return this.w.android; }
+  private sentence(state: State, ports: number[]): string {
+    if (state === "on" && ports.length > 1) return ON_WITH_OPENED;
+    if (state === "waiting") { const o = othersOpen(this.w, allowList(ports)); return waitingText(programs(this.w, [...o.values()]), o.size > 0); }
+    if (state === "stuck") { const r = this.rec(); return r.failed ? STUCK.on : r.on ? STUCK.live : STUCK.off; }
+    return SENTENCE[state];
+  }
+  async view(): Promise<{ state: State; ports: number[]; sentence: string; note?: string; detail?: string }> {
+    const ports = this.ports(), out = (state: State) => ({ state, ports, sentence: this.sentence(state, ports), ...(this.note && state !== "unavailable" ? { note: this.note, ...(this.detail ? { detail: this.detail } : {}) } : {}) });
     const seen = status(ports, this.w);
     if (seen === "unavailable") return out(seen);
     if (this.busy) return out("working");
-    if (this.waiting) return out("waiting");
+    if (this.waiting && this.rec().on) return out("waiting"); // off in the record meanwhile: nothing will finish it
     if (seen === "ineffective" || this.rec().left === bootId(this.w) && !undone(this.w)) return out("stuck"); // files there without effect, or an undo that failed
     if (seen !== "off") return out(seen);
-    this.admin ??= await adminOk(this.w); // asked once, then again at each click
+    if (!this.admin) this.admin = await adminOk(this.w); // a yes is kept; after a no the card has no button, so each look asks again
     return out(!this.admin ? "needs-admin" : this.rec().failed ? "ineffective" : "off");
   }
   private run(job: () => Promise<void>) {
@@ -221,7 +262,7 @@ export class PortFilter {
     this.admin = r === "needs-admin" ? false : r === "waiting" ? this.admin : true;
     if (r === "waiting" && !this.waiting || r !== "waiting") this.log(`apad: port requests on this device: ${r}`);
     this.waiting = r === "waiting";
-    if (this.waiting) { this.timer = setTimeout(() => { if (!this.busy && this.rec().on) void this.run(() => this.applyNow()); }, this.retryMs); (this.timer as any).unref?.(); }
+    if (this.waiting) { this.timer = setTimeout(() => { if (this.busy) return; if (this.rec().on) void this.run(() => this.applyNow()); else this.waiting = false; }, this.retryMs); (this.timer as any).unref?.(); }
     // no second try by itself: the setting goes off until the user turns it on again
     if (r === "on" || r === "ineffective" || r === "stuck") this.keepLeft(r === "stuck");
     if (r === "ineffective" || r === "stuck") saveRec(this.file, { ...this.rec(), on: false, failed: true }); else if (before.failed) saveRec(this.file, { ...this.rec(), failed: false });
@@ -240,7 +281,7 @@ export class PortFilter {
   /** The user's click. The work starts after the answer is out; false = the last one is still running. */
   set(on: boolean): boolean {
     if (this.busy) return false;
-    const r = this.rec(); delete r.tried; saveRec(this.file, { ...r, on, failed: false }); this.note = "";
+    const r = this.rec(); delete r.tried; saveRec(this.file, { ...r, on, failed: false }); this.note = this.detail = "";
     if (on) void this.run(async () => { await Bun.sleep(this.delayMs); await this.applyNow(); });
     else void this.run(async () => {
       if (this.timer) clearTimeout(this.timer); this.timer = null; this.waiting = false;
@@ -251,7 +292,7 @@ export class PortFilter {
   /** Developer command `./apad expose|unexpose <port>`: the list, and at once in effect while the filter is on. */
   expose(port: number, on: boolean): boolean {
     if (this.busy) return false;
-    this.rec(); // what a record changed by hand loses here is still said
+    this.rec(); // what a record someone changed loses here is still said
     setExposed(this.file, port, on);
     if (this.rec().on) void this.run(async () => { await Bun.sleep(this.delayMs); await this.applyNow(); });
     return true;

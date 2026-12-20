@@ -685,3 +685,8 @@ dialog#artview [hidden] { display: none !important; }
 /* a phone: the preview's actions stacked full width, kept in view at the bottom while the text scrolls (Send last) */
 @media (max-width: 720px) { #menu .rep-pv > .row.end { flex-direction: column; align-items: stretch; position: sticky; bottom: 0; background: var(--bg); padding-top: 8px; margin: 0 -10px -10px; padding: 8px 10px 10px; border-top: 1px solid var(--line3); }
   #menu .rep-pv > .row.end button, #menu .rep-pv > .row.end a.rep-pv-issue { width: 100%; text-align: center; } }
+/* ---- D125 Stop Android's questions (APAD menu -> This computer): the state first, then what it is about ---- */
+#menu #pf-box h4 { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } #pf-badge { font-weight: 600; }
+#menu #pf-box p { margin: 0 0 8px; line-height: 1.5; } #menu #pf-box details { margin: 0 0 8px; } #pf-detail { overflow-wrap: anywhere; }
+#menu #pf-result { border-left: 3px solid var(--accent); padding: 4px 10px; }
+@media (max-width: 720px) { #menu #pf-box p, #menu #pf-box summary { font-size: 15px; } #menu #pf-box summary { padding: 11px 0; } #menu #pf-go { width: 100%; min-height: 48px; font-size: 15px; } }

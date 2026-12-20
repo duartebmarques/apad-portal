@@ -27,7 +27,7 @@ const ALLOW: Record<string, string[]> = {
 };
 // server strings: lines that build portal-facing text (json errors / info / notices / doctor JSON details) and, since
 // QJ-12, the lines the server prints too: they land in its log, which the portal shows (APAD menu → Log)
-const SERVER_FILES = ["server/main.ts", "server/sessions.ts", "server/config.ts", "server/playbook.ts", "server/doctor.ts", "server/projects.ts", "server/usage.ts", "server/integration.ts", "server/release.ts"];
+export const SERVER_FILES = ["server/main.ts", "server/sessions.ts", "server/config.ts", "server/playbook.ts", "server/doctor.ts", "server/projects.ts", "server/usage.ts", "server/integration.ts", "server/release.ts", "server/portfilter.ts"];
 const isServerUserText = (l: string) => !/^\s*(\/\/|\/\*\*|\*)/.test(l); // every non-comment line, printed ones included (argv arrays never match: their words are separately quoted)
 
 // files whose lines are code/argv rather than prose for the user (their user texts are checked by the selftest)

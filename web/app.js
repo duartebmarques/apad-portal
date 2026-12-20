@@ -1025,6 +1025,7 @@
   $("launch-cancel").onclick = () => $("launch").close();
 
   // ---- settings helper, first launch, restart notice (M4) ----
+  let pfHere = false; // D125: this machine is one whose Android asks about ports (only /api/info says it)
   let info = {}, autoHelperTried = false, knownOs = "";
   async function openHelper() {
     try { fit.fit(); const r = await api("/api/helper", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
@@ -1097,7 +1098,7 @@
   function placeGetStarted() { const t = $("topnote"); $("getstarted").style.top = (t.hidden ? 6 : t.offsetTop + t.offsetHeight + 8) + "px"; } // stack under the top note
   let getStartedDismissed = "";
   function setInfo(i) {
-    info = i || {};
+    info = i || {}; if (info.portQuestions !== undefined) pfHere = info.portQuestions;
     if (info.os) knownOs = info.os; else info.os = knownOs; // a pushed update may carry no system name: keep the one we know (D76)
     $("dev-chip").hidden = !info.devFolder; $("daily-box").hidden = !info.devFolder; // D60
     if (info.os === "windows") { // R11: Windows words for Windows users
@@ -1521,7 +1522,7 @@
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-release").hidden = true; $("upd-apply").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true;
     menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
     api("/api/update/core").then((c) => { $("upd-ver").textContent = c.version ? `This APAD is version ${c.version}.${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}` : `This APAD has no version number (a development copy).${updCheckedAt ? ` Last checked ${dur(Date.now() - updCheckedAt)} ago.` : ""}`; }).catch(() => {});
-    if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadPortFilter(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
+    if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadPortFilter(true); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
     await loadTasks();
   }
   async function loadTasks() { try { tasks = (await api("/api/tasks")).tasks; } catch {} }
@@ -2190,25 +2191,59 @@
   }
   // D125 Port requests on this device (Android's Linux terminal only). A switch cuts this page's own connection for a
   // few seconds, so the state is asked again until the work is done, whatever a single answer does meanwhile.
-  let pfTimer = 0, pfOn = false, pfWait = 0; // pfWait: ask again after this long (0 = nothing under way)
+  // state -> the word beside the title, its colour, the button, whether it is the main one, what a press asks for
+  const PF = { off: ["Off", "", "Stop the questions", true, true], on: ["On", "ok", "Allow the questions again", false, false], working: ["Switching", "warn"],
+    waiting: ["Almost on", "warn", "Allow the questions again", false, false], "needs-admin": ["Not possible here", ""], ineffective: ["Off", "", "Try again", false, true],
+    stuck: ["Needs attention", "warn", "Try again", true, false], differs: ["Needs attention", "warn", "Switch to this APAD", true, true], loading: ["Checking", ""], offline: ["Not connected", "warn"] };
+  const PF_KEY = "apad.questions", PF_KEEP = 600000; // a press outlives a reload of the page, for 10 minutes
+  let pfTimer = 0, pfState = "", pfWait = 0; // pfWait: ask again after this long (0 = nothing under way)
+  let pfWant = null; // the press whose result is still to come: {on, at}
+  try { const w = JSON.parse(localStorage.getItem(PF_KEY) || "null"); if (w && typeof w.on === "boolean" && Date.now() - w.at >= 0 && Date.now() - w.at < PF_KEEP) pfWant = w; else localStorage.removeItem(PF_KEY); } catch {}
+  let pfResume = !!pfWant; // this page was loaded again after a press: its card opens by itself, once
+  const pfStore = (w) => { try { if (w) localStorage.setItem(PF_KEY, JSON.stringify(w)); else localStorage.removeItem(PF_KEY); } catch {} };
   const pfAgain = () => { clearTimeout(pfTimer); if (pfWait && $("menu").open) pfTimer = setTimeout(loadPortFilter, pfWait); };
+  const pfResult = (t) => { $("pf-result").textContent = t; $("pf-result").hidden = !t; };
+  function pfShow(state, sentence, note = "", detail = "") {
+    const [word, kind, label, main] = PF[state] || ["", ""], b = $("pf-go"); pfState = state;
+    $("pf-box").hidden = false; $("pf-badge").textContent = word; $("pf-badge").className = "rep-st " + kind;
+    const end = (sentence.indexOf(". ") + 1) || sentence.length, first = document.createElement("b"); first.textContent = sentence.slice(0, end); $("pf-state").replaceChildren(first, sentence.slice(end)); // what is so now, bold; the rest is what to do
+    $("pf-note").textContent = note; $("pf-note").hidden = !note; $("pf-detail").textContent = detail; $("pf-more").hidden = !detail;
+    b.hidden = !label; b.disabled = !label; if (label) { b.textContent = label; b.className = main ? "primary" : ""; }
+    $("pf-cut").hidden = !label || state === "waiting"; // while it waits nothing is cut by a press
+  }
   function showPortFilter(r) {
-    $("pf-box").hidden = r.state === "unavailable"; $("pf-state").textContent = r.sentence;
-    $("pf-note").textContent = r.note || ""; $("pf-note").hidden = !r.note;
-    $("pf-clean").hidden = r.state === "stuck"; // "leaves nothing behind" is not true then
-    pfOn = r.state === "on" || r.state === "waiting" || r.state === "stuck"; const b = $("pf-go");
-    if (r.state !== "working") { b.textContent = pfOn ? "Turn off" : "Ask only for APAD"; b.className = pfOn ? "" : "primary"; }
-    b.disabled = r.state === "working";
+    if (r.state === "unavailable") { $("pf-box").hidden = true; pfState = ""; pfWait = 0; pfWant = null; pfStore(null); return; }
+    if (pfWant && r.state !== "working") {
+      if (r.state !== "waiting") { // the other states say themselves that it did not work
+        const done = pfWant.on ? r.state === "on" : r.state === "off";
+        pfResult(done ? (pfWant.on ? "Done: the questions have stopped." : "Done: everything is as it was before.") : ["on", "off", "differs"].includes(r.state) ? "Nothing has changed. Press the button again." : "");
+        pfWant = null;
+      }
+      pfStore(null);
+    }
+    pfShow(r.state, r.sentence, r.note, r.detail);
     pfWait = r.state === "working" ? 1000 : r.state === "waiting" ? 10000 : 0; pfAgain();
   }
-  async function loadPortFilter() {
+  async function loadPortFilter(opened) {
+    if (opened === true) { if (!pfWant) pfResult(""); if (!pfState && pfHere) pfShow("loading", "Reading how this is set on this device…"); }
     try { showPortFilter(await api("/api/port-filter", { signal: AbortSignal.timeout(5000) })); } // a cut connection may never answer
-    catch { pfAgain(); } // one answer that failed never ends the asking
+    catch (e) { // one answer that failed never ends the asking
+      if (e.message === "unauthorized" || $("pf-box").hidden) return;
+      if (!pfWant || Date.now() - pfWant.at > 60000) {
+        pfResult(""); pfShow("offline", pfWant ? "This page has not come back yet. Reload it. If it does not load, close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. That also ends APAD and every session running in it."
+          : "APAD is not answering, so this card cannot tell how this is set now. It keeps asking; nothing to do.");
+      }
+      pfWait = pfState === "working" ? 1000 : 3000; pfAgain();
+    }
   }
   $("pf-go").onclick = async () => {
-    const b = $("pf-go"); b.disabled = true;
-    try { showPortFilter(await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on: !pfOn }) })); }
-    catch (e) { b.disabled = false; $("pf-state").textContent = e.message; }
+    const on = !!(PF[pfState] || [])[4]; $("pf-go").disabled = true; pfResult(""); pfWant = { on, at: Date.now() }; pfStore(pfWant);
+    try { showPortFilter(await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on }), signal: AbortSignal.timeout(8000) })); }
+    catch (e) {
+      if (e.status || e.message === "unauthorized") { pfWant = null; pfStore(null); pfResult(e.status ? e.message : ""); $("pf-go").disabled = false; return; }
+      // cut off before the answer: APAD may have got the press or not, and the next answer tells
+      pfShow("working", "This page lost its connection before APAD answered. It keeps asking, and the result shows here. Still nothing after a minute? Reload this page."); pfWait = 1000; pfAgain();
+    }
   };
   // ---- R14 Claude HUD: dialog (changes listed before anything happens), Watch, Undo ----
   let hudBannerHidden = false, hudShown = null;
@@ -2312,6 +2347,7 @@
       lastProjects = pr;
       setUsage(us);
       setSessions(se.sessions);
+      if (pfResume) { pfResume = false; openMenu("computer"); } // D125: the result of a press made before this page was loaded again
       openPending(); // an artifact link this page was opened with
       if (!events) openEvents();
       if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); setInterval(releaseAuto, 3600e3); } // D68, D118

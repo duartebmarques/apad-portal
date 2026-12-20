@@ -278,10 +278,12 @@ async function cmdExpose(cmd: string, a: string[]): Promise<number> {
     try {
       const x = await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/port-filter`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? ""), "content-type": "application/json" }, body: JSON.stringify({ [cmd]: port }), signal: AbortSignal.timeout(10000) });
       const j = await x.json() as any; if (!x.ok) { say(`apad: FAIL — ${j.error}`); return 1; }
-      say(`apad: allowed ports: ${j.ports.join(", ")} (${j.state})`); return 0;
+      say(`apad: allowed ports: ${j.ports.join(", ")} (${j.state})`); if (j.detail) say(`apad: left out of the list: ${j.detail}`); return 0;
     } catch (e) { say(`apad: FAIL — the running APAD did not answer (${(e as Error).message})`); return 1; }
   }
-  try { say(`apad: allowed besides APAD's own port: ${F.setExposed(join(W().state, "port-filter.json"), port, cmd === "expose").join(", ") || "none"} (used at the next start)`); return 0; }
+  try {
+    const x = F.setExposed(join(W().state, "port-filter.json"), port, cmd === "expose");
+    say(`apad: allowed besides APAD's own port: ${x.exposed.join(", ") || "none"} (used at the next start)`); if (x.left) say(`apad: left out of the list: ${x.left}`); return 0; }
   catch (e) { say(`apad: FAIL — ${(e as Error).message}`); return 1; }
 }
 

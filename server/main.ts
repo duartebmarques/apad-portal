@@ -1034,7 +1034,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     try { return json({ session: (await sessions.resume(m[1], b.cols, b.rows)).info() }, 201); }
     catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
   }
-  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", ...configInfo() });
+  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", portQuestions: portFilter.applies, ...configInfo() });
   if (p === "/api/helper" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const why = await safeguardsMissing("helper"); if (why) return json({ error: why, fallback: "settings-form" }, 409);
@@ -1261,7 +1261,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/port-filter" && req.method === "POST") { // {on} = the card's button; {expose|unexpose: port} = the developer command
     const b = await body(req), k = typeof b?.on === "boolean" ? "on" : b?.expose !== undefined ? "expose" : "unexpose", port = k === "on" ? 1 : parsePort(b?.[k]);
     if (port === null) return json({ error: "body: {on: boolean}, {expose: port} or {unexpose: port} (a port is a number from 1 to 65535)" }, 400);
-    if ((await portFilter.view()).state === "unavailable") return json({ error: "Not needed here: this device does not ask about ports." }, 409);
+    if ((await portFilter.view()).state === "unavailable") return json({ error: "Not needed here: this device does not ask these questions." }, 409);
     let ok; try { ok = k === "on" ? portFilter.set(b.on) : portFilter.expose(port, k === "expose"); } catch (e) { return json({ error: (e as Error).message }, 400); }
     return ok ? json(await portFilter.view()) : json({ error: "The last change is still being made; try again in a few seconds." }, 409);
   }

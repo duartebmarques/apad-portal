@@ -1,10 +1,11 @@
 // bun tools/port-filter-test.ts [-v] — D125 "Port requests on this device" (selftest phase `port-filter`): files, modes
 // and the real wrapper script, the service's restart, undo, once per boot, the routes and the setting. Everything is a
 // stand-in folder (files, /proc, sudo, systemctl): no test ever reaches this machine's own service, /run or sudo.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
+import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; delete process.env.APAD_TEST_PORT_FILTER;
 
@@ -57,8 +58,9 @@ else printf '/usr/sbin/tcpstates-libbpf\\0' > "$D/proc/$i/cmdline"; fi
     refuse: (on: boolean) => on ? writeFileSync(p("ctl/refuse"), "") : rmSync(p("ctl/refuse"), { force: true }),
     // hex "local address:port", state 0A = listening, 01 = connected
     listen: (...ports: number[]) => { if (ports[0] === -1) { writeFileSync(p("proc/net/tcp"), "head\n"); return; } // -1: nothing at all
-      const l = (x: number, st: string) => `   0: 0100007F:${x.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 ${st} 00000000:00000000`;
+      const l = (x: number, st: string) => `   0: 0100007F:${x.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000  1000        0 ${100000 + x} 1`;
       writeFileSync(p("proc/net/tcp"), ["  sl  local_address rem_address   st", l(7717, "0A"), l(53, "0A"), l(45000, "01"), ...ports.map((x) => l(x, "0A"))].join("\n") + "\n"); writeFileSync(p("proc/net/tcp6"), "head\n"); },
+    program: (pid: number, name: string, ...ports: number[]) => { mkdirSync(p("proc", String(pid), "fd"), { recursive: true }); writeFileSync(p("proc", String(pid), "comm"), name + "\n"); ports.forEach((x, i) => symlinkSync(`socket:[${100000 + x}]`, p("proc", String(pid), "fd", String(i + 3)))); },
     log: () => read(p("ctl/log")).split("\n").filter(Boolean), restarts: () => m.log().filter((l) => / restart /.test(l)).length,
     files: () => [F.WRAPPER, F.DROPIN].filter((f) => existsSync(root + f)).length, clean: () => !existsSync(p("run/apad-port-filter")) && !existsSync(p("run/systemd/system/linux_vm_manager.service.d")),
     watcher: () => { for (let i = 100; i < 200; i++) { const t = read(p("proc", String(i), "cmdline")); if (t) return t.split("\0").filter(Boolean).slice(1).join(" "); } return null; } };
@@ -129,19 +131,31 @@ try {
     // taking it back fails too: never "put everything back", and what is left is named with its way out
     for (const [x, why, files] of [["cut", "the files could not be taken away", 2], ["down", "the service did not start again", 0]] as const) { const m = machine(), a = filter(m); m.mode(x); a.set(true); await a.idle();
       const v = await a.view(), again = await filter(m).view(), n = m.restarts(); await filter(m).start();
-      check(`it did not work and ${why}: the card says it is not undone, also after a new start, and nothing is tried by itself`, v.state === "stuck" && again.state === "stuck" && !/put everything back/.test(v.sentence) && /not completely undone.*restart this device/.test(v.sentence) && m.files() === files && m.restarts() === n, { v, again, files: m.files() });
+      check(`it did not work and ${why}: the card says it is not undone, also after a new start, and nothing is tried by itself`, v.state === "stuck" && again.state === "stuck" && !/APAD put everything back/.test(v.sentence) && v.sentence === F.STUCK.on && /^Stopping the questions did not work/.test(v.sentence) && /“Terminal is running”.*also ends APAD and every session/.test(v.sentence) && m.files() === files && m.restarts() === n, { v, again, files: m.files() });
       a.set(false); await a.idle(); const still = (await a.view()).state;
       m.mode("ok"); m.refuse(false); a.set(false); await a.idle(); const w = await a.view();
       check(`${why}: "Turn off" tries the undo again, and says off only once nothing is left`, still === "stuck" && w.state === "off" && m.clean() && m.watcher() === "", { still, w, w2: m.watcher() }); }
     { const m = machine(), a = filter(m); m.mode("cut"); a.set(true); await a.idle(); m.refuse(false); m.mode("ok"); for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]);
       const b = filter(m); await b.start(); const v = await b.view(); check("the restart of the machine the card names clears it: put back, and off", v.state === "ineffective" && m.files() === 0, v); }
     { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.refuse(true); a.set(false); await a.idle();
-      check("turned off, and the undo fails: the card says so, not just \"on\"", (await a.view()).state === "stuck" && m.files() === 2, await a.view()); }
+      check("turned off, and the undo fails: the card says so, not just \"on\"", (await a.view()).state === "stuck" && (await a.view()).sentence === F.STUCK.off && m.files() === 2, await a.view()); }
+    { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("deaf"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const v = await a.view();
+      check("it worked and then stopped working: said as that, not as a failed switch", v.state === "stuck" && v.sentence === F.STUCK.live, v); }
+    for (const [why, text] of [["turned off in its record", '{"on":false}'], ["its record damaged", "{"]]) { // while it waits
+      const m = machine(), a = filter(m); m.listen(8123); a.set(true); await a.idle(); const s = (await a.view()).state; writeFileSync(m.p("rec.json"), text); const at = (await a.view()).state;
+      await Bun.sleep(150); writeFileSync(m.p("rec.json"), '{"on":true}'); const later = (await a.view()).state; m.listen(); await Bun.sleep(150); await a.idle();
+      check(`waiting, and ${why}: no longer "almost on", at once and for good`, s === "waiting" && at === "off" && later === "off" && m.restarts() === 0, { s, at, later, n: m.restarts() }); }
+    { // waiting names the program, as far as it may be seen
+      const m = machine(), a = filter(m); m.listen(8123, 8124); m.program(900, "python3", 8123); a.set(true); await a.idle(); const one = (await a.view()).sentence; m.program(901, "node", 8124); const two = (await a.view()).sentence;
+      m.listen(8200); const unknown = (await a.view()).sentence; m.listen(); const gone = (await a.view()).sentence; a.set(false); await a.idle();
+      check("waiting: the programs are named when they can be seen, and nothing has to be done; once they have ended it says so", /^Nothing to do: APAD waits until “python3” has ended,/.test(one) && /waits until “node” and “python3” have ended,/.test(two) && unknown === F.SENTENCE.waiting && /^Nothing to do: the other program has ended,/.test(gone), { one, two, unknown, gone }); }
+    { const m = machine(), a = filter(m); m.refuse(true); const no = (await a.view()).state; m.refuse(false); const then = (await a.view()).state;
+      check("no administrator rights: the card has no button then, so each look asks again, and it is offered once they are there", no === "needs-admin" && then === "off", { no, then }); }
 
     // a record changed by hand
     { const many = Array.from({ length: 40 }, (_, i) => 8001 + i), m = machine(); writeFileSync(m.p("rec.json"), JSON.stringify({ on: true, exposed: [...many, "9001", "x;id", 0] }));
       let threw = ""; const a = filter(m); try { await a.start(); } catch (e) { threw = String(e); } const v = await a.view().catch((e) => ({ state: "threw", note: String(e), ports: [] }));
-      check("a record with more ports than fit, changed by hand: the start goes on with the first 31 and APAD's own, and the card names what was left out", !threw && v.state === "on" && v.ports.length === 32 && m.watcher() === `-L ${F.allowList([7717, ...many.slice(0, 31)])}` && v.note === "Left out of the ports opened on purpose: ports 8032, 8033, 8034, 8035, 8036 and 5 more (at most 32 fit, APAD's own included), and 2 entries that are not port numbers.", { threw, v, w: m.watcher() });
+      check("a record with more ports than fit, changed by hand: the start goes on with the first 31 and APAD's own, and the card names what was left out", !threw && v.state === "on" && v.ports.length === 32 && m.watcher() === `-L ${F.allowList([7717, ...many.slice(0, 31)])}` && v.note === "12 of the programs allowed besides APAD's page were left out: only 31 fit and APAD could not read some of them. Android asks about them again. Nothing else changes, and there is nothing to do." && v.detail === "Ports 8032, 8033, 8034, 8035, 8036, 8037, 8038, 8039, 8040, 9001; 2 entries that are not numbers Android could ask about.", { threw, v, w: m.watcher() });
       check("one more port is refused then; taking one out makes room", throws(() => a.expose(9100, true)) && a.expose(8001, false) && (await a.idle(), a.expose(9100, true)) && (await a.idle(), m.watcher()?.endsWith(",9100")) === true, m.watcher());
       a.set(false); await a.idle(); check("the next click takes the words about it away", (await a.view()).note === undefined); }
     { const m = machine(), odd: unknown[] = []; let n = 0;
@@ -153,15 +167,14 @@ try {
     // the routes, with a real server
     const serve = async (name: string, more: Record<string, string>) => {
       const st = join(base, name); mkdirSync(st, { recursive: true }); const cfg = join(base, `${name}.md`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${base}\n## Claude\n- command: /bin/false\n`);
-      const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", cfg, "--state", st], { stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", ...more } });
-      servers.push(proc); for (let i = 0; i < 300 && !read(join(st, "url")); i++) await Bun.sleep(50);
-      const u = new URL(read(join(st, "url")).trim()), tok = u.searchParams.get("token")!;
+      const { proc, url } = await startTestServer({ config: cfg, state: st, env: { ...process.env, APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", ...more }, onProc: (p) => servers.push(p) });
+      const u = new URL(url), tok = u.searchParams.get("token")!;
       const call = async (body?: unknown, h: Record<string, string> = { authorization: `Bearer ${tok}` }) => { const r = await fetch(`${u.origin}/api/port-filter`, { ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }), headers: h }); return { status: r.status, ...(await r.json() as any) }; };
       return { port: Number(u.port), call, stop: async () => { proc.kill("SIGTERM"); await proc.exited; }, auth: { authorization: `Bearer ${tok}` } };
     };
     { const m = machine(), s = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); m.listen(-1);
       const g = await s.call(), no = [await s.call({ on: true }, {}), await s.call({ on: true }, { ...s.auth, origin: "http://evil.example" })].map((x) => x.status), bad = [await s.call({}), await s.call({ on: "yes" }), await s.call({ expose: "80;id" }), await s.call({ expose: 70000 })].map((x) => x.status);
-      check("the routes: state, ports and a sentence; no token, a foreign origin and a wrong body are refused and change nothing", g.state === "off" && JSON.stringify(g.ports) === `[${s.port}]` && /^Off: /.test(g.sentence) && no.join() === "401,403" && bad.join() === "400,400,400,400" && m.files() === 0, { g, no, bad });
+      check("the routes: state, ports and a sentence; no token, a foreign origin and a wrong body are refused and change nothing", g.state === "off" && JSON.stringify(g.ports) === `[${s.port}]` && /^Android asks about every program/.test(g.sentence) && no.join() === "401,403" && bad.join() === "400,400,400,400" && m.files() === 0, { g, no, bad });
       const on = await s.call({ on: true }); let v = on; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
       check("the card's button: answered before the restart, then on with this portal's own port", on.state === "working" && v.state === "on" && m.watcher() === `-L ${s.port}`, { on, v, w: m.watcher() });
       const x = await s.call({ expose: 8000 }); v = x; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
@@ -172,9 +185,20 @@ try {
       check("the server puts it back at its start after a restart of the machine", m.watcher() === `-L ${F.allowList([s2.port, 8000])}` && m.restarts() === r0 + 1, m.watcher()); await s2.stop(); }
     { const m = machine(); m.listen(-1); mkdirSync(join(base, "full")); writeFileSync(join(base, "full", "port-filter.json"), JSON.stringify({ on: true, exposed: Array.from({ length: 40 }, (_, i) => 8001 + i) }));
       const s = await serve("full", { APAD_TEST_PORT_FILTER: m.root }).catch(() => null); let v = await s?.call(); for (let i = 0; i < 200 && v?.state === "working"; i++) { await Bun.sleep(50); v = await s!.call(); }
-      check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^Left out /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
+      check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^9 of the programs /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
     { const s = await serve("other", {}); const g = await s.call(), p = await s.call({ on: true }); check("any other machine: unavailable, and turning it on is refused", g.state === "unavailable" && p.status === 409, { g, p }); await s.stop(); }
   }
+  if (!WIN) { // the developer command with no APAD running, in a copy of the program with a state folder of its own
+    const dir = join(base, "prog"), m = machine(); mkdirSync(dir); for (const n of ["server", "tools", "web", "prompts", "PROGRAM.files", "APAD.config.example.md"]) cpSync(join(APAD_DIR, n), join(dir, n), { recursive: true });
+    const st = (await import("../server/layout")).where(dir).state, f = join(st, "port-filter.json"); mkdirSync(st, { recursive: true });
+    const run = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(dir, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_PORT_FILTER: m.root } }); return { code: r.exitCode, out: r.stdout.toString() }; };
+    writeFileSync(f, JSON.stringify({ on: true, exposed: [...Array.from({ length: 40 }, (_, i) => 8001 + i), "x"] })); const cut = run("unexpose", "8001"), now = JSON.parse(read(f)).exposed, clean = run("unexpose", "8002");
+    check("the developer command with no APAD running: what it leaves out of a record with too much is printed", cut.code === 0 && now.length === 30 && /left out of the list: Ports 8032, 8033, .*8040; 1 entry that is not a number/.test(cut.out) && clean.code === 0 && !/left out/.test(clean.out), { cut, n: now.length, clean });
+    const broken = '{"on":true,"exposed":[8000,}'; writeFileSync(f, broken); const no = [run("expose", "8001"), run("unexpose", "8000")];
+    check("a record it cannot read is refused and stays as it was", no.every((x) => x.code === 1 && /cannot be read, so nothing was changed/.test(x.out)) && read(f) === broken, no); }
+  { const all = [...Object.values(F.SENTENCE), ...Object.values(F.STUCK), F.ON_WITH_OPENED, F.UNREADABLE, F.waitingText(["a", "b", "c", "d"], true), F.waitingText([], false), F.leftOut([1, 2], 1).note, F.leftOut([1], 0).note, F.leftOut([], 1).note, F.leftOut([], 2).note];
+    const odd = all.filter((x) => /\bports?\b|\brecord\b|\blist\b|\bundo|\bservice\b|\bfilter\b|this APAD's|restart this device/i.test(x.replaceAll(F.ANDROID_ASKS, "")));
+    const lint = await import("./text-lint"); check("the card's sentences: no developer's words, and the text lint reads the file they are in", !odd.length && lint.flagsServerLine("  x: \"run `./apad start`\",", "server/portfilter.ts") && lint.SERVER_FILES.includes("server/portfilter.ts"), odd); }
   const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString() }; };
   const c = [cli("expose", "80;id"), cli("unexpose"), cli("expose", "8000")];
   check("the developer command: refuses what is not a port; on any other machine it does nothing", c[0].code === 2 && c[1].code === 2 && c[2].code === 0 && /nothing to do/.test(c[2].out), c);
