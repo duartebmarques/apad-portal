@@ -392,7 +392,7 @@ export function takeStageLock(apad: string, wait = true): StageLock {
   catch (e) { tryFs(() => rmSync(own, { recursive: true, force: true })); return { error: e as Error }; }
   try {
     for (const n of readdirSync(upd(apad))) { const m = n.startsWith("stage.lock.") ? OWNER.exec(n.slice(11)) : null; if (m && !alive(Number(m[1]))) tryFs(() => rmSync(join(upd(apad), n), { recursive: true, force: true })); } // a taker that was cut off
-    for (const t = Date.now(); ;) {
+    for (let t = Date.now(), tries = 1; ; tries++) {
       let err: Error;
       try { renameSync(own, D); mine.add(name); return { release: () => { mine.delete(name); gone(name); } }; } catch (e) { err = e as Error; }
       const o = lockOwner(apad);
@@ -403,8 +403,10 @@ export function takeStageLock(apad: string, wait = true): StageLock {
         tryFs(() => { for (const n of readdirSync(D)) if (!OWNER.test(n)) rmSync(join(D, n), { recursive: true, force: true }); });
         tryFs(() => rmdirSync(D));
       }
-      if (Date.now() - t >= 2000) return { error: err };
-      if (Date.now() - t > 50) sleep(10); // Windows: something holds the folder for a moment
+      // the owner's own folder could be written, so a refused rename is another taker or, on Windows, something that holds
+      // the folder for a moment: an error only after 2 s AND 50 tries (a stall or a slow answer uses up the time alone)
+      if (Date.now() - t >= 2000 && tries >= 50) return { error: err };
+      if (tries > 2) sleep(5 + Math.floor(Math.random() * 20));
     }
   } finally { if (!mine.has(name)) tryFs(() => rmSync(own, { recursive: true, force: true })); }
 }

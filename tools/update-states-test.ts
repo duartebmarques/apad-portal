@@ -188,6 +188,10 @@ try {
     // it cannot be written: said as what it is, recorded as a fault, no lock left; not "still being finished" for ever
     const faults: any[] = []; F.setFaultSink((r) => { faults.push(r); }); const ro = folder("full drive", "new\n"); put(join(ro, "PERSONAL", "update"), "a file where the folder belongs\n");
     const s3 = core.stage(src, ro); F.setFaultSink(null); if (s3.ok || !/^APAD could not write in its own update folder \(.+\), so the new version was not copied\. Nothing was changed\.$/.test(s3.error ?? "") || faults.length !== 1 || faults[0]?.kind !== "update") bad.push(`not writable: ${s3.error} faults ${faults.length}`);
+    // a first try that takes longer than the whole limit (a stalled computer, a slow query about the owner) is no write error
+    const slow = join(base, "slow-answer.ts"); writeFileSync(slow, `await Bun.sleep(2500); console.log(Buffer.from("bun other.ts").toString("base64"));\n`);
+    rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${P.unrelated}-${Date.now()}-00aa00aa`), ""); word(`askby:${slow}`);
+    const l4 = SW.takeStageLock(D) as any; word(""); if (!rel(l4)) bad.push(`a slow first try: ${l4?.error ? `error ${l4.error.message}` : "held"}`); rel(l4)?.();
     check("staging lock: a live server of this folder keeps it, an owner that ended or whose pid is another's loses it; a lock that cannot be written is said as that and recorded as a fault", bad.length === 0, bad.join(" || ")); }
 
   // ---- 5: a slow or blocked query never holds the server up (Windows asks PowerShell; here a slow stand-in for it on both systems) ----
