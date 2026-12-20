@@ -4,22 +4,9 @@
 // Allow-list: ALLOW below (file → substrings that are fine there, e.g. commands a helper runs itself).
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { BAD, flags, flagsLayout, readmeForUsers, textProblems } from "./text-rules";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-// a shell instruction aimed at the user
-const BAD: RegExp[] = [
-  /\.\/apad\b/, /\bapad (start|stop|open|doctor|check-config|playbook|vendor-runtime|update|integrate|sticktest|selftest)\b/,
-  /\bgit (config|submodule|clone|pull|fetch|commit|push)\b/, /\bcurl\s+-/, /\|\s*(ba)?sh\b/, /\bchmod\s/, /\bsudo\s/, /\bexport\s+[A-Z_]+=/,
-  /\b(open|use|start) a terminal\b/i, /\bfrom (a|the) terminal\b/i,
-  // hand-editing instructions: the Settings / Sign-in forms do that
-  /\bedit (the|this|your) (config|file)\b/i, /\b(in|with) a text editor\b/i, /\bsection of the config\b/i, /\bsee the config(uration)? file\b/i, /\bby hand\b/i,
-  /\b(open|edit|change)\b[^.]{0,30}\bAPAD\.config\.md\b[^.]{0,30}\b(line|value)\b/i, /\brun\s+`[^`]+`/i, /\btype\s+`(?!\/)[^`]+`/i,
-  // R11: Windows-side shell instructions too
-  /\bapad\.cmd\s+(start|stop|open|doctor|config|prepare|update|integrate)\b/i, /\b(Set-ExecutionPolicy|Unblock-File|icacls|reg add|winget install)\b/i, /\b(open|start) (a )?(PowerShell|Command Prompt|cmd)( window)?\b/i,
-];
-// D60: the owner's files live in the PERSONAL folder — no user text may send them to the old places (a root
-// `state/`, "the state folder", an `APAD.config.md` next to the program)
-const LAYOUT: RegExp[] = [/(?<![A-Za-z]\/)\bstate\/(?!\/)/, /\bstate folder\b/i, /(?<!PERSONAL[\\/])\bAPAD\.config\.md\b(?! line)/];
 // R11: words of the other system in texts that only one system shows
 const WINDOWS_ONLY: RegExp[] = [/\bapp menu\b/i, /\bhome folder\b/i, /\bsoftware center\b/i, /\bterminal\b/i, /\bchmod\b/, /\bmounted\b/];
 const LINUX_ONLY: RegExp[] = [/\bStart menu\b/, /\bExplorer\b/, /\bSmartScreen\b/, /\bPowerShell\b/];
@@ -50,7 +37,7 @@ const add = (f: string, text: string) => files.push({ f, lines: text.split("\n")
 for (const n of readdirSync(join(APAD_DIR, "web"))) if (/\.(js|html)$/.test(n)) add(`web/${n}`, readFileSync(join(APAD_DIR, "web", n), "utf8"));
 for (const n of readdirSync(join(APAD_DIR, "prompts"))) add(`prompts/${n}`, readFileSync(join(APAD_DIR, "prompts", n), "utf8"));
 const readme = readFileSync(join(APAD_DIR, "README.md"), "utf8");
-add("README.md", readme.split(/^## For developers/m)[0]);
+add("README.md", readmeForUsers(readme));
 add("APAD.config.example.md", readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8"));
 // launcher messages shown graphically (gui …) in tools/open.sh
 add("tools/open.sh", readFileSync(join(APAD_DIR, "tools", "open.sh"), "utf8").split("\n").filter((l) => /gui (info|error|question)|notify-send|why=/.test(l)).join("\n"));
@@ -74,11 +61,7 @@ const hits: string[] = [...osHits];
 for (const { f, lines } of files) {
   const allow = ALLOW[f] ?? [];
   if (allow.includes("*")) continue;
-  lines.forEach((l, i) => {
-    let t = l; for (const a of allow) t = t.split(a).join("");
-    for (const re of BAD) if (re.test(t)) { hits.push(`${f}:${i + 1}: ${l.trim().slice(0, 140)}`); break; }
-    if (!LAYOUT_SKIP.has(f)) for (const re of LAYOUT) if (re.test(t)) { hits.push(`${f}:${i + 1}: names the old place of personal files: ${l.trim().slice(0, 120)}`); break; }
-  });
+  hits.push(...textProblems(f, lines, allow, !LAYOUT_SKIP.has(f)));
 }
 if (import.meta.main) {
   for (const h of hits) console.log(h);
@@ -87,8 +70,4 @@ if (import.meta.main) {
 }
 /** Would this server source line be flagged (it reaches the portal or the log)? (selftest negative control, QJ-12) */
 export const flagsServerLine = (line: string, f = "server/main.ts") => { if (!isServerUserText(line)) return false; let t = line; for (const a of ALLOW[f] ?? []) t = t.split(a).join(""); return BAD.some((re) => re.test(t)); };
-/** Would this text be flagged? (selftest negative control) */
-export const flags = (text: string) => BAD.some((re) => re.test(text));
-/** Would this text be flagged for naming the old place of personal files? (selftest negative control) */
-export const flagsLayout = (text: string) => LAYOUT.some((re) => re.test(text));
-export { hits };
+export { flags, flagsLayout, hits };

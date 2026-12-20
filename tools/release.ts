@@ -25,7 +25,7 @@ import { join, resolve } from "node:path";
 import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
 import { parseRepoLink } from "../server/integrate";
 import { auth, latestTag, movedTo, pack, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
-import { CHANGELOG, compose, newestSection, notesOfFile, notesProblems } from "./release-notes";
+import { CHANGELOG, compose, newestSection, notesOfFile, notesProblems, sectionProblems } from "./release-notes";
 import { zip } from "./zip";
 import { quietNetSelf } from "../server/os";
 import { headSources, vocabText } from "../server/report-schema";
@@ -101,7 +101,7 @@ if (notesFile) {
   if (notCompared && pre) fresh = false; // not compared: a pre-release keeps its one line rather than repeat published notes
   if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
   if (sec && fresh) {
-    const probs = [...(/^## APAD \d{4}-\d{2}-\d{2}\s*$/.test(sec.heading) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD <YYYY-MM-DD>"`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
+    const probs = sectionProblems(sec);
     if (probs.length) die(`the notes cannot be published as they are:\n${probs.join("\n")}`);
     notesBody = sec.body; notesFrom = `${CHANGELOG} line ${sec.line}`;
   }

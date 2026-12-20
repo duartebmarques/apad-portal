@@ -5,7 +5,7 @@
 //   ### Added / ### Changed / ### Fixed   (each optional, never empty)
 //   ### After updating                    (required; "Nothing to do." when so)
 // The checks (form and wording) give one plain sentence per problem, naming the file and the line.
-import { flags } from "./text-lint";
+import { flags } from "./text-rules";
 import { PAGE_ONLY } from "../server/release";
 
 export const CHANGELOG = "CHANGELOG.md";
@@ -74,6 +74,11 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
   return out;
 }
 
+/** Problems of the newest section, heading included. */
+export const sectionProblems = (sec: Section): string[] => [...(/^## APAD \d{4}-\d{2}-\d{2}\s*$/.test(sec.heading) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD <YYYY-MM-DD>"`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
+/** Problems of the changelog as a document: it has a section, and the newest one is fit to publish. */
+export function changelogProblems(text: string): string[] { const sec = newestSection(text); return sec ? sectionProblems(sec) : [`${CHANGELOG} has no section (a line starting with "## APAD ")`]; }
+
 /** Below the notes on the Releases page only (What is new drops it, server/release.ts `plain()`): which file to take. */
 export const downloadHint = (tag: string) => `${PAGE_ONLY}
 APAD is an agentic development portal fueled by Claude Code: all your projects' sessions in one browser tab, a built-in playbook of agent roles and token-efficient rules, in one portable folder for Linux and Windows.
@@ -85,3 +90,10 @@ APAD is an agentic development portal fueled by Claude Code: all your projects' 
  *  an install's update check reads them: server/release.ts reportLines). */
 export const compose = (o: { tag: string; first?: string; notes?: string; machine?: string[] }) =>
   [o.first, o.notes?.trim(), downloadHint(o.tag), o.machine?.length ? o.machine.join("\n") : ""].filter((x) => x).join("\n\n") + "\n";
+
+/** The front page's headings the download hint sends readers to, and those of them the given front page lacks. */
+export const hintHeadings = () => [...downloadHint("v0").matchAll(/\*([^*\n]+)\* on the front page/g)].map((m) => m[1]);
+export function missingHeadings(readme: string): string[] {
+  const heads = new Set(readme.split(/\r?\n/).filter((l) => /^#{2,3} /.test(l)).map((l) => l.replace(/^#+ /, "").trim()));
+  return hintHeadings().filter((h) => !heads.has(h));
+}

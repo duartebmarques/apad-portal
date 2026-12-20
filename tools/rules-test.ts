@@ -1,10 +1,11 @@
 // bun tools/rules-test.ts [-v] — SPEC D126, both systems, headless, ~1 s: the limits of the files every session loads
 // (tools/doc-limits.ts) on this checkout and on planted faults, and the text the Explore and Plan helpers get.
 // One line per check; selftest phase `rules` reads them.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { docProblems, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
+import { docProblems, isDoc, JUDGED, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
+import { hintHeadings } from "./release-notes";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
@@ -16,9 +17,10 @@ const own = (rel: string) => { try { return readFileSync(join(APAD_DIR, rel), "u
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-rules-test-")));
 try {
   const real = docProblems(own);
-  check("this checkout's rules files and tool list are within their limits, and CLAUDE.md imports both rules files", real.length === 0, real.join(" | "));
+  check("this checkout's documents pass everything the selftest asks of them: rules files, tool list, imports, front page, newest release notes", real.length === 0, real.join(" | "));
   const R = "# RULES — x\n- allowed: a\n- RU1 WHEN a -> b.\n", C = `x @${RULES} y\n@${PRIVATE_RULES} z\n`;
-  const probs = (o: Record<string, string | null>) => docProblems((rel) => ({ [RULES]: R, "CLAUDE.md": C, ...o } as any)[rel] ?? null);
+  const F = `# x\n${hintHeadings().map((h) => `## ${h}\n`).join("")}## For developers\n./apad start\n`, N = "# log\n\n## APAD 2026-01-01\nOne sentence.\n\n### After updating\nNothing to do.\n";
+  const probs = (o: Record<string, string | null>) => docProblems((rel) => ({ [RULES]: R, "CLAUDE.md": C, "README.md": F, "CHANGELOG.md": N, ...o } as any)[rel] ?? null);
   const fill = (n: number, t = R) => t + `- WHEN a -> ${"b".repeat(n - Buffer.byteLength(t) - 13)}\n`;
   const at = fill(RULES_CAP), over = fill(RULES_CAP + 1), pat = fill(PRIVATE_RULES_CAP), pover = fill(PRIVATE_RULES_CAP + 1);
   check("exactly 2,000 and 1,000 bytes pass; one byte more is named; CRLF line ends do not count; no private file is fine",
@@ -31,6 +33,21 @@ try {
   const t = { at: probs({ [TOOLS]: line(TOOL_LINE_CAP) }), over: probs({ [TOOLS]: line(TOOL_LINE_CAP + 1) }), gone: probs({ [TOOLS]: "- x: `agent/tools/none.md`\n" }), there: probs({ [TOOLS]: "- x: `agent/tools/a.md`\n", "agent/tools/a.md": "detail\n" }) };
   check("the tool list: a line of 400 characters passes, 401 is named with its line; a detail file that does not exist is named",
     !t.at.length && !t.there.length && /agent\/TOOLS\.md:2 has 401 characters, the limit is 400/.test(t.over.join()) && /TOOLS\.md:1 names agent\/tools\/none\.md, which does not exist/.test(t.gone.join()), JSON.stringify(t));
+  const p = { front: probs({ "README.md": F.replace("# x", "# x\nopen a terminal") }), heading: probs({ "README.md": "# x\n" }), notes: probs({ "CHANGELOG.md": N.replace("One sentence.", "One sentence about the selftest.") }), none: probs({ "CHANGELOG.md": "# log\n" }) };
+  check("a front page that tells users to open a terminal or lacks a heading the release page names, and release notes with a word of the team's work or no section, are each named",
+    /README\.md:2: open a terminal/.test(p.front.join()) && hintHeadings().length > 0 && p.heading.length === hintHeadings().length && /CHANGELOG\.md line 4: "selftest"/.test(p.notes.join()) && /has no section/.test(p.none.join()), JSON.stringify(p));
+  { // a document of this checkout read by any code but docProblems would be judged by the selftest and not by the gate
+    const reads = (f: string, src: string) => src.split("\n").flatMap((line, i) => {
+      const l = line.replace(/\b(writeFileSync|mkdirSync)\([^;]*;/g, ""); // what a test writes into its own folders
+      if (/^\s*(\/\/|\*|\/\*)/.test(l) || !/\b(APAD_DIR|import\.meta\.dir)\b/.test(l)) return [];
+      const runs = [...l.matchAll(/(["'`])[\w. -]+(?:\/[\w. -]+)*\1(?:\s*,\s*(["'`])[\w. -]+(?:\/[\w. -]+)*\2)*/g)].flatMap((m) => { const a = m[0].split(/\s*,\s*/).map((x) => x.slice(1, -1)); return [{ all: a.join("/"), each: [...a, a.join("/"), a.slice(1).join("/")].filter((x) => !/\.\w+\//.test(x)) }]; }); // `"agent", "x.md"` is one path, `"a.md", "b.md"` two
+      const named = runs.flatMap((x) => x.each).filter((x) => isDoc(x) && !JUDGED.some((re) => re.test(x))), folder = runs.some((x) => /^(docs|agent)$/.test(x.all)) && /readdir|Glob|walk|cpSync/i.test(l);
+      return [...new Set(named), ...(folder ? ["a documents folder"] : [])].map((x) => `${f}:${i + 1}: ${x}`);
+    });
+    const found = ["server", "tools"].flatMap((d) => readdirSync(join(APAD_DIR, d)).filter((n) => /\.ts$/.test(n)).flatMap((n) => reads(`${d}/${n}`, readFileSync(join(APAD_DIR, d, n), "utf8"))));
+    const planted = [`read(join(APAD_${"DIR"}, "docs", "SPEC.md"))`, `read(join(APAD_${"DIR"}, "agent/KNOWN_ISSUES.md"))`, `for (const n of readdirSync(join(APAD_${"DIR"}, "docs")))`].map((x) => reads("x.ts", x).length);
+    check("no program or test file reads a document of this checkout that the commit gate does not judge too (tools/doc-limits.ts JUDGED); a planted read is found", !found.length && planted.every((n) => n > 0), JSON.stringify({ found, planted }));
+  }
   // the helpers without CLAUDE.md: the hook's answer in a copy with and without private rules
   const copy = join(base, "copy"); mkdirSync(join(copy, "agent", "private"), { recursive: true });
   for (const d of ["server", "tools"]) cpSync(join(APAD_DIR, d), join(copy, d), { recursive: true, filter: (f) => !/[\\/]fixtures$/.test(f) });
@@ -39,6 +56,8 @@ try {
   const ctx = (o: string) => { try { const h = JSON.parse(o).hookSpecificOutput; return h.hookEventName === "SubagentStart" ? h.additionalContext : ""; } catch { return ""; } };
   check("the helper hook gives both rules files as SubagentStart context, the tracked one alone when there is no private one, and nothing when there is none",
     none.code === 0 && none.o === "" && ctx(one.o) === R.trim() && ctx(two.o) === `${R.trim()}\n\n# private\n- WHEN here -> this.`, JSON.stringify({ none, one, two }));
+  let att: any; try { att = JSON.parse(own(".claude/settings.json") ?? "").attribution; } catch {}
+  check("the development folder's settings tell Claude Code to ask for no session link in commits and pull requests (the leak guard refuses it)", att?.sessionUrl === false, JSON.stringify(att));
   let h: any; try { h = JSON.parse(own(".claude/settings.json") ?? "").hooks.SubagentStart[0]; } catch {}
   check("the development folder's settings run that hook for Explore and Plan, the two built-in helpers that get no CLAUDE.md", h?.matcher === "Explore|Plan" && /apad" __rules$/.test(h.hooks[0].command), JSON.stringify(h));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

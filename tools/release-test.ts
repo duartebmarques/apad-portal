@@ -393,9 +393,8 @@ try {
     const body = N.compose({ tag: "v2026.03.03-bbbbbbb", notes: "Summary sentence.\n\n### Fixed\n- **A fix** in `Share APAD`.\n\n### After updating\n- Nothing to do." });
     const rp = "test-owner/APAD";
     { // every front-page heading the page-only hint names (*…* on the front page) exists in README.md
-      const heads = new Set(read(join(APAD_DIR, "README.md")).split(/\r?\n/).filter((l) => /^#{2,3} /.test(l)).map((l) => l.replace(/^#+ /, "").trim()));
-      const named = [...N.downloadHint("v0").matchAll(/\*([^*\n]+)\* on the front page/g)].map((m) => m[1]);
-      check("the download hint names only headings the front page has", named.length > 0 && named.every((h) => heads.has(h)), `named ${JSON.stringify(named)}; README has ${JSON.stringify([...heads])}`);
+      const named = N.hintHeadings(), missing = N.missingHeadings(read(join(APAD_DIR, "README.md")));
+      check("the download hint names only headings the front page has", named.length > 0 && !missing.length, `named ${JSON.stringify(named)}; not in README ${JSON.stringify(missing)}`);
     }
     const p1 = R.plain(body, rp), p2 = R.plain("APAD 2026-04-04 1234abc", rp), p3 = R.plain("APAD 2026-04-05 5678def — pre-release: checked on Linux only, not yet on Windows", rp);
     gh.publish("v2026.03.03-bbbbbbb", body.replace(/\n/g, "\r\n"), []); const c9 = keep(await R.check(A, o));

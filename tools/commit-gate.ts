@@ -4,22 +4,20 @@
 // `<code key>.json` = the newest result for that code, `failed/<time>-<tree>.log` = the output of the last failed runs.
 // The code key is a hash over the tree's entries without those the selftest does not judge as code: documents (isDoc),
 // the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
-// when the same code passed, also with other documents; the newest result for that code decides.
+// when the same code passed, also with other documents (the newest result for that code decides), or when its code is
+// HEAD's; what the selftest asks of documents (docProblems) is asked of the commit's own.
 // `--pushed-wip A..B` (run by the pre-push hook for main): exit 1 when the range holds a `wip:` commit.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { redact } from "../server/redact";
-import { docProblems } from "./doc-limits";
+import { docProblems, isDoc } from "./doc-limits";
 
 export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null }
 const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
 const PLAYBOOK = "agentic-pipeline-playbook";
 
-/** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
- *  are Markdown the program uses, so they are code. */
-export const isDoc = (path: string) => /^(docs|agent)\//.test(path) || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 const isFromPlaybook = (path: string) => path === PLAYBOOK || /^\.claude\/agents\//.test(path);
 
 const git = (dir: string, args: string[], env?: Record<string, string>) => {
@@ -27,11 +25,13 @@ const git = (dir: string, args: string[], env?: Record<string, string>) => {
   return { ok: r.exitCode === 0, out: r.stdout.toString(), err: r.stderr.toString() };
 };
 const need = (dir: string, args: string[], env?: Record<string, string>) => { const r = git(dir, args, env); if (!r.ok) throw new Error(`git ${args[0]}: ${r.err.trim().split("\n")[0]}`); return r.out.trim(); };
+/** A path git names, absolute. An empty answer is an error, never the folder itself. */
+const gitPath = (dir: string, ...args: string[]) => { const p = need(dir, ["rev-parse", ...args]); if (!p) throw new Error(`git rev-parse ${args.join(" ")} named no folder`); return resolve(dir, p); };
 
 /** The tree of an index, written through a copy: the real index (perhaps locked by the commit under way) is untouched.
  *  `files` = take the working files on top of it (`add -A`), as the selftest tested them. */
 export function treeOf(dir: string, files: boolean): string {
-  const index = process.env.GIT_INDEX_FILE && !files ? resolve(dir, process.env.GIT_INDEX_FILE) : resolve(dir, need(dir, ["rev-parse", "--git-path", "index"]));
+  const index = process.env.GIT_INDEX_FILE && !files ? resolve(dir, process.env.GIT_INDEX_FILE) : gitPath(dir, "--git-path", "index");
   const copy = join(tmpdir(), `apad-gate-index-${process.pid}-${Math.random().toString(36).slice(2)}`), env = { GIT_INDEX_FILE: copy };
   try {
     if (existsSync(index)) { copyFileSync(index, copy); const t = statSync(index); utimesSync(copy, t.atime, t.mtime); } // git rereads files changed at or after the index's own time
@@ -44,7 +44,9 @@ export function treeOf(dir: string, files: boolean): string {
 const codeEntries = (dir: string, tree: string) => need(dir, ["ls-tree", "-r", "-z", tree]).split("\0").filter((l) => { const p = l.slice(l.indexOf("\t") + 1); return l && !isDoc(p) && !isFromPlaybook(p); });
 export const codeKey = (dir: string, tree: string) => createHash("sha256").update(codeEntries(dir, tree).join("\0")).digest("hex").slice(0, 40);
 
-export const storeOf = (dir: string) => join(resolve(dir, need(dir, ["rev-parse", "--git-common-dir"])), "apad-selftest");
+export const storeOf = (dir: string) => join(gitPath(dir, "--git-common-dir"), "apad-selftest");
+/** The green record of D60 (`.git/apad-green`): the exact tree a whole run passed on. */
+export const recordGreen = (dir: string, tree: string) => writeFileSync(join(gitPath(dir, "--absolute-git-dir"), "apad-green"), tree + "\n");
 const newestFirst = (dir: string, re: RegExp) => { try { return readdirSync(dir).filter((n) => re.test(n)).map((n) => ({ n, t: statSync(join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t || (a.n < b.n ? 1 : -1)).map((x) => x.n); } catch { return []; } };
 
 /** A failed run's output, secrets hidden, the middle left out past the size cap; the newest KEEP_LOGS stay. */
@@ -58,8 +60,11 @@ export function keepOutput(dir: string, text: string, tree = "unknown"): string 
   return file;
 }
 
-/** The result of a whole run on the working files of `dir`. */
+const inTree = (dir: string, tree: string) => (rel: string) => { const x = git(dir, ["cat-file", "blob", `${tree}:${rel}`]); return x.ok ? x.out : null; };
+/** The result of a whole run on the working files of `dir`. A failed run whose documents have problems of their own
+ *  says nothing sure about the code, so it is not kept as the code's result: without a pass the code is refused anyway. */
 export function record(dir: string, tree: string, result: Result["result"], failed: string[] = [], log: string | null = null): void {
+  if (result === "fail" && docProblems(inTree(dir, tree)).length) return;
   const d = storeOf(dir), f = join(d, `${codeKey(dir, tree)}.json`); mkdirSync(d, { recursive: true });
   writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log } satisfies Result) + "\n");
   renameSync(`${f}.${process.pid}.tmp`, f);
@@ -72,16 +77,18 @@ export function resultFor(dir: string, tree: string): Result | null {
 /** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
 export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
 
-/** This checkout's commits and pushes pass APAD's hooks: set where no hooks folder is configured (a fresh clone). */
+/** The commits and pushes of the checkout `dir` is in (its top or any folder below it) pass APAD's hooks: set where no
+ *  hooks folder is configured (a fresh clone). */
 export function ensureHooks(dir: string): void {
-  if (!existsSync(join(dir, ".git")) || !gated(dir) || !existsSync(join(dir, "tools", "githooks"))) return;
-  if (!git(dir, ["config", "--get", "core.hooksPath"]).ok) git(dir, ["config", "core.hooksPath", "tools/githooks"]);
+  const r = git(dir, ["rev-parse", "--show-toplevel"]), top = r.ok ? r.out.trim() : "";
+  if (!top || !gated(top) || !existsSync(join(top, "tools", "githooks"))) return;
+  if (!git(top, ["config", "--get", "core.hooksPath"]).ok) git(top, ["config", "core.hooksPath", "tools/githooks"]);
 }
 
 /** The branch a commit lands on; during a rebase the one being rebased; "" = none (a detached checkout). */
 function branchOf(dir: string): string {
   const b = git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]); if (b.ok) return b.out.trim();
-  for (const f of ["rebase-merge/head-name", "rebase-apply/head-name"]) { try { return readFileSync(resolve(dir, need(dir, ["rev-parse", "--git-path", f])), "utf8").trim().replace(/^refs\/heads\//, ""); } catch {} }
+  for (const f of ["rebase-merge/head-name", "rebase-apply/head-name"]) { try { return readFileSync(gitPath(dir, "--git-path", f), "utf8").trim().replace(/^refs\/heads\//, ""); } catch {} }
   return "";
 }
 const isMain = (branch: string) => /^(main|master)$/.test(branch);
@@ -89,17 +96,15 @@ const RUN = process.platform === "win32" ? "apad.cmd selftest" : "./apad selftes
 
 /** Why the commit under way is refused, or null. */
 export function refusal(dir: string, message: string): string | null {
-  const main = isMain(branchOf(dir)), wip = /^wip:/i.test(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "");
-  if (wip && !main) return null;
-  const tree = treeOf(dir, false), r = resultFor(dir, tree);
-  if (r?.result === "pass") { // the documents were not part of that run: their own limits are checked here
-    const docs = docProblems((rel) => { const x = git(dir, ["cat-file", "blob", `${tree}:${rel}`]); return x.ok ? x.out : null; });
-    return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 400)}. Solve that, then commit again.` : null;
-  }
-  // the playbook's pointer alone: the selftest cannot see it, and the playbook has its own checks
-  if (git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).ok) {
-    const changed = need(dir, ["diff-tree", "-r", "-z", "--name-only", "HEAD", tree]).split("\0").filter(Boolean);
-    if (changed.includes(PLAYBOOK) && changed.every(isFromPlaybook)) return null;
+  const main = isMain(branchOf(dir)), isWip = (subject: string) => /^wip:/i.test(subject);
+  if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "") && !main) return null;
+  const tree = treeOf(dir, false), r = resultFor(dir, tree), head = git(dir, ["log", "-1", "--format=%s", "HEAD"]);
+  // no code differs from HEAD (documents, the playbook's pointer): HEAD's code was judged when it was committed. Not so
+  // when HEAD is a `wip:` commit: a commit on it, or an amend of it, under a normal subject would pass its code as tested
+  const sameAsHead = () => head.ok && !isWip(head.out) && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
+  if (r?.result === "pass" || sameAsHead()) { // the documents were not part of a run: what the selftest asks of them is asked here
+    const docs = docProblems(inTree(dir, tree));
+    return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 600)}. Solve that, then commit again.` : null;
   }
   const why = r ? `the newest selftest of this code failed (${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""})`
     : "no whole selftest has passed on the code of this commit";

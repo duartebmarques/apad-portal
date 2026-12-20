@@ -88,6 +88,10 @@ const preexisting = new Set((require("node:fs").readdirSync(APAD_DIR) as string[
 const progTops = new Set(((await import(join(APAD_DIR, "server", "layout.ts"))).programList(APAD_DIR) as { path: string }[]).map((e) => e.path.split("/")[0].toLowerCase()));
 const notTested = (rel: string) => { const top = rel.split("/")[0].toLowerCase(); return /^(\.git|agentic-pipeline-playbook|node_modules)$/.test(top) || /^agent\/(private|evidence)(\/|$)/i.test(rel) || /^\.claude\/(?!settings\.json$)/i.test(rel) || (!progTops.has(top) && preexisting.has(top)); };
 const SNAP0 = TC.snapshot(APAD_DIR, notTested);
+// D126: the tree under test, taken before the run and compared after it: a record speaks only of files that stayed the same
+const GATE = existsSync(join(APAD_DIR, ".git")) && Bun.which("git") ? await import("../tools/commit-gate") : null;
+const treeNow = () => { try { return GATE?.treeOf(APAD_DIR, true) ?? ""; } catch (e) { return `unknown (${(e as Error).message})`; } };
+const TREE0 = treeNow();
 
 /** The stand-ins print `ARGV:<json>` and write the same JSON to a file named on an `ARGVFILE:` line: Windows' console
  *  layer (ConPTY) re-renders a line longer than the terminal is wide, so the long command line is read from the file. */
@@ -3329,9 +3333,9 @@ const onlyNote = ONLY ? ` (only ${[...ONLY].join(",")}; no green record)` : "";
 // whole output is kept beside it. D60 the green record beside it (`.git/apad-green`, E8): the tree of the working files
 // the run passed on — "Create my daily APAD" and `apad release` accept only a clean checkout whose HEAD is exactly that
 // tree. A partial run (`--only`) proves nothing about the whole: its failed output is kept, and no record is written.
-const GATE = existsSync(join(APAD_DIR, ".git")) && Bun.which("git") ? await import("../tools/commit-gate") : null;
 const says = (s: string) => { toFile(s); console.log(s); };
-let tree = ""; try { tree = GATE?.treeOf(APAD_DIR, true) ?? ""; } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
+const tree1 = GATE && !ONLY ? treeNow() : "", tree = /^[0-9a-f]{40,64}$/.test(TREE0) && tree1 === TREE0 ? TREE0 : "";
+if (GATE && !ONLY && !tree) says(`apad selftest: no record of this run: ${/^[0-9a-f]+$/.test(TREE0 + tree1) ? "the files changed while it ran; run it again on the files as they are now" : `git could not name the files under test: ${[TREE0, tree1].find((t) => !/^[0-9a-f]+$/.test(t))}`}`);
 if (fatal || failed.length) {
   says(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
   // one line for a rerun: `--only` these (a failed check outside every phase = the whole run)
@@ -3339,16 +3343,13 @@ if (fatal || failed.length) {
   // the failed checks' names, machine-readable (names may hold " — ", details "; "): tools/ci-ledger.ts reads this line
   says(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
   if (GATE) try {
-    const kept = GATE.keepOutput(APAD_DIR, readFileSync(OUTPUT, "utf8"), tree || undefined);
-    if (!ONLY && tree) GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept);
+    const kept = GATE.keepOutput(APAD_DIR, readFileSync(OUTPUT, "utf8"), /^[0-9a-f]+$/.test(TREE0) ? TREE0 : undefined);
+    if (tree) GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept);
     console.log(`apad selftest: the whole output of this run is kept: ${kept}`);
   } catch (e) { console.log(`apad selftest: the output could not be kept: ${(e as Error).message}`); }
   process.exit(1);
 }
-if (GATE && !ONLY && tree) {
-  GATE.record(APAD_DIR, tree, "pass");
-  writeFileSync(join(Bun.spawnSync(["git", "-C", APAD_DIR, "rev-parse", "--absolute-git-dir"], { stdout: "pipe" }).stdout.toString().trim(), "apad-green"), tree + "\n");
-}
+if (GATE && tree) try { GATE.record(APAD_DIR, tree, "pass"); GATE.recordGreen(APAD_DIR, tree); } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
 console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}`);
 process.exit(0);
 

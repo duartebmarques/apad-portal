@@ -1,11 +1,25 @@
-// SPEC D126: the limits of the files every session loads, so they stay short enough to be read and followed. One owner
-// for the selftest (the working files) and the commit gate (the files of a commit). `read` gives a file's text, or null.
+// SPEC D126: what the selftest asks of this checkout's documents, all in this one place, quick and without running
+// anything: the limits of the files every session loads (so they stay short enough to be read and followed), the wording
+// of the front page, the form of the newest release notes. The selftest runs it on the working files, the commit gate on
+// the files of a commit, whose documents alone need no new selftest run. `read` gives a file's text, or null.
+// A document judged anywhere else would slip past the gate: JUDGED lists them, and tools/rules-test.ts fails when the
+// program's code reads a document of this checkout that is not listed.
+import { changelogProblems, missingHeadings } from "./release-notes";
+import { readmeForUsers, textProblems } from "./text-rules";
+
+/** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
+ *  are Markdown the program uses, so they are code. */
+export const isDoc = (path: string) => /^(docs|agent)\//.test(path) || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
+/** The documents docProblems judges. */
+export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/];
+
 export const RULES_CAP = 2000, PRIVATE_RULES_CAP = 1000, TOOL_LINE_CAP = 400;
 export const RULES = "agent/RULES.md", PRIVATE_RULES = "agent/private/RULES.md", TOOLS = "agent/TOOLS.md";
 
 /** One line per problem, naming the file and what to do; never quotes a private line. */
 export function docProblems(read: (rel: string) => string | null): string[] {
-  const out: string[] = [], text = (rel: string) => read(rel)?.replace(/\r\n/g, "\n") ?? null;
+  const out: string[] = [], seen = new Map<string, string | null>();
+  const text = (rel: string) => { if (!seen.has(rel)) seen.set(rel, read(rel)?.replace(/\r\n/g, "\n") ?? null); return seen.get(rel)!; };
   for (const [rel, cap] of [[RULES, RULES_CAP], [PRIVATE_RULES, PRIVATE_RULES_CAP]] as const) {
     const t = text(rel); if (t === null) { if (rel === RULES) out.push(`${rel} is missing`); continue; }
     const n = Buffer.byteLength(t); if (n > cap) out.push(`${rel} has ${n} bytes, the limit is ${cap}: shorten or replace a rule`);
@@ -20,7 +34,11 @@ export function docProblems(read: (rel: string) => string | null): string[] {
   // the tool list: short lines, and each detail file a line names is there
   (text(TOOLS) ?? "").split("\n").forEach((l, i) => {
     const n = [...l].length; if (n > TOOL_LINE_CAP) out.push(`${TOOLS}:${i + 1} has ${n} characters, the limit is ${TOOL_LINE_CAP}: keep the constraint and the command, move the rest to agent/tools/<topic>.md and name that file`);
-    for (const m of l.matchAll(/`(agent\/tools\/[\w-]+\.md)`/g)) if (read(m[1]) === null) out.push(`${TOOLS}:${i + 1} names ${m[1]}, which does not exist`);
+    for (const m of l.matchAll(/`(agent\/tools\/[\w-]+\.md)`/g)) if (text(m[1]) === null) out.push(`${TOOLS}:${i + 1} names ${m[1]}, which does not exist`);
   });
+  // the front page: no command for users, no old place of personal files, and the headings the download hint names
+  const readme = text("README.md"); if (readme === null) out.push("README.md is missing");
+  else { out.push(...textProblems("README.md", readmeForUsers(readme).split("\n"))); for (const h of missingHeadings(readme)) out.push(`README.md has no heading "${h}", which the release page names`); }
+  const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log)));
   return out;
 }

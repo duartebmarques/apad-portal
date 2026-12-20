@@ -287,9 +287,9 @@ function cmdRules(): number {
 async function hooksBeforeCommit(cmd: string, cwd: string): Promise<void> {
   if (!/\bgit\b[^\n]*\bcommit\b/.test(cmd)) return;
   const home = process.env.HOME || process.env.USERPROFILE || "";
-  const named = cmd.split(/[\s;&|()'"`=]+/).map((t) => t.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, home)).filter((t) => /[\\/]|^\.\.?$/.test(t)).slice(0, 100);
+  const named = cmd.split(/[\s;&|()'"`=]+/).map((t) => t.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, home)).filter(Boolean).slice(0, 200);
   const { ensureHooks } = await import("../tools/commit-gate");
-  for (const d of new Set([cwd, ...named.map((t) => resolve(cwd, WIN ? t.replace(/^\/([a-z])\//i, "$1:/") : t))])) { try { ensureHooks(d); } catch {} }
+  for (const d of new Set([cwd, ...named.map((t) => resolve(cwd, WIN ? t.replace(/^\/([a-z])\//i, "$1:/") : t))])) { try { if (statSync(d).isDirectory()) ensureHooks(d); } catch {} }
 }
 async function cmdGuard(): Promise<number> {
   let cmd = "", cwd = "";
