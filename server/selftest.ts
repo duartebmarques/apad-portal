@@ -1,7 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { quietNetSelf } from "./os";
@@ -9,6 +9,7 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 // The system temp folder of the run is a folder of its own, given to every program it starts (TMPDIR, TEMP, TMP): at
 // the end it must be empty — a test that leaves a temp folder or file behind is named — and other programs' temp
 // files never count. Set before this process starts: Bun.spawn without an env does not pass on later process.env changes.
+const OUTPUT_NAME = "selftest-output.log"; // every check of the run, in its temp folder: kept when the run fails (D126)
 if (!process.env.APAD_SELFTEST_TMP) {
   const runTmp = mkdtempSync(join(tmpdir(), "apad-t-"));
   const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
@@ -17,8 +18,10 @@ if (!process.env.APAD_SELFTEST_TMP) {
   // exit 2 is the run's own refusal of its arguments: it started nothing. A run stopped from outside (a signal, a
   // timeout) can leave servers running in this folder, and a server whose
   // folder is deleted under it keeps running without it: then the folder stays, and its path is printed
-  if (p.signalCode || (code !== 0 && code !== 1 && code !== 2)) console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); its temp folder is left for programs that may still use it: ${runTmp}`);
-  else rmSync(runTmp, { recursive: true, force: true });
+  if (p.signalCode || (code !== 0 && code !== 1 && code !== 2)) {
+    let kept = ""; try { if (existsSync(join(import.meta.dir, "..", ".git"))) kept = (await import("../tools/commit-gate")).keepOutput(resolve(import.meta.dir, ".."), `stopped (${p.signalCode ?? `exit ${code}`})\n${readFileSync(join(runTmp, OUTPUT_NAME), "utf8")}`); } catch {} // nothing printed yet, or no git
+    console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); ${kept ? `its output is kept: ${kept}; ` : ""}its temp folder is left for programs that may still use it: ${runTmp}`);
+  } else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);
 }
 const RUN_TMP = process.env.APAD_SELFTEST_TMP;
@@ -36,7 +39,7 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "ci-tools", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "ci-tools", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
@@ -74,7 +77,9 @@ const results: { name: string; ok: boolean; detail?: string; phase?: string }[] 
 const inPhase = new (require("node:async_hooks").AsyncLocalStorage)();
 const spawnedPids: number[] = []; // every session pid we caused; all must be dead at the end
 const serverPids: number[] = []; // every server we started
-const log = (s: string) => { if (verbose) console.error(s); };
+const OUTPUT = join(RUN_TMP, OUTPUT_NAME);
+const toFile = (s: string) => { try { appendFileSync(OUTPUT, s + "\n"); } catch {} };
+const log = (s: string) => { toFile(s); if (verbose) console.error(s); };
 // D60: the selftest never writes into the folder it tests. Snapshot of its files now, compared at the end;
 // .git, the playbook (E2), Claude Code's own .claude/ files (E8) and personal entries that exist already (a live
 // instance keeps running next to this run) are left out — a personal entry the run CREATES is caught.
@@ -460,7 +465,7 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase)] : []), timed("ci-tools", ciToolsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase)] : []), timed("ci-tools", ciToolsPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -2037,6 +2042,15 @@ async function rulesPhase() {
   if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("rules: the rules test ran", false, (out + err).slice(-600));
 }
 
+// ================= D126 the commit gate: tools/gate-test.ts (real git, real hooks, a stand-in selftest result), its checks as ours =================
+async function gatePhase() {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "gate-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) gate: /.test(l));
+  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (gate: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("gate: the commit gate test ran", false, (out + err).slice(-600));
+}
+
 // ================= D104 the playbook's roles as agent types: tools/agents-test.ts (a fixture playbook), its checks as ours =================
 async function agentsPhase() {
   const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "agents-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
@@ -2071,8 +2085,7 @@ async function leak() {
   const lc = async (args: string[], env: Record<string, string> = {}) => { const r = Bun.spawn([process.execPath, LC, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } }); const [o, e] = await Promise.all([new Response(r.stdout).text(), new Response(r.stderr).text()]); return { code: await r.exited as number | null, out: o + e }; };
   // D60: this checkout's commits and pushes pass the same check — hooks set where none are configured
   if (existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
-    const hp = Bun.spawnSync(["git", "-C", APAD_DIR, "config", "--get", "core.hooksPath"], { stdout: "pipe" });
-    if (hp.exitCode !== 0) Bun.spawnSync(["git", "-C", APAD_DIR, "config", "core.hooksPath", "tools/githooks"]);
+    (await import("../tools/commit-gate")).ensureHooks(APAD_DIR);
   }
   const L = await import(join(APAD_DIR, "server", "layout.ts"));
   if (existsSync(join(APAD_DIR, ".gitignore"))) check("gitignore-from-program-files: the tracked .gitignore is exactly the one generated from PROGRAM.files, and it ignores the private notes and the stage evidence after agent/ (D101b)", readFileSync(join(APAD_DIR, ".gitignore"), "utf8").replace(/\r\n/g, "\n") === L.gitignoreText(APAD_DIR) && /^!\/agent\/\n(.*\n)*\/agent\/private\/\n\/agent\/evidence\/\n/m.test(L.gitignoreText(APAD_DIR)));
@@ -3312,25 +3325,29 @@ rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: tru
 const failed = results.filter((r) => !r.ok);
 const secs = ((performance.now() - t0) / 1000).toFixed(1);
 const onlyNote = ONLY ? ` (only ${[...ONLY].join(",")}; no green record)` : "";
+// D126 the record of this run on this code, pass or fail, for the commit gate (tools/commit-gate.ts); a failed run's
+// whole output is kept beside it. D60 the green record beside it (`.git/apad-green`, E8): the tree of the working files
+// the run passed on — "Create my daily APAD" and `apad release` accept only a clean checkout whose HEAD is exactly that
+// tree. A partial run (`--only`) proves nothing about the whole: its failed output is kept, and no record is written.
+const GATE = existsSync(join(APAD_DIR, ".git")) && Bun.which("git") ? await import("../tools/commit-gate") : null;
+const says = (s: string) => { toFile(s); console.log(s); };
+let tree = ""; try { tree = GATE?.treeOf(APAD_DIR, true) ?? ""; } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
 if (fatal || failed.length) {
-  console.log(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
+  says(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
   // one line for a rerun: `--only` these (a failed check outside every phase = the whole run)
-  console.log(`apad selftest: rerun with ${failed.some((f) => !f.phase) || fatal ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase))].join(",")}`}`);
+  says(`apad selftest: rerun with ${failed.some((f) => !f.phase) || fatal ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase))].join(",")}`}`);
   // the failed checks' names, machine-readable (names may hold " — ", details "; "): tools/ci-ledger.ts reads this line
-  console.log(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
+  says(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
+  if (GATE) try {
+    const kept = GATE.keepOutput(APAD_DIR, readFileSync(OUTPUT, "utf8"), tree || undefined);
+    if (!ONLY && tree) GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept);
+    console.log(`apad selftest: the whole output of this run is kept: ${kept}`);
+  } catch (e) { console.log(`apad selftest: the output could not be kept: ${(e as Error).message}`); }
   process.exit(1);
 }
-// D60 the green record: the tree of the working files this run passed on (`.git/apad-green`, E8) — "Create my
-// daily APAD" accepts only a clean checkout whose HEAD is exactly that tree. A temporary index: the real one is untouched.
-if (!ONLY && existsSync(join(APAD_DIR, ".git")) && Bun.which("git")) {
-  const gd = Bun.spawnSync(["git", "-C", APAD_DIR, "rev-parse", "--absolute-git-dir"], { stdout: "pipe" }).stdout.toString().trim();
-  const idx = join(tmpdir(), `apad-green-index-${process.pid}`), e = { ...process.env, GIT_INDEX_FILE: idx };
-  try {
-    Bun.spawnSync(["git", "-C", APAD_DIR, "read-tree", "HEAD"], { env: e });
-    Bun.spawnSync(["git", "-C", APAD_DIR, "add", "-A"], { env: e });
-    const tree = Bun.spawnSync(["git", "-C", APAD_DIR, "write-tree"], { env: e, stdout: "pipe" }).stdout.toString().trim();
-    if (gd && /^[0-9a-f]{40,64}$/.test(tree)) writeFileSync(join(gd, "apad-green"), tree + "\n");
-  } finally { rmSync(idx, { force: true }); }
+if (GATE && !ONLY && tree) {
+  GATE.record(APAD_DIR, tree, "pass");
+  writeFileSync(join(Bun.spawnSync(["git", "-C", APAD_DIR, "rev-parse", "--absolute-git-dir"], { stdout: "pipe" }).stdout.toString().trim(), "apad-green"), tree + "\n");
 }
 console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}`);
 process.exit(0);

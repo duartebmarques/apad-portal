@@ -10,5 +10,6 @@ status=0
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$z" ] && continue # a deleted branch carries nothing
   "$BUN" "$here/../leak-check.ts" -C "$top" --push --remote-url "$2" --range "$rsha..$lsha" || status=1
+  case "$rref" in refs/heads/main|refs/heads/master) "$BUN" "$here/../commit-gate.ts" -C "$top" --pushed-wip "$rsha..$lsha" || status=1 ;; esac # D126
 done
 exit $status

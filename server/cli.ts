@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
@@ -282,16 +282,27 @@ function cmdRules(): number {
   if (text) say(JSON.stringify({ hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: text } }));
   return 0;
 }
+/** D126: a clone of APAD has no hooks until something sets them, so its first commit would pass unchecked. Before a
+ *  `git commit` the hook sets them in every APAD checkout the command names, and in the session's own folder. */
+async function hooksBeforeCommit(cmd: string, cwd: string): Promise<void> {
+  if (!/\bgit\b[^\n]*\bcommit\b/.test(cmd)) return;
+  const home = process.env.HOME || process.env.USERPROFILE || "";
+  const named = cmd.split(/[\s;&|()'"`=]+/).map((t) => t.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, home)).filter((t) => /[\\/]|^\.\.?$/.test(t)).slice(0, 100);
+  const { ensureHooks } = await import("../tools/commit-gate");
+  for (const d of new Set([cwd, ...named.map((t) => resolve(cwd, WIN ? t.replace(/^\/([a-z])\//i, "$1:/") : t))])) { try { ensureHooks(d); } catch {} }
+}
 async function cmdGuard(): Promise<number> {
-  let cmd = "";
-  try { cmd = String(JSON.parse(await new Response(Bun.stdin.stream()).text())?.tool_input?.command ?? ""); } catch { return 0; }
-  if (!guardBlocks(cmd)) return 0;
+  let cmd = "", cwd = "";
+  try { const j = JSON.parse(await new Response(Bun.stdin.stream()).text()); cmd = String(j?.tool_input?.command ?? ""); cwd = String(j?.cwd || APAD_DIR); } catch { return 0; }
+  if (!guardBlocks(cmd)) { try { await hooksBeforeCommit(cmd, cwd); } catch {} return 0; }
   console.error("Blocked: this command names the PERSONAL folder, the old state/ folder or APAD.config.md — they hold the owner's settings and secrets, and sessions in the development folder never touch them. Search the code with the Grep tool, or leave those files out of the command.");
   return 2;
 }
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd = "", ...a] = argv;
+  // D126: any command run in a development checkout sets its git hooks when none are (a fresh clone has none)
+  if (cmd !== "__guard" && !/hookspath/i.test(read(join(APAD_DIR, ".git", "config")))) { try { if (existsSync(join(APAD_DIR, ".git"))) (await import("../tools/commit-gate")).ensureHooks(APAD_DIR); } catch {} }
   switch (cmd) {
     case "open": return cmdOpen();
     case "start": return cmdStart(a);

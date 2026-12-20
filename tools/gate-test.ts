@@ -1,0 +1,109 @@
+// bun tools/gate-test.ts [-v] — SPEC D126, both systems, headless, no network, ~10 s: the commit gate with real git, the
+// real hooks and the real selftest's own first and last part (its checks replaced by one planted check), in a small
+// copy of this checkout. One line per check; selftest phase `gate` reads them.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { isDoc, keepOutput, resultFor, storeOf, treeOf } from "./commit-gate";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
+
+const APAD_DIR = resolve(import.meta.dir, "..");
+const verbose = process.argv.includes("-v");
+const results: boolean[] = [];
+const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} gate: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-gate-test-")));
+const MAIL = `gate-${process.pid}@example.invalid`; // one no file of the copy holds: the push check looks for the author's own address
+const home = join(base, "home"); mkdirSync(home);
+// every git and hook run: no personal git settings, this Bun, and none of the outer run's own test variables
+const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", APAD_HOOK_BUN: process.execPath, APAD_TEST: "1",
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: MAIL, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: MAIL, GIT_EDITOR: "true" };
+for (const k of ["APAD_SELFTEST_TMP", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "APAD_TEST_WRITE_TRACE"]) delete env[k];
+writeFileSync(env.GIT_CONFIG_GLOBAL, `[user]\n\tname = t\n\temail = ${MAIL}\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n[init]\n\tdefaultBranch = main\n`);
+const run = async (argv: string[], cwd: string, extra: Record<string, string> = {}, input = "") => {
+  const p = Bun.spawn(argv, { cwd, env: { ...env, ...extra }, stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+  const [o, e] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
+  return { code: p.exitCode, out: o + e };
+};
+
+try {
+  const src = join(base, "src"), G = (...a: string[]) => run(["git", ...a], src);
+  for (const d of ["server", "tools"]) cpSync(join(APAD_DIR, d), join(src, d), { recursive: true, filter: (f) => !/[\\/](fixtures|report-vocab\.txt)$/.test(f) });
+  for (const f of ["PROGRAM.files", ".gitignore", ".gitattributes", "README.md"]) cpSync(join(APAD_DIR, f), join(src, f));
+  mkdirSync(join(src, "agent")); writeFileSync(join(src, "agent", "STATUS.md"), "# STATUS\n"); cpSync(join(APAD_DIR, "agent", "RULES.md"), join(src, "agent", "RULES.md")); cpSync(join(APAD_DIR, "CLAUDE.md"), join(src, "CLAUDE.md")); mkdirSync(join(src, "prompts")); writeFileSync(join(src, "prompts", "x.md"), "a prompt\n");
+  { // the real selftest without its checks: one planted check, failing on request, and a secret in its output
+    const f = join(src, "server", "selftest.ts"), t = readFileSync(f, "utf8"), was = "try { await run(); }";
+    if (t.split(was).length !== 2) throw new Error("server/selftest.ts no longer holds its one run() call");
+    writeFileSync(f, t.replace(was, `try { if (process.env.PLANT_KILL) { log("about to stop"); process.kill(process.pid, "SIGKILL"); } await inPhase.run("gate", async () => check("planted check", !process.env.PLANT, "detail of the planted check, key " + ["sk", "ant", "oat01", "Q7".repeat(24)].join("-"))); }`));
+  }
+  const selftest = (cwd: string, extra: Record<string, string> = {}, ...a: string[]) => run([process.execPath, join(cwd, "server", "selftest.ts"), ...a], cwd, extra);
+  const edit = (rel: string, text: string, dir = src) => writeFileSync(join(dir, rel), text);
+  const commits = async (cwd = src) => Number((await run(["git", "rev-list", "--count", "--all"], cwd)).out.trim()) || 0;
+  const commit = async (msg: string, files: string[] = [], cwd = src) => { const n = await commits(cwd); if (!files.length) await run(["git", "add", "-A"], cwd); const r = await run(["git", "commit", "-q", "-m", msg, ...(files.length ? ["--", ...files] : [])], cwd); return { done: (await commits(cwd)) === n + 1 && r.code === 0, out: r.out }; };
+  await G("init", "-q"); await G("add", "-A"); await G("-c", "core.hooksPath=", "commit", "-q", "-m", "base");
+
+  // ---- a fresh clone: no hooks are configured, git cannot bring them ----
+  const fresh = join(base, "fresh clone"), CLI = join(APAD_DIR, "server", "cli.ts"), hooksOf = async (d: string) => (await run(["git", "config", "--local", "--get", "core.hooksPath"], d)).out.trim();
+  await run(["git", "clone", "-q", src, fresh], base); const before = await hooksOf(fresh);
+  const guard = (command: string, cwd: string) => run([process.execPath, CLI, "__guard"], base, {}, JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }));
+  const g0 = await guard(`cd '${fresh}' && git status`, base), h0 = await hooksOf(fresh);
+  const g1 = await guard("git commit -m x", fresh), h1 = await hooksOf(fresh);
+  const bySpacelessPath = join(base, "clone2"); await run(["git", "clone", "-q", src, bySpacelessPath], base);
+  await guard(`cd ${bySpacelessPath.split("\\").join("/")} && git commit -qm x`, base); const h2 = await hooksOf(bySpacelessPath);
+  const clone3 = join(base, "clone3"); await run(["git", "clone", "-q", src, clone3], base); await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); const h3 = await hooksOf(clone3);
+  check("a fresh clone has no hooks; the development folder's command hook sets them before a `git commit` there (the session's folder, or one the command names), and so does any apad command run in it; `git status` does not",
+    before === "" && h0 === "" && g0.code === 0 && g1.code === 0 && h1 === "tools/githooks" && h2 === "tools/githooks" && h3 === "tools/githooks", JSON.stringify({ before, h0, h1, h2, h3 }));
+  edit("server/new.ts", "export const a = 1;\n", fresh);
+  const c0 = await commit("feat: a", [], fresh);
+  check("no selftest ran → a code commit is refused, saying what to do in one sentence", !c0.done && /Refused \(CO13\): no whole selftest has passed on the code of this commit\. Run `.*selftest` in a checkout holding exactly this change, then commit again; on main unfinished work is never committed\./.test(c0.out), c0.out);
+
+  // ---- results of the real selftest ----
+  await G("config", "core.hooksPath", "tools/githooks"); await G("switch", "-q", "-c", "feat/x");
+  edit("server/new.ts", "export const a = 1;\n");
+  const r1 = await selftest(src, { PLANT: "1" }), kept = (r1.out.match(/whole output of this run is kept: (.+)/) ?? [])[1]?.trim() ?? "", log1 = kept && existsSync(kept) ? readFileSync(kept, "utf8") : "";
+  const c1 = await commit("feat: a");
+  check("a failed run is recorded: the commit is refused, naming the failed check and its kept output", r1.code === 1 && !c1.done && /the newest selftest of this code failed \(planted check; output: /.test(c1.out) && c1.out.includes(kept) && /start(s)? with `wip:`/.test(c1.out), r1.out + c1.out);
+  check("the kept output holds every check with its detail and the verdict, without -v, secrets hidden", /FAIL planted check — detail of the planted check, key …/.test(log1) && /apad selftest: FAIL — /.test(log1) && !log1.includes("Q7Q7"), log1.slice(-900));
+  const c1w = await commit("wip: a, not finished"), n1 = (await G("log", "-1", "--format=%s")).out.trim();
+  check("the same red code passes on a topic branch with a subject that starts with `wip:`", c1w.done && /^wip:/.test(n1), c1w.out);
+  const p0 = await selftest(src, {}, "--only", "leak"), c1p = await commit("feat: partial"), keyed = resultFor(src, treeOf(src, true));
+  check("a partial run (--only) writes no result", p0.code === 0 && keyed?.result === "fail" && !c1p.done, p0.out);
+  edit("server/new.ts", "export const a = 2;\n");
+  const r2 = await selftest(src), green = readFileSync(join(src, ".git", "apad-green"), "utf8").trim(), c2 = await commit("feat: a works"), head = (await G("rev-parse", "HEAD^{tree}")).out.trim();
+  check("a passed run → the commit goes through, and the release's green record is that commit's tree", r2.code === 0 && c2.done && green === head, r2.out + c2.out + green + " " + head);
+  edit("server/new.ts", "export const a = 3;\n");
+  const c3 = await commit("feat: later edit"); await G("reset", "-q", "--hard");
+  check("a code edit after the run → refused", !c3.done && /no whole selftest has passed/.test(c3.out), c3.out);
+  edit("agent/STATUS.md", "# STATUS\nnew\n"); edit("README.md", "# other\n"); const c4 = await commit("docs: words");
+  edit("prompts/x.md", "another prompt\n"); const c5 = await commit("docs: a prompt"); await G("reset", "-q", "--hard");
+  check("only documents differ from the passed code → accepted; a prompt the program uses is code → refused", c4.done && !c5.done && isDoc("docs/SPEC.md") && isDoc("agent/TOOLS.md") && !isDoc("APAD.config.example.md") && !isDoc("server/fixtures/a.md"), c4.out + c5.out);
+  const rules = readFileSync(join(src, "agent", "RULES.md"), "utf8"); edit("agent/RULES.md", rules + `- WHEN a -> ${"b".repeat(2000)}\n`); const c9 = await commit("docs: a long rule"); await G("reset", "-q", "--hard");
+  check("documents alone still pass their own limits: a rules file over its cap is refused", !c9.done && /Refused \(D126\): agent\/RULES\.md has \d+ bytes, the limit is 2000/.test(c9.out), c9.out);
+  edit("server/one.ts", "export {};\n"); edit("server/new.ts", "export const a = 4;\n"); await G("add", "-A"); await selftest(src);
+  const c6 = await commit("feat: half", ["server/new.ts"]), c7 = await commit("feat: both", ["server/new.ts", "server/one.ts"]);
+  check("a partial commit is judged on its own tree: half of a tested change is refused, all of it passes", !c6.done && /no whole selftest/.test(c6.out) && c7.done, c6.out + c7.out);
+
+  // ---- the playbook's pointer, worktrees, main, push ----
+  edit("server/new.ts", "export const a = 5;\n"); const c8w = await commit("wip: untested");
+  await G("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},agentic-pipeline-playbook`); const n8 = await commits(); const c8 = await G("commit", "-q", "-m", "chore: bump playbook");
+  check("the playbook's pointer alone passes without a run of its own (the selftest cannot see it)", c8w.done && (await commits()) === n8 + 1, c8.out);
+  const wt = join(base, "wt"); await G("worktree", "add", "-q", "-b", "feat/wt", wt); edit("server/wt.ts", "export {};\n", wt); const cw0 = await commit("feat: wt", [], wt); await selftest(wt); const cw1 = await commit("feat: wt", [], wt);
+  check("a worktree: refused before its run, accepted after it, and the result is shared with the main checkout", !cw0.done && cw1.done && storeOf(wt) === storeOf(src), cw0.out + cw1.out);
+  await G("switch", "-q", "main"); edit("server/m.ts", "export {};\n"); const cm = await commit("wip: on main");
+  check("`wip:` on main is refused", !cm.done && /on main unfinished work is never committed/.test(cm.out), cm.out);
+  await G("reset", "-q", "--hard"); const remote = join(base, "remote.git"); await run(["git", "init", "-q", "--bare", remote], base); await G("remote", "add", "o", remote);
+  const pb = await G("push", "-q", "o", "feat/x"), pm = await G("push", "-q", "o", "feat/x:main");
+  check("pushing a `wip:` commit to a topic branch passes, to main it is refused", pb.code === 0 && pm.code !== 0 && /main takes no unfinished commit/.test(pm.out), pb.out + pm.out);
+
+  // ---- the kept output's bounds, a run stopped from outside, other repositories ----
+  if (process.platform !== "win32") { const k = await selftest(src, { PLANT_KILL: "1" }), f = (k.out.match(/its output is kept: ([^;]+);/) ?? [])[1] ?? ""; check("a run stopped from outside keeps its output too", f !== "" && /^stopped \(SIGKILL\)\n[^]*about to stop/.test(readFileSync(f, "utf8")), k.out); rmSync((k.out.match(/may still use it: (.+)/) ?? [, join(base, "none")])[1]!.trim(), { recursive: true, force: true }); }
+  for (let i = 0; i < 12; i++) keepOutput(src, `run ${i}`); const big = keepOutput(src, "A" + "x".repeat(5 * 1024 * 1024) + "Z"), logs = readdirSync(join(storeOf(src), "failed"));
+  const bigText = readFileSync(big, "utf8");
+  check("the last 10 outputs are kept, each at most about 2 MB with its start and its end", logs.length === 10 && bigText.length < 2.1 * 1024 * 1024 && bigText.startsWith("Ax") && bigText.endsWith("xZ") && /bytes left out/.test(bigText), `${logs.length} ${bigText.length}`);
+  const other = join(base, "other"); mkdirSync(other); await run(["git", "init", "-q"], other); await run(["git", "config", "core.hooksPath", join(src, "tools", "githooks").split("\\").join("/")], other); writeFileSync(join(other, "a.ts"), "x\n");
+  check("another repository that shares the hooks (the playbook) is not gated", (await commit("feat: there", [], other)).done);
+} catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
+finally { rmSync(base, { recursive: true, force: true }); }
+const bad = results.filter((x) => !x).length;
+console.log(`gate-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
+process.exit(bad ? 1 : 0);

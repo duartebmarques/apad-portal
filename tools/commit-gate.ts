@@ -1,0 +1,125 @@
+// bun tools/commit-gate.ts --message FILE [-C DIR] — SPEC D126: a commit in an APAD development checkout holds code the
+// whole selftest passed on. Run by tools/githooks/commit-msg. The selftest writes its result, pass or fail, through
+// `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
+// `<code key>.json` = the newest result for that code, `failed/<time>-<tree>.log` = the output of the last failed runs.
+// The code key is a hash over the tree's entries without those the selftest does not judge as code: documents (isDoc),
+// the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
+// when the same code passed, also with other documents; the newest result for that code decides.
+// `--pushed-wip A..B` (run by the pre-push hook for main): exit 1 when the range holds a `wip:` commit.
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { redact } from "../server/redact";
+import { docProblems } from "./doc-limits";
+
+export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null }
+const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
+const PLAYBOOK = "agentic-pipeline-playbook";
+
+/** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
+ *  are Markdown the program uses, so they are code. */
+export const isDoc = (path: string) => /^(docs|agent)\//.test(path) || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
+const isFromPlaybook = (path: string) => path === PLAYBOOK || /^\.claude\/agents\//.test(path);
+
+const git = (dir: string, args: string[], env?: Record<string, string>) => {
+  const r = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } as any, windowsHide: true } as any);
+  return { ok: r.exitCode === 0, out: r.stdout.toString(), err: r.stderr.toString() };
+};
+const need = (dir: string, args: string[], env?: Record<string, string>) => { const r = git(dir, args, env); if (!r.ok) throw new Error(`git ${args[0]}: ${r.err.trim().split("\n")[0]}`); return r.out.trim(); };
+
+/** The tree of an index, written through a copy: the real index (perhaps locked by the commit under way) is untouched.
+ *  `files` = take the working files on top of it (`add -A`), as the selftest tested them. */
+export function treeOf(dir: string, files: boolean): string {
+  const index = process.env.GIT_INDEX_FILE && !files ? resolve(dir, process.env.GIT_INDEX_FILE) : resolve(dir, need(dir, ["rev-parse", "--git-path", "index"]));
+  const copy = join(tmpdir(), `apad-gate-index-${process.pid}-${Math.random().toString(36).slice(2)}`), env = { GIT_INDEX_FILE: copy };
+  try {
+    if (existsSync(index)) { copyFileSync(index, copy); const t = statSync(index); utimesSync(copy, t.atime, t.mtime); } // git rereads files changed at or after the index's own time
+    if (files) need(dir, ["add", "-A"], env);
+    return need(dir, ["write-tree"], env);
+  } finally { rmSync(copy, { force: true }); rmSync(copy + ".lock", { force: true }); }
+}
+
+/** The tree's entries (`mode type hash<TAB>path`) that the selftest judges as code. */
+const codeEntries = (dir: string, tree: string) => need(dir, ["ls-tree", "-r", "-z", tree]).split("\0").filter((l) => { const p = l.slice(l.indexOf("\t") + 1); return l && !isDoc(p) && !isFromPlaybook(p); });
+export const codeKey = (dir: string, tree: string) => createHash("sha256").update(codeEntries(dir, tree).join("\0")).digest("hex").slice(0, 40);
+
+export const storeOf = (dir: string) => join(resolve(dir, need(dir, ["rev-parse", "--git-common-dir"])), "apad-selftest");
+const newestFirst = (dir: string, re: RegExp) => { try { return readdirSync(dir).filter((n) => re.test(n)).map((n) => ({ n, t: statSync(join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t || (a.n < b.n ? 1 : -1)).map((x) => x.n); } catch { return []; } };
+
+/** A failed run's output, secrets hidden, the middle left out past the size cap; the newest KEEP_LOGS stay. */
+export function keepOutput(dir: string, text: string, tree = "unknown"): string {
+  const d = join(storeOf(dir), "failed"); mkdirSync(d, { recursive: true });
+  const file = join(d, `${new Date().toISOString().replace(/[:.]/g, "-")}-${tree.slice(0, 8)}-${process.pid}.log`);
+  let b = Buffer.from(redact(text));
+  if (b.length > LOG_CAP) b = Buffer.concat([b.subarray(0, LOG_CAP / 2), Buffer.from(`\n… ${b.length - LOG_CAP} bytes left out …\n`), b.subarray(b.length - LOG_CAP / 2)]);
+  writeFileSync(file, b, { mode: 0o600 });
+  for (const n of newestFirst(d, /\.log$/).slice(KEEP_LOGS)) rmSync(join(d, n), { force: true });
+  return file;
+}
+
+/** The result of a whole run on the working files of `dir`. */
+export function record(dir: string, tree: string, result: Result["result"], failed: string[] = [], log: string | null = null): void {
+  const d = storeOf(dir), f = join(d, `${codeKey(dir, tree)}.json`); mkdirSync(d, { recursive: true });
+  writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log } satisfies Result) + "\n");
+  renameSync(`${f}.${process.pid}.tmp`, f);
+  for (const n of newestFirst(d, /^[0-9a-f]{40}\.json$/).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+}
+export function resultFor(dir: string, tree: string): Result | null {
+  try { const j = JSON.parse(readFileSync(join(storeOf(dir), `${codeKey(dir, tree)}.json`), "utf8")); return j?.result === "pass" || j?.result === "fail" ? j : null; } catch { return null; }
+}
+
+/** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
+export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
+
+/** This checkout's commits and pushes pass APAD's hooks: set where no hooks folder is configured (a fresh clone). */
+export function ensureHooks(dir: string): void {
+  if (!existsSync(join(dir, ".git")) || !gated(dir) || !existsSync(join(dir, "tools", "githooks"))) return;
+  if (!git(dir, ["config", "--get", "core.hooksPath"]).ok) git(dir, ["config", "core.hooksPath", "tools/githooks"]);
+}
+
+/** The branch a commit lands on; during a rebase the one being rebased; "" = none (a detached checkout). */
+function branchOf(dir: string): string {
+  const b = git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]); if (b.ok) return b.out.trim();
+  for (const f of ["rebase-merge/head-name", "rebase-apply/head-name"]) { try { return readFileSync(resolve(dir, need(dir, ["rev-parse", "--git-path", f])), "utf8").trim().replace(/^refs\/heads\//, ""); } catch {} }
+  return "";
+}
+const isMain = (branch: string) => /^(main|master)$/.test(branch);
+const RUN = process.platform === "win32" ? "apad.cmd selftest" : "./apad selftest";
+
+/** Why the commit under way is refused, or null. */
+export function refusal(dir: string, message: string): string | null {
+  const main = isMain(branchOf(dir)), wip = /^wip:/i.test(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "");
+  if (wip && !main) return null;
+  const tree = treeOf(dir, false), r = resultFor(dir, tree);
+  if (r?.result === "pass") { // the documents were not part of that run: their own limits are checked here
+    const docs = docProblems((rel) => { const x = git(dir, ["cat-file", "blob", `${tree}:${rel}`]); return x.ok ? x.out : null; });
+    return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 400)}. Solve that, then commit again.` : null;
+  }
+  // the playbook's pointer alone: the selftest cannot see it, and the playbook has its own checks
+  if (git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).ok) {
+    const changed = need(dir, ["diff-tree", "-r", "-z", "--name-only", "HEAD", tree]).split("\0").filter(Boolean);
+    if (changed.includes(PLAYBOOK) && changed.every(isFromPlaybook)) return null;
+  }
+  const why = r ? `the newest selftest of this code failed (${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.log ? `; output: ${r.log}` : ""})`
+    : "no whole selftest has passed on the code of this commit";
+  const todo = r ? `Fix it, run \`${RUN}\` and commit again` : `Run \`${RUN}\` in a checkout holding exactly this change, then commit again`;
+  return `Refused (CO13): ${why}. ${todo}${main ? "; on main unfinished work is never committed" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
+}
+
+if (import.meta.main) {
+  const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+  const dir = resolve(opt("-C") ?? process.cwd()), msg = opt("--message"), range = opt("--pushed-wip");
+  if (!msg === !range) { console.error("usage: bun tools/commit-gate.ts [-C DIR] --message FILE | --pushed-wip A..B"); process.exit(2); }
+  if (!gated(dir)) process.exit(0);
+  try {
+    if (range) {
+      const [from, to] = range.split(".."), known = !/^0*$/.test(from) && git(dir, ["cat-file", "-e", from]).ok; // a new main, or one not fetched: the whole history
+      const wip = need(dir, ["log", "--format=%h %s", known ? `${from}..${to}` : to]).split("\n").filter((l) => /^\S+ wip:/i.test(l));
+      if (wip.length) { console.error(`apad commit gate: Refused: main takes no unfinished commit (${wip.slice(0, 3).join("; ").slice(0, 300)}). Reword or squash it into a tested one, then push again.`); process.exit(1); }
+    } else {
+      const no = refusal(dir, readFileSync(resolve(dir, msg!), "utf8"));
+      if (no) { console.error(`apad commit gate: ${no}`); process.exit(1); }
+    }
+  } catch (e) { console.error(`apad commit gate: Refused: the commit could not be checked (${(e as Error).message}). Solve that, then try again.`); process.exit(1); }
+}

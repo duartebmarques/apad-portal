@@ -4,7 +4,7 @@ APAD is a local web portal that mirrors Claude Code terminal sessions over the p
 ## Get it
 - `git clone --recurse-submodules <this repository's address>` (the playbook is a submodule in `agentic-pipeline-playbook/`).
 - Bun, the version in `server/bun.version` (APAD runs on that one version; the selftest fails on another).
-- `./apad selftest` (Windows: `apad.cmd selftest`) must pass before you change anything: it also installs the git hooks that run the leak guard on every commit and push.
+- `./apad selftest` (Windows: `apad.cmd selftest`) must pass before you change anything: it also installs the git hooks that run the leak guard on every commit and push. A commit is accepted once the selftest has passed on its code (changes to documents alone need no new run); unfinished work on your own branch may start its subject with `wip:`.
 
 ## Rules a change keeps (from `CLAUDE.md`)
 - No terminal for users: everything a user does is a double-click or a click in the portal; no user-facing text tells anyone to run a command.
