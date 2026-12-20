@@ -910,6 +910,7 @@
 
   function renderProjects() {
     renderHome();
+    const at = document.activeElement && document.activeElement.dataset.rowcheck; if (at) queueMicrotask(() => rowFocus(at)); // the rows are made anew: the focus stays on a row's Check now
     const ul = $("projects"); ul.replaceChildren();
     const f = $("filter").value.trim().toLowerCase();
     const live = new Map();
@@ -1436,13 +1437,14 @@
     const d = document.createElement("div"); d.className = "rd-acts"; d.append(b, Object.assign(document.createElement("span"), { className: "rd-word", textContent: busy || !w ? "" : w })); d.lastChild.setAttribute("role", "status");
     return d;
   }
+  const rowFocus = (k) => { const b = [...document.querySelectorAll("#projects [data-rowcheck]")].find((x) => x.dataset.rowcheck === k); if (b) b.focus({ preventScroll: true }); };
   async function rowCheckNow(p) {
-    const k = pkey(p.path), back = () => { const b = [...document.querySelectorAll("#projects [data-rowcheck]")].find((x) => x.dataset.rowcheck === k); if (b) b.focus(); }; // the list is drawn anew: the focus stays
+    const k = pkey(p.path);
     rowWord.set(k, "checking"); renderProjects();
     let w; try { const x = await rulesCheck(p.path); w = x === "Updated" ? "" : CHECKED; } catch (x) { if (x.message === "unauthorized") { rowWord.delete(k); return; } w = plainFail(x); }
     if (w) rowWord.set(k, w); else rowWord.delete(k);
-    renderProjects(); back();
-    setTimeout(() => { if (rowWord.get(k) === w) { rowWord.delete(k); const had = document.activeElement && document.activeElement.dataset.rowcheck === k; renderProjects(); if (had) back(); } }, 8000);
+    renderProjects(); if (document.activeElement === document.body) rowFocus(k); // the button was off while it checked, which drops its focus
+    setTimeout(() => { if (rowWord.get(k) === w) { rowWord.delete(k); renderProjects(); } }, 8000);
   }
 
   // the row in the sidebar: the chip with its reason (one button: it opens the dialog), or the quiet line
@@ -2056,6 +2058,7 @@
   let tasks = [], pendingTask = null, menuPage = "health";
   function menuGo(page) {
     menuPage = page || "health";
+    if (menuPage === "playbook") $("pbm-check-msg").textContent = ""; // the answer of an earlier Check all now
     for (const sec of document.querySelectorAll("#menu .m-page")) sec.hidden = sec.dataset.page !== menuPage;
     for (const b of document.querySelectorAll("#menu .m-go")) { const on = b.dataset.page === menuPage; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
     $("menu").classList.add("m-paged"); // a phone shows the page (Back returns to the list)

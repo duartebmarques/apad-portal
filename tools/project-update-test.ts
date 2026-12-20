@@ -12,6 +12,7 @@ import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
 import { pythonArgv, quietNetSelf } from "../server/os";
 import { testPort } from "./test-port";
+import { startTestServer } from "./test-server";
 if (process.argv[2] === "--one") {
   const [dir, what, backups, state, pb] = process.argv.slice(3), pu = new ProjectUpdates({ state, backups, pb: () => pb, retryMs: 0 }), p = { name: basename(dir), path: dir };
   console.log(JSON.stringify(what === "undo" ? await pu.undo(p) : await pu.refresh(p, { auto: true }))); process.exit(0);
@@ -504,8 +505,7 @@ try {
     writeFileSync(conf, `## Portal\n- port: ${port}\n- access_token: ${TOK}\n## Projects\n- root: ${root}\n- new_projects_root: ${root}\n## Claude\n- command: nowhere-claude-pu\n## Playbook\n- playbook_sync: notify\n`);
     const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_NATIVE_USAGE: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_CONFIG_POLL_MS: "300", APAD_TEST_WRITE_TRACE: "", ...(HAVE_SUB ? {} : { APAD_PLAYBOOK_DIR: PB }) };
     if (HAVE_SUB) delete env.APAD_PLAYBOOK_DIR;
-    const srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", conf, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-    let log = ""; for (const x of [srv.stdout, srv.stderr]) void (async () => { for await (const c of x as any) log += new TextDecoder().decode(c); })();
+    let log = ""; const srv = (await startTestServer({ config: conf, state: st, env, onLog: (t) => { log += t; } })).proc;
     const api = async (path: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { authorization: `Bearer ${TOK}`, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
     const until = async (f: () => Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await Bun.sleep(200); } return false; };
     const of = (l: any, d: string) => (l?.j?.projects ?? []).find((e: any) => samePathish(e.path, d));
@@ -558,7 +558,8 @@ try {
     const root2 = join(base, "srv-kill"), conf2 = join(base, "srv-kill.md"), st3 = join(base, "srv-kill-state", "state"), port2 = testPort(); mkdirSync(root2, { recursive: true });
     writeFileSync(conf2, txt(conf).split(root).join(root2).replace(/- port: \d+/, `- port: ${port2}`));
     const ps = [...AGES, ...AGES].slice(0, 4).map((a, i) => { const d = fixture(a), t = join(root2, `k${i}`); renameSync(d, t); return { d: t, h: head(t) }; });
-    const boot = () => Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", conf2, "--state", st3], { env, stdout: "ignore", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
+    // the process at once, not its address: the first one is killed the moment its update begins
+    const boot = () => { let pr!: Bun.Subprocess; void startTestServer({ config: conf2, state: st3, env, mayEnd: true, onProc: (x) => { pr = x; } }).catch(() => null); return pr; };
     const one = boot(); await until(async () => ps.some(({ d }) => existsSync(join(d, "agent", ".update-backup"))), 60_000); one.kill("SIGKILL"); await one.exited;
     const mid = ps.map(({ d }) => g(d, "status", "--porcelain").out.split("\n").length), two = boot(); let seen: string[] = [];
     const list = async () => ((await (await fetch(`http://127.0.0.1:${port2}/api/project-update`, { headers: { authorization: `Bearer ${TOK}` } })).json()) as any).projects as Entry[];

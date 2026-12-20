@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { pythonArgv } from "../server/os";
+import { startTestServer } from "./test-server";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -58,18 +59,17 @@ setInterval(() => {}, 1000);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n- new_projects_root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
   const env: Record<string, string> = { ...genv, APAD_TEST: "1", APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_CONFIG_POLL_MS: "300" };
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "GH_TOKEN", "GITHUB_TOKEN", "APAD_PLAYBOOK_DIR"]) delete env[k];
-  const proc = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-  let log = ""; const dec = new TextDecoder(); for (const s of [proc.stdout, proc.stderr]) void (async () => { try { for await (const c of s as any) log = (log + dec.decode(c)).slice(-3000); } catch {} })();
+  let log = "", proc: Bun.Subprocess | null = null;
   let base = "", tok = "";
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : J(body) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
   const until = async (f: () => Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await Bun.sleep(250); } return false; };
   const entry = async (d: string) => { const n = d.split(/[\\/]/).pop(); return ((await call("GET", "/api/project-update")).j?.projects ?? []).find((e: any) => e.name === n); };
   const pages: Page[] = [];
   try {
-    for (let i = 0; i < 300 && !existsSync(join(st, "url")) && proc.exitCode === null; i++) await Bun.sleep(100);
-    if (!existsSync(join(st, "url"))) { check("rules files: the test server started", false, log.slice(-800)); return; }
-    base = readFileSync(join(st, "url"), "utf8").trim().replace(/\/\?token=.*/, ""); tok = readFileSync(join(st, "token"), "utf8").trim();
-    const settled = await until(async () => { const a = await entry(alpha), bt = await entry(beta), d = await entry(delta); return a?.state === "up-to-date" && !!a.last && bt?.state === "needs-you" && d?.state === "waiting" && (await entry(gamma))?.state === "needs-you" && (await entry(eps))?.state === "needs-you"; }, 90_000);
+    const srv = await startTestServer({ config: cfg, state: st, env, onProc: (x) => { proc = x; }, onLog: (t) => { log = (log + t).slice(-3000); } }).catch((e) => e as Error);
+    if (srv instanceof Error) { check("rules files: the test server started", false, srv.message); return; }
+    base = srv.base; tok = srv.token;
+    const settled = await until(async () => { const a = await entry(alpha), bt = await entry(beta), d = await entry(delta); return a?.state === "up-to-date" && !!a.last && bt?.state === "needs-you" && d?.state === "waiting" && (await entry(gamma))?.state === "needs-you" && (await entry(eps))?.state === "needs-you" && (await Promise.all([lambda, mu, nu].map(entry))).every((e) => e?.cause === "unsaved") && (await entry(theta))?.state === "error"; }, 90_000);
     check("rules files: at start the server updates what is safe by itself and lists the rest (alpha updated; beta, gamma, eps need a choice; delta waits)", settled, J((await call("GET", "/api/project-update")).j?.projects?.map((e: any) => [e.name, e.state])));
     const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`); pages.push(p);
     await p.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked')`, 10000);
@@ -139,6 +139,7 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{document.getElementById('rules-go').click();return 1})()`);
     const shownAgain = await p.waitFor(`/^The files with changes are others than shown; they are shown again\\. Nothing was saved\\.$/.test((document.querySelector('#rules .rules-again')||{}).textContent||'') && !document.querySelector('#rules .rg-save') && document.getElementById('rules-go').textContent==='Update rules'`, 30000);
     check("Save my change after the change was saved elsewhere: the new state is shown with one sentence, nothing is committed", openNu && shownAgain && g(nu, "rev-parse", "HEAD") === hn, J({ openNu, shownAgain, text: await p.ev(dlgText) }));
+    await call("POST", "/api/project-update/check", { path: nu }); // its update is made now, not at some later scan (the switch is off by then)
     // Check now on the row itself: up to date (the tag is the button), and waiting (under the reason)
     await p.ev(`(()=>{${closeAll}return 1})()`);
     // the dialog moved on to another project while a save runs: its answer does not take that dialog over
@@ -222,6 +223,8 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-playbook-page");
     check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now answers in the page's words and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
       J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent`), z: (await entry(zeta))?.state }));
+    const fresh = await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=health]').click();document.querySelector('#menu .m-go[data-page=playbook]').click();return document.getElementById('pbm-check-msg').textContent===''})()`);
+    check("the Playbook page opened again does not show the answer of an earlier Check all now", fresh === true);
     // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
     // follow-up on the Playbook page itself, not under the menu's backdrop
     await p.ev(`(()=>{const f=window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0];
@@ -261,8 +264,9 @@ setInterval(() => {}, 1000);
   } finally {
     for (const p of pages) { try { await p.close(); } catch {} }
     try { await call("POST", "/api/stop"); } catch {}
-    for (let i = 0; i < 60 && proc.exitCode === null; i++) await Bun.sleep(100);
-    if (proc.exitCode === null) proc.kill("SIGKILL");
+    const pr = proc as Bun.Subprocess | null;
+    for (let i = 0; i < 60 && pr && pr.exitCode === null; i++) await Bun.sleep(100);
+    if (pr && pr.exitCode === null) pr.kill("SIGKILL");
   }
 }
 
