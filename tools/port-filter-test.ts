@@ -6,6 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
+if (process.argv[2] === "--act") { // a server of its own for the walk below: it makes one switch, and may be killed meanwhile
+  process.env.APAD_TEST = "1"; const [root, file, what] = process.argv.slice(3), G = await import("../server/portfilter");
+  const f = new G.PortFilter(file, () => 7717, () => {}, { android: true, root, sudo: [join(root, "bin", "sudo")], uid: process.getuid?.() ?? 0, waitMs: 2000, stepMs: 20 }, 60, 0);
+  f.set(what.startsWith("on")); if (what.endsWith("!")) process.kill(process.pid, "SIGKILL"); await f.idle(); process.exit(0);
+}
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; delete process.env.APAD_TEST_PORT_FILTER;
 
@@ -19,22 +24,27 @@ const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { re
 
 /** A stand-in machine: `mode` says how its service behaves with the filter in place: ok | dead (never comes back) |
  *  deaf (starts the watcher without the PATH, so without -L) | cut (never comes back, and root's rights are gone from
- *  then on) | down (never comes back, with or without the filter) */
+ *  then on) | down (never comes back, with or without the filter) | slow (as ok, a moment after the command has ended).
+ *  ctl/at "<n> before|after kill|full": at the n-th root command the server is killed, or its record cannot be written any more */
 let n = 0;
 function machine() {
   const root = join(base, `m${++n}`), p = (...x: string[]) => join(root, ...x);
-  for (const d of ["bin", "run/systemd/system", "proc/net", "proc/sys/kernel/random", "ctl"]) mkdirSync(p(d), { recursive: true });
+  for (const d of ["bin", "run/systemd/system", "proc/net", "proc/sys/kernel/random", "ctl", "rec"]) mkdirSync(p(d), { recursive: true });
   const sh = (f: string, t: string) => { writeFileSync(p("bin", f), `#!/bin/sh\nD='${root}'\n${t}`); chmodSync(p("bin", f), 0o755); };
   // sudo: logs, refuses on request, drops the owner options (a test is not root) and runs the rest for real
   sh("sudo", `printf '%s\\n' "$*" >> "$D/ctl/log"
 [ -f "$D/ctl/refuse" ] && exit 1
+k=0; when=""; how=""; [ -f "$D/ctl/at" ] && read k when how < "$D/ctl/at"; i=$(($(cat "$D/ctl/i" 2>/dev/null || echo 0)+1)); echo $i > "$D/ctl/i"; parent=$PPID
+hit() { [ "$i" = "$k" ] && [ "$when" = "$1" ] || return 0; echo "$how" > "$D/ctl/hit"; [ "$how" = full ] && chmod 500 "$D/rec"; [ "$how" = kill ] && { kill -9 "$parent"; [ "$1" = before ] && { sed -i "\$ s/ restart / (never made) /" "$D/ctl/log"; exit 1; }; }; return 0; }
+hit before
 [ "$1" = -n ] || exit 9; shift; c=$1; shift
-case "$c" in
+( case "$c" in
   /usr/bin/install) [ "$1" = -d ] && { shift 5; exec "$c" -d "$@"; }; shift 4; exec "$c" "$@";;
   /usr/bin/systemctl) exec "$D/bin/systemctl" "$@";;
   /usr/bin/rm|/usr/bin/rmdir|/usr/bin/true) exec "$c" "$@";;
 esac
-exit 9
+exit 9 ); rc=$?
+hit after; exit $rc
 `);
   sh("stdbuf", `shift; printf '%s\\0' "$@"`); // what the real one would start, as /proc shows it
   // systemctl: a restart starts the watcher as the agent does, through the real wrapper's text when the drop-in names it
@@ -45,6 +55,7 @@ exit 9
 esac
 rm -rf "$D"/proc/[0-9]*; mode=$(cat "$D/ctl/mode"); i=$(($(cat "$D/ctl/n")+1)); echo $i > "$D/ctl/n"; rm -f "$D/ctl/active"
 conf="$D${F.DROPIN}"
+[ "$mode" = slow ] && { mode=ok; [ "$2" = now ] || { echo $(($i-1)) > "$D/ctl/n"; ( sleep 0.25; "$0" restart now ) > /dev/null 2>&1 & exit 0; }; }
 [ -f "$conf" ] && [ "$mode" = dead ] && exit 0
 [ -f "$conf" ] && [ "$mode" = cut ] && { touch "$D/ctl/refuse"; exit 0; }
 [ "$mode" = down ] && exit 0
@@ -123,6 +134,42 @@ try {
     { const m = machine(), a = filter(m); m.mode("dead"); a.set(true); await a.idle(); const v = await a.view(), r = m.restarts(); await filter(m).start(); m.boot("boot-2"); await filter(m).start();
       check("it did not work: said so, and no start tries again by itself", v.state === "ineffective" && r === 2 && m.restarts() === 2, { v, n: m.restarts() });
       m.mode("ok"); a.set(true); await a.idle(); check("the user's next click tries again", (await a.view()).state === "on"); }
+    // ---- the walk: a switch cut off, or thrown out, at every step; then a new server starts ----
+    { const rec = (m: ReturnType<typeof machine>) => m.p("rec", "rec.json"), W = (m: ReturnType<typeof machine>) => ({ ...m.w, waitMs: 2000 }), server = (m: ReturnType<typeof machine>, retry = 60) => new F.PortFilter(rec(m), () => 7717, () => {}, W(m), retry, 0);
+      const act = async (m: ReturnType<typeof machine>, what: string) => { const c = Bun.spawn([process.execPath, import.meta.path, "--act", m.root, rec(m), what], { stdout: "ignore", stderr: "ignore" }); servers.push(c); await c.exited; return c.signalCode === "SIGKILL"; };
+      const at = (m: ReturnType<typeof machine>, how: string) => { rmSync(m.p("ctl/i"), { force: true }); rmSync(m.p("ctl/hit"), { force: true }); writeFileSync(m.p("ctl/at"), how + "\n"); }, calm = (m: ReturnType<typeof machine>) => rmSync(m.p("ctl/at"), { force: true });
+      const reboot = (m: ReturnType<typeof machine>) => { for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true, force: true }); m.boot("boot-2"); const x = read(m.p("ctl/mode")); m.mode("ok"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); m.mode(x); };
+      const seen = async (m: ReturnType<typeof machine>) => { const v = await server(m).view(); return { state: v.state, text: v.sentence, files: m.files(), watcher: m.watcher(), restarts: m.restarts(), step: JSON.parse(read(rec(m)) || "{}").step ?? null }; };
+      type End = { state: "on" | "off" | "ineffective"; files: number; watcher: string; restarts?: number };
+      const right = (s: Awaited<ReturnType<typeof seen>>, e: End) => s.state === e.state && s.text === F.SENTENCE[e.state] && s.files === e.files && s.watcher === e.watcher && s.step === null && (e.restarts === undefined || s.restarts === e.restarts);
+      const ON: End = { state: "on", files: 2, watcher: "-L 7717" }, OFF: End = { state: "off", files: 0, watcher: "" }, BACK: End = { state: "ineffective", files: 0, watcher: "" };
+      // what is switched, how the service behaves, what must stand at the end, and after how many restarts in all
+      const walks: [string, "on" | "off", string, End][] = [["on", "on", "slow", { ...ON, restarts: 1 }], ["off", "off", "slow", { ...OFF, restarts: 2 }], ["on, which does not work here", "on", "deaf", BACK]];
+      for (const [name, what, mode, end] of walks) for (const after of ["", "reboot"]) {
+        const wrong: unknown[] = []; let cuts = 0, steps = 0;
+        const one = async (k: number, when: string) => { const m = machine(); if (what === "off") { const a = server(m); a.set(true); await a.idle(); } m.mode(mode);
+          if (k) at(m, `${k} ${when} kill`); const killed = await act(m, k ? what : what + "!"); calm(m); if (!killed) return false; cuts++; steps = Math.max(steps, k);
+          if (after) reboot(m); await server(m).start(); const s = await seen(m); if (!right(s, after ? { ...end, restarts: undefined } : end)) wrong.push({ k, when, last: m.log().slice(0, k + (what === "off" ? 7 : 0)).at(-1), s }); return true; };
+        await one(0, ""); await Promise.all(["before", "after"].flatMap((when) => after && when === "after" ? [] : Array.from({ length: 9 }, (_, i) => one(i + 1, when))));
+        check(`switching ${name}: the server is killed before or after any root command${after ? ", and the machine restarted" : ""}; the next one finishes it: the state, the files, the service and the card's text are right${end.restarts && !after ? ", with no restart too many" : ""}`, !wrong.length && steps >= 6 && cuts >= (after ? 7 : 13), { cuts, steps, wrong }); }
+      if (process.getuid?.() !== 0) for (const [name, what, end] of [["on", "on", ON], ["off", "off", OFF]] as const) { const wrong: unknown[] = []; let hits = 0; // root writes everywhere
+        await Promise.all(["before", "after"].flatMap((when) => Array.from({ length: 8 }, (_, i) => i + 1).map(async (k) => { const m = machine(); if (what === "off") { const a = server(m); a.set(true); await a.idle(); }
+          at(m, `${k} ${when} full`); const a = server(m); a.set(what === "on"); await a.idle(); const hit = existsSync(m.p("ctl/hit")); calm(m); if (!hit) { chmodSync(m.p("rec"), 0o700); return; } hits++;
+          const v = await a.view(), filtered = m.watcher() === "-L 7717", whole = filtered ? m.files() === 2 && v.state === "on" : m.watcher() === "" && m.files() === 0 && ["off", "ineffective"].includes(v.state) && v.sentence === F.SENTENCE[v.state];
+          chmodSync(m.p("rec"), 0o700); await server(m).start(); const s = await seen(m); if (!whole || !right(s, end)) wrong.push({ k, when, v: v.state, whole, s }); })));
+        check(`switching ${name}: from any root command on, the record cannot be written: what is there is whole (the filter in effect, or nothing of it), the card says so, and once it can be written the next server ends it`, !wrong.length && hits >= 12, { hits, wrong });
+        }
+      if (process.getuid?.() !== 0) { const m = machine(), a = server(m); m.listen(8123); a.set(true); await a.idle(); chmodSync(m.p("rec"), 0o500); m.listen(); await Bun.sleep(250); await a.idle(); const s = { state: (await a.view()).state, files: m.files() };
+        chmodSync(m.p("rec"), 0o700); let v = ""; for (let i = 0; i < 100 && v !== "on"; i++) { await Bun.sleep(50); v = (await a.view()).state; }
+        check("waiting, and the record cannot be written when its turn comes: nothing is placed, it stays waiting and tries again, then is on", s.state === "waiting" && s.files === 0 && v === "on" && m.files() === 2, { s, v }); }
+      { const bad: unknown[] = []; // the old server of a restart still works on while the new one starts
+        await Promise.all(["on", "off"].flatMap((what) => [50, 200, 350].map(async (ms) => { const m = machine(); if (what === "off") { const a = server(m); a.set(true); await a.idle(); } m.mode("slow"); const n = m.restarts(), l = m.log().length; let works = true; const old = act(m, what).finally(() => { works = false; });
+          for (let i = 0; i < 500 && m.log().length === l; i++) await Bun.sleep(10); await Bun.sleep(ms);
+          const under = () => works && read(rec(m)).includes('"step"'); // the old one is at it: its process ends a moment after its work
+          const b = server(m), still = under(), v = (await b.view()).state; if (still && under() && v !== "working") bad.push({ what, ms, v }); const started = b.start(); if (under() && b.set(what === "off")) bad.push({ what, ms, pressed: true }); await Promise.all([old, started]); await b.idle(); const s = await seen(m);
+          if (!right(s, what === "on" ? ON : OFF) || s.restarts !== n + 1) bad.push({ what, ms, v, s }); })));
+        check("two servers at once: one works, the other says so, takes no press and waits; one restart in all", !bad.length, bad); }
+    }
     { // an APAD stopped in the middle: files there, service restarted without effect, recorded as tried
       const m = machine(), a = filter(m); a.set(true); await a.idle(); m.mode("deaf"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r = m.restarts(); await filter(m).start();
       check("tried in this boot and without effect: the next start takes the files away, no restart", m.clean() && m.restarts() === r && (await a.view()).state === "ineffective", await a.view()); }
@@ -131,7 +178,7 @@ try {
     // taking it back fails too: never "put everything back", and what is left is named with its way out
     for (const [x, why, files] of [["cut", "the files could not be taken away", 2], ["down", "the service did not start again", 0]] as const) { const m = machine(), a = filter(m); m.mode(x); a.set(true); await a.idle();
       const v = await a.view(), again = await filter(m).view(), n = m.restarts(); await filter(m).start();
-      check(`it did not work and ${why}: the card says it is not undone, also after a new start, and nothing is tried by itself`, v.state === "stuck" && again.state === "stuck" && !/APAD put everything back/.test(v.sentence) && v.sentence === F.STUCK.on && /^Stopping the questions did not work/.test(v.sentence) && /“Terminal is running”.*also ends APAD and every session/.test(v.sentence) && m.files() === files && m.restarts() === n, { v, again, files: m.files() });
+      check(`it did not work and ${why}: the card says it is not undone, also after a new start, and nothing is tried by itself`, v.state === "stuck" && again.state === "stuck" && !/APAD put everything back/.test(v.sentence) && v.sentence === F.STUCK.on && /^Stopping the questions did not work/.test(v.sentence) && v.steps?.length === 2 && /“Try again”/.test(v.steps[0]) && /“Terminal is running”.*ends APAD and every session/.test(v.steps[1]) && m.files() === files && m.restarts() === n, { v, again, files: m.files() });
       a.set(false); await a.idle(); const still = (await a.view()).state;
       m.mode("ok"); m.refuse(false); a.set(false); await a.idle(); const w = await a.view();
       check(`${why}: "Turn off" tries the undo again, and says off only once nothing is left`, still === "stuck" && w.state === "off" && m.clean() && m.watcher() === "", { still, w, w2: m.watcher() }); }
@@ -145,6 +192,8 @@ try {
       const m = machine(), a = filter(m); m.listen(8123); a.set(true); await a.idle(); const s = (await a.view()).state; writeFileSync(m.p("rec.json"), text); const at = (await a.view()).state;
       await Bun.sleep(150); writeFileSync(m.p("rec.json"), '{"on":true}'); const later = (await a.view()).state; m.listen(); await Bun.sleep(150); await a.idle();
       check(`waiting, and ${why}: no longer "almost on", at once and for good`, s === "waiting" && at === "off" && later === "off" && m.restarts() === 0, { s, at, later, n: m.restarts() }); }
+    { const m = machine(), a = filter(m); a.set(true); await a.idle(); m.listen(8123); a.expose(8000, true); await a.idle(); const v = await a.view(); const m2 = machine(), b = filter(m2); m2.listen(8123); b.set(true); await b.idle(); const w = await b.view();
+      check("waiting with an earlier filter in effect: said, and that a press cuts the page; with none, a press cuts nothing", v.state === "waiting" && v.cut === true && /^The questions have stopped, and a change /.test(v.sentence) && w.state === "waiting" && w.cut === false && w.sentence === F.SENTENCE.waiting, { v, w }); a.set(false); b.set(false); await a.idle(); await b.idle(); }
     { // waiting names the program, as far as it may be seen
       const m = machine(), a = filter(m); m.listen(8123, 8124); m.program(900, "python3", 8123); a.set(true); await a.idle(); const one = (await a.view()).sentence; m.program(901, "node", 8124); const two = (await a.view()).sentence;
       m.listen(8200); const unknown = (await a.view()).sentence; m.listen(); const gone = (await a.view()).sentence; a.set(false); await a.idle();
@@ -155,7 +204,7 @@ try {
     // a record changed by hand
     { const many = Array.from({ length: 40 }, (_, i) => 8001 + i), m = machine(); writeFileSync(m.p("rec.json"), JSON.stringify({ on: true, exposed: [...many, "9001", "x;id", 0] }));
       let threw = ""; const a = filter(m); try { await a.start(); } catch (e) { threw = String(e); } const v = await a.view().catch((e) => ({ state: "threw", note: String(e), ports: [] }));
-      check("a record with more ports than fit, changed by hand: the start goes on with the first 31 and APAD's own, and the card names what was left out", !threw && v.state === "on" && v.ports.length === 32 && m.watcher() === `-L ${F.allowList([7717, ...many.slice(0, 31)])}` && v.note === "12 of the programs allowed besides APAD's page were left out: only 31 fit and APAD could not read some of them. Android asks about them again. Nothing else changes, and there is nothing to do." && v.detail === "Ports 8032, 8033, 8034, 8035, 8036, 8037, 8038, 8039, 8040, 9001; 2 entries that are not numbers Android could ask about.", { threw, v, w: m.watcher() });
+      check("a record with more ports than fit, changed by hand: the start goes on with the first 31 and APAD's own, and the card names what was left out", !threw && v.state === "on" && v.ports.length === 32 && m.watcher() === `-L ${F.allowList([7717, ...many.slice(0, 31)])}` && v.note === "12 ports opened on purpose were left out: only 31 fit and APAD could not read some of them. Android asks about them again. There is nothing to do." && v.detail === "Ports 8032, 8033, 8034, 8035, 8036, 8037, 8038, 8039, 8040, 9001; 2 that are not port numbers.", { threw, v, w: m.watcher() });
       check("one more port is refused then; taking one out makes room", throws(() => a.expose(9100, true)) && a.expose(8001, false) && (await a.idle(), a.expose(9100, true)) && (await a.idle(), m.watcher()?.endsWith(",9100")) === true, m.watcher());
       a.set(false); await a.idle(); check("the next click takes the words about it away", (await a.view()).note === undefined); }
     { const m = machine(), odd: unknown[] = []; let n = 0;
@@ -185,7 +234,7 @@ try {
       check("the server puts it back at its start after a restart of the machine", m.watcher() === `-L ${F.allowList([s2.port, 8000])}` && m.restarts() === r0 + 1, m.watcher()); await s2.stop(); }
     { const m = machine(); m.listen(-1); mkdirSync(join(base, "full")); writeFileSync(join(base, "full", "port-filter.json"), JSON.stringify({ on: true, exposed: Array.from({ length: 40 }, (_, i) => 8001 + i) }));
       const s = await serve("full", { APAD_TEST_PORT_FILTER: m.root }).catch(() => null); let v = await s?.call(); for (let i = 0; i < 200 && v?.state === "working"; i++) { await Bun.sleep(50); v = await s!.call(); }
-      check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^9 of the programs /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
+      check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^9 ports opened on purpose /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
     { const s = await serve("other", {}); const g = await s.call(), p = await s.call({ on: true }); check("any other machine: unavailable, and turning it on is refused", g.state === "unavailable" && p.status === 409, { g, p }); await s.stop(); }
   }
   if (!WIN) { // the developer command with no APAD running, in a copy of the program with a state folder of its own
@@ -193,11 +242,11 @@ try {
     const st = (await import("../server/layout")).where(dir).state, f = join(st, "port-filter.json"); mkdirSync(st, { recursive: true });
     const run = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(dir, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_PORT_FILTER: m.root } }); return { code: r.exitCode, out: r.stdout.toString() }; };
     writeFileSync(f, JSON.stringify({ on: true, exposed: [...Array.from({ length: 40 }, (_, i) => 8001 + i), "x"] })); const cut = run("unexpose", "8001"), now = JSON.parse(read(f)).exposed, clean = run("unexpose", "8002");
-    check("the developer command with no APAD running: what it leaves out of a record with too much is printed", cut.code === 0 && now.length === 30 && /left out of the list: Ports 8032, 8033, .*8040; 1 entry that is not a number/.test(cut.out) && clean.code === 0 && !/left out/.test(clean.out), { cut, n: now.length, clean });
+    check("the developer command with no APAD running: what it leaves out of a record with too much is printed", cut.code === 0 && now.length === 30 && /left out of the list: Ports 8032, 8033, .*8040; 1 that is not a port number/.test(cut.out) && clean.code === 0 && !/left out/.test(clean.out), { cut, n: now.length, clean });
     const broken = '{"on":true,"exposed":[8000,}'; writeFileSync(f, broken); const no = [run("expose", "8001"), run("unexpose", "8000")];
     check("a record it cannot read is refused and stays as it was", no.every((x) => x.code === 1 && /cannot be read, so nothing was changed/.test(x.out)) && read(f) === broken, no); }
   { const all = [...Object.values(F.SENTENCE), ...Object.values(F.STUCK), F.ON_WITH_OPENED, F.UNREADABLE, F.waitingText(["a", "b", "c", "d"], true), F.waitingText([], false), F.leftOut([1, 2], 1).note, F.leftOut([1], 0).note, F.leftOut([], 1).note, F.leftOut([], 2).note];
-    const odd = all.filter((x) => /\bports?\b|\brecord\b|\blist\b|\bundo|\bservice\b|\bfilter\b|this APAD's|restart this device/i.test(x.replaceAll(F.ANDROID_ASKS, "")));
+    const own = [...Object.values(F.SENTENCE), ...Object.values(F.STUCK), ...F.STUCK_STEPS, F.waitingText(["a", "b", "c", "d"], true)], odd = [...all, ...F.STUCK_STEPS].filter((x) => (own.includes(x) ? /\bports?\b/ : /\b[Pp]orts?\b(?! opened on purpose)/).test(x.replace(F.OPENED, "")) || /\brecord\b|\blist\b|\bundo|\bservice\b|\bfilter\b|this APAD's|restart this device/i.test(x.replaceAll(F.ANDROID_ASKS, "")));
     const lint = await import("./text-lint"); check("the card's sentences: no developer's words, and the text lint reads the file they are in", !odd.length && lint.flagsServerLine("  x: \"run `./apad start`\",", "server/portfilter.ts") && lint.SERVER_FILES.includes("server/portfilter.ts"), odd); }
   const cli = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(APAD_DIR, "server/cli.ts"), ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString() }; };
   const c = [cli("expose", "80;id"), cli("unexpose"), cli("expose", "8000")];

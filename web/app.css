@@ -688,5 +688,6 @@ dialog#artview [hidden] { display: none !important; }
 /* ---- D125 Stop Android's questions (APAD menu -> This computer): the state first, then what it is about ---- */
 #menu #pf-box h4 { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } #pf-badge { font-weight: 600; }
 #menu #pf-box p { margin: 0 0 8px; line-height: 1.5; } #menu #pf-box details { margin: 0 0 8px; } #pf-detail { overflow-wrap: anywhere; }
-#menu #pf-result { border-left: 3px solid var(--accent); padding: 4px 10px; }
-@media (max-width: 720px) { #menu #pf-box p, #menu #pf-box summary { font-size: 15px; } #menu #pf-box summary { padding: 11px 0; } #menu #pf-go { width: 100%; min-height: 48px; font-size: 15px; } }
+#menu #pf-result { border-left: 3px solid var(--accent); padding: 4px 10px; } #menu #pf-result.warn { border-left-color: var(--warn); color: inherit; }
+#menu #pf-steps { margin: 0 0 10px; padding-left: 1.6em; line-height: 1.5; } #menu #pf-steps li { display: list-item; font-size: 13.5px; padding: 0; margin: 0 0 6px; border: 0; } #menu #pf-box .row { margin-top: 14px; }
+@media (max-width: 720px) { #menu #pf-box h4 { flex-direction: column; align-items: flex-start; } #menu #pf-box p, #menu #pf-box li, #menu #pf-box summary { font-size: 15px; } #menu #pf-box summary { padding: 11px 0; } #menu #pf-go { width: 100%; min-height: 48px; font-size: 15px; } }

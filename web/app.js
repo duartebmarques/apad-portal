@@ -2193,56 +2193,67 @@
   // few seconds, so the state is asked again until the work is done, whatever a single answer does meanwhile.
   // state -> the word beside the title, its colour, the button, whether it is the main one, what a press asks for
   const PF = { off: ["Off", "", "Stop the questions", true, true], on: ["On", "ok", "Allow the questions again", false, false], working: ["Switching", "warn"],
-    waiting: ["Almost on", "warn", "Allow the questions again", false, false], "needs-admin": ["Not possible here", ""], ineffective: ["Off", "", "Try again", false, true],
+    waiting: ["Almost on", "warn", "Cancel", false, false], "needs-admin": ["Not possible here", ""], ineffective: ["Off", "", "Try again", false, true],
     stuck: ["Needs attention", "warn", "Try again", true, false], differs: ["Needs attention", "warn", "Switch to this APAD", true, true], loading: ["Checking", ""], offline: ["Not connected", "warn"] };
   const PF_KEY = "apad.questions", PF_KEEP = 600000; // a press outlives a reload of the page, for 10 minutes
   let pfTimer = 0, pfState = "", pfWait = 0; // pfWait: ask again after this long (0 = nothing under way)
+  // how long the connection has been lost: what this page saw itself, look by look, so neither a long wait before the
+  // cut nor a phone that slept counts. The longest cut measured was about 8 s; only after PF_GONE is it said to be gone.
+  const PF_GONE = 60000; let pfLost = 0, pfFailed = 0;
+  let pfAsked = 0, pfPress = 0; // requests are numbered: an answer asked for before the last press says nothing about it
   let pfWant = null; // the press whose result is still to come: {on, at}
   try { const w = JSON.parse(localStorage.getItem(PF_KEY) || "null"); if (w && typeof w.on === "boolean" && Date.now() - w.at >= 0 && Date.now() - w.at < PF_KEEP) pfWant = w; else localStorage.removeItem(PF_KEY); } catch {}
   let pfResume = !!pfWant; // this page was loaded again after a press: its card opens by itself, once
   const pfStore = (w) => { try { if (w) localStorage.setItem(PF_KEY, JSON.stringify(w)); else localStorage.removeItem(PF_KEY); } catch {} };
   const pfAgain = () => { clearTimeout(pfTimer); if (pfWait && $("menu").open) pfTimer = setTimeout(loadPortFilter, pfWait); };
-  const pfResult = (t) => { $("pf-result").textContent = t; $("pf-result").hidden = !t; };
-  function pfShow(state, sentence, note = "", detail = "") {
-    const [word, kind, label, main] = PF[state] || ["", ""], b = $("pf-go"); pfState = state;
+  const pfResult = (t, ok = false) => { $("pf-result").textContent = t; $("pf-result").hidden = !t; $("pf-result").classList.toggle("warn", !ok); };
+  function pfShow(state, sentence, { note = "", detail = "", steps = [], cut = state !== "waiting" } = {}) {
+    const [word, kind, usual, main] = PF[state] || ["", ""], b = $("pf-go"), label = state === "waiting" && cut ? PF.on[2] : usual; pfState = state; // waiting with an earlier filter in effect: the press takes that away
     $("pf-box").hidden = false; $("pf-badge").textContent = word; $("pf-badge").className = "rep-st " + kind;
     const end = (sentence.indexOf(". ") + 1) || sentence.length, first = document.createElement("b"); first.textContent = sentence.slice(0, end); $("pf-state").replaceChildren(first, sentence.slice(end)); // what is so now, bold; the rest is what to do
+    $("pf-steps").replaceChildren(...steps.map((t) => { const l = li(); l.textContent = t; return l; })); $("pf-steps").hidden = !steps.length;
     $("pf-note").textContent = note; $("pf-note").hidden = !note; $("pf-detail").textContent = detail; $("pf-more").hidden = !detail;
     b.hidden = !label; b.disabled = !label; if (label) { b.textContent = label; b.className = main ? "primary" : ""; }
-    $("pf-cut").hidden = !label || state === "waiting"; // while it waits nothing is cut by a press
+    $("pf-cut").hidden = !label || !cut;
   }
   function showPortFilter(r) {
     if (r.state === "unavailable") { $("pf-box").hidden = true; pfState = ""; pfWait = 0; pfWant = null; pfStore(null); return; }
     if (pfWant && r.state !== "working") {
       if (r.state !== "waiting") { // the other states say themselves that it did not work
         const done = pfWant.on ? r.state === "on" : r.state === "off";
-        pfResult(done ? (pfWant.on ? "Done: the questions have stopped." : "Done: everything is as it was before.") : ["on", "off", "differs"].includes(r.state) ? "Nothing has changed. Press the button again." : "");
+        pfResult(done ? (pfWant.on ? "Done: the questions have stopped." : "Done: everything is as it was before.") : ["on", "off", "differs"].includes(r.state) ? "Nothing has changed. Press the button again." : "", done);
         pfWant = null;
       }
       pfStore(null);
     }
-    pfShow(r.state, r.sentence, r.note, r.detail);
+    pfShow(r.state, r.sentence, r);
     pfWait = r.state === "working" ? 1000 : r.state === "waiting" ? 10000 : 0; pfAgain();
   }
   async function loadPortFilter(opened) {
     if (opened === true) { if (!pfWant) pfResult(""); if (!pfState && pfHere) pfShow("loading", "Reading how this is set on this device…"); }
-    try { showPortFilter(await api("/api/port-filter", { signal: AbortSignal.timeout(5000) })); } // a cut connection may never answer
-    catch (e) { // one answer that failed never ends the asking
-      if (e.message === "unauthorized" || $("pf-box").hidden) return;
-      if (!pfWant || Date.now() - pfWant.at > 60000) {
-        pfResult(""); pfShow("offline", pfWant ? "This page has not come back yet. Reload it. If it does not load, close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. That also ends APAD and every session running in it."
-          : "APAD is not answering, so this card cannot tell how this is set now. It keeps asking; nothing to do.");
-      }
+    const n = ++pfAsked, from = Date.now();
+    try {
+      const r = await api("/api/port-filter", { signal: AbortSignal.timeout(5000) }); // a cut connection may never answer
+      if (n < pfPress) return; // asked before the press: the press's own answer follows
+      pfLost = pfFailed = 0; showPortFilter(r);
+    } catch (e) { // one answer that failed never ends the asking
+      if (n < pfPress || e.message === "unauthorized" || $("pf-box").hidden) return;
+      const now = Date.now(); pfLost += Math.min(now - (pfFailed || from), 8000); pfFailed = now;
+      const cut = pfWant || pfState === "working" || pfState === "waiting"; // a cut that was announced
+      if (cut && pfLost < PF_GONE) { if (pfState === "waiting") pfShow("working", "The switch is under way: this page has lost its connection for about 10 seconds and comes back by itself. The result then shows here."); }
+      else if (cut || pfState === "gone") { pfResult(""); pfShow("offline", "This page has had no connection for over a minute.", { steps: ["Reload this page.", "If it does not load: close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. This ends APAD and every session running in it."] }); pfState = "gone"; }
+      else { pfResult(""); pfShow("offline", "APAD is not answering, so this card cannot tell how this is set now. This page keeps trying; there is nothing to do."); }
       pfWait = pfState === "working" ? 1000 : 3000; pfAgain();
     }
   }
   $("pf-go").onclick = async () => {
-    const on = !!(PF[pfState] || [])[4]; $("pf-go").disabled = true; pfResult(""); pfWant = { on, at: Date.now() }; pfStore(pfWant);
-    try { showPortFilter(await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on }), signal: AbortSignal.timeout(8000) })); }
+    const on = !!(PF[pfState] || [])[4]; clearTimeout(pfTimer); $("pf-go").disabled = true; pfResult(""); pfWant = { on, at: Date.now() }; pfStore(pfWant);
+    const n = pfPress = ++pfAsked; pfLost = pfFailed = 0;
+    try { const r = await api("/api/port-filter", { method: "POST", body: JSON.stringify({ on }), signal: AbortSignal.timeout(8000) }); if (n === pfPress) showPortFilter(r); }
     catch (e) {
       if (e.status || e.message === "unauthorized") { pfWant = null; pfStore(null); pfResult(e.status ? e.message : ""); $("pf-go").disabled = false; return; }
       // cut off before the answer: APAD may have got the press or not, and the next answer tells
-      pfShow("working", "This page lost its connection before APAD answered. It keeps asking, and the result shows here. Still nothing after a minute? Reload this page."); pfWait = 1000; pfAgain();
+      pfShow("working", "This page lost its connection before APAD answered. The page keeps trying, and the result then shows here. Still nothing after a minute? Reload this page."); pfWait = 1000; pfAgain();
     }
   };
   // ---- R14 Claude HUD: dialog (changes listed before anything happens), Watch, Undo ----

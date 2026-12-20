@@ -4,7 +4,7 @@
 // the tool's own `-L <allow-list>` to exactly that command, so the service never learns of any other port.
 // Both files live under /run: a restart of the VM removes them, and APAD puts them back at its start while the user's
 // setting is on. Every other machine: inert. Never a user-writable file in a path root runs.
-import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsc, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ANDROID_VM, replaceFile } from "./os";
 import { inTestRun, testSwitch } from "./testswitch";
@@ -123,22 +123,27 @@ async function restartTo(w: World, list: string): Promise<boolean> { return awai
 
 /** ineffective = taken back completely; stuck = it did not work and something of it is left */
 export type Outcome = "on" | "waiting" | "needs-admin" | "ineffective" | "stuck";
-/** Puts the filter in place. `beforeRestart` runs right before the service restarts (the caller's record of it). A
- *  service that does not come back filtered gets its old self back here and now: the phone never loses the portal. */
-export async function apply(ports: unknown[], w = world(), beforeRestart = () => {}): Promise<Outcome> {
+/** Puts the filter in place. `mark` writes down the step that comes next, before it is made: "files" (nothing placed
+ *  yet; when it cannot be written, nothing is done), "restart", "undo". From the first file on there is one way out
+ *  besides "on": everything is taken back here and now, whatever failed or threw, so the phone never loses the portal. */
+export async function apply(ports: unknown[], w = world(), mark: (at: "files" | "restart" | "undo") => void = () => {}): Promise<Outcome> {
   const list = allowList(ports);
   if (status(ports, w) === "on") return "on";
-  if (othersOpen(w, list).size) return "waiting"; // nothing written yet; tried again later
+  if (othersOpen(w, list).size) { // tried again later; files a cut-off switch left without effect do not stay meanwhile
+    return status(ports, w) === "ineffective" && !(await remove(w)) ? "stuck" : "waiting"; }
   if (!(await adminOk(w))) return "needs-admin";
   const own = ["-o", "root", "-g", "root"];
   const put = async (path: string, text: string, mode: string) => await root(w, ["/usr/bin/install", ...own, "-m", mode, "/dev/stdin", w.root + path], text) && verified(w, path, text, parseInt(mode, 8));
-  if (await root(w, ["/usr/bin/install", "-d", ...own, "-m", "0755", ...DIRS.map((d) => w.root + d)])
-    && await put(WRAPPER, wrapperText(list), "0755") && await put(DROPIN, DROPIN_TEXT, "0644") && await ctl(w, "daemon-reload")) {
-    beforeRestart();
-    if (await restartTo(w, list)) return "on";
-    return await remove(w, true) ? "ineffective" : "stuck";
-  }
-  return await remove(w) ? "ineffective" : "stuck";
+  mark("files"); let restarted = false;
+  try {
+    if (await root(w, ["/usr/bin/install", "-d", ...own, "-m", "0755", ...DIRS.map((d) => w.root + d)])
+      && await put(WRAPPER, wrapperText(list), "0755") && await put(DROPIN, DROPIN_TEXT, "0644") && await ctl(w, "daemon-reload")) {
+      mark("restart"); restarted = true;
+      if (await restartTo(w, list)) return "on";
+    }
+  } catch {} // told by `mark`
+  try { mark("undo"); } catch {} // the undo is made even when it cannot be written down
+  return await remove(w, restarted) ? "ineffective" : "stuck";
 }
 /** Takes both files away; restarts the service unless its watcher runs unfiltered already (`restart`: always). false = not undone. */
 export async function remove(w = world(), restart = false): Promise<boolean> {
@@ -151,21 +156,39 @@ export async function remove(w = world(), restart = false): Promise<boolean> {
   return restartTo(w, "");
 }
 
+// ---- one server at a time: the old one of a restart works on while the new one starts, and two copies of APAD share the
+// service. The kernel's own file lock: free again the moment its holder ends, however it ends. ----
+let flock: ((fd: number, op: number) => number) | null | undefined;
+/** The lock, or null when another server holds it. Without a lock to be had here at all, work goes on without one. */
+function take(w: World): (() => void) | null {
+  if (!w.android) return () => {};
+  if (flock === undefined) try { flock = (require("bun:ffi") as any).dlopen("libc.so.6", { flock: { args: ["i32", "i32"], returns: "i32" } }).symbols.flock; } catch { flock = null; }
+  if (!flock) return () => {};
+  let fd: number; try { fd = openSync(w.root ? join(w.root, "lock") : `/tmp/apad-port-filter-${process.getuid?.() ?? 0}.lock`, fsc.O_CREAT | fsc.O_RDWR | fsc.O_NOFOLLOW, 0o600); } catch { return () => {}; }
+  if (flock(fd, 2 | 4) !== 0) { closeSync(fd); return null; } // LOCK_EX | LOCK_NB
+  return () => { try { closeSync(fd); } catch {} };
+}
+
 // ---- the setting, the server's side: one per server, the record in the state folder (this computer's own) ----
 /** on = the user's setting; exposed = ports opened on purpose; tried = the restart made in this boot; failed = it did not
- *  work; left = the boot in which taking it back failed (a restart of the machine clears what was left) */
-interface Rec { on: boolean; exposed: number[]; tried?: { boot: string; list: string }; failed?: boolean; left?: string }
+ *  work; left = the boot in which taking it back failed (a restart of the machine clears what was left);
+ *  step = the switch under way, written down before each step: what a new server has to finish. do: on | off (the
+ *  user's) | undo (of a switch on that failed). at: asked (nothing done) | files (being placed) | restart (asked of the
+ *  service, whose watcher was `from` until then). No step = nothing under way. */
+interface Step { do: "on" | "off" | "undo"; at: "asked" | "files" | "restart"; boot: string; t: number; from?: string }
+interface Rec { on: boolean; exposed: number[]; tried?: { boot: string; list: string }; failed?: boolean; left?: string; step?: Step }
 export type State = Seen | "waiting" | "working" | "needs-admin" | "stuck";
 /** Android's own words (the Terminal app's texts), so the user finds the same on the screen */
 export const ANDROID_ASKS = "Terminal is requesting to open a new port";
-export const RESTART = "close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. That also ends APAD and every session running in it";
-/** what the card says in each state: what is so now, then what to do about it. No word the user does not meet elsewhere. */
-const STUCK_END = `“Try again” puts everything back as it was before APAD changed it, and this card then says Off. Until then, do not close this page: it may not open again. If this message stays, ${RESTART}.`;
+/** The last way out, numbered on the card after what to try first */
+export const RESTART = "close Android's Terminal (“Close” on its “Terminal is running” notification), then open the Terminal app again. This ends APAD and every session running in it.";
 export const STUCK = {
-  on: `Stopping the questions did not work, and APAD could not put everything back. ${STUCK_END}`,
-  off: `Allowing the questions again did not work completely. ${STUCK_END}`,
-  live: `The questions were stopped, but that no longer works as it should. ${STUCK_END}`,
+  on: "Stopping the questions did not work, and APAD could not put everything back.",
+  off: "Allowing the questions again did not work completely.",
+  live: "The questions had stopped, but Android asks about every program again.",
 };
+export const STUCK_STEPS = ["Press “Try again”. It puts everything back as it was before, and this card then says Off.", `If this message stays, or this page no longer opens: ${RESTART}`];
+/** what the card says in each state: what is so now, then what to do about it. No word the user does not meet elsewhere. */
 export const SENTENCE: Record<State, string> = {
   unavailable: "Not needed here: this device does not ask these questions.",
   off: "Android asks about every program.",
@@ -175,24 +198,26 @@ export const SENTENCE: Record<State, string> = {
   "needs-admin": "This device wants an administrator password for this, and APAD cannot give one. Android keeps asking about every program. There is nothing to do here: it becomes possible only if the device stops wanting that password.",
   ineffective: "It did not work on this device, and APAD put everything back. Android asks about every program, as before. Trying again is safe, but may end the same way.",
   stuck: STUCK.on,
-  differs: "The questions are stopped for another copy of APAD on this device, or for this one as it was set up before, so this page may not open the next time; “Switch to this APAD” makes it this page instead of that one.",
+  differs: "The questions have stopped for another APAD page, not for this one. That page belongs to another copy of APAD on this device, or to this copy with its earlier settings. “Switch to this APAD” makes it this page instead, and is safe to press.",
 };
-/** "on" with more allowed besides APAD's own page */
-export const ON_WITH_OPENED = "Android asks only about APAD's page and what you allowed besides it.";
-/** "waiting" with what is known now: the programs' names, or that none is left */
-export function waitingText(names: string[], open: boolean): string {
-  if (!open) return "Nothing to do: the other program has ended, and APAD finishes this within 30 seconds. This page then loses its connection for about 10 seconds.";
+/** the one thing besides APAD's page Android may be let ask about, explained once on the card that names it */
+export const OPENED = "A port opened on purpose is one that was let through to your browser, for example for a web server on this device.";
+/** "on" with ports opened on purpose besides APAD's own */
+export const ON_WITH_OPENED = `Android asks only about APAD's page and the ports opened on purpose. ${OPENED}`;
+/** "waiting" with what is known now: the programs' names, or that none is left; `live` = an earlier list is in effect meanwhile */
+export function waitingText(names: string[], open: boolean, live = false): string {
   const shown = names.slice(0, 3).map((n) => `“${n}”`), more = names.length - shown.length, all = more > 0 ? [...shown, `${more} more`] : shown;
-  return all.length ? SENTENCE.waiting.replace("another program on this device has ended", `${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)} have` : `${all[0]} has`} ended`) : SENTENCE.waiting;
+  const who = all.length ? `${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)} have` : `${all[0]} has`} ended` : "another program on this device has ended";
+  return (live ? "The questions have stopped, and a change to the ports opened on purpose is still to come. " : "") + (!open ? SENTENCE.waiting.replace(/^.*?30 seconds\./, "Nothing to do: the other program has ended, and APAD finishes this within 30 seconds.") : SENTENCE.waiting.replace("another program on this device has ended", who));
 }
 /** In words, what of a record could not be used: how many, why, what follows; `detail` = which. */
 export function leftOut(over: number[], bad: number): { note: string; detail: string } {
   const n = over.length + bad, MAX = MAX_PORTS - 1; if (!n) return { note: "", detail: "" };
   const why = [...(over.length ? [`only ${MAX} fit`] : []), ...(bad ? [`APAD could not read ${bad === n ? (n === 1 ? "it" : "them") : "some of them"}`] : [])].join(" and ");
-  return { note: `${n} of the programs allowed besides APAD's page ${n === 1 ? "was" : "were"} left out: ${why}. Android asks about ${n === 1 ? "it" : "them"} again. Nothing else changes, and there is nothing to do.`,
-    detail: [...(over.length ? [`${over.length === 1 ? "Port" : "Ports"} ${over.slice(0, 100).join(", ")}${over.length > 100 ? ` and ${over.length - 100} more` : ""}`] : []), ...(bad ? [bad === 1 ? "1 entry that is not a number Android could ask about" : `${bad} entries that are not numbers Android could ask about`] : [])].join("; ") + "." };
+  return { note: `${n === 1 ? "1 port" : `${n} ports`} opened on purpose ${n === 1 ? "was" : "were"} left out: ${why}. Android asks about ${n === 1 ? "it" : "them"} again. There is nothing to do.`,
+    detail: [...(over.length ? [`${over.length === 1 ? "Port" : "Ports"} ${over.slice(0, 100).join(", ")}${over.length > 100 ? ` and ${over.length - 100} more` : ""}`] : []), ...(bad ? [bad === 1 ? "1 that is not a port number" : `${bad} that are not port numbers`] : [])].join("; ") + "." };
 }
-export const UNREADABLE = "APAD could not read whether this was on, so it counts as off. Stopping the questions is safe. What you had allowed besides APAD's page is no longer allowed: Android asks about it again.";
+export const UNREADABLE = "APAD could not read whether this was on, so it counts as off. Stopping the questions is safe. Ports opened on purpose are closed again: Android asks about them.";
 /** The record as it can be used, and in words what of it cannot (a file changed by hand): never a reason to fail. */
 function readRec(file: string): { rec: Rec; note: string; detail: string; unreadable?: boolean } {
   const none: Rec = { on: false, exposed: [] }, text = rd(file);
@@ -201,11 +226,16 @@ function readRec(file: string): { rec: Rec; note: string; detail: string; unread
   if (!r || typeof r !== "object" || Array.isArray(r)) return { rec: none, note: UNREADABLE, detail: "", unreadable: true };
   const raw: unknown[] = Array.isArray(r.exposed) ? r.exposed : r.exposed === undefined ? [] : [r.exposed];
   const good = [...new Set(raw.map(parsePort).filter((p) => p !== null))], exposed = good.slice(0, MAX_PORTS - 1), over = good.slice(MAX_PORTS - 1), bad = raw.filter((x) => parsePort(x) === null).length;
-  return { rec: { on: r.on === true, exposed, ...(r.tried?.boot ? { tried: r.tried } : {}), ...(r.failed === true ? { failed: true } : {}), ...(typeof r.left === "string" ? { left: r.left } : {}) },
+  return { rec: { on: r.on === true, exposed, ...(r.tried?.boot ? { tried: r.tried } : {}), ...(r.failed === true ? { failed: true } : {}), ...(typeof r.left === "string" ? { left: r.left } : {}), ...(step(r.step) ? { step: r.step } : {}) },
     ...leftOut(over, bad) };
 }
 const loadRec = (file: string) => readRec(file).rec;
-const saveRec = (file: string, r: Rec) => { writeFileSync(file + ".tmp", JSON.stringify(r) + "\n", { mode: 0o600 }); replaceFile(file + ".tmp", file); };
+const step = (s: any): s is Step => !!s && ["on", "off", "undo"].includes(s.do) && ["asked", "files", "restart"].includes(s.at) && typeof s.boot === "string";
+function saveRec(file: string, r: Rec): void {
+  const text = JSON.stringify(r) + "\n"; if (rd(file) === text) return;
+  try { writeFileSync(file + ".tmp", text, { mode: 0o600 }); replaceFile(file + ".tmp", file); }
+  catch (e) { throw new Error(`APAD could not save this setting (is the disk full?), so nothing was changed. [${(e as any)?.code ?? "error"}]`); }
+}
 /** The exposed ports with `port` added or taken out, and in words what of the record was left out by it. A record that
  *  cannot be read is not written over: what the user had in it would be gone without a word. */
 export function setExposed(file: string, port: number, on: boolean): { exposed: number[]; left: string } {
@@ -226,75 +256,109 @@ export class PortFilter {
     if (note && note + detail !== this.note + this.detail) { this.note = note; this.detail = detail; this.log(`apad: port requests on this device: ${note}${detail ? ` (${detail})` : ""}`); }
     return rec;
   }
-  /** Takes the filter away and records whether something of it is left. */
-  private async undo(): Promise<boolean> {
-    const ok = await remove(this.w); this.keepLeft(!ok); return ok;
-  }
-  private keepLeft(left: boolean) { const r = this.rec(); if (left || r.left !== undefined) saveRec(this.file, { ...r, left: left ? bootId(this.w) : undefined }); }
   private ports() { return [this.own(), ...this.rec().exposed]; }
   /** this machine asks these questions (the page shows the card while its state is still being read) */
   get applies() { return this.w.android; }
   private sentence(state: State, ports: number[]): string {
     if (state === "on" && ports.length > 1) return ON_WITH_OPENED;
-    if (state === "waiting") { const o = othersOpen(this.w, allowList(ports)); return waitingText(programs(this.w, [...o.values()]), o.size > 0); }
+    if (state === "waiting") { const o = othersOpen(this.w, allowList(ports)); return waitingText(programs(this.w, [...o.values()]), o.size > 0, status(ports, this.w) !== "off"); }
     if (state === "stuck") { const r = this.rec(); return r.failed ? STUCK.on : r.on ? STUCK.live : STUCK.off; }
     return SENTENCE[state];
   }
-  async view(): Promise<{ state: State; ports: number[]; sentence: string; note?: string; detail?: string }> {
-    const ports = this.ports(), out = (state: State) => ({ state, ports, sentence: this.sentence(state, ports), ...(this.note && state !== "unavailable" ? { note: this.note, ...(this.detail ? { detail: this.detail } : {}) } : {}) });
-    const seen = status(ports, this.w);
+  /** `cut`: a press cuts the page's connection now (while waiting only when an earlier filter is in effect) */
+  async view(): Promise<{ state: State; ports: number[]; sentence: string; steps?: string[]; cut?: boolean; note?: string; detail?: string }> {
+    const ports = this.ports(), seen = status(ports, this.w);
+    const out = (state: State) => ({ state, ports, sentence: this.sentence(state, ports), ...(state === "stuck" ? { steps: STUCK_STEPS } : {}), ...(state === "waiting" ? { cut: seen !== "off" } : {}),
+      ...(this.note && state !== "unavailable" ? { note: state === "on" && ports.length > 1 || !this.detail ? this.note : `${this.note} ${OPENED}`, ...(this.detail ? { detail: this.detail } : {}) } : {}) });
     if (seen === "unavailable") return out(seen);
-    if (this.busy) return out("working");
+    if (this.busy || this.rec().step && this.elsewhere()) return out("working");
     if (this.waiting && this.rec().on) return out("waiting"); // off in the record meanwhile: nothing will finish it
     if (seen === "ineffective" || this.rec().left === bootId(this.w) && !undone(this.w)) return out("stuck"); // files there without effect, or an undo that failed
     if (seen !== "off") return out(seen);
     if (!this.admin) this.admin = await adminOk(this.w); // a yes is kept; after a no the card has no button, so each look asks again
+    if (this.busy) return out("working"); // pressed while that was asked
     return out(!this.admin ? "needs-admin" : this.rec().failed ? "ineffective" : "off");
   }
-  private run(job: () => Promise<void>) {
-    this.busy = job().catch((e) => this.log(`apad: port requests: ${(e as Error).message}`)).finally(() => { this.busy = null; });
+  private elsewhere() { const free = take(this.w); free?.(); return !free; }
+  /** One job at a time, here and over all servers: `free` = the lock when it is taken already, else it is waited for. */
+  private run(job: () => Promise<void>, free?: () => void) {
+    this.busy = (async () => {
+      while (!free) { free = take(this.w) ?? undefined; if (!free) await Bun.sleep(this.w.stepMs); }
+      try { await job(); }
+      catch (e) { this.log(`apad: port requests: ${(e as Error).message}`); if (this.waiting) this.again(); }
+      finally { this.busy = null; free(); }
+    })();
     return this.busy;
   }
+  /** Waiting goes on: another look later, or, once the setting is off, the end of it. */
+  private again() {
+    if (this.timer) clearTimeout(this.timer); this.timer = null;
+    this.waiting = this.rec().on; if (!this.waiting) return;
+    this.timer = setTimeout(() => { if (this.busy) return; if (this.rec().on) void this.run(() => this.applyNow()); else this.waiting = false; }, this.retryMs); (this.timer as any).unref?.();
+  }
+  private save(more: Partial<Rec>) { saveRec(this.file, { ...this.rec(), ...more }); }
+  private step(what: Step["do"], at: Step["at"], more: Partial<Step> = {}): Step { return { do: what, at, boot: bootId(this.w), t: Date.now(), ...more }; }
   private async applyNow() {
     if (this.timer) clearTimeout(this.timer); this.timer = null;
-    const ports = this.ports(), before = this.rec();
-    const r = await apply(ports, this.w, () => saveRec(this.file, { ...this.rec(), tried: { boot: bootId(this.w), list: allowList(ports) } }));
+    const ports = this.ports(), r = await apply(ports, this.w, (at) => {
+      try {
+        if (at === "undo") this.save({ step: this.step("undo", "asked") });
+        else this.save({ step: this.step("on", at, at === "restart" ? { from: watcher(this.w)?.pid ?? "" } : {}), ...(at === "restart" ? { tried: { boot: bootId(this.w), list: allowList(ports) } } : {}) });
+      } catch (e) { this.log(`apad: port requests: ${(e as Error).message}`); throw e; }
+    });
     this.admin = r === "needs-admin" ? false : r === "waiting" ? this.admin : true;
     if (r === "waiting" && !this.waiting || r !== "waiting") this.log(`apad: port requests on this device: ${r}`);
-    this.waiting = r === "waiting";
-    if (this.waiting) { this.timer = setTimeout(() => { if (this.busy) return; if (this.rec().on) void this.run(() => this.applyNow()); else this.waiting = false; }, this.retryMs); (this.timer as any).unref?.(); }
-    // no second try by itself: the setting goes off until the user turns it on again
-    if (r === "on" || r === "ineffective" || r === "stuck") this.keepLeft(r === "stuck");
-    if (r === "ineffective" || r === "stuck") saveRec(this.file, { ...this.rec(), on: false, failed: true }); else if (before.failed) saveRec(this.file, { ...this.rec(), failed: false });
+    this.waiting = r === "waiting"; if (this.waiting) this.again();
+    this.ended(r);
   }
-  /** At the server's start, with the setting on: nothing when it is in effect already or was tried in this boot. */
+  /** The end of a switch on, written at once: no step left. No second try by itself: the setting goes off until the user turns it on again. */
+  private ended(r: Outcome) {
+    const bad = r === "ineffective" || r === "stuck";
+    this.save({ step: undefined, failed: bad || undefined, ...(bad ? { on: false } : {}), ...(bad || r === "on" ? { left: r === "stuck" ? bootId(this.w) : undefined } : {}) });
+  }
+  /** Takes the filter away, the user's "off" or the undo of a failed switch; `resumed`: a server before this one began it. */
+  private async finish(what: "off" | "undo", resumed = false) {
+    if (this.timer) clearTimeout(this.timer); this.timer = null; this.waiting = false;
+    const nothing = !resumed && status(this.ports(), this.w) === "off" && this.rec().left === undefined;
+    // the service may still be coming up from the restart that server asked for: its own time first, then a judgement
+    const ok = nothing || resumed && !watcher(this.w) && status(this.ports(), this.w) === "off" && await settled(this.w, "") || resumed && undone(this.w) || await remove(this.w);
+    this.save({ step: undefined, on: false, failed: what === "undo" || undefined, left: ok ? undefined : bootId(this.w) });
+    if (!ok || what === "undo") this.log(`apad: port requests on this device: ${what === "undo" ? (ok ? "ineffective" : "stuck") : "could not be turned off"}`);
+  }
+  /** At the server's start: a switch that was cut off is finished, judged only after the service had its time; else, with
+   *  the setting on, nothing when it is in effect already or was tried in this boot. */
   start(): Promise<void> {
-    const r = this.rec(); if (!this.w.android || !r.on) return Promise.resolve();
-    const list = allowList(this.ports()), seen = status(this.ports(), this.w);
-    if (seen === "on") return Promise.resolve();
-    if (r.tried?.boot === bootId(this.w) && r.tried.list === list) {
-      if (seen !== "ineffective") return Promise.resolve(); // taken off since, by someone: left as it is
-      return this.run(async () => { const ok = await this.undo(); saveRec(this.file, { ...this.rec(), on: false, failed: true }); this.log(`apad: port requests on this device: ${ok ? "ineffective" : "stuck"}`); });
-    }
-    return this.run(() => this.applyNow());
+    const r = this.rec(); if (!this.w.android || !r.on && !r.step || !r.step && status(this.ports(), this.w) === "on") return Promise.resolve();
+    return this.run(() => this.resume());
   }
-  /** The user's click. The work starts after the answer is out; false = the last one is still running. */
+  private async resume() {
+    const r = this.rec(), boot = bootId(this.w), s = r.step, list = allowList(this.ports()); // read now: the server before may have ended its work meanwhile
+    if (s) this.log(`apad: port requests on this device: a switch (${s.do}) was cut off at "${s.at}"${s.boot === boot ? "" : " before this machine restarted"}; finishing it`);
+    if (s && s.do !== "on") { if (s.boot === boot) return this.finish(s.do, true); return this.save({ step: undefined, on: false, failed: s.do === "undo" || undefined, left: undefined }); } // the restart took everything away
+    if (!r.on) { if (s) this.save({ step: undefined }); return; }
+    const tried = r.tried?.boot === boot ? r.tried.list : null;
+    if (s?.at === "restart" && s.boot === boot && tried) {
+      const came = await settled(this.w, tried);
+      if (!came && watcher(this.w)?.pid !== s.from) return this.finish("undo", true); // it did restart, and without the filter; the same watcher as before: never restarted
+    } else if (!s && tried === list) {
+      const seen = status(this.ports(), this.w); if (seen !== "ineffective" || await settled(this.w, list)) return; // off, differs: changed since, by someone; left as it is
+      return this.finish("undo", true);
+    }
+    return this.applyNow(); // in effect by now: only written down
+  }
+  /** The user's click. The work starts after the answer is out; false = the last one is still running, here or in another server. */
   set(on: boolean): boolean {
-    if (this.busy) return false;
-    const r = this.rec(); delete r.tried; saveRec(this.file, { ...r, on, failed: false }); this.note = this.detail = "";
-    if (on) void this.run(async () => { await Bun.sleep(this.delayMs); await this.applyNow(); });
-    else void this.run(async () => {
-      if (this.timer) clearTimeout(this.timer); this.timer = null; this.waiting = false;
-      await Bun.sleep(this.delayMs); if ((status(this.ports(), this.w) !== "off" || r.left !== undefined) && !(await this.undo())) this.log("apad: port requests on this device: could not be turned off");
-    });
+    const free = this.busy ? null : take(this.w); if (!free) return false;
+    try { this.save({ on, tried: undefined, failed: undefined, step: this.step(on ? "on" : "off", "asked") }); } catch (e) { free(); throw e; }
+    this.note = this.detail = "";
+    void this.run(async () => { await Bun.sleep(this.delayMs); await (on ? this.applyNow() : this.finish("off")); }, free);
     return true;
   }
   /** Developer command `./apad expose|unexpose <port>`: the list, and at once in effect while the filter is on. */
   expose(port: number, on: boolean): boolean {
-    if (this.busy) return false;
-    this.rec(); // what a record someone changed loses here is still said
-    setExposed(this.file, port, on);
-    if (this.rec().on) void this.run(async () => { await Bun.sleep(this.delayMs); await this.applyNow(); });
+    const free = this.busy ? null : take(this.w); if (!free) return false;
+    try { this.rec(); setExposed(this.file, port, on); } catch (e) { free(); throw e; } // rec(): what a record someone changed loses here is still said
+    if (this.rec().on) void this.run(async () => { await Bun.sleep(this.delayMs); await this.applyNow(); }, free); else free();
     return true;
   }
   /** Until the work under way is done (tests). */
