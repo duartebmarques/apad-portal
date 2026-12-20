@@ -2218,7 +2218,8 @@
     try { await api(`/api/update/${what}`, { method: "POST" }); topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment."); setTimeout(() => location.reload(), 6000); }
     catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); }
   }
-  let updBusy = 0;
+  let updBusy = 0, updWait = false;
+  const updAgain = () => { clearTimeout(updBusy); if (updWait && !$("updf-form").hidden) updBusy = setTimeout(loadUpdateCore, 2000); };
   async function loadUpdateCore() {
     try {
       const c = await api("/api/update/core");
@@ -2229,8 +2230,8 @@
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");
       $("updf-check").disabled = !!off; if (off) $("updf-msg").textContent = off; else if ($("updf-msg").textContent === FIN) $("updf-msg").textContent = "";
       // busy ends by itself: asked again until it has, while the form is open
-      clearTimeout(updBusy); if (c.busy && !$("updf-form").hidden) updBusy = setTimeout(loadUpdateCore, 2000);
-    } catch {}
+      updWait = !!c.busy; updAgain();
+    } catch (e) { if (e.message !== "unauthorized") updAgain(); } // one failed question is not the last
   }
   $("upd-folder").onclick = () => { $("updf-form").hidden = false; $("updf-msg").textContent = ""; loadUpdateCore(); $("updf-form").scrollIntoView({ block: "nearest" }); };
   $("updf-cancel").onclick = () => { $("updf-form").hidden = true; };

@@ -52,7 +52,9 @@ try {
   const over = { live: { start: "hold", status: "free", stage: "ok", apply: "ok", undo: NOUNDO }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: NOUNDO } } as const;
   const WANT: Record<typeof JOURNALS[number], { live: Row; gone: Row }> = { none: { live: over.gone, gone: over.gone }, swapping: mid, placed: mid, undoing: mid,
     done: { live: { start: "nothing", status: "busy", stage: FIN, apply: FIN, undo: FIN }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: "ok" } }, undone: over, rolledback: over };
-  const reset = (state: string, s: typeof SWAPPERS[string], withStaged: boolean) => {
+  type At = { D: string; U: string; J: string };
+  const HERE: At = { D, U, J };
+  const reset = (state: string, s: typeof SWAPPERS[string], withStaged: boolean, { D, U, J }: At = HERE) => {
     for (const n of ["journal.json", "staged.json", "staging", "previous", "stage.lock"]) rmSync(join(U, n), { recursive: true, force: true });
     writeFileSync(join(D, "docs", "x.txt"), "new\n"); put(join(U, "previous", "docs", "x.txt"), "old\n");
     if (withStaged) { writeFileSync(join(U, "staged.json"), staged.json); cp(staged.dir, join(U, "staging")); }
@@ -60,12 +62,12 @@ try {
       if (s.written) { const t = new Date(Date.now() - s.written); utimesSync(J, t, t); } }
     word(s.words ?? "");
   };
-  const wrong: string[] = []; let asks = 0;
-  for (const state of JOURNALS) for (const [name, s] of Object.entries(SWAPPERS)) {
+  const walk = async (at: At, states: readonly typeof JOURNALS[number][], swappers: typeof SWAPPERS) => { const { D, J } = at, wrong: string[] = []; let asks = 0;
+  for (const state of states) for (const [name, s] of Object.entries(swappers)) {
     if (state === "none" && name !== "ended") continue;
     const live = s.live === true || (s.live === "mid" && ["swapping", "placed", "undoing"].includes(state)), want = WANT[state][live ? "live" : "gone"];
     for (const who of ["start", "status", "stage", "apply", "undo"] as const) {
-      reset(state, s, who === "apply"); const before = read(J); let got: string;
+      reset(state, s, who === "apply", at); const before = read(J); let got: string;
       if (who === "start") {
         const r = SW.recover(D) as any, after = read(J), back = read(join(D, "docs", "x.txt")) === "old\n";
         got = r?.hold && !back && after === before ? "hold" : back && ["undone", "rolledback"].includes(JSON.parse(after).state) && !r?.hold ? "put back" : !back && after === before ? "nothing" : `torn: ${JSON.stringify(r)} file ${back ? "old" : "new"} journal ${after === before ? "kept" : "changed"}`;
@@ -78,8 +80,20 @@ try {
       asks++; if (got !== want[who]) wrong.push(`${state} / ${name} / ${who}: ${got} (wanted ${want[who]})`);
     }
   }
-  word("");
-  check(`unfinished updates: every journal state × what the swapper's pid is by now × who asks (start, status, stage, Restart to update, Undo): the written-down answer each time (${asks} asked)`, asks === (6 * 9 + 1) * 5 && wrong.length === 0, `${wrong.length} wrong: ${wrong.join(" || ")}`);
+  word(""); return { wrong, asks }; };
+  { const { wrong, asks } = await walk(HERE, JOURNALS, SWAPPERS);
+  check(`unfinished updates: every journal state × what the swapper's pid is by now × who asks (start, status, stage, Restart to update, Undo): the written-down answer each time (${asks} asked)`, asks === (6 * 9 + 1) * 5 && wrong.length === 0, `${wrong.length} wrong: ${wrong.join(" || ")}`); }
+  // the same with real processes in folders whose names no console code page holds: accents (also spelled decomposed), other scripts, spaces
+  { const bad: string[] = []; let n = 0;
+    for (const name of ["Müller à l'été APAD", "Омега 日本 APAD ü", "Zoë\u0308 de\u0301compose\u0301 APAD"]) {
+      const D2 = folder(name, "new\n"), U2 = join(D2, "PERSONAL", "update"); mkdirSync(U2, { recursive: true });
+      const sw = run(sleeper, join(U2, "swap.ts"), D2).pid, sv = run(sleeper, asServerOf(D2)).pid; for (const p of [sw, sv]) await until(() => !!SW.commandLine(p), 20000);
+      const w = await walk({ D: D2, U: U2, J: join(U2, "journal.json") }, ["swapping", "done"], { "running": { pid: sw, live: true }, "ended": { pid: P.dead, live: false }, "pid reused by another program": { pid: P.unrelated, live: false }, "pid reused by the swapper of an APAD folder with a plain name": { pid: P.swapper, live: false }, "pid reused by this folder's server": { pid: sv, live: false } });
+      n += w.asks; if (w.wrong.length) bad.push(`${name}: ${w.wrong.length} wrong: ${w.wrong.slice(0, 4).join(" || ")}`);
+      // the plain folder, its swapper's pid now that of a process in this one: not its own either
+      const back = await walk(HERE, ["done"], { "pid reused by the swapper of a folder with accents": { pid: sw, live: false } }); n += back.asks; bad.push(...back.wrong);
+    }
+    check(`unfinished updates in APAD folders named with accents (composed and not), Cyrillic, Japanese and spaces: the same answers for real processes (${n} asked)`, n === 3 * 55 && bad.length === 0, bad.join(" || ")); }
 
   // ---- 2: a start decides on what the swapper left, not on what it read before it waited ----
   { const bad: string[] = [];
@@ -113,6 +127,34 @@ try {
       if (!done || said !== (own === -1) || k.state !== "rolledback") bad.push(`${what}: ${Date.now() - t} ms, ${k.state} ${k.error ?? ""}`);
     }));
     check("the swapper waits for this folder's old server only: a pid that is another program's or another APAD folder's server does not hold it up or end the update", bad.length === 0, bad.join(" || ")); }
+
+  { // how Windows' answer travels (a stand-in for PowerShell, on both systems): a name in any script arrives whole; a line that lost letters is "cannot be read", never "another program"
+    const bad: string[] = [], D2 = join(base, "Омега 日本 APAD ü"), U2 = join(D2, "PERSONAL", "update"), line = `"bun" "${join(U2, "swap.ts")}" "${D2}"`, b64 = (b: Buffer) => b.toString("base64");
+    const at: At = { D: D2, U: U2, J: join(U2, "journal.json") }, oem = Buffer.from(line.replace(/[^\x00-\x7f]/g, "?"), "latin1"), cut = Buffer.concat([Buffer.from(line.slice(0, 20)), Buffer.from([0x81, 0xff]), Buffer.from(line.slice(20))]);
+    const answers: [string, Buffer, boolean][] = [["whole, Base64 of UTF-8", Buffer.from(b64(Buffer.from(line))), true], ["decomposed accents", Buffer.from(b64(Buffer.from(line.normalize("NFD")))), true], ["plain text in an OEM code page", cut, true], ["plain text with ? for its letters", oem, true],
+      ["Base64 of bytes that are no UTF-8", Buffer.from(b64(cut)), true], ["Base64 of a line with U+FFFD", Buffer.from(b64(Buffer.from(line.replace("Омега", "\uFFFD\uFFFD")))), true], ["another program", Buffer.from(b64(Buffer.from('"C:\\x\\Ünrelated.exe" ü'))), false], ["nothing (ended, or another account's)", Buffer.from(""), false]];
+    for (const [i, [what, bytes, live]] of answers.entries()) {
+      const f = join(base, `answer-${i}.ts`); writeFileSync(f, `process.stdout.write(Buffer.from(${JSON.stringify(b64(bytes))}, "base64"));\n`);
+      reset("swapping", { pid: P.unrelated, live, words: "", at: () => old - 1000 * (i + 1) }, false, at); word(`askby:${f}`);
+      await core.waitFinished(D2, 300); const c = core.status(D2), r = SW.recover(D2) as any; if (c.busy !== live || !!r?.hold !== live) bad.push(`${what}: busy ${c.busy} hold ${r?.hold} (wanted ${live})`);
+    }
+    word(""); check(`a process's command line arrives whole in any script; one that lost letters on the way reads as "cannot be read", not as another program (${answers.length} answers)`, bad.length === 0, bad.join("; ")); }
+  { // the swapper's sign of life while it waits: a command line nobody can read still counts after 10 minutes
+    const d = folder("long swap", "new\n"), U2 = join(d, "PERSONAL", "update"), f = join(U2, "journal.json"); mkdirSync(U2, { recursive: true }); const sv = run(sleeper, asServerOf(d)); await started(sv.pid, "sleeper.ts");
+    writeFileSync(f, JSON.stringify({ state: "swapping", kind: "update", version: "n", fromVersion: "o", pid: sv.pid, argv: [], bun: process.execPath, stateDir: join(d, "PERSONAL", "state"), steps: [], at: new Date().toISOString() }));
+    const ends = SW.run(d); await Bun.sleep(1000); const t = new Date(Date.now() - 11 * MIN); utimesSync(f, t, t);
+    const fresh = await until(() => Date.now() - statSync(f).mtimeMs < 60_000, 20000); sv.kill("SIGKILL"); await sv.exited; await ends;
+    check("a swapper that waits renews the journal's time, so it is not taken for gone after 10 minutes", fresh, "the journal's time stayed 11 minutes old for 20 s"); }
+  { // an undo leaves no staging lock of a cut-off stage behind; one that is held stays
+    const bad: string[] = [];
+    for (const held of [false, true]) {
+      const d = folder(`undo ${held ? "held" : "free"}`, "new\n"), U2 = join(d, "PERSONAL", "update"), st = join(d, "PERSONAL", "state"), dead = deadPid(), sv = run(sleeper, asServerOf(d)); await started(sv.pid, "sleeper.ts");
+      for (const p of held ? [["stage.lock", sv.pid]] : [["stage.lock", dead], [`stage.lock.${dead}-1-0a`, dead]] as [string, number][]) put(join(U2, String(p[0]), `${p[1]}-${Date.now()}-0a`), "");
+      writeFileSync(join(U2, "journal.json"), JSON.stringify({ state: "undoing", kind: "undo", version: "o", fromVersion: "n", pid: dead, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
+      await SW.run(d); const left = require("node:fs").readdirSync(U2).filter((n: string) => n.startsWith("stage.lock")), state = JSON.parse(read(join(U2, "journal.json"))).state;
+      if (state !== "undone" || left.length !== (held ? 1 : 0)) bad.push(`${held ? "held" : "free"}: ${state}, left ${left.join(",")}`);
+    }
+    check("an undo takes a staging lock left by a cut-off stage away; one that is held stays", bad.length === 0, bad.join("; ")); }
 
   // ---- 4: the staging lock ----
   const rel = (l: any): (() => void) | null => typeof l === "function" ? l : l?.release ?? null;
@@ -149,7 +191,7 @@ try {
     check("staging lock: a live server of this folder keeps it, an owner that ended or whose pid is another's loses it; a lock that cannot be written is said as that and recorded as a fault", bad.length === 0, bad.join(" || ")); }
 
   // ---- 5: a slow or blocked query never holds the server up (Windows asks PowerShell; here a slow stand-in for it on both systems) ----
-  { const bad: string[] = [], ask = join(base, "ask.ts"); writeFileSync(ask, `await Bun.sleep(1500); console.log(process.argv[2] === "${P.swapper}" ? ${JSON.stringify(`"bun" "${join(U, "swap.ts")}" "x"`)} : "bun other.ts");\n`);
+  { const bad: string[] = [], ask = join(base, "ask.ts"); writeFileSync(ask, `await Bun.sleep(1500); console.log(Buffer.from(process.argv[2] === "${P.swapper}" ? ${JSON.stringify(`"bun" "${join(U, "swap.ts")}" "x"`)} : "bun other.ts").toString("base64"));\n`);
     let longest = 0; const status = () => { const t = performance.now(), b = core.status(D).busy; longest = Math.max(longest, performance.now() - t); return b; };
     for (const [what, pid, end] of [["reused", P.unrelated, false], ["running", P.swapper, true]] as const) {
       reset("done", { pid, live: end, words: `askby:${ask}`, at: () => old - pid }, false); const first = status(), t = Date.now(); let last = first; while (Date.now() - t < 8000 && (last = status()) !== end) await Bun.sleep(50); await Bun.sleep(2500); last = status();

@@ -860,9 +860,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.click("#menu-log");
   { // D60 I5: "still being finished" ends by itself: the update form's button comes back without the menu being reopened
     const btn = (v: boolean) => `document.getElementById('updf-check').disabled === ${v} && /still being finished/.test(document.getElementById('updf-msg').textContent) === ${v}`;
-    await p1.ev(`(()=>{const f=window.fetch;window.__updF=f;window.__updBusy=true;window.fetch=(u,o)=>String(u).includes('/api/update/core')?Promise.resolve(new Response(JSON.stringify({version:'x',busy:window.__updBusy}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('upd-folder').click();return 1})()`);
-    const off = await p1.waitFor(btn(true), 5000); await p1.ev(`window.__updBusy=false;1`); const on = await p1.waitFor(btn(false), 8000);
-    check("update from a folder: the button is off while the last update is still being finished, and comes back by itself when it is", off && on, JSON.stringify({ off, on }));
+    await p1.ev(`(()=>{const f=window.fetch;window.__updF=f;window.__updBusy=true;window.__updFail=0;window.fetch=(u,o)=>String(u).includes('/api/update/core')?window.__updFail-->0?Promise.reject(new TypeError('Failed to fetch')):Promise.resolve(new Response(JSON.stringify({version:'x',busy:window.__updBusy}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('upd-folder').click();return 1})()`);
+    const off = await p1.waitFor(btn(true), 5000); await p1.ev(`window.__updBusy=false;window.__updFail=1;1`); const on = await p1.waitFor(btn(false), 10000);
+    check("update from a folder: the button is off while the last update is still being finished, and comes back by itself when it is, also after a question that failed", off && on, JSON.stringify({ off, on }));
     await p1.ev(`window.fetch=window.__updF;document.getElementById('updf-cancel').click();1`); }
   const logShown = await p1.waitFor(`!document.getElementById('log-box').hidden && document.getElementById('log-text').textContent.length > 0 && !document.getElementById('log-text').textContent.includes(${JSON.stringify(srv.token)})`, 4000);
   await p1.click("#menu-link");
