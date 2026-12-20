@@ -1051,15 +1051,18 @@
   // is on its way, or it was not started)
   let updOwn = null, updShown = "";
   const updNoteUp = () => !!(updOwn || info.update);
+  // the server's sentence ends with "then choose Retry"; where no Retry is offered (another copy, or none, is ready) it says so
+  const updWhy = (t, retry) => (retry ? t || "" : String(t || "").replace(/, then choose Retry\.$/, ", then update again."));
   function renderUpdateNote() {
     const u = info.update, n = $("updnote"); let x = updOwn;
     if (!x && u) {
       const ok = { label: "OK", quiet: u.state === "rolledback", run: async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; setInfo(info); releaseAuto(); } };
-      const cut = lastSessions.filter((s) => s.state === "interrupted" && Date.parse(s.endedAt) >= Date.parse(u.at)).length;
-      const paused = cut ? ` ${cut} session${cut > 1 ? "s were" : " was"} paused; resume ${cut > 1 ? "them" : "it"} from the list of sessions.` : "";
+      const cutList = lastSessions.filter((s) => s.state === "interrupted" && Date.parse(s.endedAt) >= Date.parse(u.at)), cut = cutList.length, can = cutList.filter((s) => s.canResume).length;
+      // "resume" only where the list offers it: a session without a conversation yet has nothing to go on with
+      const paused = !cut ? "" : ` ${cut} session${cut > 1 ? "s were" : " was"} ${can ? "paused" : "closed"}; ` + (!can ? `${cut > 1 ? "they" : "it"} had no conversation yet.` : can === cut ? `resume ${cut > 1 ? "them" : "it"} from the list of sessions.` : `${can} of them can be resumed from the list of sessions.`);
       if (u.state === "done") x = { head: "Update done", kind: "ok", html: `APAD is now version ${esc(u.version)}.${paused}${u.canUndo ? ` <b>Undo last update</b> brings ${esc(verName(u.fromVersion) || "the previous version")} back and restarts APAD again.` : ""}`, actions: [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])] };
       else if (u.state === "undone") x = { head: "Update undone", kind: "ok", html: `APAD is back on version ${esc(u.version)}. Nothing else was changed.${paused}`, actions: [ok] };
-      else x = { head: "Update did not go in", kind: "bad", html: esc(u.error || "The previous version is still the one that runs, and nothing of yours was changed.") + paused, actions: [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok] };
+      else x = { head: "Update did not go in", kind: "bad", html: esc(updWhy(u.error, u.retry) || "The previous version is still the one that runs, and nothing of yours was changed.") + paused, actions: [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok] };
     }
     const key = x ? JSON.stringify([x, u && u.at]) : ""; if (key === updShown) return; updShown = key; // a session's news does not redraw it under a finger
     if (x) note(n, x.html, x.actions, x.kind, x.head); else note(n, "");
@@ -2243,12 +2246,15 @@
     const s = e.body && e.body.staged, v = s && esc(verName(s.version) || "another version");
     const now = s ? ` Now ${v} is ready${s.relation === "older" ? ", which is older than this APAD" : s.relation === "same" ? ", the one this APAD already is" : ""}. APAD restarts to put it in.` : "";
     const clear = () => { updOwn = null; setInfo(info); };
-    updOwn = { head: what === "undo" ? "Undo not started" : "Update not started", kind: "warn", html: esc(e.message) + now, actions: [...(s ? [{ label: s.relation === "older" || s.relation === "same" ? goLabel(s) : `Update to ${verName(s.version) || "that version"}`, run: () => sendUpdate("apply", s.id, verName(s.version)) }] : []), { label: s ? "Not now" : "OK", quiet: !!s, run: clear }] };
+    // `id`: another copy of the same version reads the same, but its button must be drawn anew
+    updOwn = { head: what === "undo" ? "Undo not started" : "Update not started", kind: "warn", id: s ? s.id : "", html: esc(e.message) + now, actions: [...(s ? [{ label: s.relation === "older" || s.relation === "same" ? goLabel(s) : `Update to ${verName(s.version) || "that version"}`, run: () => sendUpdate("apply", s.id, verName(s.version)) }] : []), { label: s ? "Not now" : "OK", quiet: !!s, run: clear }] };
     $("menu").close(); loadUpdateCore(); setInfo(info);
   }
+  let updSending = false; // a second press while the server still checks the copy asks nothing again
   async function sendUpdate(what, id, to) {
+    if (updSending) return; updSending = true;
     const old = await alivePid();
-    try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify({ id }) }); } catch (e) { updateFailed(what, e); return; }
+    try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify({ id }) }); } catch (e) { updateFailed(what, e); return; } finally { updSending = false; }
     updating = Date.now(); info.update = null;
     updOwn = { head: what === "undo" ? "Undoing the last update" : "Updating APAD", kind: "busy", html: `APAD restarts to put ${esc(to || "the new version")} ${what === "undo" ? "back" : "in place"}. This page comes back by itself; that can take a few minutes.`, actions: [] };
     $("menu").close(); setInfo(info);
@@ -2285,7 +2291,7 @@
       $("upd-undo").hidden = !c.canUndo; 
       // the last update did not go in: said here until one does, also after the note's OK (D60)
       const failed = c.last && c.last.state === "rolledback", again = failed && c.staged && c.staged.id === (c.last.stagedId || undefined);
-      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${c.last.error || ""}`; $("nav-update").textContent = "the last update did not go in"; }
+      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${updWhy(c.last.error, again)}`; $("nav-update").textContent = "the last update did not go in"; }
       const go = c.staged && !nothingToDo(c.staged); $("upd-apply").hidden = !go || !!again; $("updf-go").hidden = !go; if (go) $("upd-apply").textContent = $("updf-go").textContent = goLabel(c.staged);
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");

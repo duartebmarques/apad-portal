@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { makeCopy } from "../server/copy";
 import { MANIFEST_NAME as MF, where } from "../server/layout";
+import { transcriptDirName } from "../server/projects";
 import { alive, type Journal, Locked, readJournal, saveJournal, upd, whyNot } from "./swap";
 import { startTestServer } from "./test-server";
 import { testPort } from "./test-port";
@@ -18,7 +19,7 @@ type Check = (name: string, ok: boolean, detail?: string) => void;
 const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
 
 export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
-  const { b, check, shot } = o, S = join(o.tmp, "update page"), A = join(S, "APAD"), B = join(S, "newer APAD"), home = join(S, "home"), root = join(S, "projects"), lock = join(S, "held.txt");
+  const { b, check, shot } = o, S = join(o.tmp, "update page"), A = join(S, "APAD"), B = join(S, "newer APAD"), home = join(S, "home"), claudecfg = join(S, "claudecfg"), root = join(S, "projects"), lock = join(S, "held.txt");
   for (const d of [home, root, join(S, "claudecfg"), join(root, "demo")]) mkdirSync(d, { recursive: true });
   for (const d of [A, B]) { const r = makeCopy(d, {}); if (!r.ok) { check("update page: the test's two APAD folders are made", false, r.error); return; } }
   const list = (d: string) => JSON.parse(readFileSync(join(d, MF), "utf8")), save = (d: string, m: unknown) => writeFileSync(join(d, MF), JSON.stringify(m, null, 1) + "\n");
@@ -86,16 +87,18 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     // ---- a failed update: there by itself, above every other notice, also in a page opened later ----
     await stage("2026-01-11 ccccccc"); writeFileSync(lock, HELD);
     const made = await fetch(s.base + "/api/sessions", { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(root, "demo") }) }); // a session the restart pauses
+    const mine = (await made.json() as any).session, talk = join(claudecfg, "projects", transcriptDirName(join(root, "demo")), `${mine.claudeSessionId}.jsonl`); mkdirSync(dirname(talk), { recursive: true }); writeFileSync(talk, "{}\n"); // with a conversation to resume
+    const bare = await fetch(s.base + "/api/sessions", { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(root, "demo") }) }); // and one without
     await ready(p, "/ccccccc/"); await p.click("#updf-go"); await p.waitFor(askIs("/ccccccc\\?/"), 8000); await p.click("#ask-yes");
     const waits = await p.waitFor(noteIs("/Updating APAD.*version 2026-01-11 ccccccc in place.*comes back by itself/"), 4000); await shot(p, "update-waiting");
-    const failed = await p.waitFor(noteIs("/Update did not go in/"), 60000); await p.waitFor(noteIs("/1 session was paused/"), 8000); const first = await seen(p);
+    const failed = await p.waitFor(noteIs("/Update did not go in/"), 60000); await p.waitFor(noteIs("/2 sessions were paused/"), 8000); const first = await seen(p);
     const topSays = `document.getElementById('topnote').getClientRects().length && /settings have errors/.test(document.getElementById('topnote').textContent)`, listUp = `document.getElementById('getstarted').getClientRects().length`;
     writeFileSync(cfg, settings.replace(/- port: \d+/, "- port: not-a-port")); for (let i = 0; i < 75; i++) { const x = await (await fetch(s.base + "/api/info", { headers: { authorization: `Bearer ${s.token}` } })).json() as any; if (x.configErrors?.length) break; await Bun.sleep(200); } // another notice that stays: a mistake in the settings
     await looked(); await Bun.sleep(1000); const with2 = await seen(p), q = await open(); await q.waitFor(noteIs("/Update did not go in/"), 10000); await Bun.sleep(1000);
     const later = await seen(q); await shot(q, "update-failed-first");
-    const WHY = `${whyNot("2026-01-10 aaaaaaa", new Locked(HELD, join(A, "web", "index.html")))} 1 session was paused; resume it from the list of sessions.`;
+    const WHY = `${whyNot("2026-01-10 aaaaaaa", new Locked(HELD, join(A, "web", "index.html")))} 2 sessions were paused; 1 of them can be resumed from the list of sessions.`;
     const good = (x: typeof first) => x.text === WHY && x.buttons?.join() === "Retry,OK" && x.free === true && x.under!.length === 0;
-    check("update page: while APAD restarts the page says so; a failed update then says what is so now, why, what to do and which sessions were paused, with Retry, by itself, and stands alone while another notice and the Get started list wait, also in a page opened later", made.ok && waits && failed && good(first) && good(with2) && good(later), JSON.stringify({ session: made.status, waits, failed, first, with2, later }));
+    check("update page: while APAD restarts the page says so; a failed update then says what is so now, why, what to do and how many sessions were paused and can be resumed, with Retry, by itself, and stands alone while another notice and the Get started list wait, also in a page opened later", made.ok && bare.ok && waits && failed && good(first) && good(with2) && good(later), JSON.stringify({ session: made.status, waits, failed, first, with2, later }));
     await q.viewport(390, 844, 2, true); await Bun.sleep(400);
     const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.querySelector('#home h2').getBoundingClientRect();return [Math.round(n.left),Math.round(innerWidth-n.right),h.top>=n.bottom]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
     check("update page: on a phone the result takes the full width, and the home page's heading starts under it", JSON.stringify(phone) === "[12,12,true]", JSON.stringify(phone));
@@ -109,7 +112,17 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await p.click("#upd-retry"); const asked = await p.waitFor(askIs("/version 2026-01-11 ccccccc/"), 8000);
     await stage("2026-01-12 ddddddd"); const before = pidNow(); await p.click("#ask-yes");
     const refused = await p.waitFor(noteIs("/Update not started.*has been replaced in the meantime, so nothing was changed\\. Now version 2026-01-12 ddddddd is ready/"), 10000), still = pidNow() === before && readJournal(A)?.state === "rolledback"; await shot(p, "update-refused-other");
-    const refusal = await seen(p); await press(p, "#updnote button", "Update to version 2026-01-12 ddddddd");
+    const refusal = await seen(p), TO = "Update to version 2026-01-12 ddddddd";
+    // the same version made ready once more: the same words, another copy; the button must ask for that one the next time
+    await form(p); await p.waitFor(`/then update again\\.$/.test(document.getElementById('upd-failed-text').textContent)`, 8000);
+    const noRetry = await p.ev(`document.getElementById('upd-retry').hidden && !/choose Retry/.test(document.getElementById('upd-failed-text').textContent)`);
+    check("update page: with another copy ready than the one that did not go in, the Update page offers no Retry and does not name it", noRetry === true, await text(p, "upd-failed-text"));
+    await p.ev(`document.getElementById('menu').close(),1`); await stage("2026-01-12 ddddddd"); await p.ev(`window.__old=document.querySelector('#updnote button');1`); await press(p, "#updnote button", TO);
+    const anew = await p.waitFor(`document.querySelector('#updnote button') && document.querySelector('#updnote button')!==window.__old`, 10000);
+    // pressed twice at once: one request, and no "not started" over the one that is on its way
+    await p.ev(`(()=>{const f=window.fetch;window.__n=0;window.fetch=(u,o)=>{if(String(u).includes('/api/update/apply'))window.__n++;return f(u,o)};const b=document.querySelector('#updnote button');b.click();b.click();return 1})()`);
+    const going = await p.waitFor(noteIs("/Updating APAD/"), 10000), sent = await p.ev("window.__n");
+    check("update page: the button of a refused update asks for the copy that is ready now, also when the same version was made ready again, and a double press sends one request", anew && going && sent === 1, JSON.stringify({ anew, going, sent }));
     const done = await p.waitFor(noteIs("/APAD is now version 2026-01-12 ddddddd/"), 60000), d1 = await seen(p), other = await q.waitFor(noteIs("/APAD is now version/"), 30000); await shot(p, "update-done");
     check("update page: another version made ready while the question is open is not put in: refused in a sentence that names it, and one button puts it in without asking again", asked && refused && still && done, JSON.stringify({ asked, refused, still, done, refusal }));
     const fresh = await p.ev(`[...document.childNodes].some((n)=>n.nodeType===8&&'${MARK}'.includes(n.data))`);
