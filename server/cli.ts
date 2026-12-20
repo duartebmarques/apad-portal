@@ -274,6 +274,14 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
  *  stderr — Claude Code shows it to the session); everything else passes. Defence in depth next to the deny rules. */
 export const GUARD_PATTERNS = [/(^|[^\w.-])PERSONAL[\\/]/, /(^|[\s'"=;&|(<>`])(\.[\\/])?state[\\/]/, /APAD\.config\.md/i];
 export function guardBlocks(command: string): boolean { return GUARD_PATTERNS.some((re) => re.test(command)); }
+/** D126, development checkout only: the SubagentStart hook of `.claude/settings.json` for Explore and Plan, the two
+ *  built-in helpers Claude Code starts without CLAUDE.md: the same rules files go to them as context. A missing file
+ *  is left out; with none, nothing is printed. */
+function cmdRules(): number {
+  const text = ["agent/RULES.md", "agent/private/RULES.md"].map((f) => read(join(APAD_DIR, f))).filter(Boolean).join("\n\n");
+  if (text) say(JSON.stringify({ hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: text } }));
+  return 0;
+}
 async function cmdGuard(): Promise<number> {
   let cmd = "";
   try { cmd = String(JSON.parse(await new Response(Bun.stdin.stream()).text())?.tool_input?.command ?? ""); } catch { return 0; }
@@ -311,6 +319,7 @@ export async function main(argv: string[]): Promise<number> {
     case "ci-ledger": return sub("tools/ci-ledger.ts", a); // the hosted runs' failure ledger (developer command)
     case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
     case "__guard": return cmdGuard();
+    case "__rules": return cmdRules();
     default: say(USAGE); return 2;
   }
 }

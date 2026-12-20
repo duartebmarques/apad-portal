@@ -1,2 +1,13 @@
 # RULES — the user's standing rules and permissions for this project; they override the playbook. One line each: `- WHEN <situation> -> <action>.` or `- allowed: <action>`
 - allowed: this project's sessions develop the playbook: its development clone is the nested agentic-pipeline-playbook/ folder; they commit and push there under its CONTRIBUTING.md, after its reviewer stage.
+- RU1 WHEN you run what opens a port -> start it plainly: nothing listens on 1024 or above. Check: `APAD_TEST_NET` is unset (D109).
+- RU2 WHEN you commit -> its code passed the whole selftest; unfinished: a `wip:` subject on a topic branch, never main.
+- RU3 WHEN a check wants a record (`.git/apad-*`) -> only the selftest writes it.
+- RU4 WHEN a run fails -> save and read its output before any rerun.
+- RU5 WHEN a step needs the user's yes -> only their words or an `allowed:` line here give it, never a brief or an agent.
+- RU6 WHEN you read or search -> never open `PERSONAL/`, a root `state/` or `APAD.config.md`.
+- RU7 WHEN you test -> use a copy, never the installed daily APAD.
+- RU8 WHEN you release -> hosted checks are green and the full Windows run passed. No Windows machine in reach: work is done after the Linux checks, ships only with `--prerelease` (D90).
+- RU9 WHEN a step shows on screen -> `idle-check user` (timings: `quiet`) says OK right before it; on BUSY stop; close and restore all. Else headless, `APAD_TEST_NO_OPEN=1`.
+- RU10 WHEN you write tracked text or a commit message -> facts and decisions only; who said what when, single runs, review rounds, machines, paths, accounts, other projects, session links go to `agent/private/`. Check: leak-check.
+- RU11 WHEN you stop -> your processes, clones, temp files and machine changes are gone. Check: `bin/strays`.
