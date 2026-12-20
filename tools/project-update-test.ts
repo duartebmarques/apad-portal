@@ -2,7 +2,7 @@
 // headless, no network, no model): server/projectupdate.ts around the playbook's bin/update-project on projects set
 // up by older playbooks (the playbook's own tests/fixtures/ages through the submodule; a checkout without it uses
 // projects made here), with backups, the path-limited commit, choices, Undo, the waits and the change-key cache.
-// `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
+// `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +24,9 @@ const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
 const HAVE_SUB = existsSync(join(REAL_PB, "bin", "update-project")) && existsSync(join(REAL_PB, "tests", "fixtures", "ages"));
 const PB = HAVE_SUB ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
 const verbose = process.argv.includes("-v");
+/** `--part 1|2|3`: one third of the sections (the selftest runs the three side by side: git processes are slow to start
+ *  on Windows); without it, all of them. */
+const PART = Number(process.argv[process.argv.indexOf("--part") + 1]) || 0, on = (k: number) => !PART || PART === k;
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} project-update: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 1200)}` : ""}`); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pu-")));
@@ -82,10 +85,10 @@ try {
   // a development checkout or a hosted run must compare the four ages byte for byte: their absence is a failure there;
   // only a plain copy of APAD (no .git, no playbook) falls back to projects made by this test
   const devCheckout = existsSync(join(APAD_DIR, ".git"));
-  check(`the four ages of the playbook's tests/fixtures/ages are compared (${HAVE_SUB ? "submodule present" : devCheckout ? "MISSING: check the playbook submodule out (git submodule update --init)" : "a plain copy without the playbook: projects made by this test"})`, HAVE_SUB || !devCheckout);
+  if (on(1)) check(`the four ages of the playbook's tests/fixtures/ages are compared (${HAVE_SUB ? "submodule present" : devCheckout ? "MISSING: check the playbook submodule out (git submodule update --init)" : "a plain copy without the playbook: projects made by this test"})`, HAVE_SUB || !devCheckout);
 
   // ---- 1. each age: brought up to date by itself, nothing of the user's changed ----
-  for (const a of AGES) {
+  if (on(1)) for (const a of AGES) {
     const pu = mk(), d = fixture(a), before = snap(d), h0 = head(d), br0 = branch(d);
     const cm0 = txt(join(d, "CLAUDE.md"));
     const e0 = await pu.refresh(proj(d), { auto: false });
@@ -117,7 +120,7 @@ try {
   }
 
   // ---- 2. an edited block line is left and offered; 3. apply with a choice; keep mine is remembered ----
-  {
+  if (on(1)) {
     const pu = mk(), d = fixture(AGES[AGES.length - 1]);
     await pu.refresh(proj(d), { auto: true });
     const f = join(d, "CLAUDE.md"), t = txt(f), i = t.indexOf("Playbook state: ");
@@ -151,7 +154,7 @@ try {
   }
 
   // ---- 4. undo; 5. undo after a later edit ----
-  {
+  if (on(1)) {
     const pu = mk(), d = fixture(AGES[0]), before = snap(d);
     const e = await pu.refresh(proj(d), { auto: true }), h1 = head(d);
     const u = await pu.undo(proj(d));
@@ -171,7 +174,7 @@ try {
   }
 
   // ---- the waits: 6. uncommitted, 7. staged, 8. merge, identity, a turn, the lock ----
-  {
+  if (on(1)) {
     const pu = mk();
     const wait = async (d: string, prep: () => void, re: RegExp, name: string) => {
       prep(); const s0 = g(d, "status", "--porcelain").out, h = head(d), b = snap(d);
@@ -206,7 +209,7 @@ try {
   }
 
   // ---- a project two levels inside its repository; other staged work in that repository; a held index.lock ----
-  {
+  if (on(1)) {
     const pu = mk(), repo = join(base, "p", `mono-${++n}`); mkdirSync(repo, { recursive: true });
     g(repo, "init", "-q"); writeFileSync(join(repo, "top.txt"), "top\n"); writeFileSync(join(repo, "other.txt"), "other\n");
     const sub = join(repo, "apps", "web"); mkdirSync(join(sub, ".."), { recursive: true });
@@ -242,7 +245,7 @@ try {
   }
 
   // ---- a run stopped between a write and the manifest's save; a lock that goes stale ----
-  {
+  if (on(1)) {
     const pu = mk(), d = fixture(AGES[0]), b = snap(d), hd = head(d);
     process.env.UPDATE_PROJECT_TEST_EXIT_AFTER = "1"; // the tool's own self-test switch: it exits hard after one file is written
     const e = await pu.refresh(proj(d), { auto: true });
@@ -265,7 +268,7 @@ try {
   }
 
   // ---- the user's bytes, for each shape a project's instruction file and folder can have ----
-  {
+  if (on(2)) {
     const pu = mk(), raw = (b: Buffer | null) => (b ?? Buffer.alloc(0)).toString("latin1").match(/[^\n]*\n|[^\n]+$/g) ?? [];
     const theirs = (l: string) => /^(\xef\xbb\xbf)?(- )?(Playbook |Session start: read|Reusable lessons \(rules)/.test(l);
     const A0 = HAVE_SUB ? "v1" : AGES[0];
@@ -298,7 +301,7 @@ try {
   }
 
   // ---- keep mine is byte for byte, a gone playbook folder inside the line too; no text of the tool's on the page ----
-  {
+  if (on(2)) {
     const pu = mk(), d = fixture(AGES[AGES.length - 1]); await pu.refresh(proj(d), { auto: true });
     const f = join(d, "CLAUDE.md"), mine = "Playbook (defaults): /gone/agentic-pipeline-playbook — OUR OWN WORDS, see @/gone/agentic-pipeline-playbook/CORE.md first";
     writeFileSync(f, txt(f).replace(/^Playbook \(defaults\):.*$/m, mine).replace(/^(Playbook state: )/m, "$1MINE — ")); rmSync(join(d, "agent", "LEARNINGS.md")); g(d, "commit", "-qam", "ours");
@@ -314,7 +317,7 @@ try {
   }
 
   // ---- Undo holds: an edit not saved yet, saved later, another day ----
-  {
+  if (on(2)) {
     const pu = mk(), d = fixture(AGES[0]), f = join(d, "CLAUDE.md"); await pu.refresh(proj(d), { auto: true });
     writeFileSync(f, txt(f) + "my edit\n");
     const u = await pu.undo(proj(d)), e = await pu.refresh(proj(d), { auto: true });
@@ -330,7 +333,7 @@ try {
   }
 
   // ---- the server killed at each step of an update and of an Undo: the next start ends it ----
-  {
+  if (on(3)) {
     const kill = (d: string, what: "update" | "undo", env: Record<string, string>) => Bun.spawnSync([process.execPath, import.meta.path, "--one", d, what, join(base, "backups"), join(base, "state"), PB], { env: { ...process.env as any, ...env }, stdout: "pipe", stderr: "pipe" });
     const aged = (d: string) => { const lk = join(d, "agent", ".update-backup", "update.lock"); if (existsSync(lk)) writeFileSync(lk, txt(lk).replace(/start=\d+/, `start=${Math.floor(Date.now() / 1000) - 31}`)); };
     const mine = "my own LF line\n";
@@ -379,7 +382,7 @@ try {
   }
 
   // ---- Save my change ----
-  {
+  if (on(2)) {
     const pu = mk(), own = "my unsaved words\n";
     const dirty = (d: string) => { writeFileSync(join(d, "CLAUDE.md"), txt(join(d, "CLAUDE.md")) + own); writeFileSync(join(d, "a.txt"), "a\n"); writeFileSync(join(d, "b.txt"), "b\n"); };
     const base0 = (mod: (d: string) => void = () => {}) => { const d = fixture(AGES[0]); writeFileSync(join(d, "a.txt"), "0\n"); writeFileSync(join(d, "b.txt"), "0\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "ab"); mod(d); dirty(d); return d; };
@@ -413,7 +416,7 @@ try {
   }
 
   // ---- automatic updating off; no git; the cache; two projects at once ----
-  {
+  if (on(1)) {
     const pu = mk(), d = fixture(AGES[0]), b = snap(d), h = head(d);
     const e = await pu.refresh(proj(d), { auto: false });
     const s1 = snap(d);
@@ -443,7 +446,7 @@ try {
   }
 
   // ---- friction 10: an update uses the playbook the project points at; foreign playbook code is never run ----
-  {
+  if (on(1)) {
     const pu = mk();
     const other = join(base, "other-apad"); mkdirSync(join(other, "server"), { recursive: true }); writeFileSync(join(other, "server", "main.ts"), "\n"); writeFileSync(join(other, "PROGRAM.files"), "\n");
     cpSync(PB, join(other, "agentic-pipeline-playbook"), { recursive: true, filter: (s) => !/[\\/](\.git|tests)$/.test(s) });
@@ -462,7 +465,7 @@ try {
   }
 
   // ---- friction 1-5: the integration on a folder already set up hands over: no branch, no worktree, no full adoption ----
-  {
+  if (on(1)) {
     const pu = mk(), d = fixture(AGES[AGES.length - 1]);
     const f = join(d, "CLAUDE.md"), t = txt(f), i = t.indexOf("Playbook state: ");
     writeFileSync(f, t.slice(0, i) + "Playbook state: EDITED — " + t.slice(i + 16)); g(d, "commit", "-qam", "edited");
@@ -482,7 +485,7 @@ try {
   }
 
   // ---- the server: a scan at start updates by itself; the routes; opening a project; the repoint notice ----
-  {
+  if (on(3)) {
     const root = join(base, "srv-projects"), home = join(base, "srv-home"); mkdirSync(root, { recursive: true }); mkdirSync(home, { recursive: true });
     const mv = (d: string, name: string) => { const t = join(root, name); renameSync(d, t); return t; };
     const A = mv(fixture(AGES[0]), "alpha");
