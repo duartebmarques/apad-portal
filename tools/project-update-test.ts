@@ -557,8 +557,11 @@ try {
     const mid = ps.map(({ d }) => g(d, "status", "--porcelain").out.split("\n").length), two = boot(); let seen: string[] = [];
     const list = async () => ((await (await fetch(`http://127.0.0.1:${port2}/api/project-update`, { headers: { authorization: `Bearer ${TOK}` } })).json()) as any).projects as Entry[];
     const all = await until(async () => { const l = await list(); seen.push(...l.filter((e) => e.unsaved.length).map((e) => `${e.name}: ${e.sentence}`)); return l.length === ps.length && l.every((e) => ["up-to-date", "needs-you"].includes(e.state)); }, 120_000);
+    // the server's other work in a project (the role agents and their line in git's exclude file) ends before it is stopped
+    const left = () => ps.map(({ d }) => g(d, "status", "--porcelain", "--untracked-files=all").out).filter(Boolean);
+    await until(async () => !left().length, 30_000); const open = left();
     two.kill(); await two.exited;
-    check("server: killed the moment an update begins and started again: each project ends with exactly one update commit and a clean tree, and none was said to have unsaved changes", all && !seen.length && ps.every(({ d, h }) => g(d, "rev-parse", "HEAD~1").out === h && g(d, "status", "--porcelain").out === ""), { all, seen: seen.slice(0, 2), mid, log: ps.map(({ d }) => [g(d, "log", "--oneline").out, g(d, "status", "--porcelain").out]) });
+    check("server: killed the moment an update begins and started again: each project ends with exactly one update commit and a clean tree, and none was said to have unsaved changes", all && !seen.length && ps.every(({ d, h }) => g(d, "rev-parse", "HEAD~1").out === h && g(d, "status", "--porcelain").out === ""), { all, seen: seen.slice(0, 2), mid, open, log: ps.map(({ d }) => [g(d, "log", "--oneline").out, g(d, "status", "--porcelain").out]) });
   }
 } catch (e) { if (e !== "done") check("the test ran to its end", false, (e as Error)?.stack ?? String(e)); }
 finally { rmSync(base, { recursive: true, force: true }); }
