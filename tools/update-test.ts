@@ -28,7 +28,9 @@ const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
-const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
+const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
+/** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
+const whoIs = (pid: number) => !pid ? "no pid" : alive(pid) ? `pid ${pid} alive: ${JSON.stringify(SWP.commandLine(pid)?.slice(0, 200) ?? "command line not readable")}` : `pid ${pid} gone`;
 // a file another program just let go of can stay unreadable for a moment on Windows (EBUSY): read it again
 const sha = (f: string) => { for (let t = Date.now(); ; Bun.sleepSync(200)) { try { return createHash("sha256").update(readFileSync(f)).digest("hex"); } catch (e) { if (!["EBUSY", "EPERM"].includes((e as any)?.code) || Date.now() - t > 15000) throw e; } } };
 let heldNow = ""; // the program file another program holds without sharing: it cannot be read, so tree() leaves it out
@@ -97,7 +99,7 @@ async function restartVia(path: string, want: string): Promise<boolean> {
   // The condition: the journal says `want`, and a new server process answers. It ends at once on another outcome (this
   // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
   // 60 s for the old server to end, 10 s per held file and 120 s for the new server to answer.
-  const otherEnd = () => { const j = journal(); return !!j && j.at !== atBefore && j.state !== want && ["done", "undone", "rolledback"].includes(j.state) && !alive(j.swapPid); };
+  const otherEnd = () => { const j = journal(); return !!j && j.at !== atBefore && j.state !== want && ["done", "undone", "rolledback"].includes(j.state) && !SWP.swapperRuns(j); };
   const t0 = Date.now(); let ok = false;
   await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } })()); }, WIN ? 200000 : 60000);
   // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
@@ -273,7 +275,7 @@ try {
   // I4 the swapper's every exit leaves the journal saying what happened; I5 no "busy" with a dead swapper.
   { const cutFile = join(base, "cut.txt"), SWm = await import("./swap");
     const X = newer("newer X", "test-X", (d) => writeFileSync(join(d, "docs", "added-by-x.txt"), "new in X\n")), Y = newer("newer Y", "test-Y", (d) => writeFileSync(join(d, "docs", "added-by-y.txt"), "new in Y\n"));
-    const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !alive(j.swapPid); }, WIN ? 150000 : 60000);
+    const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !SWP.swapperRuns(j); }, WIN ? 150000 : 60000);
     // cut:alive-now: the same cut, but the swapper takes 15 s to end and the restart follows at once (recover waits for it)
     const cases = [...SWm.FINISH.map((st) => `fail:${st}`), "cut:alive", "cut:alive-now", ...SWm.FINISH.map((st) => `cut:${st}`)];
     const bad: string[] = [];
@@ -282,20 +284,20 @@ try {
       const cutsSaid = () => read(join(U, "swap.log")).split("the test cut it after alive").length - 1, cuts0 = cutsSaid(); // the swapper says so just before its exit
       const now = c === "cut:alive-now", atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, now ? "cut:alive linger" : c);
       // a planted cut is waited out (a user's restart comes later), except in cut:alive-now: there only until the swapper says it ends
-      const ap = await api("/api/update/apply", "POST"); const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
-      const jAfter = journal()?.state; let busyDead = false; try { busyDead = (await api("/api/update/core")).j.busy === true; } catch {}
+      const ap = await api("/api/update/apply", "POST"), apWho = ap.status === 200 ? "" : ` (swapper ${whoIs(Number(journal()?.swapPid) || 0)})`; const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
+      const jAfter = journal()?.state; let busyDead = false, busyWho = ""; try { busyDead = (await api("/api/update/core")).j.busy === true; if (busyDead && !now) busyWho = whoIs(Number(journal()?.swapPid) || 0); } catch {}
       rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
       const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
       const st = cli("start", "-d"); pids.add(pidNow());
       const core = (await api("/api/update/core")).j, v = version();
       const rolled = c === "fail:done" || c === "cut:alive" || c === "cut:alive-now"; // not recorded as done: put back (I2 then applies)
       const why: string[] = [];
-      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)} gone ${gone} start ${st.code}`);
+      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)}${apWho} gone ${gone} start ${st.code}`);
       if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
       if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
       if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
       if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
-      if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy}`); // cut:alive-now asks while its swapper still ends: busy is right then
+      if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy} (${busyWho || whoIs(Number(journal()?.swapPid) || 0)})`); // cut:alive-now asks while its swapper still ends: busy is right then
       if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
       if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
     }
@@ -303,6 +305,13 @@ try {
     // the worst moment: a stage issued the instant the journal says done, the finished swapper's deletions delayed
     // (`slowclean:<s>`). It ends with the new staging complete or a plain refusal, never with one deleted under it. The stage waits 8 s here (APAD_TEST_STAGE_WAIT_MS; 30 s for users).
     { const worst: string[] = [];
+      const lockHolder = async () => { // another process that takes the staging lock, its command line a server's (…/server/main.ts)
+        const f = join(base, "lock holder", "server", "main.ts"); mkdirSync(join(f, ".."), { recursive: true });
+        writeFileSync(f, `const u = require(${JSON.stringify(join(import.meta.dir, "swap.ts"))}).takeStageLock(${JSON.stringify(A)});\nconsole.log(u ? "held" : "refused"); await Bun.stdin.text(); u?.();\n`);
+        const p = Bun.spawn([process.execPath, f], { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true } as any) as any;
+        const first = await p.stdout.getReader().read(), held = new TextDecoder().decode(first.value).startsWith("held");
+        return { held, end: async () => { p.stdin.end(); await p.exited; } };
+      };
       const atDone = async (secs: number) => { // an update applied; back at the instant it is recorded done
         const next = version() === "test-X" ? Y : X; const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowclean:${secs}`);
         const old = journal()?.at, ap = await api("/api/update/apply", "POST");
@@ -315,11 +324,29 @@ try {
         if (r.status !== 200 || c.staged?.id !== r.j.staged?.id || off.length) worst.push(`3 s: stage ${said(r)} after ${ms} ms (at the call ${at}); offered ${JSON.stringify(c.staged ?? null)}; differing ${off.slice(0, 5).join(", ")}`); }
       { const src = await atDone(20), at = swapper(), busy = (await api("/api/update/core")).j.busy, r = await api("/api/update/stage", "POST", { source: src });
         if (r.status !== 400 || r.j.error !== "The last update is still being finished. Try again in a moment." || busy !== true) worst.push(`20 s: stage ${said(r)} busy ${busy} (at the call ${at})`); await swapGone(); }
-      { await atDone(5); const unlock = SWm.takeStageLock(A), S = join(U, "staging"); await swapGone(); // the lock held as a running stage holds it: the swapper leaves the folder alone
-        const kept = existsSync(join(S, "program-manifest.json")), says = read(join(U, "swap.log")).includes("left for the next stage (a new version is being staged)"); unlock?.();
-        if (!unlock || !kept || !says) worst.push(`lock: taken ${!!unlock} staging kept ${kept} said ${says}`); }
+      { await atDone(5); const h = await lockHolder(), S = join(U, "staging"); await swapGone(); // the lock held as a running stage holds it (by an APAD server): the swapper leaves the folder alone
+        const kept = existsSync(join(S, "program-manifest.json")), says = read(join(U, "swap.log")).includes("left for the next stage (a new version is being staged)"); await h.end();
+        if (!h.held || !kept || !says) worst.push(`lock: taken ${h.held} staging kept ${kept} said ${says}`); }
       rmSync(cutFile, { force: true });
       check("a stage the instant an update is recorded done, while its swapper still has the leftover staging to delete: complete once that is over, refused in plain words when it takes longer than the stage waits (busy meanwhile), and a held staging lock keeps the swapper off the folder", worst.length === 0, worst.join(" || ") + ` | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
+    }
+    // a freed pid is another program's a moment later (Windows hands them out again soon): the journal and the staging
+    // lock naming a live process that is neither swapper nor server hold nothing up. The real swapper's `busy` is above (20 s).
+    { const other = Bun.spawn([process.execPath, "-e", "await Bun.sleep(600000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any), wrong: string[] = [], next = version() === "test-X" ? Y : X;
+      try {
+        const jf = join(U, "journal.json"), keep = journal(), put = (o: object) => writeFileSync(jf, JSON.stringify({ ...keep, ...o }, null, 1) + "\n"), core = async () => (await api("/api/update/core")).j;
+        if (keep?.state !== "done") wrong.push(`setup: journal ${keep?.state}`);
+        put({ state: "placed", swapPid: other.pid }); const c0 = await core(); if (c0.busy !== false || !c0.interrupted) wrong.push(`mid-swap journal: busy ${c0.busy} interrupted ${c0.interrupted}`);
+        put({ swapPid: other.pid }); const c1 = await core(); if (c1.busy !== false) wrong.push(`done journal: busy ${c1.busy}`);
+        const s1 = await api("/api/update/stage", "POST", { source: next }); if (s1.status !== 200) wrong.push(`done journal: stage ${said(s1)}`);
+        put({ swapPid: 0 }); writeFileSync(join(U, "stage.lock"), String(other.pid));
+        const s2 = await api("/api/update/stage", "POST", { source: next }); if (s2.status !== 200) wrong.push(`lock: stage ${said(s2)}`); rmSync(join(U, "stage.lock"), { force: true });
+        if (s2.status !== 200) await api("/api/update/stage", "POST", { source: next }); // something to apply, so that the next answer is about busy
+        put({ swapPid: other.pid }); const ok = await restartVia("/api/update/apply", "done"); if (!ok) wrong.push(`apply: ${JSON.stringify(lastApply)}`);
+        if (!alive(other.pid)) wrong.push("setup: the unrelated process ended early");
+        if (wrong.length) wrong.push(whoIs(other.pid)); else await swapGone();
+      } finally { other.kill(); await other.exited; }
+      check("a finished swapper's pid, or the staging lock's, that another program has by now: not busy, a stage is taken, Restart to update goes in; a mid-swap journal with it reads as interrupted", wrong.length === 0, wrong.join(" || "));
     }
     // I6: what is staged after a finished update is a new offer, whatever its version string says
     const i6: string[] = [];

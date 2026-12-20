@@ -58,7 +58,7 @@ export const STILL_FINISHING = "The last update is still being finished. Try aga
  *  at most `ms` (the routes call this before stage(); stage() itself refuses while it runs) */
 export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_TEST_STAGE_WAIT_MS")) || 30_000): Promise<boolean> {
   for (const end = Date.now() + ms; ;) {
-    const j = readJournal(dir); if (!j || j.state !== "done" || !j.swapPid || !SW().alive(j.swapPid)) return true;
+    const j = readJournal(dir); if (!j || j.state !== "done" || !SW().swapperRuns(j)) return true;
     if (Date.now() >= end) return false; await Bun.sleep(200);
   }
 }
@@ -67,7 +67,7 @@ export function stage(src: string, dir = APAD_DIR, o: { from?: string } = {}): {
   if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
-  const j = readJournal(dir); if (j?.state === "done" && j.swapPid && SW().alive(j.swapPid)) return { ok: false, error: STILL_FINISHING };
+  const j = readJournal(dir); if (j?.state === "done" && SW().swapperRuns(j)) return { ok: false, error: STILL_FINISHING };
   const unlock = SW().takeStageLock(dir); if (!unlock) return { ok: false, error: STILL_FINISHING };
   try { return stageLocked(src, dir, o); } finally { unlock(); }
 }
@@ -120,7 +120,7 @@ export function verify(dir = APAD_DIR): string | null {
 export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
 
 /** I5 (D60): a swapper runs (or is still being started) for this journal; one that ended leaves it to the next start */
-const swapBusy = (j: Journal) => j.swapPid ? SW().alive(j.swapPid) : Date.now() - Date.parse(j.at) < 60_000; // cheap: asked on every status
+const swapBusy = (j: Journal) => j.swapPid ? SW().swapperRuns(j) : Date.now() - Date.parse(j.at) < 60_000;
 /** an update in mid-swap whose swapper has ended: only the next start puts the previous version back (recover) */
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
@@ -133,7 +133,7 @@ export function status(dir = APAD_DIR) {
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
     // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
-    busy: !!j && (["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j) || j.state === "done" && !!j.swapPid && SW().alive(j.swapPid)),
+    busy: !!j && (["swapping", "placed", "undoing"].includes(j.state) && swapBusy(j) || j.state === "done" && SW().swapperRuns(j)),
     // the same journal with no swapper: nothing can be staged until a start has put the previous version back
     interrupted: !!j && ["swapping", "placed", "undoing"].includes(j.state) && !swapBusy(j) ? INTERRUPTED : null,
   };

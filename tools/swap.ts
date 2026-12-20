@@ -171,21 +171,34 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
   return false;
 }
 
-/** Whether `pid` is this folder's swapper still running, not merely a live pid: an ended swapper's pid can be reused.
- *  Linux: its command line from /proc; Windows: from the process table (PowerShell, about a second: asked only for an
- *  update in mid-swap); elsewhere, or when the command line cannot be read, a live pid counts as the swapper. */
-export function swapperRuns(pid: number): boolean {
-  if (!alive(pid)) return false;
-  let cmd: string | null = null;
+/** The command line of a live process, because a live pid alone says nothing: an ended process's pid can be another
+ *  program's a moment later (Windows hands freed pids out again soon). Linux: /proc; Windows: the process table
+ *  (PowerShell, about a second, blocking). "" = it has just ended, or it belongs to another account, which this
+ *  folder's processes do not; null = it could not be asked (a failed query ends with an error there; also every other system). */
+export function commandLine(pid: number): string | null {
   try {
-    if (process.platform === "linux") cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-    else if (WIN) { const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15000 }); cmd = r.status === 0 ? String(r.stdout).trim() : null; if (cmd === "") return false; }
-  } catch { cmd = null; }
-  return cmd === null || /swap\.ts/.test(cmd);
+    if (process.platform === "linux") return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim();
+    if (WIN) { const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction Stop).CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15000 }); return r.status === 0 ? String(r.stdout).trim() : null; }
+  } catch {}
+  return null;
 }
-/** waits until `pid` has ended, at most `ms` (an exit is not immediate on Windows; a start may follow the swapper's
- *  end closely) */
-function waitGone(pid: number, ms: number): boolean { for (const t = Date.now(); swapperRuns(pid);) { if (Date.now() - t >= ms) return false; sleep(250); } return true; }
+/** `pid` lives and its command line matches; one that could not be asked counts as a match */
+const runsAs = (pid: number, what: RegExp): boolean => { if (!alive(pid)) return false; const c = commandLine(pid); return c === null || what.test(c); };
+const asked = new Map<string, { runs: boolean; until: number }>();
+/** Whether the swapper this journal names still runs: the one answer to that question, here and in the server. Cheap
+ *  enough for every status: the command line is asked only while the pid lives, and the answer is kept per journal
+ *  and pid: "not the swapper" for good (a pid never becomes it again), "the swapper" for a few seconds (longer where
+ *  asking is slow), and at most until the pid is gone. */
+export function swapperRuns(j: Pick<Journal, "swapPid" | "at">): boolean {
+  const pid = j.swapPid; if (!pid || !alive(pid)) return false;
+  const k = `${pid} ${j.at}`, had = asked.get(k), t = Date.now(); if (had && (!had.runs || t < had.until)) return had.runs;
+  const runs = runsAs(pid, /swap\.ts/), end = Date.now();
+  asked.set(k, { runs, until: end + Math.max(3000, 4 * (end - t)) });
+  return runs;
+}
+/** waits until the journal's swapper has ended, at most `ms` (an exit is not immediate on Windows; a start may follow
+ *  the swapper's end closely) */
+function waitGone(j: Journal, ms: number): boolean { for (const t = Date.now(); swapperRuns(j);) { if (Date.now() - t >= ms) return false; sleep(250); } return true; }
 
 /** The launcher, before it starts anything: an update that was cut off (no swapper runs) is reversed. A swapper that
  *  is still ending is waited for (at most 20 s); a file another program holds is retried once, then named, and the
@@ -193,7 +206,7 @@ function waitGone(pid: number, ms: number): boolean { for (const t = Date.now();
 export function recover(apad: string): string | null {
   const j = readJournal(apad);
   if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return null;
-  if (j.swapPid && !waitGone(j.swapPid, 20000)) return null; // a swapper that runs finishes its own work
+  if (!waitGone(j, 20000)) return null; // a swapper that runs finishes its own work
   const back = () => { try { reverse(apad, j); return null; } catch (e) { return e; } };
   let err = back(); if (err) { sleep(2000); err = back(); }
   if (err) return err instanceof Locked
@@ -246,7 +259,8 @@ export async function run(apad: string): Promise<number> {
 export const FINISH = ["done", "staged-record", "staging"] as const;
 /** The staging lock (stage.lock in the update folder, holding its owner's pid): stage() holds it while it writes the
  *  staging folder, the finish while it deletes the leftover one, so a new staging is never deleted under its writer.
- *  Taken without waiting; a lock whose owner has ended is taken over. Returns its release, or null when another holds it. */
+ *  Taken without waiting; a lock whose owner has ended is taken over, also when its pid is another program's by now
+ *  (an owner is an APAD server or a swapper). Returns its release, or null when another holds it. */
 export function takeStageLock(apad: string): (() => void) | null {
   const f = join(upd(apad), "stage.lock");
   try { mkdirSync(upd(apad), { recursive: true, mode: 0o700 }); } catch {}
@@ -255,7 +269,7 @@ export function takeStageLock(apad: string): (() => void) | null {
     catch (e) {
       if ((e as any)?.code !== "EEXIST") return null;
       let p = 0; try { p = Number(readFileSync(f, "utf8").trim()) || 0; } catch {}
-      if (p && p !== process.pid && alive(p)) return null;
+      if (p && p !== process.pid && runsAs(p, /server[\\/]main\.ts|swap\.ts/)) return null;
       try { rmSync(f, { force: true }); } catch { return null; } // its owner ended without letting go
     }
   }
