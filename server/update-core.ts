@@ -32,6 +32,17 @@ const P = (root: string, rel: string) => join(root, ...rel.split("/"));
  *  two plain copies both "unknown"); the journal of the swap that applies it records it as `stagedId` */
 export interface Staged { id?: string; version: string; source: string; at: string; changed: number; added: number; removed: number }
 
+/** What the staged version is to the one this folder runs; null = cannot be told (no version or time on one side, or two
+ *  versions of the same day without their times). */
+export type Relation = "same" | "older" | "newer" | null;
+export function relation(cur: { version?: string; committed?: string } | null, next: { version?: string; committed?: string } | null): Relation {
+  const known = (v?: string) => (v && v !== "unknown" ? v : ""), a = known(cur?.version), b = known(next?.version);
+  if (a && a === b) return "same";
+  const t = Date.parse(next?.committed ?? "") - Date.parse(cur?.committed ?? ""); if (t) return t < 0 ? "older" : "newer"; // NaN (a time is missing) and 0 say nothing
+  const day = (v: string) => v.match(/^\d{4}-\d{2}-\d{2}(?= |$)/)?.[0] ?? "", d = day(a), e = day(b);
+  return d && e && d !== e ? (e < d ? "older" : "newer") : null;
+}
+
 /** Why `src` cannot be the source of an update of `dir`, or null. A development checkout needs its green record. */
 export function sourceProblem(src: string, dir = APAD_DIR): string | null {
   if (!src || !isAbsolute(src)) return "Choose the full path of a newer APAD folder.";
@@ -134,10 +145,10 @@ export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Iden
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
-  const version = readJson(join(dir, MANIFEST_NAME))?.version ?? null, why = blocked(dir, j);
+  const cur = readJson(join(dir, MANIFEST_NAME)), version = cur?.version ?? null, why = blocked(dir, j), next = staged && readJson(join(U, "staging", MANIFEST_NAME));
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
-    version, source, staged: staged && !leftover(staged, j, version) && existsSync(join(U, "staging", MANIFEST_NAME)) ? staged : null,
+    version, source, staged: staged && next && !leftover(staged, j, version) ? { ...staged, relation: relation(cur, next) } : null,
     last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
@@ -165,12 +176,15 @@ function launch(dir: string, j: Journal, swapSrc: string): void {
 }
 const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.filter((a) => a !== "--daemon" && a !== "--safe"), bun: process.execPath, stateDir: where(dir).state, at: new Date().toISOString(), steps: [] });
 
+export const OTHER_STAGED = "The version that was ready has been replaced in the meantime, so nothing was changed. Choose Restart to update again to see which one is ready now.";
 const refusal = (dir: string) => { const b = blocked(dir, readJournal(dir)); return b && { swapping: SWAPPING, interrupted: NOT_FINISHED, finishing: STILL_FINISHING }[b]; };
-/** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). */
-export function apply(argv: string[], pid: number, dir = APAD_DIR): string | null {
+/** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). `id` = the staged
+ *  copy the user was shown and confirmed: another one staged meanwhile is not put in (an older core's has none). */
+export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string): string | null {
   const why = refusal(dir); if (why) return why;
   const s = status(dir);
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
+  if (s.staged.id !== id) return id ? OTHER_STAGED : "This page is older than the APAD that runs now. Reload the page, then choose Restart to update again.";
   const v = verify(dir); if (v) return v;
   launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts"));
   return null;

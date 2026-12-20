@@ -77,7 +77,7 @@ try {
         await core.waitFinished(D, 300); // as the routes do
         if (who === "status") { const c = core.status(D); got = c.busy ? "busy" : c.interrupted === CUT ? "interrupted" : c.interrupted ? String(c.interrupted) : "free"; }
         else if (who === "stage") { const r = await core.stage(src, D); got = r.ok ? "ok" : String(r.error); }
-        else got = (who === "apply" ? core.apply([], P.dead, D) : core.undo([], P.dead, D)) ?? "ok";
+        else got = (who === "apply" ? core.apply([], P.dead, D, core.status(D).staged?.id) : core.undo([], P.dead, D)) ?? "ok";
       }
       asks++; if (got !== want[who]) wrong.push(`${state} / ${name} / ${who}: ${got} (wanted ${want[who]})`);
     }

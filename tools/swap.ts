@@ -5,8 +5,8 @@
 //  kind "update": per file of the staged manifest that differs, current → previous/<rel>, staged → place (bytes, exec
 //    bit), each step journaled before it is made; files the OLD manifest lists and the new one does not are moved to
 //    previous/ too (no old manifest → nothing is removed); the new manifest is written last. A file still locked after
-//    the retry window (10 s) → everything is put back and the journal names the file. Then the server is started; no
-//    pid + url + /api/alive within 10 s → reversed, the previous version started, the journal says so.
+//    the retry window (10 s), or one this user may not change → everything is put back and the journal names the file
+//    and why. Then the server is started; no pid + url + /api/alive within 10 s → reversed, the previous version started, the journal says so.
 //  kind "undo": the steps of the last update reversed (previous/ back in place, added files removed).
 // Reversal is idempotent and crash-safe: it only looks at what exists. The launcher reverses a journal that is
 // still "swapping" when no swapper runs (recover()).
@@ -58,10 +58,34 @@ const exists = (p: string) => { try { statSync(p); return true; } catch { return
 
 /** A program file another program holds open (Windows refuses the rename): retried, then reported by name. */
 export class Locked extends Error { constructor(public rel: string) { super(`${rel} is in use`); } }
-/** D123 G10: why a step of the swap failed: a file in use → environment; an error with an error code → errno (the
+/** A program file this user may not replace: its folder or the file itself is read-only, or not the user's. */
+export class Unwritable extends Error { constructor(public rel: string, public where: string, public why: "readonly" | "owner") { super(`${rel} cannot be replaced: ${where} ${why === "owner" ? "belongs to another user of this computer, who does not let yours change it" : "is read-only for your user"}`); } }
+const REFUSED = ["EPERM", "EACCES", "EROFS"], BUSY = [...REFUSED, "EBUSY"], codeOf = (e: unknown) => String((e as any)?.code ?? "");
+const refuses = (f: () => void) => { try { f(); return false; } catch (e) { return REFUSED.includes(codeOf(e)); } };
+/** What an error while replacing the program file `cur` means. Windows gives the same codes for a file another program
+ *  holds and for one the user may not write, so the codes alone say nothing: a new file tried in its folder and the file
+ *  opened for writing tell them apart. Refused there = Unwritable; on Windows anything else = Locked. Elsewhere a held
+ *  file never gives EPERM or EACCES, so without evidence the error stays what it is. */
+export function obstacle(e: unknown, cur: string, rel: string): unknown {
+  const code = codeOf(e); if (!BUSY.includes(code)) return e;
+  if (code === "EBUSY") return new Locked(rel);
+  const why = (p: string) => { try { return !WIN && statSync(p).uid !== process.getuid!() ? "owner" : "readonly"; } catch { return "readonly"; } };
+  let dir = dirname(cur), up = rel.split("/").slice(0, -1); while (up.length && !exists(dir)) { dir = dirname(dir); up = up.slice(0, -1); } // a new file's folder may not be there yet
+  const probe = join(dir, `.apad-write-test-${process.pid}`);
+  if (refuses(() => { closeSync(openSync(probe, "wx")); unlinkSync(probe); })) return new Unwritable(rel, up.length ? `the folder ${up.join("/")}` : "the APAD folder", why(dir));
+  if (exists(cur) && refuses(() => closeSync(openSync(cur, "r+")))) return new Unwritable(rel, "the file", why(cur));
+  return WIN ? new Locked(rel) : e;
+}
+/** What is wrong with a program file and what the user can do about it, in words; null = another kind of error. */
+export function inTheWay(e: unknown): { what: string; fix: string } | null {
+  if (e instanceof Locked) return { what: `${e.rel} is in use by another program`, fix: "Close it" };
+  if (!(e instanceof Unwritable)) return null;
+  return { what: e.message, fix: e.why === "owner" ? "Ask that user, or an administrator of this computer, to allow your user to change it" : `Open the properties of ${e.where} in ${WIN ? "File Explorer" : "your file manager"} and allow your user to change it` };
+}
+/** D123 G10: why a step of the swap failed: a file in use or not writable → environment; an error with an error code → errno (the
  *  server's fault journal judges the code: this computer's, or not known); one without a code → apad. */
 export function causeOf(e: unknown): { cause: NonNullable<Journal["cause"]>; errno?: string } {
-  if (e instanceof Locked) return { cause: "environment" };
+  if (e instanceof Locked || e instanceof Unwritable) return { cause: "environment" };
   const code = (e as any)?.code;
   return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{1,40}$/.test(code) ? { cause: "errno", errno: code } : { cause: "apad" };
 }
@@ -79,12 +103,13 @@ function testLocked(rel: string): boolean {
   const f = process.env.APAD_TEST_SWAP_LOCKFILE; if (!f) return false;
   try { return readFileSync(f, "utf8").trim() === rel; } catch { return false; }
 }
-function move(src: string, dst: string, rel: string) {
-  mkdirSync(dirname(dst), { recursive: true });
+/** `at` = where the program file belongs (src when it is moved out, dst when it is put back). On Linux a refusal is final,
+ *  so it is said at once; Windows refuses for a moment too (a virus scanner), so there it is judged after the retries. */
+function move(src: string, dst: string, rel: string, at: string) {
   const ms = Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 10000;
   for (const t = Date.now(); ;) {
-    try { if (testLocked(rel)) throw Object.assign(new Error("test lock"), { code: "EBUSY" }); renameSync(src, dst); return; }
-    catch (e) { const c = (e as any)?.code; if (!["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; if (Date.now() - t >= ms) throw new Locked(rel); sleep(200); }
+    try { if (testLocked(rel)) throw Object.assign(new Error("test lock"), { code: "EBUSY" }); mkdirSync(dirname(dst), { recursive: true }); renameSync(src, dst); return; }
+    catch (e) { if (!BUSY.includes(codeOf(e)) || Date.now() - t >= ms || (!WIN && codeOf(e) !== "EBUSY")) throw obstacle(e, at, rel); sleep(200); }
   }
 }
 function remove(p: string, rel: string) {
@@ -92,8 +117,12 @@ function remove(p: string, rel: string) {
   const ms = Number(process.env.APAD_TEST_SWAP_RETRY_MS) || 10000;
   for (const t = Date.now(); ;) {
     try { rmSync(p, { force: true }); return; }
-    catch (e) { const c = (e as any)?.code; if (!["EPERM", "EBUSY", "EACCES"].includes(c) || Date.now() - t >= ms) throw new Locked(rel); sleep(200); }
+    catch (e) { if (!BUSY.includes(codeOf(e)) || Date.now() - t >= ms || (!WIN && codeOf(e) !== "EBUSY")) throw obstacle(e, p, rel); sleep(200); }
   }
+}
+/** The new bytes of a program file, written in its place. */
+function put(cur: string, bytes: Uint8Array, rel: string) {
+  try { mkdirSync(dirname(cur), { recursive: true }); writeFileSync(cur, bytes); } catch (e) { throw obstacle(e, cur, rel); }
 }
 
 /** The file already holds these bytes. One another program holds without sharing cannot be read: it counts as
@@ -118,20 +147,19 @@ export function place(apad: string, j: Journal) {
     if (exists(cur) && same(cur, next.files[rel].sha256)) continue;
     const had = exists(cur), wasExec = had && !WIN && (statSync(cur).mode & 0o111) !== 0;
     step({ rel, had });
-    if (had) move(cur, P(prev, rel), rel);
-    mkdirSync(dirname(cur), { recursive: true });
-    writeFileSync(cur, readFileSync(P(S, rel))); // bytes only: no mark of the web, no alternate streams travel
+    if (had) move(cur, P(prev, rel), rel, cur);
+    put(cur, readFileSync(P(S, rel)), rel); // bytes only: no mark of the web, no alternate streams travel
     if (!WIN) chmodSync(cur, next.files[rel].exec || wasExec ? 0o755 : 0o644);
     const slow = j.steps.length === 1 && testSet().find((x) => x.startsWith("slowswap:")); if (slow) sleep(Number(slow.slice(9)) * 1000);
   }
   // removed: only what the OLD manifest lists and the new one does not (no old manifest → nothing)
   if (old) for (const rel of Object.keys(old.files ?? {}).sort()) {
     if (rel === MANIFEST || next.files[rel] || !exists(P(apad, rel))) continue;
-    step({ rel, had: true, removed: true }); move(P(apad, rel), P(prev, rel), rel);
+    step({ rel, had: true, removed: true }); move(P(apad, rel), P(prev, rel), rel, P(apad, rel));
   }
   step({ rel: MANIFEST, had: exists(join(apad, MANIFEST)) }); // the manifest last
-  if (exists(join(apad, MANIFEST))) move(join(apad, MANIFEST), join(prev, MANIFEST), MANIFEST);
-  writeFileSync(join(apad, MANIFEST), readFileSync(join(S, MANIFEST)));
+  if (exists(join(apad, MANIFEST))) move(join(apad, MANIFEST), join(prev, MANIFEST), MANIFEST, join(apad, MANIFEST));
+  put(join(apad, MANIFEST), readFileSync(join(S, MANIFEST)), MANIFEST);
   j.state = "placed"; saveJournal(apad, j);
 }
 
@@ -141,7 +169,7 @@ export function reverse(apad: string, j: Journal) {
   for (const s of [...j.steps].reverse()) {
     beat(apad);
     const cur = P(apad, s.rel), old = P(prev, s.rel);
-    if (exists(old)) { remove(cur, s.rel); move(old, cur, s.rel); }
+    if (exists(old)) { remove(cur, s.rel); move(old, cur, s.rel, cur); }
     else if (!s.had) remove(cur, s.rel);
   }
 }
@@ -320,8 +348,9 @@ export function recover(apad: string): { say: string | null; hold: boolean } {
 function putBack(apad: string, j: Journal): string {
   const back = () => { try { reverse(apad, j); return null; } catch (e) { return e; } };
   let err = back(); if (err) { sleep(2000); err = back(); }
-  if (err) return err instanceof Locked
-    ? `${err.rel} is in use by another program, so the previous version could not be put back yet. Close that program and start APAD again.`
+  const way = inTheWay(err);
+  if (err) return way
+    ? `${way.what}, so the previous version could not be put back yet. ${err instanceof Locked ? "Close that program and" : `${way.fix}, then`} start APAD again.`
     : `the interrupted update could not be put back yet (${(err as Error).message}); APAD tries again at the next start`;
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
   else { j.state = "rolledback"; j.error = "The last update was interrupted, so the previous version was put back."; j.cause = "interrupted"; }
@@ -349,14 +378,14 @@ export async function run(apad: string): Promise<number> {
     await startServer(apad, j); return 1;
   };
   if (j.kind === "undo") {
-    try { reverse(apad, j); } catch (e) { j.error = e instanceof Locked ? `${e.rel} is in use by another program. Close it, then choose Undo last update again.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    try { reverse(apad, j); } catch (e) { const way = inTheWay(e); j.error = way ? `${way.what}. ${way.fix}, then choose Undo last update again.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
     j.state = "undone"; j.seen = false; rmSync(join(U, "previous"), { recursive: true, force: true }); saveJournal(apad, j);
     const l = takeStageLock(apad); if ("release" in l) l.release(); // a lock left by a cut-off stage goes: the version now in place may not know it
     await startServer(apad, j); return 0;
   }
   try { place(apad, j); }
   catch (e) {
-    if (e instanceof Locked) return fail(`${e.rel} is in use by another program. Close it, then choose Retry.`, e.rel, "environment");
+    const way = inTheWay(e); if (way) return fail(`${way.what}. ${way.fix}, then choose Retry.`, (e as Locked | Unwritable).rel, "environment");
     const c = causeOf(e);
     return fail(`The update could not be put in place (${(e as Error).message.split("\n")[0]}); the previous version is back.`, undefined, c.cause, c.errno);
   }

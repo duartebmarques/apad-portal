@@ -269,7 +269,31 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "menu-update-staged", "APAD menu → Update → Advanced → Update from another APAD folder, once a newer version from there is ready", async (pg) => {
     await pg.ev(fake({ "/api/update/core": { version: "2026.01.20-0a1b2c3", staged: { version: rel.version, changed: 12, added: 2, removed: 0 } } }));
     await menuAt("update", true, "document.getElementById('upd-folder').click()")(pg); await Bun.sleep(600); }, PAGES);
-  await p.ev(unfake);
+  { // D60: which version is ready, the question that names it, and an update's result above every other notice
+    const V = "2026-12-01 0a1b2c3", core = (version: string, relation: string, n: [number, number, number]) => ({ "/api/update/core": { version: V, staged: { id: "tour", version, relation, changed: n[0], added: n[1], removed: n[2] }, last: null } });
+    const older = core("2026-11-20 4d5e6f7", "older", [53, 0, 42]), same = core(V, "same", [2, 0, 0]), newer = core("2026-12-02 1a2b3c4", "newer", [12, 2, 0]);
+    const formWith = (c: Record<string, unknown>, then = "") => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(fake(c)); await menuAt("update", true, "document.getElementById('upd-folder').click()")(pg); await Bun.sleep(600); if (then) { await pg.ev(then); await Bun.sleep(700); } };
+    const go = "document.getElementById('updf-go').click(); 1";
+    await shoot(p, "menu-update-older", "the same form when the folder holds an older version than the one running", formWith(older), PAGES);
+    await shoot(p, "menu-update-same", "the same form when the folder holds the version already running, two of whose program files differ here", formWith(same), PAGES);
+    await shoot(p, "menu-update-same-files", "the same form when the folder holds exactly the version and files already running", formWith(core(V, "same", [0, 0, 0])), PAGES);
+    await shoot(p, "confirm-update", "Restart to update: the question names the version", formWith(newer, go));
+    await shoot(p, "confirm-update-older", "Restart to update with an older version ready: the question", formWith(older, go));
+    await shoot(p, "confirm-update-same", "Restart to update with the running version ready again: the question", formWith(same, go));
+    await shoot(p, "menu-update-not-answering", "Copy and check it while APAD does not answer (it is restarting)", formWith(newer, `(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/update/stage')?Promise.reject(new TypeError('Failed to fetch')):f(u,o);document.getElementById('updf-source').value='/media/usb/APAD';document.getElementById('updf-check').click();return 1})()`), PAGES);
+    await shoot(p, "update-refused-other", "another version was made ready while the question was open: nothing was changed, with the button that asks again", async (pg) => { await formWith(newer, go)(pg);
+      await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/update/apply')?Promise.resolve(new Response(JSON.stringify({error:${J((await import("../server/update-core")).OTHER_STAGED)}}),{status:409,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('ask-yes').click();return 1})()`); await Bun.sleep(700); });
+    const info = await s.api("/api/info"), { Unwritable, Locked, inTheWay } = await import("./swap"), why = (e: Error) => { const w = inTheWay(e)!; return `${w.what}. ${w.fix}, then choose Retry.`; };
+    const withResult = (update: object, claude: object = {}) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(fake({ "/api/info": { ...info, update, claude: { ...info.claude, ...claude } } })); await pg.ev(`document.getElementById('refresh').click(); 1`); await pg.waitFor(`!document.getElementById('updnote').hidden`, 5000); await Bun.sleep(300); };
+    const back = { kind: "update", state: "rolledback", version: "2026-12-02 1a2b3c4", fromVersion: V, file: "web/index.html", retry: true }, others = { usable: false, signIn: { state: "none" }, hud: { ...(info.claude?.hud ?? {}), state: "ok", running: false, reasons: [], text: "installed", installedNote: true } };
+    await shoot(p, "update-failed-readonly", "right after an update that could not be put in place, its folder read-only: the result first, with another notice and the Get started list under it", withResult({ ...back, error: why(new Unwritable("web/index.html", "the folder web", "readonly")) }, others));
+    await shoot(p, "update-failed-owner", "the same when the APAD folder belongs to another user of this computer", withResult({ ...back, file: "README.md", error: why(new Unwritable("README.md", "the APAD folder", "owner")) }));
+    await shoot(p, "update-failed-inuse", "the same when another program holds the file", withResult({ ...back, error: why(new Locked("web/index.html")) }));
+    await shoot(p, "update-done", "right after a finished update: the result first, with another notice and the Get started list under it", withResult({ kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true }, others));
+    await shoot(p, "update-undone", "right after Undo last update", withResult({ kind: "undo", state: "undone", version: V, fromVersion: "2026-12-02 1a2b3c4" }));
+  }
+  await p.ev(closeAll); await p.ev(unfake);
+  await p.ev(`document.getElementById('refresh').click(); 1`); await p.waitFor(`document.getElementById('updnote').hidden && document.getElementById('topnote').hidden`, 8000); await hideGetStarted(p);
   await shoot(p, "menu-health-log", "APAD menu → Health → Advanced → Show the log", async (pg) => { await menuAt("health", true)(pg); await pg.ev(`document.getElementById('menu-log').click(); 1`); await pg.waitFor(`!document.getElementById('log-box').hidden`, 8000); await pg.ev(`document.getElementById('log-box').scrollIntoView({block:'end'}); 1`); }, PAGES);
   // every kind of fix Health can offer, on sample rows (the real failures are shot on their own: menu-health-broken)
   const fixRows = [{ ok: false, name: "claude", detail: `Claude Code was found at ${join(home, ".local", "bin", "claude")}, but APAD's command does not reach it`, fix: `claude-use:${join(home, ".local", "bin", "claude")}` },

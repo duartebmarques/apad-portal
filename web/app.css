@@ -178,11 +178,11 @@ body.keys-on #keys { display: flex; }
 }
 
 /* ---- M4/M5 ---- */
-#topnote { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); z-index: 3;
+#updnote, #topnote { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); z-index: 3;
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--sel); border: 1px solid var(--field);
   border-radius: 6px; padding: 6px 10px; font-size: 12px; }
-#topnote[hidden] { display: none; }
-#topnote.n-bad { border-color: var(--bad); } #topnote.n-warn { border-color: var(--warn); } /* D3a: lime only for brand, selection, running and OK */
+#updnote[hidden], #topnote[hidden] { display: none; }
+#updnote.n-bad, #topnote.n-bad { border-color: var(--bad); } #topnote.n-warn { border-color: var(--warn); } /* D3a: lime only for brand, selection, running and OK */
 .banner-act.quiet { background: none; color: var(--fg); border: 1px solid var(--field); font-weight: 400; }
 #new-project { font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--dim); }
 #new-project:hover { color: var(--fg); }

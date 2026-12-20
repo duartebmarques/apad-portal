@@ -10,7 +10,7 @@
 // found by Check for updates, downloaded, checked and staged by "Download and check", put in place by Restart to
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -96,10 +96,12 @@ const page = async () => { const u = read(join(STATE, "url")).trim(); try { retu
 /** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
 const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); } catch { return null; } };
+/** Restart to update as the page does it: with the id of the staged copy it shows */
+const applyNow = async () => api("/api/update/apply", "POST", { id: (await api("/api/update/core")).j.staged?.id });
 /** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
 let lastApply: unknown = null; // the answer of the last apply/undo, named in a failed check's detail
 async function restartVia(path: string, want: string): Promise<boolean> {
-  const before = pidNow(), atBefore = journal()?.at, r = await api(path, "POST"); lastApply = { status: r.status, j: r.j };
+  const before = pidNow(), atBefore = journal()?.at, r = path.endsWith("apply") ? await applyNow() : await api(path, "POST"); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
   // The condition: the journal says `want`, and a new server process answers. It ends at once on another outcome (this
   // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
@@ -125,6 +127,7 @@ try {
   const st = cli("start", "-d"); pids.add(pidNow());
   // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
   if (st.code !== 0) throw new Error(`the install did not start (${st.ms} ms): ${st.out} | server.log: ${read(join(STATE, "server.log")).slice(-1500) || "(empty)"}`);
+  { const again = cli("start", "-d"); check("a start while APAD runs says so, without a path inside its folder", again.code === 0 && /^apad: already running \(pid \d+\)\s*$/.test(again.out), `${again.code} ${again.out.replace(/token=[^\s"]+/g, "token=…")}`); }
   const P0 = personalTree(), T0 = tree(A);
 
   // ---- newer versions ----
@@ -156,6 +159,17 @@ try {
   // ---- stage + verify ----
   const s1 = await api("/api/update/stage", "POST", { source: B });
   check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
+  { // the page shows one staged copy; another one is staged before its Restart to update arrives
+    const shown = s1.j.staged.id, again = await api("/api/update/stage", "POST", { source: B }), none = journal(), p0 = pidNow();
+    const other = await api("/api/update/apply", "POST", { id: shown }), bare = await api("/api/update/apply", "POST");
+    check("Restart to update for a staged copy that is no longer the one ready (or that names none) is refused in plain words, and nothing is started", again.status === 200 && again.j.staged.id !== shown && other.status === 409 && /^The version that was ready has been replaced in the meantime, so nothing was changed\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error)
+      && JSON.stringify(journal()) === JSON.stringify(none) && pidNow() === p0, `${said(other)} | ${said(bare)} | journal ${journal()?.state ?? "none"}`);
+  }
+  { // what the staged version is to the running one, from the two lists of program files
+    const R = (await import("../server/update-core")).relation, d = (version: string, committed = "") => ({ version, committed });
+    const got = [R(d("2026-01-02 aaaaaaa"), d("2026-01-02 aaaaaaa")), R(d("2026-01-02 aaaaaaa"), d("2026-01-01 bbbbbbb")), R(d("2026-01-02 aaaaaaa"), d("2026-01-03 bbbbbbb")), R(d("2026-01-02 a", "2026-01-02T10:00:00Z"), d("2026-01-02 b", "2026-01-02T09:00:00Z")), R(d("2026-01-02 a"), d("2026-01-02 b")), R(d("unknown"), d("unknown")), R(null, d("2026-01-02 a"))];
+    check("the staged version against the running one: same, older, newer, older within a day by its time, and not told when it is not known", JSON.stringify(got) === JSON.stringify(["same", "older", "newer", "older", null, null, null]), JSON.stringify(got));
+  }
   check("stage: nothing of the install changed yet", diff(T0, tree(A)).length === 0, diff(T0, tree(A)).join(", "));
   if (WIN) check("windows: the staged files carry no mark of the web (byte copy)", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(U, "staging", ...f.split("/")))));
 
@@ -240,6 +254,24 @@ try {
   const ok5 = await restartVia("/api/update/apply", "done");
   check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }).slice(0, 1500));
 
+  // ---- a folder the user may not write in → rolled back, with that reason and not "in use"; Retry once it is writable ----
+  if (WIN || process.getuid!() !== 0) { // root may write everywhere
+    const back = await restartVia("/api/update/undo", "undone"); await api("/api/update/stage", "POST", { source: B });
+    const web = join(A, "web"), TW = tree(A), acl = (...a: string[]) => Bun.spawnSync(["icacls", web, ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any).exitCode === 0;
+    const lock = () => (WIN ? acl("/deny", "*S-1-1-0:(OI)(CI)(WD,AD,DE,DC)") : (chmodSync(web, 0o555), true)), free = () => (WIN ? acl("/remove:d", "*S-1-1-0") : (chmodSync(web, 0o755), true));
+    const set = lock(); let okR = false, note: any = null, freed = false;
+    try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }
+    const want = "web/index.html cannot be replaced: the folder web is read-only for your user. Open the properties of the folder web in " + (WIN ? "File Explorer" : "your file manager") + " and allow your user to change it, then choose Retry.";
+    check("a folder of the program the user may not write in: rolled back, the file named with that reason (never \"in use\"), Retry offered", back && set && okR && note?.file === held && note?.error === want && note.retry === true && note.cause === "environment" && diff(TW, tree(A), true).length === 0, JSON.stringify({ back, set, okR, note, apply: okR ? null : lastApply, diff: diff(TW, tree(A), true) }));
+    const okW = await restartVia("/api/update/apply", "done");
+    check("Retry once the folder is writable: the update goes in", freed && okW && diff(tree(B), tree(A)).length === 0, JSON.stringify({ freed, okW, apply: okW ? null : lastApply }));
+    // the same codes stand for both on Windows: the evidence decides
+    const SWo = await import("./swap"), f = join(A, held), err = (code: string) => Object.assign(new Error("test"), { code });
+    const o = [SWo.obstacle(err("EBUSY"), f, held), SWo.obstacle(err("EPERM"), f, held), SWo.obstacle(err("ENOSPC"), f, held)];
+    check("an error code alone is no reason: busy = in use; refused, though the folder and the file can be written = in use on Windows, the error itself elsewhere; another code stays itself",
+      o[0] instanceof SWo.Locked && (WIN ? o[1] instanceof SWo.Locked : (o[1] as any).code === "EPERM") && (o[2] as any).code === "ENOSPC" && !readdirSync(web).some((n) => n.startsWith(".apad-write-test")), o.map(String).join(" | "));
+  }
+
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
     const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
@@ -289,7 +321,7 @@ try {
       const cutsSaid = () => read(join(U, "swap.log")).split("the test cut it after alive").length - 1, cuts0 = cutsSaid(); // the swapper says so just before its exit
       const now = c === "cut:alive-now", atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, now ? "cut:alive linger" : c);
       // a planted cut is waited out (a user's restart comes later), except in cut:alive-now: there only until the swapper says it ends
-      const ap = await api("/api/update/apply", "POST"), apWho = ap.status === 200 ? "" : ` (swapper ${whoIs(Number(journal()?.swapPid) || 0)})`; const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
+      const ap = await applyNow(), apWho = ap.status === 200 ? "" : ` (swapper ${whoIs(Number(journal()?.swapPid) || 0)})`; const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
       const jAfter = journal()?.state; let busyDead = false, busyWho = ""; try { busyDead = (await (now ? api("/api/update/core") : coreSettled())).j.busy === true; if (busyDead && !now) busyWho = whoIs(Number(journal()?.swapPid) || 0); } catch {}
       rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
       const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
@@ -319,7 +351,7 @@ try {
       };
       const atDone = async (secs: number) => { // an update applied; back at the instant it is recorded done
         const next = version() === "test-X" ? Y : X; const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowclean:${secs}`);
-        const old = journal()?.at, ap = await api("/api/update/apply", "POST");
+        const old = journal()?.at, ap = await applyNow();
         const done = await until(() => { const j = journal(); return j?.state === "done" && j.at !== old; }, WIN ? 200000 : 60000);
         if (sg.status !== 200 || ap.status !== 200 || !done) worst.push(`setup (${secs} s): stage ${said(sg)} apply ${said(ap)} done ${done} ${swapper()}`);
         return version() === "test-X" ? Y : X; // what to stage now
@@ -355,7 +387,7 @@ try {
     { const worst: string[] = [];
       for (const [secs, wait] of [[5, 60000], [12, 2000]] as const) {
         const next = version() === "test-X" ? Y : X, want = version() === "test-X" ? "test-Y" : "test-X", was = journal()?.at, sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowswap:${secs}`);
-        const ap = await api("/api/update/apply", "POST"), half = await until(() => { const j = journal(); return !!j && j.at !== was && j.state === "swapping" && j.steps.length > 0; }, WIN ? 150000 : 30000);
+        const ap = await applyNow(), half = await until(() => { const j = journal(); return !!j && j.at !== was && j.state === "swapping" && j.steps.length > 0; }, WIN ? 150000 : 30000);
         env.APAD_TEST_RECOVER_WAIT_MS = String(wait); const s = Bun.spawn([process.execPath, join(A, "server", "cli.ts"), "start", "-d"], { cwd: base, env, stdout: "pipe", stderr: "pipe", windowsHide: true } as any) as any;
         const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS;
         const done = await until(() => journal()?.state === "done", WIN ? 200000 : 60000); await swapGone(); rmSync(cutFile, { force: true }); pids.add(pidNow());

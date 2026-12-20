@@ -468,9 +468,16 @@ async function greenProblem(): Promise<string | null> {
 }
 const PLAIN_COPY_UPDATE = "This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.";
 const LEGACY_NOTE = "Your personal files move into the PERSONAL folder the next time APAD starts after Stop or after this computer restarts.";
-/** The result of the last update / undo, until the user has seen it. */
+/** The result of the last update / undo, until the user has seen it. `retry`: the version that did not go in is still ready. */
 function updateNote() {
-  try { const l = updateCore.status().last; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? l : null; } catch { return null; }
+  try { const s = updateCore.status(), l = s.last; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? { ...l, canUndo: s.canUndo, retry: l.state === "rolledback" && !!s.staged } : null; } catch { return null; }
+}
+/** This server may be the new version itself, answering a moment before the swapper records the update as done: the pages
+ *  already open are told the result then. */
+function tellUpdateResult() {
+  try { if (!updateCore.status().busy || updateNote()) return; } catch { return; }
+  const ask = () => { const n = updateNote(); if (n) broadcast({ type: "config", info: configInfo() }); else if (updateCore.status().busy) setTimeout(ask, 300); };
+  setTimeout(ask, 300);
 }
 function configInfo() {
   const mig = migrationInfo();
@@ -1315,7 +1322,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   if ((p === "/api/update/apply" || p === "/api/update/undo") && req.method === "POST") {
     const U = updateCore;
     await U.waitFinished(APAD_DIR); // a finished update's swapper still tidies up; whatever is then in the way, apply/undo say
-    const why = p.endsWith("apply") ? U.apply(args, process.pid) : U.undo(args, process.pid);
+    const id = p.endsWith("apply") ? (await body(req))?.id : undefined; // the staged copy the user was shown
+    const why = p.endsWith("apply") ? U.apply(args, process.pid, APAD_DIR, typeof id === "string" ? id : undefined) : U.undo(args, process.pid);
     if (why) return json({ error: why }, 409);
     setTimeout(() => shutdown(p.endsWith("apply") ? "update" : "undo last update"), 300); // as Restart does: sessions end resumable
     return json({ ok: true });
@@ -1544,6 +1552,7 @@ writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
   // G10: put back for APAD's own reason, or for an error code (the attribution decides: this computer's, or not known)
   try { const l = updateCore.status().last; if (l?.state === "rolledback" && (l.cause === "apad" || l.cause === "errno") && faults.once(`update ${l.at}`)) noteFault(plainFault("update", l.error ?? "the update was put back", "Unknown", { errno: l.errno ?? "" })); } catch {}
   if (TEST_FAULT === "uncaught") setTimeout(testFaultThrow, 500);
+  tellUpdateResult();
 }
 for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}
 writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });

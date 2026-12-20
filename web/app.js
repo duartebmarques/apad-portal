@@ -30,8 +30,10 @@
     refresh();
   });
 
+  const NOT_ANSWERING = "APAD is not answering. If it is restarting, try again in a moment.";
   async function api(path, opts = {}) {
-    const r = await fetch(path, { ...opts, headers: { "authorization": "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } });
+    const r = await fetch(path, { ...opts, headers: { "authorization": "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } })
+      .catch((e) => { throw e instanceof TypeError ? new TypeError(NOT_ANSWERING) : e; }); // the browser's own words ("Failed to fetch") are never shown
     if (r.status === 401) {
       try { if (tokenSaved) localStorage.removeItem("apad.token"); } catch {}
       tokenSaved = false;
@@ -1036,13 +1038,21 @@
   let actionNote = null;
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
-  function topnote(html, actions, kind) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
-    const n = $("topnote");
-    if (!html) { n.hidden = true; n.replaceChildren(); placeGetStarted(); return; }
+  function topnote(html, actions, kind) { note($("topnote"), html, actions, kind); }
+  function note(n, html, actions, kind) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
+    if (!html) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
     n.innerHTML = `<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
-    placeGetStarted();
+    placeNotes();
+  }
+  // D60 update core: the result of the last update / undo, in a place of its own above every other notice, until OK
+  function renderUpdateNote() {
+    const u = info.update; if (!u) { note($("updnote"), ""); return; }
+    const ok = { label: "OK", quiet: u.state === "rolledback", run: async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; renderUpdateNote(); } };
+    if (u.state === "done") note($("updnote"), `APAD was updated to version ${esc(u.version)}.`, [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])]);
+    else if (u.state === "undone") note($("updnote"), `The last update was undone: APAD is back on version ${esc(u.version)}.`, [ok]);
+    else note($("updnote"), esc(u.error || "Update failed; the previous version is back."), [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok], "bad");
   }
   // ---- R12: Get started checklist (Claude Code installed → signed in → settings), live, re-checks itself ----
   function renderGetStarted() {
@@ -1091,10 +1101,12 @@
       return;
     }
     g.hidden = false;
-    placeGetStarted();
+    placeNotes();
   }
   let gsOpen = false;
-  function placeGetStarted() { const t = $("topnote"); $("getstarted").style.top = (t.hidden ? 6 : t.offsetTop + t.offsetHeight + 8) + "px"; } // stack under the top note
+  /** the update's result, the top note and Get started, one under the other (placed again when one changes its height) */
+  function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; } }
+  { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
     info = i || {};
@@ -1105,6 +1117,7 @@
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
     renderGetStarted();
+    renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
     if (info.restartFailed) {
       topnote(esc(info.restartFailed), [], "bad");
@@ -1125,12 +1138,6 @@
     } else if (info.claude && info.claude.hud && info.claude.hud.installedNote && info.claude.hud.state === "ok") {
       const seen = async () => { try { await api("/api/hud/seen", { method: "POST" }); } catch {} info.claude.hud.installedNote = false; setInfo(info); };
       topnote("APAD installed Claude HUD, the status bar that shows your usage. New sessions show it.", [{ label: "OK", run: seen }, { label: "Undo", quiet: true, run: async () => { await seen(); hudAction("undo"); } }]);
-    } else if (info.update) {
-      // D60 update core: the result of the last update / undo, said once, until OK
-      const u = info.update, seen = async () => { try { await api("/api/update/seen", { method: "POST" }); } catch {} info.update = null; setInfo(info); };
-      if (u.state === "done") topnote(`APAD was updated to version ${esc(u.version)}.`, [{ label: "OK", run: seen }, { label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }]);
-      else if (u.state === "undone") topnote(`The last update was undone: APAD is back on version ${esc(u.version)}.`, [{ label: "OK", run: seen }]);
-      else topnote(esc(u.error || "Update failed; the previous version is back."), [{ label: "OK", quiet: true, run: seen }, ...(u.file ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : [])], "bad");
     } else if (info.migration && info.migration.length) {
       // D60: an old folder's personal files were moved into PERSONAL by the launcher — said once, until OK
       topnote(info.migration.map(esc).join("<br>"), [{ label: "OK", run: async () => { try { await api("/api/migration/seen", { method: "POST" }); } catch {} info.migration = null; setInfo(info); } }]);
@@ -2211,12 +2218,37 @@
   $("hud-undo").onclick = async () => { if (await ask("Undo the last Claude HUD change? APAD puts back what it changed.", "Undo the change")) hudAction("undo"); };
   $("hud-go").onclick = () => { const h = hudShown; if (!h) return; const adjust = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice") && h.reasons[0] !== "choice"); hudAction(adjust ? "adjust" : "install", adjust ? { plan: h.plan } : {}); };
   // D60 update core: Update from a folder… → the new version is copied and checked → Restart to update; Undo last update
+  // The question names the version and says when it is the running or an older one; the staged copy it named goes along,
+  // and the server refuses when another one is ready by then.
+  const verName = (v) => (v && v !== "unknown" ? `version ${v}` : "");
+  let updating = 0; // since when this page waits for the server an update or undo starts
+  const alivePid = async () => { try { const r = await fetch("/api/alive", { cache: "no-store" }); return r.ok ? (await r.json()).pid : 0; } catch { return 0; } };
   async function updateCoreGo(what) {
     const live = lastSessions.filter((s) => s.running).length;
-    const q = what === "undo" ? "Undo the last update? APAD puts the previous program files back and restarts." : "Restart APAD now to put the new version in place?";
-    if (!(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, what === "undo" ? "Go back" : "Restart to update"))) return;
-    try { await api(`/api/update/${what}`, { method: "POST" }); topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment."); setTimeout(() => location.reload(), 6000); }
-    catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); }
+    const fail = (e) => { if (e.message === "unauthorized") return; $("menu").close(); loadUpdateCore();
+      topnote(esc(e.message), [...(what === "apply" && e.status === 409 && s ? [{ label: "Restart to update", run: () => { setInfo(info); updateCoreGo("apply"); } }] : []), { label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); };
+    let c, s; try { c = await api("/api/update/core"); s = c.staged; } catch (e) { fail(e); return; }
+    const to = s && verName(s.version), back = c.last && verName(c.last.fromVersion);
+    const q = what === "undo" ? `Undo the last update? APAD puts ${back || "the previous version"} back and restarts.`
+      : !s ? "" // nothing is ready any more: the server says why, without a question first
+      : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to put the older version in place?`
+      : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put it in place again? That repairs its program files.`
+      : `Restart APAD now to put ${to || "the new version"} in place?`;
+    if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, what === "undo" ? "Go back" : s.relation === "older" ? "Put the older version in" : s.relation === "same" ? "Put it in again" : "Restart to update"))) return;
+    const old = await alivePid();
+    try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify(s && what === "apply" ? { id: s.id } : {}) }); } catch (e) { fail(e); return; }
+    $("menu").close(); info.update = null; renderUpdateNote(); updating = Date.now();
+    topnote(what === "undo" ? "Undoing the last update… APAD restarts in a moment." : "Updating… APAD restarts in a moment.");
+    // loaded again as soon as another server answers (the new version, or the previous one put back), never before
+    const back2 = async () => { const p = await alivePid(); if (p && p !== old) location.reload(); else setTimeout(back2, 500); };
+    setTimeout(back2, 500);
+  }
+  function stagedText({ staged: s, version }) {
+    const files = `${s.changed} changed, ${s.added} new, ${s.removed} removed files`;
+    if (s.relation === "same") return s.changed + s.added + s.removed ? `Version ${s.version} is the version this APAD already is, but some program files differ (${files}). Restart to update puts them right.`
+      : `Version ${s.version} is the version this APAD already is, with the same program files: there is nothing to update.`;
+    if (s.relation === "older") return `Version ${s.version} is older than this APAD (version ${version}). Restart to update puts the older version in place (${files}).`;
+    return `Version ${s.version} is ready (${files}). Restart to update.`;
   }
   let updBusy = 0, updWait = false;
   const updAgain = () => { clearTimeout(updBusy); if (updWait && !$("updf-form").hidden) updBusy = setTimeout(loadUpdateCore, 2000); };
@@ -2224,7 +2256,7 @@
     try {
       const c = await api("/api/update/core");
       if (c.source && !$("updf-source").value) $("updf-source").value = c.source;
-      $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = `Version ${c.staged.version} is ready (${c.staged.changed} changed, ${c.staged.added} new, ${c.staged.removed} removed files). Restart to update.`;
+      $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = stagedText(c);
       $("upd-undo").hidden = !c.canUndo; $("upd-apply").hidden = !c.staged;
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");
@@ -2270,7 +2302,7 @@
       releaseOffered = v;
       $("nav-update").textContent = `version ${v} is available`;
       const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
-      if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
+      if (r.core && r.core.staged && r.core.staged.version === v) { if (!(info.update && info.update.retry)) actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
       actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download and check", run: async () => {
         topnote("Downloading and checking the new version…");
         try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), restart); }
@@ -2390,8 +2422,10 @@
       if (events !== sock) return;
       events = null;
       $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage();
-      clearTimeout(offlineHelp); offlineHelp = setTimeout(() => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return; offlineNote = true;
-        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
+      clearTimeout(offlineHelp); const help = () => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return;
+        if (updating && Date.now() - updating < 180000) { offlineHelp = setTimeout(help, 5000); return; } // an update is being put in place: that takes longer than a restart
+        offlineNote = true;
+        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }; offlineHelp = setTimeout(help, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
       clearTimeout(eventsRetry);
       eventsRetry = setTimeout(() => refresh(), 2000);
     };

@@ -128,16 +128,16 @@ async function takeLock(ms = 30000): Promise<(() => void) | null> {
 
 async function cmdStart(a: string[]): Promise<number> {
   const r0 = await running();
-  if (r0) { say(`apad: already running (pid ${r0.pid}) — login URL in ${rel(join(r0.state, "url"))}`); return 0; }
+  if (r0) { say(`apad: already running (pid ${r0.pid})`); return 0; }
   const bad = ensurePersonal(APAD_DIR); if (bad) { say(`apad: FAIL — ${bad}`); return 1; }
   const release = await takeLock();
   if (!release) { const r = await running(); if (r) { say(`apad: already running (pid ${r.pid})`); return 0; } say("apad: FAIL — another APAD launcher keeps this folder busy; try again in a minute"); return 1; }
   let fg: Bun.Subprocess | null = null;
   try {
     const r = await running(); // another launcher started it while this one waited
-    if (r) { say(`apad: already running (pid ${r.pid}) — login URL in ${rel(join(r.state, "url"))}`); return 0; }
+    if (r) { say(`apad: already running (pid ${r.pid})`); return 0; }
     const hold = await recoverUpdate(), r2 = await running(); // the swap waited for has started the server itself
-    if (r2) { say(`apad: already running (pid ${r2.pid}) — login URL in ${rel(join(r2.state, "url"))}`); return 0; }
+    if (r2) { say(`apad: already running (pid ${r2.pid})`); return 0; }
     if (hold) { say(`apad: ${hold}`); return 1; }
     await finishHandover(); migrate();
     const sw = switchRuntime();
