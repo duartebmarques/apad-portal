@@ -201,7 +201,7 @@ try {
     rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${P.unrelated}-${Date.now()}-00aa00aa`), ""); word(`askby:${slow}`);
     const l4 = SW.takeStageLock(D) as any; word(""); if (!rel(l4)) bad.push(`a slow first try: ${l4?.error ? `error ${l4.error.message}` : "held"}`); rel(l4)?.();
     // a lock nobody can take (its dead owner's entry cannot be deleted): an error after a bounded wait, and the server answers meanwhile
-    reset("none", SWAPPERS.ended, false); put(join(LOCK, `${P.dead}-${Date.now()}-00bb00bb`, "x"), ""); let gap = 0, last = performance.now(); const tick = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 20);
+    reset("none", SWAPPERS.ended, false); put(join(LOCK, `${P.dead}-${Date.now()}-00bb00bb`, "x"), ""); await core.waitFinished(D, 5000); /* the dead owner's number may be another program's by now: who it is has been asked first */ let gap = 0, last = performance.now(); const tick = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 20);
     const t5 = Date.now(), s5 = await core.stage(src, D), ms5 = Date.now() - t5; await Bun.sleep(60); clearInterval(tick); rmSync(LOCK, { recursive: true, force: true });
     if (s5.ok || !/^APAD could not write in its own update folder/.test(s5.error ?? "") || ms5 > 12000 || gap > 700) bad.push(`a lock nobody can take: ${s5.error ?? "ok"} after ${ms5} ms, the event loop held up for ${Math.round(gap)} ms`);
     check("staging lock: a live server of this folder keeps it, an owner that ended or whose pid is another's loses it; a lock that cannot be written is said as that and recorded as a fault", bad.length === 0, bad.join(" || ")); }

@@ -1022,7 +1022,7 @@ async function m4m5() {
   const H = () => ({ authorization: `Bearer ${s.token}`, "content-type": "application/json" });
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H() })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H(), body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
-  const view = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("ARGV:"); await v.close(); return v; };
+  const view = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.see("ARGV:", 20_000); await v.close(); return v; };
 
   // helper: argv, cwd, single instance
   const h1 = await post("/api/helper", { cols: 100, rows: 30 });

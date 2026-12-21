@@ -8,7 +8,7 @@ Checks on GitHub: each pull request and each push to `main` runs the leak guard 
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
-In flight (started, not finished; with its task file): the intermittent rules-update failures on hosted Windows (KNOWN_ISSUES), evidence on branch diag/rules-scan; fix of the cause found (a reused process number) on branch fix/rules-pid-reuse, here and in the playbook.
+In flight (started, not finished; with its task file): none. The intermittent rules-update failures on hosted Windows are fixed (a dead process's number reused by another program; hosted repeat of the whole selftest: 0 of 16 with a rules-update failure), not released yet.
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
 Next: agent/ideas/BACKLOG.md; the intermittent checks in KNOWN_ISSUES name their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
