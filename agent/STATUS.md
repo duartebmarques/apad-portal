@@ -8,7 +8,7 @@ Checks on GitHub: each pull request and each push to `main` runs the leak guard 
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
-In flight (started, not finished; with its task file): D127 (review on a token-only portable APAD) shipped as pre-release v2026.12.21-b334eeb (Linux selftest 1138/1138, hosted checks green); next: the full Windows run, then a regular release. the intermittent rules-update failures on hosted Windows (KNOWN_ISSUES), evidence on branch diag/rules-scan.
+In flight (started, not finished; with its task file): D127 (review on a token-only portable APAD): pre-release v2026.12.21-b334eeb; since then only conversations get the token (facbdd8); next: the full Windows run on facbdd8, then `./apad release`. Playbook `bin/run-checks` + TK7, TK8 (slow checks with no agent waiting): on its master once its hosted check is green; next: move the pointer after the release. the intermittent rules-update failures on hosted Windows (KNOWN_ISSUES), evidence on branch diag/rules-scan.
 Open: private notes: portal pages, timers and settings, the keep-both merge rule (D101) · a commit gate and project health line for projects made with APAD
 Next: agent/ideas/BACKLOG.md; the intermittent checks in KNOWN_ISSUES name their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
