@@ -278,9 +278,9 @@ export class Session {
     }
     if (this.meta.rc?.on && this.meta.rc.machineLogin) delete env.CLAUDE_CODE_OAUTH_TOKEN; // D113
     // D127: Claude Code hides its token from the processes it starts; the playbook's reviewer gets it under this name.
-    // Here and not in childEnv: plugin commands, the usage check and the probes must not carry it
+    // Here and not in childEnv: plugin commands, the usage check and the probes must not carry it, nor a portal task (installers)
     const token = env.CLAUDE_CODE_OAUTH_TOKEN;
-    if (token) env.PLAYBOOK_REVIEW_SIGNIN_TOKEN = token;
+    if (token && this.meta.mode !== "task") env.PLAYBOOK_REVIEW_SIGNIN_TOKEN = token;
     return env;
   }
 

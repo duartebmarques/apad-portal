@@ -512,7 +512,11 @@ async function m2m3() {
   const { childEnv: ce } = await import(join(APAD_DIR, "server", "sessions.ts"));
   { const k = ce({ apiKey: "sk-test", oauthToken: "", configDir: "" } as any), o = ce({ apiKey: "", oauthToken: "tok", configDir: "" } as any);
     check("D127: what is not a session (plugin commands, usage check, probes) never gets the sign-in token under the reviewer's name",
-      o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && ![k, o].some((e) => "PLAYBOOK_REVIEW_SIGNIN_TOKEN" in e)); }
+      o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && ![k, o].some((e) => "PLAYBOOK_REVIEW_SIGNIN_TOKEN" in e));
+    const { Session: SX } = await import(join(APAD_DIR, "server", "sessions.ts")), ud = join(tmp, "d127"), T = { apiKey: "", oauthToken: "tok", configDir: join(tmp, "d127-none") } as any;
+    const has = (meta: any, cfg = T) => (SX.prototype as any).envFor.call({ id: "d127", meta: { path: tmp, ...meta }, mgr: { usageDir: ud, faultDirs: new Set() } }, cfg).PLAYBOOK_REVIEW_SIGNIN_TOKEN === "tok";
+    const got = [has({ mode: "new" }), has({ mode: "resume" }), has({ mode: "task" }), has({ mode: "new", rc: { on: true, machineLogin: true } }), has({ mode: "new" }, { ...T, apiKey: "sk-test" })];
+    check("D127: conversations get the token under the reviewer's name; portal tasks, Remote Control on the machine login and API-key sessions do not", got.join() === "true,true,false,false,false", got.join()); }
   const capDir = join(tmp, "cap dir ü 日本"); mkdirSync(capDir, { recursive: true });
   const id = "11111111-2222-4333-8444-555555555555", capFile = join(capDir, `${id}.json`);
   const feed = '{"session_id":"x","model":{"display_name":"abc 日本"}}\n';
