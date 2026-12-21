@@ -56,7 +56,7 @@ const PATH_RULES: [string, RegExp][] = [
   ["P10", /(^|\/)(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|[^/]+\.(pem|key))$/i], // QJ-06: private key files (not the .pub half)
 ];
 const R5 = /^\s*[-*+]\s*(?:oauth_token|api_key|access_token|token)\s*:\s*(\S{8,})/i;
-const R6 = /(?:CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*[=:]\s*['"]?([^\s'"$]{20,})/g;
+const R6 = /(?:CLAUDE_CODE_OAUTH_TOKEN|PLAYBOOK_REVIEW_SIGNIN_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*[=:]\s*['"]?([^\s'"$]{20,})/g;
 // QJ-06: an HTTP auth header with its value (20+), and APAD's secret keys in JSON / quoted form (`"api_key": "…"`, 8+)
 const R8 = /\bauthorization["'`]?\s*[:=]\s*["'`]?Bearer\s+([A-Za-z0-9._~+/-]{20,}=*)/gi;
 const R9 = /(?:["']?\b(?:oauth_token|api_key|access_token|github_token)\b["']?|["']token["'])\s*[:=]\s*["']([^"'\s$`{}]{8,})["']/gi;

@@ -197,7 +197,7 @@ writeFileSync(script, [
   'echo "READY"',
   'while IFS= read -r l; do',
   `  printf '%s %s\\n' "$$" "$l" >> '${scriptIn.replace(/\\/g, "/")}'`,
-  `  case "$l" in creds) echo "CREDS:\${CLAUDE_CODE_OAUTH_TOKEN:-none}|\${ANTHROPIC_API_KEY:-none}|\${ANTHROPIC_AUTH_TOKEN:-none}";; umask) echo "UMASK:$(umask)";; env) tr '\\0' '\\n' < /proc/$$/environ | grep -E '^(PWD|OLDPWD)=' | sed 's/^/ENV:/'; echo ENV_END;; size) echo "SIZE:$(stty size)";; modes) printf '\\033[?2004h'; head -c 9000 /dev/zero | tr '\\0' x; echo; echo FLOOD_END;; quit) exit 7;; *) echo "echo:$l";; esac`,
+  `  case "$l" in creds) echo "HANDOFF:\${PLAYBOOK_REVIEW_SIGNIN_TOKEN:-none}"; echo "CREDS:\${CLAUDE_CODE_OAUTH_TOKEN:-none}|\${ANTHROPIC_API_KEY:-none}|\${ANTHROPIC_AUTH_TOKEN:-none}";; umask) echo "UMASK:$(umask)";; env) tr '\\0' '\\n' < /proc/$$/environ | grep -E '^(PWD|OLDPWD)=' | sed 's/^/ENV:/'; echo ENV_END;; size) echo "SIZE:$(stty size)";; modes) printf '\\033[?2004h'; head -c 9000 /dev/zero | tr '\\0' x; echo; echo FLOOD_END;; quit) exit 7;; *) echo "echo:$l";; esac`,
   'done',
 ].join("\n"));
 let cfgN = 0;
@@ -511,8 +511,8 @@ async function m2m3() {
     : [["sh", (c) => ["sh", "-c", c]]];
   const { childEnv: ce } = await import(join(APAD_DIR, "server", "sessions.ts"));
   { const k = ce({ apiKey: "sk-test", oauthToken: "", configDir: "" } as any), o = ce({ apiKey: "", oauthToken: "tok", configDir: "" } as any);
-    check("D127: a portable sign-in token is also handed to the playbook's reviewer (PLAYBOOK_REVIEW_SIGNIN_TOKEN); an API key is not",
-      o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && o.PLAYBOOK_REVIEW_SIGNIN_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && k.PLAYBOOK_REVIEW_SIGNIN_TOKEN === undefined); }
+    check("D127: what is not a session (plugin commands, usage check, probes) never gets the sign-in token under the reviewer's name",
+      o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && ![k, o].some((e) => "PLAYBOOK_REVIEW_SIGNIN_TOKEN" in e)); }
   const capDir = join(tmp, "cap dir ü 日本"); mkdirSync(capDir, { recursive: true });
   const id = "11111111-2222-4333-8444-555555555555", capFile = join(capDir, `${id}.json`);
   const feed = '{"session_id":"x","model":{"display_name":"abc 日本"}}\n';
@@ -1831,6 +1831,7 @@ async function tok() {
   const cmdline = WINS ? "" : readFileSync(`/proc/${se.pid}/cmdline`, "utf8"); // Windows: the token is never an argument either (same code path)
   await v.close();
   check("oauth_token from the config → CLAUDE_CODE_OAUTH_TOKEN in the session; inherited API key/auth/oauth stripped; not in argv", v.text.includes(`CREDS:${T}|none|none`) && !cmdline.includes(T), !up.ok ? `the session did not start: ${up.seen}` : !cr.ok ? cr.seen : v.text.match(/CREDS:\S+/)?.[0] ?? "");
+  check("D127: the session also has the token as PLAYBOOK_REVIEW_SIGNIN_TOKEN, for the playbook's reviewer", v.text.includes(`HANDOFF:${T}`), v.text.match(/HANDOFF:\S+/)?.[0]?.slice(0, 14) ?? "no HANDOFF line");
   const info = JSON.stringify(await get("/api/info")) + JSON.stringify(await get("/api/sessions")) + JSON.stringify(await get("/api/secrets"));
   const u = await get("/api/usage"), sec = await get("/api/secrets");
   check("token never in /api/info, /api/sessions, /api/secrets (last 4 only); billing stays subscription", !info.includes(T) && !info.includes("FAKEtoken") && sec.oauth_token.set && sec.oauth_token.last4 === "1234" && u.billing === "subscription"
