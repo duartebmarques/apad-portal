@@ -19,4 +19,4 @@
 - [todo] Screen wording from the product pass: the empty home offers one clear first action; "roots" and "RC" said in plain words — first-run clarity.
 - [todo] Usage strip: show the time into the window that Claude Code now prints ("1h 45m of 5h") — pace at a glance.
 - [rejected] The playbook's main branch takes pull requests only — the maintainer's own sessions publish directly; pull requests are how other people's suggestions arrive. Still open as an idea: a development-clone mark so that a copy sessions load live refuses commits.
-- [todo] Playbook `bin/run-checks`: a check left running by a hard-killed run no longer holds its group, and the hosted run's warning annotations are not read (the OK line says so) — no two checks of a group together, DP11 in one command.
+- [todo] Playbook `bin/run-checks`: a check left running by a hard-killed run no longer holds its group, and the hosted run's warning annotations are not read (the OK line says so); the lines it shows of a failed hosted log are often passing checks that only mention FAIL: skip `ok` lines and show the verdict line first — no two checks of a group together, DP11 in one command.
