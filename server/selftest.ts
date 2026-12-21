@@ -1333,7 +1333,8 @@ async function m6() {
   await Bun.sleep(20); w(join(pC, "agent", "LEARNINGS.md"), "# L\n- more\n");
   writeCfg("## Playbook\n- playbook_sync: auto\n- playbook_sync_min_hours: 12\n");
   let autoOpen: any[] = [];
-  for (let i = 0; i < 60 && !(autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length; i++) await Bun.sleep(50);
+  // until it is open, stalls of this process apart: on a loaded Windows it opened after the 3 s this once waited (0/1)
+  for (const t0 = Date.now(), s0 = stallMs; !(autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length && Date.now() - t0 - (stallMs - s0) < 20000;) await Bun.sleep(50);
   for (const x of autoOpen as any[]) if (x.pid) spawnedPids.push(x.pid);
   for (const x of autoOpen as any[]) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: Hd });
   w(join(pA, "agent", "LEARNINGS.md"), "# L\n- even more\n");
