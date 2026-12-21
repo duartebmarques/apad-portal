@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-21
+Code review works again on a portable APAD that signs in with its own token.
+
+### Fixed
+- **Code review works on a portable APAD.** When APAD signs in with the token in its settings (no Claude sign-in saved on the computer), the review Claude runs during project work could not sign in; it now uses APAD's token.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-20
 APAD keeps the rules files of your projects up to date by itself, can report its own faults to its developer when you allow it, and says plainly how an update ended.
 

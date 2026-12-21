@@ -118,8 +118,11 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
   // Credentials come from the settings (PERSONAL/APAD.config.md) only: an inherited API key / auth token / OAuth token in the server's
   // own environment never reaches a session (it would silently change who pays, or whose plan is used).
   for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) del(k);
+  del("PLAYBOOK_REVIEW_SIGNIN_TOKEN");
   if (cfg.apiKey) env.ANTHROPIC_API_KEY = cfg.apiKey;
-  else if (cfg.oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = cfg.oauthToken; // portable subscription sign-in
+  else if (cfg.oauthToken) { // portable subscription sign-in; D127: Claude Code hides it from the processes it starts, so the
+    env.CLAUDE_CODE_OAUTH_TOKEN = cfg.oauthToken; env.PLAYBOOK_REVIEW_SIGNIN_TOKEN = cfg.oauthToken; // playbook's reviewer gets it under this name
+  }
   if (cfg.configDir) { del("CLAUDE_CONFIG_DIR"); env.CLAUDE_CONFIG_DIR = cfg.configDir; }
   { // E2E-11: Claude Code's official installer puts it in <home>/.local/bin, often not on PATH (Windows always says so):
     // appended (the user's own order wins), looked up now — an install made while APAD runs is reached at once
@@ -273,9 +276,9 @@ export class Session {
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
     if ((this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
       const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
-      if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      if (existsSync(join(dir, ".credentials.json"))) { delete env.CLAUDE_CODE_OAUTH_TOKEN; delete env.PLAYBOOK_REVIEW_SIGNIN_TOKEN; }
     }
-    if (this.meta.rc?.on && this.meta.rc.machineLogin) delete env.CLAUDE_CODE_OAUTH_TOKEN; // D113
+    if (this.meta.rc?.on && this.meta.rc.machineLogin) { delete env.CLAUDE_CODE_OAUTH_TOKEN; delete env.PLAYBOOK_REVIEW_SIGNIN_TOKEN; } // D113
     return env;
   }
 

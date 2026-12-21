@@ -510,6 +510,9 @@ async function m2m3() {
     ? [["PowerShell", (c) => ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", c]], ...(gitBash ? [["Git Bash", (c: string) => [gitBash, "-c", c]] as [string, (c: string) => string[]]] : [])]
     : [["sh", (c) => ["sh", "-c", c]]];
   const { childEnv: ce } = await import(join(APAD_DIR, "server", "sessions.ts"));
+  { const k = ce({ apiKey: "sk-test", oauthToken: "", configDir: "" } as any), o = ce({ apiKey: "", oauthToken: "tok", configDir: "" } as any);
+    check("D127: a portable sign-in token is also handed to the playbook's reviewer (PLAYBOOK_REVIEW_SIGNIN_TOKEN); an API key is not",
+      o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && o.PLAYBOOK_REVIEW_SIGNIN_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && k.PLAYBOOK_REVIEW_SIGNIN_TOKEN === undefined); }
   const capDir = join(tmp, "cap dir ü 日本"); mkdirSync(capDir, { recursive: true });
   const id = "11111111-2222-4333-8444-555555555555", capFile = join(capDir, `${id}.json`);
   const feed = '{"session_id":"x","model":{"display_name":"abc 日本"}}\n';
