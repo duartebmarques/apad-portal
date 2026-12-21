@@ -10,8 +10,9 @@ usage: python3 lock take <name> --limit SECS [--owner LABEL] [--pid PID] [--wait
 Locks folder: $PLAYBOOK_LOCK_DIR, else locks/ in the folder agentic-pipeline-playbook of the user's
 configuration folder (%APPDATA% on Windows, else $XDG_CONFIG_HOME, else .config in the home folder).
 A lock is a folder holding one file, named for its owner alone (<PID>-<start>-<random>), with one line
-`pid=<PID> start=<unix seconds> limit=<seconds> owner=<label>`. It is stale only when start + limit has passed
-AND process PID is not running; a stale lock counts as free, and so does an empty folder (what a release cut short
+`pid=<PID> start=<unix seconds> limit=<seconds> owner=<label> born=<mark of that process>`. It is stale only when start + limit has passed
+AND process PID is not running (one with another mark is another program that got the same number: Windows
+hands them out again at once; a lock without a mark goes by the number alone); a stale lock counts as free, and so does an empty folder (what a release cut short
 leaves). Each step is one operation of the file system with one winner, also where there are no hard links (exFAT):
   taken       the folder is written in full beside the lock, then renamed to its name: refused while a file is there;
   taken over  the stale owner's file is deleted by its own name, which no later owner has, then the empty folder;
@@ -94,6 +95,38 @@ def alive(pid):
     return True
 
 
+def born(pid):
+    """A mark of the process `pid` that no other process with its number has: its start as the system keeps it, never
+    compared with the clock (which can be set). "" when this system does not say."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32")
+            k.OpenProcess.restype, k.OpenProcess.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return ""
+            t = [wintypes.FILETIME() for _ in range(4)]
+            ok = k.GetProcessTimes(h, *map(ctypes.byref, t))
+            k.CloseHandle(h)
+            return str(t[0].dwHighDateTime * 2 ** 32 + t[0].dwLowDateTime) if ok else ""
+        if os.path.isdir("/proc/self"):
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+                return f.read().rpartition(")")[2].split()[19]
+        return "_".join(subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10,
+                                       env=dict(os.environ, LC_ALL="C", TZ="UTC")).stdout.split())
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return ""
+
+
+def runs(pid, mark):
+    """Does the process `pid` with this mark still run? Without a mark, or where none can be read now: any with that number."""
+    return alive(pid) and (not mark or (born(pid) or mark) == mark)
+
+
 OWNER = re.compile(r"^(\d+)-(\d+)-[0-9a-f]{16}$")   # the file in a lock's folder: <PID>-<start>-<random>
 WRITING = 10   # seconds an old-format file without a line may still be in the making: its taker wrote it after creating it
 
@@ -165,7 +198,7 @@ def judge(path, seen):
     except ValueError:
         pid, start, limit = 0, 0.0, 0.0   # malformed: treated as an old lock of a dead process
     age = time.time() - start
-    if age > limit and not alive(pid):
+    if age > limit and not runs(pid, f.get("born")):
         return "stale", f"{path} is stale (pid {pid} not running, {age:.0f}s > limit {limit:.0f}s)"
     return "held", f"{path} held by pid {pid} ({f.get('owner', '-')}) for {age:.0f}s of limit {limit:.0f}s"
 
@@ -256,12 +289,14 @@ def try_take(path, pid, limit, owner):
         return False, desc
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     sweep(path)
+    mark = born(pid)
+    mark = f" born={mark}" if mark else ""
     start, own = int(time.time()), f"{path}.new-{os.getpid()}-{secrets.token_hex(8)}"
     t0, tries = time.monotonic(), 0
     try:
         os.mkdir(own)
         with open(os.path.join(own, f"{pid}-{start}-{secrets.token_hex(8)}"), "x", encoding="utf-8") as fh:
-            fh.write(f"pid={pid} start={start} limit={int(limit)} owner={owner}\n")
+            fh.write(f"pid={pid} start={start} limit={int(limit)} owner={owner}{mark}\n")
         while True:
             try:
                 os.rename(own, path)   # the one step that takes the lock

@@ -32,6 +32,31 @@ export function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as any)?.code === "EPERM"; }
 }
 
+let created: ((pid: number) => string) | undefined;
+/** A mark of the process `pid` that no other process with its number has: its start as the system keeps it, never
+ *  compared with the clock (which can be set). The playbook's bin/lock writes the same mark. "" = this system does not say. */
+export function bornMark(pid: number): string {
+  try {
+    if (WIN) {
+      if (!created) {
+        const { dlopen, ptr } = require("bun:ffi") as any;
+        const k = dlopen("kernel32.dll", { OpenProcess: { args: ["u32", "i32", "u32"], returns: "u64" }, GetProcessTimes: { args: ["u64", "ptr", "ptr", "ptr", "ptr"], returns: "i32" }, CloseHandle: { args: ["u64"], returns: "i32" } }).symbols;
+        created = (p) => {
+          const h = k.OpenProcess(0x1000, 0, p); if (!h) return ""; // PROCESS_QUERY_LIMITED_INFORMATION
+          const t = [0, 1, 2, 3].map(() => new BigUint64Array(1));
+          try { return k.GetProcessTimes(h, ...t.map((x) => ptr(x))) ? String(t[0][0]) : ""; } finally { k.CloseHandle(h); }
+        };
+      }
+      return created(pid);
+    }
+    if (process.platform === "linux") { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" ")[19] ?? ""; }
+    return Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, stderr: "ignore", timeout: 10_000, windowsHide: true } as any).stdout.toString().trim().split(/\s+/).join("_");
+  } catch { return ""; }
+}
+/** Does the process `pid` with this mark still run? Numbers are handed out again, on Windows at once. Without a mark
+ *  (written by an older version), or where none can be read now: any process with that number. */
+export const stillRuns = (pid: number, mark?: string): boolean => alive(pid) && (!mark || (bornMark(pid) || mark) === mark);
+
 /** Linux: the process runs server/main.ts and its working folder is `dir` (the server chdirs into its APAD
  *  folder, and /proc/<pid>/cwd follows a rename — QF-05). Windows: answered over HTTP by the caller. */
 export function procIsServerIn(pid: number, dir: string): boolean | null {

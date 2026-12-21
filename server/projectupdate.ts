@@ -15,7 +15,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { pythonArgv, replaceFile, WIN } from "./os";
+import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
 import { guardEnv, NO_HOOKS, repoGuard } from "./gitsafe";
 import { testSwitch } from "./testswitch";
@@ -45,7 +45,7 @@ export interface LastUpdate {
 }
 /** An update or an Undo under way, written before its first change and removed once it is committed and recorded. */
 interface Pending {
-  kind: "update" | "undo"; backup: string; at: string; pid: number; how: "automatic" | "chosen"; take: string[]; planHash: string;
+  kind: "update" | "undo"; backup: string; at: string; pid: number; /** the mark of that process (os.ts bornMark) */ born?: string; how: "automatic" | "chosen"; take: string[]; planHash: string;
   /** the instruction file, its bytes' sha256 in the plan, and what keepOwnLines made of the tool's text (sha256) */
   instr: string | null; have: string | null; fixed?: string;
   /** the plan's items that write something or name a line */ items: Item[];
@@ -357,7 +357,6 @@ const manifestOf = (bdir: string): Manifest | null => { try { const m = JSON.par
 /** Write a file of APAD's own in one step; a write that fails leaves nothing behind. */
 function writeWhole(file: string, text: string) { const t = `${file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; try { writeFileSync(t, text, { mode: 0o600 }); replaceFile(t, file); } finally { rmSync(t, { force: true }); } }
 const saveManifest = (bdir: string, m: Manifest) => writeWhole(join(bdir, "update.json"), JSON.stringify(m, null, 1) + "\n");
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as any)?.code === "EPERM"; } };
 /** The file that holds the lock's line: the owner's file in the lock's folder, or the lock itself where an older playbook took it; null when nobody holds it. */
 export function lockFile(dir: string): string | null {
   const lk = join(dir, "agent", ".update-backup", "update.lock");
@@ -366,7 +365,8 @@ export function lockFile(dir: string): string | null {
 /** The tool's lock in the project, by its own rule: held while its process runs, and for 30 s after it was taken. */
 function lockHeld(dir: string): boolean {
   const f = lockFile(dir); let t: string; try { if (!f) return false; t = readFileSync(f, "utf8"); } catch { return false; }
-  return Date.now() / 1000 - (Number(t.match(/start=(\d+)/)?.[1]) || 0) <= 30 || alive(Number(t.match(/pid=(\d+)/)?.[1]) || -1);
+  const start = Number(t.match(/start=(\d+)/)?.[1]) || 0;
+  return Date.now() / 1000 - start <= 30 || stillRuns(Number(t.match(/pid=(\d+)/)?.[1]) || 0, t.match(/ born=(\S+)/)?.[1]);
 }
 
 // ---------------- the tool's words, made the page's ----------------
@@ -474,7 +474,7 @@ export class ProjectUpdates {
   record(dir: string): ProjRec { try { return loadRecs(this.recFile).projects[dir] ?? {}; } catch { return {}; } }
   private setRec(dir: string, f: (r: ProjRec) => void) { changeRecs(this.recFile, (all) => { f(all.projects[dir] ??= {}); }); }
   /** Write down an update or an Undo about to begin; false when one is under way already, or `ok` says no (judged under the lock). */
-  private claim(dir: string, q: Pending, ok: (r: ProjRec) => boolean = () => true): boolean { let got = false; this.setRec(dir, (r) => { if (!r.pending && ok(r)) { r.pending = q; got = true; } }); return got; }
+  private claim(dir: string, q: Pending, ok: (r: ProjRec) => boolean = () => true): boolean { let got = false; this.setRec(dir, (r) => { if (!r.pending && ok(r)) { r.pending = { ...q, born: bornMark(process.pid) }; got = true; } }); return got; }
   /** May APAD write in `dir` by itself right now? */
   private may(dir: string) { return this.auto() && this.still(dir); }
   private still(dir: string) { return this.o.listed?.(dir) ?? true; }
@@ -610,12 +610,12 @@ export class ProjectUpdates {
     let man = manifestOf(q.backup);
     if (!ran) {
       const age = Date.now() - Date.parse(q.since ?? q.at);
-      if (q.pid !== process.pid && alive(q.pid) && age < 180_000) return { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND };
+      if (q.pid !== process.pid && age < 180_000 && stillRuns(q.pid, q.born)) return { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND };
       if (lockHeld(dir) || (q.pid !== process.pid && !man && age < 10_000)) return stop("stopped", null); // its tool may still run, or be starting
       const op = gitOperation(dir); if (op) return stop("stopped", `the ${op.replace(/^A /, "")} in progress there is finished or cancelled`);
       if (this.o.busy?.(dir)) return stop("stopped", "the session there has finished its turn");
       if (q.pid !== process.pid) { // taken over by one process only
-        let got = false; this.setRec(dir, (r) => { const x = r.pending; if (x?.backup === q.backup && x.kind === q.kind && x.pid === q.pid) { x.pid = process.pid; x.since = new Date().toISOString(); got = true; } });
+        let got = false; this.setRec(dir, (r) => { const x = r.pending; if (x?.backup === q.backup && x.kind === q.kind && x.pid === q.pid) { x.pid = process.pid; x.born = bornMark(process.pid); x.since = new Date().toISOString(); got = true; } });
         if (!got) return { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND };
       }
     }

@@ -10,7 +10,7 @@ import { basename, join, resolve } from "node:path";
 import { lockFile, ProjectUpdates, stats, type Entry } from "../server/projectupdate";
 import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
-import { pythonArgv, quietNetSelf } from "../server/os";
+import { bornMark, pythonArgv, quietNetSelf } from "../server/os";
 import { testPort } from "./test-port";
 import { startTestServer } from "./test-server";
 if (process.argv[2] === "--one") {
@@ -29,7 +29,7 @@ const verbose = process.argv.includes("-v");
  *  on Windows); without it, all of them. */
 const PART = Number(process.argv[process.argv.indexOf("--part") + 1]) || 0, on = (k: number) => !PART || PART === k;
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} project-update: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 1200)}` : ""}`); };
+const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} project-update: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 4000)}` : ""}`); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pu-")));
 const GCFG = join(base, "gitconfig"), EMPTY = join(base, "gitconfig-empty");
 writeFileSync(GCFG, "[init]\n\tdefaultBranch = main\n[user]\n\tname = t\n\temail = t@example.invalid\n[core]\n\tautocrlf = false\n"); writeFileSync(EMPTY, "[init]\n\tdefaultBranch = main\n");
@@ -351,6 +351,19 @@ try {
       const st = g(d, "status", "--porcelain").out, w = await mk().refresh(proj(d), { auto: true }); aged(d);
       const e = await mk().refresh(proj(d), { auto: true });
       check("killed with only some files written: first waiting, said as APAD's own stopped update and not as the user's change; then put back and made whole, in one commit", st !== "" && w.state === "waiting" && w.cause === "stopped" && !w.unsaved.length && /was stopped part-way/.test(w.sentence ?? "") && ended(d, e, h), { st, w, e, now: g(d, "status", "--porcelain").out }); }
+    { // the killed server's and tool's numbers now belong to another program (Windows hands them out again at once)
+      const recs = join(base, "state", "project-updates.json"), d = mk2(), h = head(d);
+      kill(d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "2" }); aged(d);
+      const other = Bun.spawn([process.execPath, "-e", "setTimeout(()=>{},300000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      try {
+        const j = JSON.parse(txt(recs)), q = j.projects[d].pending, was = q.born, save = () => writeFileSync(recs, JSON.stringify(j)), pid = other.pid;
+        q.pid = pid; q.born = bornMark(pid); save(); const w = await mk().refresh(proj(d), { auto: true }); // that very process still runs
+        q.born = was; save(); const lk = lockFile(d)!, line = txt(lk), mark = line.match(/ born=(\S+)/)?.[1];
+        writeFileSync(lk, line.replace(/pid=\d+/, `pid=${pid}`)); renameSync(lk, join(lk, "..", basename(lk).replace(/^\d+/, String(pid))));
+        const e = await mk().refresh(proj(d), { auto: true });
+        check("killed, and its process number belongs to another program by now: the next start ends the update at once; the process that wrote it, still running, is waited for", !!was && !!mark && w.state === "waiting" && w.cause === "lock" && ended(d, e, h), { was, mark, w, e });
+      } finally { other.kill(); await other.exited; }
+    }
     for (const part of [false, true]) { // a file the user changed after the kill
       const d = mk2(); kill(d, "update", { APAD_TEST_RULES_CUT: "written", ...(part ? { UPDATE_PROJECT_TEST_EXIT_AFTER: "1" } : {}) }); aged(d);
       const f = join(d, "CLAUDE.md"); writeFileSync(f, Buffer.concat([read(f)!, Buffer.from("typed after the kill\n")])); const b = read(f)!, u0 = mk();

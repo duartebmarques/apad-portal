@@ -835,9 +835,15 @@ class Plan:
 # ---------------------------------------------------------------- writing
 def write_file(path, data):
     """Write through a temporary file next to it, keeping the file mode; raise OSError with a plain reason."""
-    d = os.path.dirname(path)
+    d, base = os.path.split(path)
     os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, ".%s.update-%d.tmp" % (os.path.basename(path), os.getpid()))
+    for n in os.listdir(d):  # left by a run killed while it wrote this file (the lock is held: no other run writes)
+        if n.startswith(".%s.update-" % base) and re.fullmatch(r"\d+\.tmp", n[len(base) + 9:]):
+            try:
+                os.remove(os.path.join(d, n))
+            except OSError:
+                pass
+    tmp = os.path.join(d, ".%s.update-%d.tmp" % (base, os.getpid()))
     try:
         with open(tmp, "wb") as fh:
             fh.write(data)
