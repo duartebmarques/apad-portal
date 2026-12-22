@@ -17,7 +17,9 @@
 // the server as not checked. This user's own (global and system) settings are trusted as the user's.
 // OS-neutral: the "no hooks" path is the only per-OS value.
 import { limit } from "./testswitch";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { WIN } from "./os";
 
 export const NO_HOOKS = WIN ? "NUL" : "/dev/null"; // a hooks path that is not a folder: no hook ever runs
@@ -58,6 +60,32 @@ function inRepo(dir: string): boolean {
   for (;;) { if (existsSync(join(d, ".git"))) return true; const u = dirname(d); if (u === d) return false; d = u; }
 }
 
+/** What a file holds now, as a mark to compare: "-" = not there; null = cannot be told (no plain file, over 1 MB, not
+ *  readable), which never counts as unchanged. */
+function markOf(file: string): string | null {
+  try { const s = statSync(file); if (!s.isFile() || s.size > 1_000_000) return null; return createHash("sha256").update(readFileSync(file)).digest("hex"); }
+  catch (e) { return /^(ENOENT|ENOTDIR)$/.test((e as any)?.code) ? "-" : null; }
+}
+/** Where git finds the repository of `dir`: every `.git` from here up, a linked one's target and its common folder. */
+function placeOf(dir: string): string | null {
+  const parts: string[] = [];
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    const g = join(d, ".git"); let isDir = false; try { isDir = statSync(g).isDirectory(); } catch {}
+    const has = (at: string) => ["HEAD", "objects", "refs", "commondir"].map((n) => (existsSync(join(at, n)) ? 1 : 0)).join("");
+    if (isDir) parts.push(`d${has(g)}`, has(d));
+    else {
+      const m = markOf(g); if (m === null) return null; parts.push(m, has(d));
+      if (m !== "-") { let to = ""; try { to = readFileSync(g, "utf8").match(/^gitdir:\s*(.+?)\s*$/m)?.[1] ?? ""; } catch {} const c = to && markOf(join(resolve(d, to), "commondir")); if (c === null) return null; parts.push(c); }
+    }
+    if (dirname(d) === d) return parts.join("|");
+  }
+}
+/** What an answer of repoGuard was read from: the repository's place and each config file (one that was not there too),
+ *  marked right before git read it. */
+export type Basis = { dir: string; place: string | null; files: Map<string, string | null> };
+/** Would repoGuard read the same settings again? Judged by the bytes on disk, without starting a program. */
+export const sameBasis = (b: Basis) => b.place !== null && placeOf(b.dir) === b.place && [...b.files].every(([f, m]) => m !== null && markOf(f) === m);
+
 export type Setting = { key: string; value: string };
 /** `key\nvalue` records of `git config -z` (a key without a value has no newline): the key never contains a newline,
  *  so a subsection holding `=` or a value holding newlines is read whole. */
@@ -72,7 +100,7 @@ const INCLUDE = /^(include|includeif\..+)\.path$/i;
  *  (`%(prefix)`, `~` without a home), or a chain deeper than git's limit; the caller then treats the folder as risky.
  *  Written as steps (the git call to make → its output, null = failed) so one walk serves the async and sync callers. */
 export const INCLUDE_DEPTH = 10; // git's own limit: a deeper chain makes every git command stop
-function* walk(dir: string, env: Record<string, string>, git: string): Generator<string[], { settings: Setting[]; unread: string[] }, string | null> {
+function* walk(dir: string, env: Record<string, string>, git: string, basis?: Basis): Generator<string[], { settings: Setting[]; unread: string[] }, string | null> {
   const { dirname, isAbsolute, resolve } = require("node:path") as typeof import("node:path");
   const settings: Setting[] = [], unread: string[] = [], seen = new Set<string>(), todo: [string, number][] = [];
   const queue = (from: string, s: Setting, depth: number) => {
@@ -90,14 +118,15 @@ function* walk(dir: string, env: Record<string, string>, git: string): Generator
   if (dirs.length === 2) todo.push([resolve(dirs[0], "config"), 0], [resolve(dirs[1], "config.worktree"), 0]); // read even when worktreeConfig is off
   else if (inRepo(dir)) unread.push("its config files (git could not locate them)");
   while (todo.length) {
-    const [f, depth] = todo.shift()!; if (seen.has(f) || !existsSync(f)) continue; seen.add(f); // git skips a missing include too
+    const [f, depth] = todo.shift()!; if (seen.has(f)) continue; seen.add(f); basis?.files.set(f, markOf(f));
+    if (!existsSync(f)) continue; // git skips a missing include too
     const o = yield [git, ...SAFE_BASE, "-C", dir, "config", "--no-includes", "-z", "--file", f, "--list"];
     if (o === null) { unread.push(`a config file it names could not be read (${require("node:path").basename(f)})`); continue; }
     for (const s of parseZ(o)) { settings.push(s); queue(f, s, depth); }
   }
   return { settings, unread };
 }
-async function own(dir: string, env: Record<string, string>, git: string) { const g = walk(dir, env, git); let r = g.next(); while (!r.done) r = g.next(await outN(r.value, env)); return r.value; }
+async function own(dir: string, env: Record<string, string>, git: string, basis?: Basis) { const g = walk(dir, env, git, basis); let r = g.next(); while (!r.done) r = g.next(await outN(r.value, env)); return r.value; }
 function ownSync(dir: string, env: Record<string, string>, git: string) { const g = walk(dir, env, git); let r = g.next(); while (!r.done) r = g.next(outSyncN(r.value, env)); return r.value; }
 
 /** (c): why APAD must not ask this folder's servers (null = it may). Read from the folder's own config files only, and
@@ -116,14 +145,19 @@ export async function netRisk(dir: string, env: Record<string, string> = process
 
 /** The `-c` overrides for `dir`: SAFE_BASE + one neutral value per program-naming key its own config files set.
  *  Credential helpers: the folder's own are dropped, this user's own (global and system) are kept. */
-export async function repoGuard(dir: string, env: Record<string, string> = process.env as any, git = "git"): Promise<string[]> {
-  const o = await own(dir, env, git), keys = riskyKeys(o.settings);
+export async function repoGuard(dir: string, env: Record<string, string> = process.env as any, git = "git", basis?: Basis): Promise<string[]> {
+  const o = await own(dir, env, git, basis), keys = riskyKeys(o.settings);
   if (o.unread.length) return [...SAFE_BASE, "-c", REFUSE]; // fail closed: git starts nothing in this folder
   const need = (re: RegExp) => keys.some((k) => re.test(k));
   const ssh = need(/^core\.sshcommand$/i) ? (await out([git, "config", "--global", "--get", "core.sshCommand"], env)).trim() : "";
   const helpers: string[] = [];
   if (need(/^credential\./i)) for (const scope of ["--system", "--global"]) helpers.push(...(await out([git, "config", scope, "--get-all", "credential.helper"], env)).split(/\r?\n/).filter(Boolean));
   return assemble(keys, ssh, helpers);
+}
+/** repoGuard with what it was read from, for a caller that uses one answer for several git calls: sameBasis before each. */
+export async function repoGuardBasis(dir: string): Promise<{ args: string[]; basis: Basis }> {
+  const basis: Basis = { dir, place: placeOf(dir), files: new Map() };
+  return { args: await repoGuard(dir, process.env as any, "git", basis), basis };
 }
 /** The same overrides as an environment (`GIT_CONFIG_COUNT`, which ranks as `-c` does), for a program that runs git
  *  itself in the folder. Null when the guard refuses: that program is then not started there. */
