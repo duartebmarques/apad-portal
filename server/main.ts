@@ -32,7 +32,7 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { ProjectUpdates } from "./projectupdate";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
 import { Reporter } from "./reports";
 import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
@@ -330,7 +330,7 @@ setInterval(() => { if (eventSockets.size) void scanMachine(); }, Number(process
 // and on a click on the strip. The HUD heartbeat (D70) is read only while it does not work.
 const native = new NativeRunner(() => cfg, join(STATE, "usage-probe"), (u, at) => usage.setNative(u, at),
   () => { usage.native = { ...native.st }; broadcast({ type: "usage", usage: usage.snapshot() }); },
-  undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || 30000, Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter
+  undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || limit(30000), Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter
 usage.native = { ...native.st };
 const nativeWorks = () => native.st.at !== null && Date.now() - native.st.at < 15 * 60e3 && native.st.state !== "unavailable" && native.st.state !== "failed";
 const resetPassed = () => { const a = usage.account, t = Date.now(); return !!a && [a.fiveHour, a.sevenDay, ...(a.models ?? [])].some((w) => w?.resetsAt && w.resetsAt < t); };
@@ -471,7 +471,7 @@ const hasSecrets = () => !!(cfg.oauthToken || cfg.apiKey || cfg.accessToken || g
 const NOT_GREEN = "This version has not passed APAD's own tests yet. Press Run the tests (about half a minute), then press Create my daily APAD again.";
 async function greenProblem(): Promise<string | null> {
   if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version is tested.";
-  const g = async (...a: string[]) => (await runCapture(["git", "-C", APAD_DIR, ...a], 15000)).out.trim();
+  const g = async (...a: string[]) => (await runCapture(["git", "-C", APAD_DIR, ...a], limit(15000))).out.trim();
   if (await g("status", "--porcelain", "--untracked-files=normal")) return "The development folder has changes that are not committed. Commit them and run the tests, then try again.";
   const gitDir = resolve(APAD_DIR, await g("rev-parse", "--git-dir"));
   let green = ""; try { green = readFileSync(join(gitDir, "apad-green"), "utf8").trim(); } catch {}
@@ -700,7 +700,7 @@ async function githubLogin(): Promise<string> {
   const tok = githubToken(); if (!tok) return "";
   if (tokenLogin?.tok === tok) return tokenLogin.login;
   try {
-    const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(limit(10000)) });
     const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
     tokenLogin = { tok, login }; return login;
   } catch { return ""; }
@@ -970,7 +970,7 @@ async function openSync(cols?: unknown, rows?: unknown) {
 }
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----
-async function runCapture(argv: string[], timeout = 30000) {
+async function runCapture(argv: string[], timeout = limit(30000)) {
   const p = Bun.spawn(argv, { cwd: APAD_DIR, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: process.env, windowsHide: true } as any);
   // at the limit the whole tree ends (a child left holding the pipes would keep the reads open); timedOut says so on
   // every system (Windows reports a killed program as exit 1, not as a signal)
@@ -1201,9 +1201,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     // the playbook stays inside each APAD folder: the daily one gets its own clone (its lessons commit and push from there)
     const pbT = join(target, "agentic-pipeline-playbook");
     if (existsSync(join(PLAYBOOK, ".git")) && Bun.which("git")) {
-      const cl = await runCapture(["git", "clone", "-q", "--no-hardlinks", PLAYBOOK, pbT], 120000);
-      const url = (await runCapture(["git", "-C", PLAYBOOK, "remote", "get-url", "origin"], 10000)).out.trim();
-      if (cl.code === 0 && url) await runCapture(["git", "-C", pbT, "remote", "set-url", "origin", url], 10000);
+      const cl = await runCapture(["git", "clone", "-q", "--no-hardlinks", PLAYBOOK, pbT], limit(120000));
+      const url = (await runCapture(["git", "-C", PLAYBOOK, "remote", "get-url", "origin"], limit(10000))).out.trim();
+      if (cl.code === 0 && url) await runCapture(["git", "-C", pbT, "remote", "set-url", "origin", url], limit(10000));
     } else if (existsSync(PLAYBOOK)) require("node:fs").cpSync(PLAYBOOK, pbT, { recursive: true, filter: (f: string) => basename(f) !== ".git" });
     const e = ensurePersonal(target); if (e) return json({ error: e, target }, 500);
     const up = join(target, "PERSONAL", "update"); mkdirSync(up, { recursive: true, mode: 0o700 });
@@ -1315,7 +1315,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/reports/dismiss" && req.method === "POST") { const b = await body(req); const r = await reporter.dismiss(b?.sig, b?.scope, b?.undo); return r.ok ? json({ state: r.state }) : json({ error: r.error, ...(r.state ? { state: r.state } : {}) }, r.status); }
   if (p === "/api/health" && req.method === "GET") {
     if (TEST_FAULT === "api") testFaultThrow();
-    const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || 20000);
+    const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || limit(20000));
     try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch {
       console.error(`health check: ${r.timedOut ? "ended after 20 s" : `exit ${r.code}`}; ${(r.err.trim() || r.out.trim()).split("\n").slice(-3).join(" | ").slice(0, 600) || "no output"}`);
       noteFault(r.timedOut ? plainFault("exception", "the health check did not finish within its time limit", "TimeoutError") : fromOutput(r.err, "exception") ?? plainFault("exception", "the health check could not run")); // D123 G9
@@ -1378,7 +1378,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
       return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
-    const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], 30000);
+    const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
     return json({ checkout: true, incoming: states.includes("incoming") || states.includes("local-changes"), localChanges: states.includes("local-changes"), diverged: states.includes("diverged"),
       text: r.out.split("\n").filter((l) => !l.startsWith("STATE:")).join("\n").trim() });
@@ -1719,7 +1719,7 @@ async function shutdown(sig: string, restart = false) {
     // one that does not even start is put back at once
     const RT = await import("./runtimes");
     let switched = movedTo ? null : RT.applyStaged();
-    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
+    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
     const argv = [RT.RUNNING_BUN, join(APAD_DIR, "server", "main.ts"), ...args.filter((a) => a !== "--daemon" && a !== "--safe"), "--daemon"];
     const env = { ...process.env, ...(process.env.APAD_TEST_FAIL_NEXT ? { APAD_FAIL_START: "1" } : {}) };
     delete (env as any).APAD_TEST_FAIL_NEXT;

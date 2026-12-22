@@ -12,3 +12,4 @@
 - RU9 WHEN a step shows on screen -> `idle-check user` (timings: `quiet`) says OK right before it; on BUSY stop; close and restore all. Else headless, `APAD_TEST_NO_OPEN=1`.
 - RU10 WHEN you write tracked text or a commit message -> facts and decisions only; who said what when, single runs, review rounds, machines, paths, accounts, other projects, session links go to `agent/private/`. Check: leak-check.
 - RU11 WHEN you stop -> your processes, clones, temp files and machine changes are gone. Check: `bin/strays`.
+- RU12 WHEN a test waits or judges -> by the event, never by time or load: no lock, no quiet computer needed (D128).

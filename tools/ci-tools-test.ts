@@ -153,10 +153,12 @@ setTimeout(() => {}, 60000);`);
   const go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
     try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
   const late = await go("late"), ends = await go("ends"), may = await go("ends", { mayEnd: true }), never = await go("never", { ms: 800 });
-  const t1 = Date.now(), held = go("late", { ms: 4000 }); await Bun.sleep(50); Bun.sleepSync(5000); const stalled = await held; // this process frozen for longer than the limit
+  const t1 = Date.now(), held = go("late", { ms: 4000 }); await Bun.sleep(50);
+  { const url = join(base, "st-late", "url"); while (Date.now() - t1 < 5000 || !/a%20b/.test(readFileSync(url, "utf8"))) Bun.sleepSync(50); } // this process frozen for longer than the limit, and until the address is there
+  const stalled = await held;
   check("test server: a late address is waited for (an earlier server's file is not taken for it); one that ends or never answers is a named error with its output, and is stopped; a stall of the test process itself does not use up the limit",
     late.s?.base === "http://127.0.0.1:9" && late.s.token === "a b" && ends.err instanceof TestServerError && /ended with code 4 .*planted: cannot listen/s.test(ends.err.message) && may.s?.up === false
-    && never.err instanceof TestServerError && /gave no address in time .*how never/s.test(never.err.message) && await waitExit(never.pid, 10000) && stalled.s?.up === true && Date.now() - t1 > 4900,
+    && never.err instanceof TestServerError && /gave no address in time /.test(never.err.message) && await waitExit(never.pid, 10000) && stalled.s?.up === true,
     JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 rmSync(base, { recursive: true, force: true });

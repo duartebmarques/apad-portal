@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { WIN } from "./os";
 import { inside, key, real } from "./paths";
-import { inTestRun } from "./testswitch";
+import { limit, inTestRun } from "./testswitch";
 
 export const HUD_ID = "claude-hud@claude-hud", HUD_MKT = "claude-hud", HUD_REPO = "jarrodwatts/claude-hud";
 /** the plugin's own minimum Claude Code version (its README) */
@@ -86,7 +86,7 @@ export function nodeVersion(p: string): number[] | null {
   if (nodeCache.has(p)) return nodeCache.get(p)!;
   let v: number[] | null = null;
   try {
-    const r = Bun.spawnSync([p, "-e", "process.stdout.write(process.versions.bun && !process.env.APAD_TEST_NODE_IS_BUN ? 'bun' : process.versions.node)"], { stdout: "pipe", stderr: "ignore", timeout: 10000, env: nodeProbeEnv(), windowsHide: true } as any);
+    const r = Bun.spawnSync([p, "-e", "process.stdout.write(process.versions.bun && !process.env.APAD_TEST_NODE_IS_BUN ? 'bun' : process.versions.node)"], { stdout: "pipe", stderr: "ignore", timeout: limit(10000), env: nodeProbeEnv(), windowsHide: true } as any);
     const m = r.stdout.toString().match(/^(\d+)\.(\d+)\.(\d+)/); if (r.exitCode === 0 && m) v = m.slice(1, 4).map(Number);
   } catch {}
   nodeCache.set(p, v); return v;
@@ -139,12 +139,12 @@ export function setupCommand(installPath: string, runtime: string, cfgDir: strin
     if (needsNode(installPath)) {
       const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-hud-setup-")));
       try {
-        const r = Bun.spawnSync([runtime, join(installPath, "hud.mjs"), "install", "--shell", shellKind], { stdout: "pipe", stderr: "pipe", timeout: 20000, cwd: tmp, env: { ...env, CLAUDE_CONFIG_DIR: tmp } as any, windowsHide: true } as any);
+        const r = Bun.spawnSync([runtime, join(installPath, "hud.mjs"), "install", "--shell", shellKind], { stdout: "pipe", stderr: "pipe", timeout: limit(20000), cwd: tmp, env: { ...env, CLAUDE_CONFIG_DIR: tmp } as any, windowsHide: true } as any);
         const c = r.exitCode === 0 ? JSON.parse(readFileSync(join(tmp, "settings.json"), "utf8"))?.statusLine?.command : null;
         if (typeof c === "string" && c) { const f = fitPath(c, tmp, cfgDir, shellKind); cmd = f.cmd; if (f.why) setupWhy.set(k, f.why); }
       } finally { rmSync(tmp, { recursive: true, force: true }); }
     } else {
-      const r = Bun.spawnSync([runtime, join(installPath, "scripts", "setup.mjs"), "inspect", "--shell", shellKind], { stdout: "pipe", stderr: "pipe", timeout: 15000, env: { ...env, CLAUDE_CONFIG_DIR: cfgDir } as any, windowsHide: true } as any);
+      const r = Bun.spawnSync([runtime, join(installPath, "scripts", "setup.mjs"), "inspect", "--shell", shellKind], { stdout: "pipe", stderr: "pipe", timeout: limit(15000), env: { ...env, CLAUDE_CONFIG_DIR: cfgDir } as any, windowsHide: true } as any);
       if (r.exitCode === 0) { const t = r.stdout.toString().trim(); let o: any; try { o = JSON.parse(t); } catch { o = JSON.parse(t.split("\n").pop()!); } cmd = String(o?.command ?? "") || null; } // printed indented
     }
   } catch {}

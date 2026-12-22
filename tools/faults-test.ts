@@ -2,6 +2,7 @@
 // network, ~1 s: the record check (malformed and oversized records dropped and counted), stack frames of either system,
 // the attribution table of SPEC D123 section 5, the thresholds of section 6, the storm breaker, the journal kept across
 // a restart, and the run mark that tells an unexpected end. One line per check; selftest phase `faults` reads them.
+import { until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -219,19 +220,19 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   require("node:fs").writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
   const env = (fault: string): Record<string, string> => {
     const e: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_FAULT: fault, HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1",
-      APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
+      APAD_TEST_QUICK_FILE: join(S, "quick-ms"), APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
     if (!require("node:fs").existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project"))) e.APAD_PLAYBOOK_DIR = join(APAD_DIR, "server", "fixtures", "playbook");
     delete e.CLAUDE_CONFIG_DIR; delete e.APAD_GUI_LOG;
     return e;
   };
-  const QUICK = WIN ? 8000 : 4000;
+  const quickFile = join(S, "quick-ms"), quickIs = (ms: number) => require("node:fs").writeFileSync(quickFile, String(ms)); quickIs(3600_000); // every end is a quick one until told otherwise
   async function start(fault: string, mayEnd = false) {
     const s = await startTestServer({ config: cfg, state: st, env: env(fault), mayEnd, onProc: (p) => procs.push(p) }), p = s.proc, b = s.base, tok = s.token;
     const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };
     const call = async (method: string, path: string, body?: unknown) => { if (!s.up) throw new Error(`the test server for ${path} had ended before it gave its address`); const r = await fetch(b + path, { method, headers: H, body: body === undefined ? undefined : JSON.stringify(body) }); let j: any = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
     return { p, up: s.up, call, log: s.log, rows: async () => ((await call("GET", "/api/faults")).j?.faults ?? []) as any[] };
   }
-  const stop = async (s: Awaited<ReturnType<typeof start>>) => { await s.call("POST", "/api/stop").catch(() => null); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); };
+  const stop = async (s: Awaited<ReturnType<typeof start>>) => { await s.call("POST", "/api/stop").catch(() => null); await until(async () => !(s.p.exitCode === null)); };
   const find = (rows: any[], f: (r: any) => boolean) => rows.find(f) ?? null;
 
   // 1: an API route throws (G1); sessions: a quick exit whose reduced retry runs (G5), Claude Code ending on its own (G6),
@@ -243,16 +244,17 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   const named = (await s1.call("POST", "/api/sessions", { path: join(root, "named-proj") })).j?.session;
   const crash = (await s1.call("POST", "/api/sessions", { path: join(root, "crash-proj") })).j?.session;
   const closed = (await s1.call("POST", "/api/sessions", { path: join(root, "closed-proj") })).j?.session;
-  let qi: any = null; for (let i = 0; i < 60 && !(qi = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === quick?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  let qi: any = null; await until(async () => !(!(qi = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === quick?.id && x.state === "ended"))));
+  await until(async () => ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).some((x: any) => x.id === named?.id && x.state === "ended")); quickIs(0); // the retries "run past the quick-exit time" at once
   const retry = qi?.quickExit ? (await s1.call("POST", `/api/sessions/${quick.id}/retry-reduced`, { cols: 100, rows: 30 })).j?.session : null;
-  let ni: any = null; for (let i = 0; i < 60 && !(ni = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === named?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  let ni: any = null; await until(async () => !(!(ni = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === named?.id && x.state === "ended"))));
   const retry2 = ni?.quickExit ? (await s1.call("POST", `/api/sessions/${named.id}/retry-reduced`, { cols: 100, rows: 30 })).j?.session : null;
-  await Bun.sleep(QUICK + 1500); // past the quick-exit time: the crash is not a quick exit, the reduced retry "runs"
+  await until(async () => (await s1.rows()).filter((r) => r.kind === "session-start").length >= 2); // both retries counted as running
   require("node:fs").writeFileSync(crashNow, "");
   if (closed) await s1.call("POST", `/api/sessions/${closed.id}/kill`);
   if (retry) await s1.call("DELETE", `/api/sessions/${retry.id}`); // dismissed while running: ended by APAD, not a fault
   if (retry2) await s1.call("DELETE", `/api/sessions/${retry2.id}`);
-  let ci: any = null; for (let i = 0; i < 60 && !(ci = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === crash?.id && x.state === "ended")); i++) await Bun.sleep(100);
+  let ci: any = null; await until(async () => !(!(ci = ((await s1.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === crash?.id && x.state === "ended"))));
   await Bun.sleep(400);
   const r1 = await s1.rows();
   const api = find(r1, (r) => r.kind === "exception" && r.topFrame === "server/main.ts:testFaultThrow");
@@ -269,7 +271,7 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
 
   // 2: a crash nobody catches (G2), twice: recorded before the server ends as Bun ends it (exit 1); a crash is ready at 2
   const codes: (number | null)[] = [], logs: string[] = [];
-  for (const _ of [1, 2]) { const s = await start("uncaught", true); for (let i = 0; i < 100 && s.p.exitCode === null; i++) await Bun.sleep(100); codes.push(s.p.exitCode); logs.push(s.log()); }
+  for (const _ of [1, 2]) { const s = await start("uncaught", true); await until(async () => !(s.p.exitCode === null)); codes.push(s.p.exitCode); logs.push(s.log()); }
   // 3: the health program crashes (G9); then the server is killed (no clean stop) and the next start says the last run ended unexpectedly
   const s3 = await start("health");
   const h3 = await s3.call("GET", "/api/health");
@@ -280,7 +282,7 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
     JSON.stringify({ codes, crashRow, log: logs[0].slice(-300) }));
   check("server: the health program crashing (APAD_TEST_FAULT=health) → its answer says it could not run, the fault is listed with the health program's own frame, TypeError, APAD's",
     h3.status === 500 && health?.errorClass === "TypeError" && health.who === "apad" && api && !!find(r3, (r) => r.sig === api.sig), JSON.stringify({ h3, health }));
-  s3.p.kill("SIGKILL"); for (let i = 0; i < 50 && s3.p.exitCode === null && s3.p.signalCode === null; i++) await Bun.sleep(100);
+  s3.p.kill("SIGKILL"); await until(async () => !(s3.p.exitCode === null && s3.p.signalCode === null));
   const s4 = await start("");
   const r4 = await s4.rows(), gone = find(r4, (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
   check("server: a start after a server that was killed (no clean stop, no crash record) → \"ended unexpectedly\", held: not sure it is APAD's; a clean stop before adds nothing",
@@ -303,14 +305,14 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
     ws.addEventListener("open", () => res({ ws, closed, text: () => txt })); ws.addEventListener("error", () => res({ ws, closed, text: () => txt }));
   });
   const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, Bun.sleep(ms).then(() => null)]);
-  for (let i = 0; i < 50 && !((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id && x.hasScreen); i++) await Bun.sleep(100);
+  await until(async () => !(!((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id && x.hasScreen)));
   const w1 = await connect(), c1 = await within(w1.closed, 5000);
   await Bun.sleep(200);
   const v1 = ((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id)?.viewers;
-  const w2 = await connect(); for (let i = 0; i < 50 && !w2.text().includes("replayed"); i++) await Bun.sleep(100);
+  const w2 = await connect(); await until(async () => !(!w2.text().includes("replayed")));
   require("node:fs").writeFileSync(sayNow, ""); // the stand-in prints a line (ConPTY echoes no input to a program that does not read it)
   const c2 = await within(w2.closed, 5000);
-  const w3 = await connect(); for (let i = 0; i < 50 && !w3.text().includes("replayed"); i++) await Bun.sleep(100);
+  const w3 = await connect(); await until(async () => !(!w3.text().includes("replayed")));
   const replay = w3.text(); w3.ws.close();
   await Bun.sleep(300);
   const r6 = await s6.rows(), att = find(r6, (r) => r.topFrame === "server/sessions.ts:attach"), out = find(r6, (r) => r.topFrame === "server/sessions.ts:output");

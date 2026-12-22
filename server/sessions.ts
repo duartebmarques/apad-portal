@@ -151,7 +151,9 @@ const APAD_OPTION = /(^|[^\w-])--(settings|remote-control|session-id|allowedTool
 const ERROR_LINE = /\b(error|unknown|unrecogni[sz]ed|invalid|unexpected|not (?:supported|allowed|recogni[sz]ed))\b/i;
 const NUDGE_MS = 1000; // how long a reattach nudge keeps the terminal one column narrower
 /** R12: a session that ends within this time of its start (not closed by the user) stopped right away. */
-const QUICK_MS = WIN ? 8000 : 4000; // ConPTY + a cold start are slower on Windows
+/** An end sooner than this after the start counts as "stopped right away" (ConPTY + a cold start are slower on Windows).
+ *  A test names a file with the time instead, so that which end is quick depends on the test and not on the computer. */
+const quickMs = () => { const f = testSwitch("APAD_TEST_QUICK_FILE"); if (f) try { return Number(readFileSync(f, "utf8")); } catch {} return WIN ? 8000 : 4000; };
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
 export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
 export const SPECIAL = new Set<Mode>(["helper", "playbook", "sync"]);
@@ -257,7 +259,7 @@ export class Session {
     });
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
     // D123 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
-    if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, QUICK_MS + 500).unref?.();
+    if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, quickMs() + 500).unref?.();
   }
 
   /** QG-06: the helper and the sync session get the portable token only when it is the ONLY sign-in (a machine
@@ -355,7 +357,7 @@ export class Session {
     this.meta.exitSignal = signal;
     this.meta.state = this.mgr.stopping ? "interrupted" : "ended";
     // R12: Claude Code stopped right away (not closed by the user) → the portal explains and offers a reduced retry
-    if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < QUICK_MS) this.meta.quickExit = true; // ConPTY + a cold start are slower on Windows
+    if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < quickMs()) this.meta.quickExit = true;
     // D123 G6: an end neither the user nor APAD caused, judged by who ended it (never by the exit code alone: ConPTY
     // reports a kill as 1); a quick exit is R12's (above), a task's end its own result. Claude Code's, never sent.
     if (!this.mgr.stopping && !this.meta.closedByUser && !this.killed && !this.meta.quickExit && this.meta.mode !== "task" && (code !== 0 || signal))

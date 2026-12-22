@@ -3,6 +3,7 @@
 // remote (or just `ls-remote` when nothing seems to have moved), never a prompt, never a window (D84), git in English.
 // The one change it can make is the owner's own "Get newer code": a fast-forward of a clean folder, nothing else.
 // OS-neutral (git is the same program on both systems; the per-OS parts are `windowsHide` and NO_HOOKS in SAFE_GIT).
+import { limit } from "./testswitch";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gitEnv } from "./integrate";
@@ -31,7 +32,7 @@ export interface GitState {
   text: string; short: string;
 }
 
-const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || 15_000; // tests: a shorter wait for a server that never answers
+const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || limit(15_000); // tests: a shorter wait for a server that never answers
 async function run(argv: string[], cwd: string, env: Record<string, string>, timeout = LIMIT_MS) {
   try {
     const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any);

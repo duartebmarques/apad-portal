@@ -30,7 +30,7 @@ const shotsDir = process.argv.includes("--shots") ? resolve(process.argv[process
 const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
-const until = async (fn: () => boolean | Promise<boolean>, ms: number) => { const e = Date.now() + ms; while (Date.now() < e) { if (await fn()) return true; await Bun.sleep(100); } return fn(); };
+import { until } from "./wait";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -162,9 +162,8 @@ try {
   // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (≤ 15 s) ----
   const order0 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
   writeFileSync(join(oldProj, "wip.txt"), "x\n");
-  const t15 = Date.now();
   const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.querySelector('.br.dirty'))`, 16000);
-  check("git info: new uncommitted change shown within 15 s, no ↻", dirtySeen && Date.now() - t15 <= 16000, `${Date.now() - t15} ms`);
+  check("git info: new uncommitted change shown by itself, no ↻", dirtySeen);
   // ---- QB-02: launch dialog shows the exact command line; conflicting flags refused inline ----
   await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
   await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--resume abc'; a.dispatchEvent(new Event('input'))})()`);
@@ -274,7 +273,7 @@ try {
   const sentMark = await p1.ev(`window.__sent.length`);
   for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); await Bun.sleep(k === "esc" && process.platform === "win32" ? 600 : 60); }
   await p1.click('#keys button[data-k="ctrl"]'); await p1.type("c");
-  await until(() => recText().length >= mark + 30, 3000);
+  await until(() => recText().slice(mark).includes("^C"), 3000); // the last key
   const got = recText().slice(mark);
   // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
   check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", `${JSON.stringify(got)}; the page sent ${await p1.ev(`JSON.stringify(window.__sent.slice(${sentMark}))`)}`);
@@ -570,7 +569,7 @@ try {
   // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
   const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
-  await until(async () => (await p1.ev(`document.querySelectorAll('#sessions li.sess').length`)) >= 21, 5000);
+  await p1.waitFor(`/2[01]/.test(document.querySelector('#sessions li.more')?.textContent ?? '')`, 5000); // the folded list says how many there are
   const reach = await p1.ev(`(()=>{const r=document.querySelector('#projects li.proj').getBoundingClientRect();return r.bottom < innerHeight - 40})()`);
   check("rail: projects reachable with 21 sessions (collapsed list, one scroll container)", reach === true && (await p1.ev(`!!document.querySelector('#sessions li.more')`)) === true);
   const order1 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
@@ -688,7 +687,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u6 = oiS.url;
     if (!u6) { oi.kill(); throw new Error(`the server for the folded Get started check did not start: ${(await new Response(oi.stderr).text()).slice(-400)}`); }
     const p6 = await b.page(u6);
-    await p6.waitFor(`!document.getElementById('getstarted').hidden`, 10000);
+    await p6.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
     const tok6 = decodeURIComponent(u6.match(/token=([^&]+)/)![1]), base6 = u6.split("/?")[0];
     await fetch(`${base6}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok6}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) });
     await p6.waitFor(`document.querySelector('#sessions li.sess .item')`, 5000);

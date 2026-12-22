@@ -1,5 +1,7 @@
 // bun tools/repeat-run.ts [--only all|<phase>[,<phase>…]] [-n N] [--out DIR] [--cap-mb M] [--iteration-s S] [--deadline-min M]
-//                         [--temp-length L] [--selftest FILE]
+//                         [--temp-length L] [--load N] [--selftest FILE]
+// --load N (0-16, default 0): N programs that each keep a processor core busy run beside the tests, for the checks that
+// pass only on a quiet computer.
 // --only all (or no --only) = the whole selftest. --temp-length: each iteration's temp folder has a path of exactly L
 // characters (a longer path moves where a terminal wraps a printed path, and nears Windows' path limit).
 // The selftest's selection run N times (1-50, default 10) one after the other on this machine, never stopping at the
@@ -21,21 +23,21 @@ import { descendants, killTree, waitExit } from "../server/os";
 import { duOf, keepTree } from "./keep-tree";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-export type Opts = { only?: string; tempLength?: number; n: number; out: string; capMb: number; iterationS: number; deadlineMin?: number; selftest: string };
+export type Opts = { only?: string; tempLength?: number; load?: number; n: number; out: string; capMb: number; iterationS: number; deadlineMin?: number; selftest: string };
 /** the options; every unknown argument, an option without its value and a number out of range refused by name (CQ13) */
 export function parseArgs(a: string[]): Opts | string {
   const o: Opts = { n: 10, out: join(process.cwd(), "repeat-out"), capMb: 400, iterationS: 900, selftest: join(APAD_DIR, "server", "selftest.ts") };
   const num = (k: string, v: string, lo: number, hi: number) => { const x = Number(v); return /^\d+$/.test(v) && x >= lo && x <= hi ? x : `${k} must be a whole number from ${lo} to ${hi} (got ${JSON.stringify(v)})`; };
   for (let i = 0; i < a.length; i++) {
     const k = a[i];
-    if (!["--only", "-n", "--out", "--cap-mb", "--iteration-s", "--deadline-min", "--temp-length", "--selftest"].includes(k)) return `unknown argument ${JSON.stringify(k)} (use --only, -n, --out, --cap-mb, --iteration-s, --deadline-min, --temp-length, --selftest)`;
+    if (!["--only", "-n", "--out", "--cap-mb", "--iteration-s", "--deadline-min", "--temp-length", "--load", "--selftest"].includes(k)) return `unknown argument ${JSON.stringify(k)} (use --only, -n, --out, --cap-mb, --iteration-s, --deadline-min, --temp-length, --load, --selftest)`;
     const v = a[++i]; if (v === undefined || v.startsWith("-")) return `${k} needs a value`;
     if (k === "--only") { if (!/^[a-z0-9-]+(,[a-z0-9-]+)*$/.test(v)) return `--only takes phase names from \`./apad selftest --list\`, separated by commas (got ${JSON.stringify(v)})`; o.only = v === "all" ? undefined : v; continue; }
     if (k === "--out") { o.out = resolve(v); continue; }
     if (k === "--selftest") { o.selftest = resolve(v); continue; }
-    const [lo, hi] = k === "-n" ? [1, 50] : k === "--cap-mb" ? [0, 4000] : k === "--iteration-s" ? [1, 21600] : k === "--temp-length" ? [20, 200] : [1, 360];
+    const [lo, hi] = k === "-n" ? [1, 50] : k === "--cap-mb" ? [0, 4000] : k === "--iteration-s" ? [1, 21600] : k === "--temp-length" ? [20, 200] : k === "--load" ? [0, 16] : [1, 360];
     const r = num(k, v, lo, hi); if (typeof r === "string") return r;
-    if (k === "-n") o.n = r; else if (k === "--cap-mb") o.capMb = r; else if (k === "--iteration-s") o.iterationS = r; else if (k === "--temp-length") o.tempLength = r; else o.deadlineMin = r;
+    if (k === "-n") o.n = r; else if (k === "--cap-mb") o.capMb = r; else if (k === "--iteration-s") o.iterationS = r; else if (k === "--temp-length") o.tempLength = r; else if (k === "--load") o.load = r; else o.deadlineMin = r;
   }
   return o;
 }
@@ -44,6 +46,12 @@ const failNamesOfLines = (out: string) => [...new Set(out.split("\n").map((l) =>
 const MB = 1048576, ITER_CAP = 64 * MB;
 
 export async function repeat(o: Opts, say: (s: string) => void = console.log): Promise<number> {
+  // each ends by itself once this process is gone, however that happened
+  const busy = Array.from({ length: o.load ?? 0 }, () => Bun.spawn([process.execPath, "-e", `for (;;) { const t = Date.now(); while (Date.now() - t < 1000); try { process.kill(${process.pid}, 0); } catch { process.exit(0); } }`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+  if (busy.length) { process.env.APAD_TEST_HANG_MS ??= "900000"; process.env.APAD_TEST_LIMIT_X ??= "200"; } // a program can take a hundred times as long to start here
+  try { return await rounds(o, say); } finally { for (const b of busy) b.kill("SIGKILL"); await Promise.all(busy.map((b) => b.exited)); }
+}
+async function rounds(o: Opts, say: (s: string) => void): Promise<number> {
   mkdirSync(o.out, { recursive: true });
   const t0 = Date.now(), summary: string[] = [];
   let failed = 0, ran = 0, used = 0, refused = "";

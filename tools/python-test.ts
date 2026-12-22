@@ -16,7 +16,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} python: ${name}${!ok || verbose ? ` — ${detail.replace(/\s+/g, " ").slice(0, 900)}` : ""}`); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-python-")));
-const until = async (f: () => Promise<boolean> | boolean, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await Bun.sleep(150); } return false; };
+import { CAP_MS, until } from "./wait";
 const servers: { proc: ReturnType<typeof Bun.spawn> }[] = [];
 
 // ---- stand-in Pythons: a script on Linux, one compiled program (its answer in <name>.json beside it) on Windows ----
@@ -108,7 +108,7 @@ async function startServer(home: string, st: string, env: Record<string, string>
   const cfg = join(base, `cfg-${servers.length}.md`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(base, "projects")}\n## Claude\n- command: ${join(base, "no-claude")}\n`);
   const { proc, base: b, token: tok, log } = await startTestServer({ config: cfg, state: st, env, onProc: (proc) => servers.push({ proc }) });
-  const api = async (p: string) => { const r = await fetch(b + p, { headers: { authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(30000) }); return r.json() as any; };
+  const api = async (p: string) => { const r = await fetch(b + p, { headers: { authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(CAP_MS) }); return r.json() as any; };
   const tasks = async () => ((await api("/api/sessions")).sessions as any[]).filter((s) => s.taskId === "install-python" || JSON.stringify(s).includes("install-python"));
   const health = async () => ((await api("/api/health")).results as any[] ?? []).find((l) => l.name === "python");
   const stop = async () => { try { await fetch(b + "/api/stop", { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", origin: b }, body: "{}" }); } catch {} await Promise.race([proc.exited, Bun.sleep(8000)]); try { proc.kill(); } catch {} };
@@ -148,7 +148,7 @@ try {
 
   const arc = await archive(), mirror = standInServer(arc);
   // async: the stand-in server answers from this process
-  const install = async (home: string) => { const r = Bun.spawn([process.execPath, join(APAD_DIR, "server", "python.ts"), "install"], { env: envFor(home, mirror.url, NONE), stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), 60000); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; };
+  const install = async (home: string) => { const r = Bun.spawn([process.execPath, join(APAD_DIR, "server", "python.ts"), "install"], { env: envFor(home, mirror.url, NONE), stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), CAP_MS); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; };
   { // the installer itself
     mirror.st.mode = "badsum"; const h1 = join(base, "home-badsum"); mkdirSync(h1, { recursive: true });
     const r1 = await install(h1);

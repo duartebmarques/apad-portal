@@ -28,7 +28,7 @@ const T0 = performance.now();
 const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+import { CAP_MS, until } from "./wait";
 const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 const rnd = (n: number) => { const a = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; let s = ""; for (const b of crypto.getRandomValues(new Uint8Array(n))) s += a[b % a.length]; return s; };
 
@@ -93,7 +93,7 @@ async function runPass(mode: "unlocked" | "locked" | "plant") {
       XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_CACHE_HOME: join(home, ".cache"), XDG_STATE_HOME: join(home, ".local", "state"), APAD_TEST_DESKTOP: join(home, "Desktop"),
       APAD_GUI_LOG: guiLog, APAD_OPENER_LOG: openLog, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_WRITE_TRACE: trace, PATH: WIN ? process.env.PATH! : `${shims}:${process.env.PATH}` };
     for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR"]) delete env[k];
-    const run = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(C, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 120000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+    const run = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(C, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
 
     // a Claude Code stand-in: answers the probes, records a transcript for --session-id (so the session can be resumed)
     const fake = join(base, "fake", "claude.ts"); mkdirSync(join(base, "fake"), { recursive: true });
@@ -135,7 +135,7 @@ for await (const _ of console) {}
     const urlNow = () => read(join(STATE, "url")).trim();
     const api = async (p: string, method = "GET", b?: unknown) => {
       const u = urlNow(); const tok = decodeURIComponent(u.split("token=")[1] ?? "");
-      const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(30000) });
+      const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) });
       const j = await r.json().catch(() => ({})) as any; if (j?.session?.pid) startedPids.add(j.session.pid); return { status: r.status, j };
     };
     const sessionState = async (id: string) => (await api("/api/sessions")).j.sessions?.find((x: any) => x.id === id)?.state;

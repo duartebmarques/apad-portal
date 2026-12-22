@@ -116,11 +116,11 @@ try {
     check("sync: a git download that ends without saying why is named with what happened (git fetch ended with code 7 …), never an empty reason", /could not be downloaded \(git fetch ended with code 7 after \d+ s without saying why\)/.test(all(q)), all(q));
     // a download that hangs without a word (any transport, a local folder too) is ended by the stall limit
     const hang = join(base, "git-hang.ts");
-    writeFileSync(hang, `if (process.argv.includes("fetch")) { await Bun.sleep(60000); process.exit(0); }\nconst r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`);
+    writeFileSync(hang, `if (process.argv.includes("fetch")) { await Bun.sleep(3600_000); process.exit(0); }\nconst r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`);
     writeFileSync(join(M2, "quiet.md"), "q2\n"); await N.sync(A2);
-    process.env.APAD_TEST_NOTES_STALL_S = "2"; const t0 = Date.now();
+    process.env.APAD_TEST_NOTES_STALL_S = "15";
     const h = await N.sync({ ...A1, git: [process.execPath, hang] }); delete process.env.APAD_TEST_NOTES_STALL_S;
-    check("sync: a git download that shows no progress is ended after the stall limit, with that reason (no sync waits for ever)", /could not be downloaded \(git fetch showed no progress for 2 s and was ended\)/.test(all(h)) && Date.now() - t0 < 30000, `${Date.now() - t0} ms ${all(h)}`);
+    check("sync: a git download that shows no progress is ended after the stall limit, with that reason (no sync waits for ever)", /could not be downloaded \(git fetch showed no progress for 15 s and was ended\)/.test(all(h)), all(h));
     await N.sync(A1);
   }
   // ---- a conflict: both edit one file ----

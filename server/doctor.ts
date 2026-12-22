@@ -13,7 +13,7 @@ import { childEnv } from "./sessions";
 import { probeHud } from "./hud";
 import { claudeDir } from "./usage";
 import { tail4 } from "./redact";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 const args = process.argv.slice(2);
 const mode = args[0];
@@ -52,7 +52,7 @@ const line = (ok: boolean | "warn", name: string, detail: string, fix?: string) 
 const run = (argv: string[], env?: Record<string, string>) => {
   try {
     // a check that hangs must not hang the health list: 6 s, then a plain line
-    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, timeout: 6000, windowsHide: true } as any);
+    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, timeout: limit(6000), windowsHide: true } as any);
     return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.exitCode === null || (r as any).signalCode ? `${argv[0].split("/").pop()} did not answer within 6 seconds` : r.stderr.toString().trim() };
   } catch { return { ok: false, out: "", err: "not found" }; }
 };

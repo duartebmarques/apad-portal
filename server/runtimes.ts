@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
 import { BUN_NAME, bunAsset, killTree, runQuiet, samePath, tryLock, WIN } from "./os";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 export type Sys = "linux" | "windows";
 export const THIS: Sys = WIN ? "windows" : "linux";
@@ -101,7 +101,7 @@ export async function fetchBun(os: Sys, quiet = false, version: string | null = 
   const base = testSwitch("APAD_BUN_BASE_URL") ?? (tag ? `https://github.com/oven-sh/bun/releases/download/${tag}` : "https://github.com/oven-sh/bun/releases/latest/download");
   const tmp = join(tmpdir(), `apad-bun-${process.pid}-${Date.now()}`); mkdirSync(tmp, { recursive: true });
   try {
-    const get = async (n: string) => { const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(300000) }); if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
+    const get = async (n: string) => { const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
     if (!quiet) console.log(`Downloading ${asset}.zip${tag ? ` (${tag})` : ""} …`);
     const sums = new TextDecoder().decode(await get("SHASUMS256.txt"));
     const want = (sums.split("\n").find((l) => l.trim().endsWith(` ${asset}.zip`)) ?? "").trim().split(/\s+/)[0];
@@ -143,7 +143,7 @@ const mayFetch = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_BUN_BASE
 function saysVersion(p: string): string {
   if (!isFile(p)) return "";
   if (!WIN) { try { chmodSync(p, 0o755); } catch {} }
-  try { return Bun.spawnSync([p, "--version"], { stdout: "pipe", stderr: "ignore", timeout: 30000, windowsHide: true } as any).stdout.toString().trim(); } catch { return ""; }
+  try { return Bun.spawnSync([p, "--version"], { stdout: "pipe", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any).stdout.toString().trim(); } catch { return ""; }
 }
 /** The checkout a git worktree belongs to (the folder of the common git folder); null for a checkout of its own. */
 function mainCheckout(dir: string): string | null {
@@ -219,9 +219,9 @@ async function selfCheckMain(): Promise<number> {
     const url = () => { try { return readFileSync(join(st, "url"), "utf8").trim(); } catch { return ""; } };
     if (!(await until(() => !!url(), 45000))) return fail("the APAD server did not start on it");
     const u = url(), base = u.replace(/\/?\?.*$/, ""), tk = decodeURIComponent(u.split("token=")[1] ?? "");
-    let name = ""; try { name = ((await (await fetch(`${base}/api/info`, { headers: { "x-apad-token": tk }, signal: AbortSignal.timeout(10000) })).json()) as any).name; } catch {}
+    let name = ""; try { name = ((await (await fetch(`${base}/api/info`, { headers: { "x-apad-token": tk }, signal: AbortSignal.timeout(limit(10000)) })).json()) as any).name; } catch {}
     if (name !== "APAD") return fail("the APAD server did not answer on it");
-    try { await fetch(`${base}/api/stop`, { method: "POST", headers: { "x-apad-token": tk }, signal: AbortSignal.timeout(5000) }); } catch {}
+    try { await fetch(`${base}/api/stop`, { method: "POST", headers: { "x-apad-token": tk }, signal: AbortSignal.timeout(limit(5000)) }); } catch {}
     await Promise.race([srv.exited, Bun.sleep(8000)]);
     console.log(`apad-selfcheck: ok (Bun ${Bun.version})`); return 0;
   } catch (e) { return fail(`the check itself failed (${(e as Error).message.split("\n")[0]})`); }

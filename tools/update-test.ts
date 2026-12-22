@@ -27,7 +27,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+import { CAP_MS, until } from "./wait";
 const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
 /** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
 const whoIs = (pid: number) => !pid ? "no pid" : alive(pid) ? `pid ${pid} alive: ${JSON.stringify(SWP.commandLine(pid)?.slice(0, 200) ?? "command line not readable")}` : `pid ${pid} gone`;
@@ -78,11 +78,11 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
   APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_STAGE_WAIT_MS: "8000", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
   APAD_TEST_GITHUB_API: gh.url, GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
-const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
+const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
 const api = async (p: string, method = "GET", b?: unknown) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
-  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(60000) });
+  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) });
   return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
 };
 /** a route's answer for a failed check's detail: its status and error text (else its body) */
@@ -91,8 +91,8 @@ const said = (r: { status: number; j: any }) => `${r.status} ${JSON.stringify(r.
 const swapper = () => { const j = journal(), p = Number(j?.swapPid) || 0; return p ? `swapper ${p} ${alive(p) ? "alive" : "gone"} (journal ${j?.state})` : `no swapper recorded (journal ${j?.state ?? "none"})`; };
 /** /api/update/core once it is not busy any more, or after 20 s as it is: whose a live pid is, the server learns a moment
  *  after it is first asked (Windows' process table), and says busy until then */
-const coreSettled = async () => { let c = await api("/api/update/core"); for (const t = Date.now(); c.j.busy && Date.now() - t < 20000;) { await Bun.sleep(300); c = await api("/api/update/core"); } return c; };
-const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(5000) })).text(); } catch { return ""; } };
+const coreSettled = async () => { let c = await api("/api/update/core"); await until(async () => !(c = await api("/api/update/core")).j.busy, 20000); return c; };
+const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(CAP_MS) })).text(); } catch { return ""; } };
 /** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
 const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); } catch { return null; } };
@@ -287,7 +287,7 @@ try {
 
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
-    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
+    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
     writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
     const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
     const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;

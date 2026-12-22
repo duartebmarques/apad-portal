@@ -1,6 +1,7 @@
 // Playbook plumbing (M6): pointer status/repoint across managed projects, playbook git state,
 // brain-change detection for the harvest ("Playbook sync") session, sync markers, add-brain.
 // No model tokens are spent here; the sync session itself is a visible portal session.
+import { limit } from "./testswitch";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -30,7 +31,7 @@ async function sh(argv: string[], opts: { cwd?: string; timeout?: number; input?
 const guardFor = async (cwd: string) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd); };
 const FETCH_ENV = (): Record<string, string> => ({ GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
   ...(process.env.GIT_SSH_COMMAND || process.env.GIT_SSH ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=5" }) });
-const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: 10000 });
+const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: limit(10000) });
 
 // ---------------- managed projects ----------------
 export interface Proj { name: string; path: string }
@@ -208,7 +209,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
     if (isGit && toCommit.length && !dryRun) {
       const idx = join(tmpdir(), `apad-repoint-${process.pid}-${Date.now()}.idx`); // throwaway index: HEAD + our files only
       const env = { GIT_INDEX_FILE: idx };
-      const guard = await guardFor(pr.path), g = (...a: string[]) => sh(["git", ...guard, "-C", pr.path, ...a], { env, timeout: 10000 });
+      const guard = await guardFor(pr.path), g = (...a: string[]) => sh(["git", ...guard, "-C", pr.path, ...a], { env, timeout: limit(10000) });
       const head = (await git(pr.path, "rev-parse", "HEAD")).out.trim();
       await g("read-tree", "HEAD");
       for (const c of toCommit) await g("update-index", "--cacheinfo", `${c.mode},${c.blob},${c.file}`);
@@ -277,7 +278,7 @@ export async function playbookState(fetch: boolean, pb = playbookDir()): Promise
     await followMove(pb); // D110: before the fetch, so a moved repository is asked at its new address
     // D84: a background fetch never opens a window: no credential prompt (Git Credential Manager on Windows answers a
     // private or missing repository with its sign-in window), no askpass program, ssh that never asks
-    const f = await sh(["git", "-c", "credential.interactive=never", "-c", "core.askPass=", "-C", pb, "fetch", "--quiet"], { timeout: 6000, env: FETCH_ENV() }); s.offline = f.code !== 0;
+    const f = await sh(["git", "-c", "credential.interactive=never", "-c", "core.askPass=", "-C", pb, "fetch", "--quiet"], { timeout: limit(6000), env: FETCH_ENV() }); s.offline = f.code !== 0;
     if (!s.offline) { lastFetch = Date.now(); lastFetchError = null; } else lastFetchError = (f.err || f.out).trim().split("\n").find((l) => /\S/.test(l))?.slice(0, 200) ?? "git gave no reason";
   }
   s.fetchedAt = lastFetch; // ahead/behind are relative to the last successful fetch (QC-02: shown as "as of")
@@ -306,7 +307,7 @@ export function autoUpdate(st: PlaybookState, busy = false): Promise<{ updated: 
 async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ updated: string } | { why: string } | null> {
   if (!st.present || st.state === "missing" || st.state === "no-git") return null;
   // D108: local commits whose changes GitHub already has (a suggestion that was merged) are dropped, even when not behind
-  if (!st.behind && st.ahead && !st.dirty && !busy && (await sh(["git", "-C", st.path, "diff", "--quiet", "@{u}", "HEAD"], { timeout: 10000 })).code === 0) {
+  if (!st.behind && st.ahead && !st.dirty && !busy && (await sh(["git", "-C", st.path, "diff", "--quiet", "@{u}", "HEAD"], { timeout: limit(10000) })).code === 0) {
     const h = (await git(st.path, "rev-parse", "HEAD")).out.trim(); if (!h || (await git(st.path, "update-ref", backupName(), h)).code !== 0) return null; // the commits stay reachable
     const r = await git(st.path, "reset", "--keep", "--quiet", "@{u}");
     return r.code === 0 ? { updated: `${(await git(st.path, "log", "-1", "--format=%h %s")).out.trim()}; your local changes are now on GitHub` } : null;
@@ -340,7 +341,7 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
  *  GitHub's). No model, no network (it uses the last fetch). */
 export function combine(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> { return serial(() => combineNow(st, uncommitted)); }
 async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
-  const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: 180000, env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
+  const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: limit(180000), env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
   if (!st.present || st.state === "no-git" || st.behind === null) return { ok: false, why: "the playbook has no GitHub version to combine with" };
   if (st.dirty && !uncommitted) return { ok: false, why: `the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}` };
   if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Health → Set name + e-mail)" };
@@ -395,9 +396,9 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
 const firstLine = (r: { out: string; err: string }) => ((r.err || r.out).trim().split("\n")[0] || "no reason given").slice(0, 160);
 /** The 20 newest backups stay. */
 async function pruneBackups(pb: string) {
-  const refs = (await sh(["git", "-C", pb, "for-each-ref", "--format=%(refname)", "refs/apad/backup/"], { timeout: 10000 })).out.split("\n").filter(Boolean).sort();
+  const refs = (await sh(["git", "-C", pb, "for-each-ref", "--format=%(refname)", "refs/apad/backup/"], { timeout: limit(10000) })).out.split("\n").filter(Boolean).sort();
   const keep = new Set(refs.map((r) => r.replace(/-work$/, "")).filter((v, i, a) => a.indexOf(v) === i).slice(-20));
-  for (const r of refs) if (!keep.has(r.replace(/-work$/, ""))) await sh(["git", "-C", pb, "update-ref", "-d", r], { timeout: 10000 });
+  for (const r of refs) if (!keep.has(r.replace(/-work$/, ""))) await sh(["git", "-C", pb, "update-ref", "-d", r], { timeout: limit(10000) });
 }
 
 // ---------------- harvest: change detection + markers ----------------
@@ -642,7 +643,7 @@ export async function bump(pb = playbookDir()) {
   // D104: APAD's own generated agent types follow the playbook in the same commit
   const ag = await import("./agents"), paths = [sub];
   if (samePath(sup, APAD_DIR)) for (const l of ag.writeAgents(sup, pb).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
-  const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: 15000 });
+  const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000) });
   if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${c.err.trim().split("\n")[0] || c.out.trim()}` }; }
   return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready` };
 }

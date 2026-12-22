@@ -29,6 +29,10 @@ on:
         description: "exact length of each iteration's temp path (20-200; empty = the runner's own)"
         type: string
         default: ""
+      load:
+        description: "busy programs beside the tests (0-16): the checks must pass on a loaded computer too"
+        type: string
+        default: "0"
 permissions:
   contents: read
 env:
@@ -61,7 +65,8 @@ jobs:
           ONLY: ${{ inputs.only }}
           COUNT: ${{ inputs.count }}
           TEMP_LENGTH: ${{ inputs.temp_length }}
-        run: bun tools/repeat-run.ts --only "$ONLY" ${TEMP_LENGTH:+--temp-length "$TEMP_LENGTH"} -n "$COUNT" --out "$RUNNER_TEMP/repeat" --iteration-s 900 --deadline-min 170
+          LOAD: ${{ inputs.load }}
+        run: bun tools/repeat-run.ts --only "$ONLY" ${TEMP_LENGTH:+--temp-length "$TEMP_LENGTH"} -n "$COUNT" --load "$LOAD" --out "$RUNNER_TEMP/repeat" --iteration-s ${{ inputs.load != '0' && '4800' || '900' }} --deadline-min 170
       - name: failing iterations (output, server logs, temp folders)
         if: always()
         uses: actions/upload-artifact@v7
@@ -100,9 +105,10 @@ jobs:
           ONLY: ${{ inputs.only }}
           COUNT: ${{ inputs.count }}
           TEMP_LENGTH: ${{ inputs.temp_length }}
+          LOAD: ${{ inputs.load }}
         run: |
           $sel = @("--only", $env:ONLY); if ($env:TEMP_LENGTH) { $sel += @("--temp-length", $env:TEMP_LENGTH) }
-          bun tools/repeat-run.ts @sel -n $env:COUNT --out "$env:RUNNER_TEMP\repeat" --iteration-s 900 --deadline-min 170
+          bun tools/repeat-run.ts @sel -n $env:COUNT --load $env:LOAD --out "$env:RUNNER_TEMP\repeat" --iteration-s ${{ inputs.load != '0' && '4800' || '900' }} --deadline-min 170
           exit $LASTEXITCODE
       - name: failing iterations (output, server logs, temp folders)
         if: always()

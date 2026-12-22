@@ -9,6 +9,7 @@
 // reply. The recorded hook inputs, scrubbed (made-up ids, links and paths), go to server/fixtures/artifact-hook/.
 // A delete asks the owner to confirm, which a headless session cannot: the run prints what it published, and the
 // person running it deletes those items (claude.ai, or a session's delete_artifact / Docs delete).
+import { until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -92,7 +93,7 @@ try {
   if (nid) {
     await fetch(`${s.base}/api/sessions/${nid}/kill`, { method: "POST", headers: { authorization: `Bearer ${s.token}` } });
     let info: any = null;
-    for (let i = 0; i < 40 && !((info = (await s.get("/api/sessions")).sessions.find((x: any) => x.id === nid))?.state === "ended"); i++) await Bun.sleep(250);
+    await until(async () => !(!((info = (await s.get("/api/sessions")).sessions.find((x: any) => x.id === nid))?.state === "ended")));
     const gone2 = await (async () => { for (let i = 0; i < 40; i++) { if (procs() === before) return true; await Bun.sleep(250); } return false; })();
     check("close: Claude Code's whole process tree ends, exit reason \"closed by you\"", info?.state === "ended" && /closed by you/.test(info?.endReason ?? "") && gone2, `${info?.state} ${info?.endReason} procs ${procs()}`);
   }

@@ -9,6 +9,7 @@
 // `wscript entry.vbs <id> <mode>` from %LOCALAPPDATA%\apad — same record / marker / removal / repair rules; the
 // marker is in the shortcut's comment (Description), the folder path in <id>.folder (UTF-16), never a token.
 // CLI (developers): bun server/integration.ts status | autostart on|off | menu on|off | repair  [--state DIR]
+import { limit } from "./testswitch";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, homedir } from "node:os";
@@ -43,7 +44,7 @@ function winDesktop(): string | null {
 const MARK = "X-APAD-Entry"; // desktop key / systemd comment; value = id
 
 function run(argv: string[]) {
-  try { const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", timeout: 10000, windowsHide: true } as any); return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; }
+  try { const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", timeout: limit(10000), windowsHide: true } as any); return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; }
   catch { return { ok: false, out: "", err: "not found" }; }
 }
 const systemdUser = () => !!Bun.which("systemctl") && run(["systemctl", "--user", "show-environment"]).ok;

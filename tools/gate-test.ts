@@ -167,7 +167,7 @@ try {
   check("the output a stored failed result names outlives 13 later outputs; one that is gone is not named as if it were there", rk.code === 1 && seen && c14.out.includes(`output: ${own}`) && !c15.done && !c15.out.includes(own) && /its output is no longer kept/.test(c15.out), c14.out + c15.out);
   check("the last 10 outputs are kept beside those, each at most about 2 MB with its start and its end", logs.filter((n) => !named.has(n)).length === 10 && named.size <= 10 && bigText.length < 2.1 * 1024 * 1024 && bigText.startsWith("Ax") && bigText.endsWith("xZ") && /bytes left out/.test(bigText), `${logs.length} ${bigText.length}`);
   const other = join(base, "other"); mkdirSync(other); await run(["git", "init", "-q"], other); await run(["git", "config", "core.hooksPath", join(src, "tools", "githooks").split("\\").join("/")], other); writeFileSync(join(other, "a.ts"), "x\n");
-  check("another repository that shares the hooks (the playbook) is not gated", (await commit("feat: there", [], other)).done);
+  const there = await commit("feat: there", [], other); check("another repository that shares the hooks (the playbook) is not gated", there.done, there.out);
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally { rmSync(base, { recursive: true, force: true }); }
 const bad = results.filter((x) => !x).length;

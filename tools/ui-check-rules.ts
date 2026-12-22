@@ -14,6 +14,7 @@
 //  changed:    the plan changed after it was shown: 409, the plan shown again, nothing written
 //  switch:     "Update rules files by themselves" off on the Playbook page: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
+import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
@@ -62,7 +63,7 @@ setInterval(() => {}, 1000);
   let log = "", proc: Bun.Subprocess | null = null;
   let base = "", tok = "";
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : J(body) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
-  const until = async (f: () => Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await Bun.sleep(250); } return false; };
+  const until = (f: () => Promise<boolean>, ms: number) => wait(async () => { try { return await f(); } catch { return false; } }, ms); // a page or server between two states may refuse
   const entry = async (d: string) => { const n = d.split(/[\\/]/).pop(); return ((await call("GET", "/api/project-update")).j?.projects ?? []).find((e: any) => e.name === n); };
   const pages: Page[] = [];
   try {
@@ -271,7 +272,7 @@ setInterval(() => {}, 1000);
     for (const p of pages) { try { await p.close(); } catch {} }
     try { await call("POST", "/api/stop"); } catch {}
     const pr = proc as Bun.Subprocess | null;
-    for (let i = 0; i < 60 && pr && pr.exitCode === null; i++) await Bun.sleep(100);
+    await wait(() => !(pr && pr.exitCode === null));
     if (pr && pr.exitCode === null) pr.kill("SIGKILL");
   }
 }

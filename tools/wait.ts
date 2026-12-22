@@ -1,0 +1,32 @@
+// The tests' one wait. It ends when the thing awaited is there; time only ends a real hang. So a slow or loaded computer
+// makes a check slower, never red: the limit is at least HANG_MS whatever the caller expects, and time in which this very
+// process was blocked (another phase's synchronous call, a starved machine) does not count.
+// A wait for something that must NOT happen says so: `never(f, ms)` looks for `ms` and is true when it stayed away.
+export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
+/** For a program or an answer a test waits for as a whole: only a hang takes this long. */
+export const CAP_MS = 4 * HANG_MS;
+type Cond = () => unknown;
+
+// The time this process itself was running: a longer gap between two ticks is a stall and counts as one tick.
+let awakeMs = 0, tick = performance.now();
+const beat = () => { const n = performance.now(); awakeMs += Math.min(n - tick, 300); tick = n; };
+(setInterval(beat, 100) as any).unref?.();
+
+async function look(f: Cond, limit: number, step: number): Promise<boolean> {
+  beat(); const a0 = awakeMs, t0 = performance.now();
+  for (;;) {
+    if (await f()) return true;
+    beat();
+    // ten times the limit by the clock ends it too: a condition that itself blocks this process never counts as running
+    if (awakeMs - a0 >= limit || performance.now() - t0 >= 10 * limit) { await Bun.sleep(150); return !!(await f()); } // what came while this process was blocked is read first
+    await Bun.sleep(step);
+  }
+}
+/** true once `f` holds; false only after a hang. `expected` = the caller's usual time, a floor for the limit, never a deadline. */
+export async function until(f: Cond, expected = 0, step = 50, what = ""): Promise<boolean> {
+  const t = performance.now(), ok = await look(f, Math.max(expected, HANG_MS), step);
+  if (!ok) console.log(`wait: gave up after ${Math.round(performance.now() - t)} ms: ${(what || String(f)).replace(/\s+/g, " ").slice(0, 200)}`);
+  return ok;
+}
+/** true when `f` stayed false for `ms` of this process's own running time */
+export const never = async (f: Cond, ms: number, step = 50): Promise<boolean> => !(await look(f, ms, step));

@@ -308,8 +308,12 @@ def project_guards(root):
 
 def committed_guards(root):
     """read_guards() of the files committed on the remote's integration branch, as this clone last fetched it."""
-    for branch in ("HEAD", "main", "master") if root else ():
-        ref = git_out(root, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}^{{commit}}")
+    # one git for the three names: this runs on every guarded call, and a git start is slow on Windows
+    names = [f"refs/remotes/origin/{branch}" for branch in ("HEAD", "main", "master")]
+    lines = (git_out(root, "for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", *names) or "" if root else "").split("\n")
+    tips = {r[0]: r[2] for r in map(str.split, lines) if len(r) == 3 and r[1] == "commit"}
+    for name in names:
+        ref = tips.get(name)
         if ref:
             raw = git_out(root, "show", f"{ref}:./{GUARDS_REL}")
             return read_guards(raw.encode("utf-8"), git_out(root, "show", f"{ref}:./agent/RULES.md") or "") if raw else ([], [], [], None)

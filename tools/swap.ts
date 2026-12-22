@@ -289,7 +289,7 @@ export function decoded(out: string): string | null {
   if (i < 0 || !name || s.includes("\uFFFD")) return null;
   return line || ([basename(process.execPath), "bun.exe"].some((x) => x.toLowerCase() === name.toLowerCase()) ? null : "");
 }
-const ASK_MS = 15000;
+const ASK_MS = 15000 * (process.env.APAD_TEST === "1" ? Number(process.env.APAD_TEST_LIMIT_X) || 1 : 1); // server/testswitch.ts limit(): this file runs alone
 /** a live process's arguments at once (/proc), null = not readable, undefined = only a query can tell */
 function direct(pid: number): { args: string[]; cwd: string | null } | null | undefined {
   if (testSet().includes("nocmd")) return null; // test word: no command line can be read

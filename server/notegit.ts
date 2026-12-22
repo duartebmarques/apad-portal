@@ -3,7 +3,7 @@
 // repository's config; every call has an end. Same code on Linux and Windows.
 import { gitEnv, SAFE_GIT } from "./integrate";
 import { killTree } from "./os";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
 export interface GitCtx { git?: string[] }
@@ -27,7 +27,7 @@ const silentWhy = (cmd: string, code: number, s: number, signal?: string | null)
 export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string> } = {}): G {
   const { argv, env } = gitArgv(c, cwd, args, o, false), t0 = Date.now();
   try {
-    const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: LOCAL_MAX_MS, windowsHide: true } as any) as any;
+    const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: limit(LOCAL_MAX_MS), windowsHide: true } as any) as any;
     const code = r.exitCode ?? 1, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
     const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= LOCAL_MAX_MS) ? `git ${args[0]} did not finish within ${LOCAL_MAX_MS / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
     return { code, out: r.stdout.toString(), err, why, raw: r.stdout };

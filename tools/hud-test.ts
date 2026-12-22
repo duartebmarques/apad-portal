@@ -18,7 +18,7 @@ const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud: ${name}${!ok || verbose ? ` — ${detail.replace(/\s*\n\s*/g, " | ").slice(0, 900)}` : ""}`); }; // one line: the selftest reads it line by line
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const json = (f: string) => { try { return JSON.parse(read(f)); } catch { return undefined; } };
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+import { CAP_MS, until } from "./wait";
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-hud-")));
 process.env.APAD_TEST = "1"; process.env.APAD_HUD_MANAGED = ""; process.env.APAD_TEST_NODE_IS_BUN = "1"; process.env.APAD_TEST_SYSTEM_NODE_DIRS = ""; // the stand-in Node.js is Bun answering as Node // never the computer's own managed settings // nor its own Node.js
 const SECRET = `sk-ant-oat01-fake-${"x".repeat(40)}`;
@@ -288,7 +288,7 @@ try {
     // D106c: a refused connection names this server's state (still running, or ended with its code and last error line)
     const why = (e: unknown) => { const last = ts.log().trim().split(/\r?\n/).pop() ?? ""; return new Error(`${(e as Error)?.message ?? e} — test server ${srv.exitCode === null ? "still running" : `ended with code ${srv.exitCode}`}, port ${port}${last ? `, its last error line: ${last.slice(0, 300)}` : ""}`); };
     const fetch = (u: string, o?: RequestInit) => globalThis.fetch(u, o).catch((e) => { throw why(e); });
-    const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(90000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
+    const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-hud-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
     const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 15000);
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
     const done = sawTask && await until(async () => { const i = (await api("/api/info")).j; return i.claude?.hud?.state === "ok" && !i.claude.hud.running; }, 60000);

@@ -3,6 +3,7 @@
 // no Claude folder), settings that name only the OTHER system's folders, no Claude Code. Every route found in
 // server/main.ts is called without a body and with bodies of the wrong shape. Nothing real is opened or downloaded
 // (APAD_TEST_NO_OPEN, APAD_NO_FETCH); everything lives in a temp folder. One line per finding; exit 1 on any.
+import { CAP_MS } from "./wait";
 import { join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +51,7 @@ async function call(method: string, path: string, label: string, bodyText?: stri
   calls++;
   const t = performance.now(); let status = 0, text = "";
   try {
-    const r = await fetch(b + path, { method, headers: H, body: method === "GET" ? undefined : bodyText, signal: AbortSignal.timeout(20000) });
+    const r = await fetch(b + path, { method, headers: H, body: method === "GET" ? undefined : bodyText, signal: AbortSignal.timeout(CAP_MS) });
     status = r.status; text = (await r.text()).slice(0, 400);
   } catch (e) { text = `no answer: ${(e as Error).message}`; }
   const ms = Math.round(performance.now() - t);
@@ -79,7 +80,7 @@ await fetch(b + "/api/settings/reset", { method: "POST", headers: H, body: "{}" 
 await Bun.sleep(1500); // the server reloads its settings
 await firstProject("second-project", "settings reset to the defaults");
 // still alive and answering after all of it; then a clean stop
-const alive = await fetch(b + "/api/info", { headers: H, signal: AbortSignal.timeout(10000) }).then((r) => r.status === 200).catch(() => false);
+const alive = await fetch(b + "/api/info", { headers: H, signal: AbortSignal.timeout(CAP_MS) }).then((r) => r.status === 200).catch(() => false);
 if (!alive || dead) findings.push(`the server no longer answers after the sweep: ${log().slice(-500).replace(/\s+/g, " ")}`);
 await fetch(b + "/api/stop", { method: "POST", headers: H }).catch(() => null);
 for (let i = 0; i < 80 && !dead; i++) await Bun.sleep(100);

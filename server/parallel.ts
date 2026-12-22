@@ -2,6 +2,7 @@
 // this APAD did not start are read from Claude Code's own list (`claude agents --json`: "for scripts; works without a
 // terminal" — the same login folder as APAD's sessions, so the same list); other devices show only through the
 // project's git server (D98, in gitcheck.ts). Reads only; no tokens; never a window (windowsHide).
+import { limit } from "./testswitch";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { alive, dirKey } from "./os";
@@ -37,7 +38,7 @@ export async function machineSessions(argv: string[] | null, env: Record<string,
   if (argv) {
     try {
       const p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, windowsHide: true } as any);
-      const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 8000);
+      const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000));
       const [out] = await Promise.all([new Response(p.stdout as any).text(), p.exited]); clearTimeout(t);
       const r = p.exitCode === 0 ? parseAgents(out) : null;
       if (r) return r;
