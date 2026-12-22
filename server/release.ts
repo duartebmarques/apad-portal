@@ -202,6 +202,8 @@ export function reportLines(body: unknown, tag: string): { fixes: Fix[]; suppres
   }
   return out;
 }
+/** The most characters What is new shows of a release's notes; `./apad release` refuses longer ones. */
+export const NOTES_MAX = 4000;
 /** What What is new shows of a release's notes (plain text, never HTML): the part above PAGE_ONLY, Markdown headings
  *  and bold as plain words, a first line that only names the release (its title, or the one line an older release
  *  tool wrote) dropped. Nothing left → one sentence that the release has no notes, with its Releases page. */
@@ -211,7 +213,7 @@ export function plain(s: unknown, repo = ""): string {
   const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").filter((l) => !MACHINE_RE.test(l)).map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
   while (lines.length && !lines[0].trim()) lines.shift();
   if (lines.length && /^APAD \d{4}-\d{2}-\d{2} [0-9a-f]{7,40}( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
-  const out = lines.join("\n").slice(0, 4000).trim();
+  const out = lines.join("\n").slice(0, NOTES_MAX).trim();
   return out || `This release has no notes on what changed.${repo ? ` Its Releases page on GitHub: https://github.com/${repo}/releases` : ""}`;
 }
 

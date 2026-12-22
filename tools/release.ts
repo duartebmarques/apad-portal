@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
 import { parseRepoLink } from "../server/integrate";
-import { auth, latestTag, movedTo, pack, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
+import { auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
 import { CHANGELOG, compose, newestSection, notesOfFile, notesProblems, sectionProblems } from "./release-notes";
 import { zip } from "./zip";
 import { quietNetSelf } from "../server/os";
@@ -98,7 +98,12 @@ if (notesFile) {
       if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
     }
   }
-  if (notCompared && pre) fresh = false; // not compared: a pre-release keeps its one line rather than repeat published notes
+  if (sec && notCompared && pre) { // GitHub gave no answer: a pre-release takes the section unless a release tag in this checkout already has it
+    const tags = git("tag", "--list", "v*").out.split("\n").filter((t) => /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(t));
+    const had = tags.find((t) => { const old = newestSection(changelogAt(`refs/tags/${t}`) ?? ""); return !!old && same(old.body, sec.body); });
+    fresh = !had;
+    say(had ? `the newest section of ${CHANGELOG} is already in ${had}: the pre-release keeps its one line` : `none of the ${tags.length} release tags in this checkout has the newest section of ${CHANGELOG}: the pre-release takes it`);
+  }
   if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
   if (sec && fresh) {
     const probs = sectionProblems(sec);
@@ -182,6 +187,7 @@ const summary: Record<string, unknown> = { reports: { fixes: reportFixes.map((f)
 if (dry) {
   console.error(`release (dry run): would publish ${tag}${pre ? " as a pre-release" : ""} of ${repo} at ${commit.slice(0, 7)} — ${summary.files} files, ${(pkg.length / 1024).toFixed(0)} KB, sha256 ${hash}`);
   console.error(`release (dry run): the notes it would publish (${notesFrom || "no notes section: the pre-release line only"}):\n${notesText.replace(/^/gm, "  | ")}`);
+  console.error(`release (dry run): What is new in the portal hides the line ${PAGE_ONLY} and everything below it (the download hint, the report lines): only the Releases page shows them`);
   for (const f of reportFixes) console.error(`release (dry run): would mark ${f.repo}#${f.n} (${f.sig}) "Released in ${tag}${pre ? " (pre-release)" : ""}" and label it released`);
   console.error(`release (dry run): would run: gh ${argv.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}`);
   console.log(JSON.stringify(summary)); process.exit(0);
@@ -193,7 +199,7 @@ if (dry) {
   const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
 }
-if (notCompared && !pre) die(notCompared); // a pre-release needs no comparison: without one it keeps its one line
+if (notCompared && !pre) die(notCompared); // a pre-release was compared with the release tags of this checkout instead
 if (reportsNot) die(`the problem reports could not be looked up, so the release would not tell installs which of them it fixes: ${reportsNot}`);
 const gh = Bun.which("gh"); if (!gh) die("the GitHub CLI (gh) is not installed");
 const r = Bun.spawnSync([gh, ...argv], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
