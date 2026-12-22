@@ -1,7 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { quietNetSelf } from "./os";
@@ -39,7 +39,7 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
@@ -141,7 +141,8 @@ async function until2(fn: () => Promise<boolean>, ms: number) { const end = Date
 async function until(fn: () => boolean, ms: number) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (fn()) return true; await Bun.sleep(25); }
-  return fn();
+  if (fn()) return true;
+  await Bun.sleep(150); return fn(); // what arrived while this process was blocked past the end is read first (see `see`)
 }
 
 // ---- fixture ----
@@ -293,7 +294,10 @@ class Viewer {
    *  what a failed check names: the time waited and the screen's last characters, escaped. */
   async see(re: RegExp | string, ms: number): Promise<{ ok: boolean; seen: string }> {
     const t0 = Date.now(), s0 = stallMs, has = () => shows(this.text, re);
-    while (!has() && Date.now() - (stallMs - s0) < t0 + ms) await Bun.sleep(50);
+    const over = () => Date.now() - (stallMs - s0) >= t0 + ms;
+    // past its time only when that still holds a moment later: after a stall this wakes up before the messages that came
+    // meanwhile are read and before the stall is counted
+    while (!has()) { if (over()) { await Bun.sleep(150); if (has() || over()) break; } await Bun.sleep(50); }
     const ok = has();
     if (Date.now() - t0 > 2000) log(`slow screen line ${JSON.stringify(String(re))}: ${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms`);
     return { ok, seen: `${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms (${Math.round(stallMs - s0)} ms of it this process stalled): ${JSON.stringify(this.text.slice(-240))}` };
@@ -469,10 +473,19 @@ async function run() {
     writeFileSync(join(bin, "claude.json"), JSON.stringify({ auth: '{"loggedIn":false}', help: "Usage: claude [options]\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools\nCommands:\n  setup-token\n  auth" }));
   }
   { const t = performance.now(); const timed = phase;
+    await timed("screen wait", seePhase); // alone: it blocks this process on purpose
     await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase), timed("project update", projectUpdatePhase), timed("guards", guardsPhase)] : []), timed("ci-tools", ciToolsPhase), timed("port-filter", portFilterPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
+}
+
+/** A wait whose process was blocked past its deadline (another phase's synchronous call) still reads what came meanwhile. */
+async function seePhase() {
+  const v = Object.assign(Object.create(Viewer.prototype), { text: "" }) as Viewer;
+  setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1500) {} }, 100); setTimeout(() => { v.text = "LATE"; }, 900);
+  const r = await v.see("LATE", 1000), no = await v.see("NEVER", 300);
+  check("selftest: a wait on the screen does not give up on what arrived while its own process was blocked, and still ends without it", r.ok && !no.ok, `${r.seen}; ${no.seen}`);
 }
 
 // ================= the reattach nudge reaches a program busy when the signals land =================
@@ -490,10 +503,12 @@ async function nudgePhase() {
     const url = `ws://${s.host}/ws/${sess?.id}?token=${encodeURIComponent(s.token)}`;
     const v0 = new Viewer(url); await v0.ready(); const up = await v0.see("BUSY READY", 15000); await v0.close();
     const got: string[] = [];
+    // for a miss: 100 columns here = the size went back and the program did not see it; 99 = it never went back
+    const ttySize = (pid: number) => { try { return `the terminal has rows and columns ${Bun.spawnSync(["stty", "-F", readlinkSync(`/proc/${pid}/fd/0`), "size"]).stdout.toString().trim() || "unknown (stty gave none)"}`; } catch (e) { return `the terminal's size is not known (${(e as any)?.code ?? e})`; } };
     for (let i = 0; i < 3; i++) {
       const v = new Viewer(url); await v.ready(); await until(() => v.text.length > 0, 2000);
       const n = (v.text.match(/RESIZED/g) ?? []).length; v.resize(100, 30); // the same size: the server nudges
-      const r = await v.see(new RegExp(`(RESIZED[\\s\\S]*){${n + 1}}`), 4000); got.push(r.ok ? "redrew" : r.seen.slice(0, 160)); await v.close();
+      const r = await v.see(new RegExp(`(RESIZED[\\s\\S]*){${n + 1}}`), 4000); got.push(r.ok ? "redrew" : `${ttySize(sess?.pid)}; ${r.seen.slice(0, 160)}`); await v.close();
     }
     check("reattach nudge: a program busy 300 ms at a time sees the size change on each of 3 reattaches", up.ok && got.every((g) => g === "redrew"), JSON.stringify({ up: up.ok ? "ok" : up.seen, got }));
     if (sess?.id) await fetch(`${s.base}/api/sessions/${sess.id}`, { method: "DELETE", headers: A });

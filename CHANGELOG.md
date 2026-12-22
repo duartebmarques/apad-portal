@@ -1,6 +1,16 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-22
+Updates of your projects' rules files no longer get stuck after an interruption, above all on Windows.
+
+### Fixed
+- **A rules update that was interrupted goes on right away.** When APAD or the computer was stopped in the middle of such an update, the project could stay "waiting" for up to three minutes, although nothing was running any more. APAD now recognises that and finishes the update, or puts the files back.
+- An interrupted rules update no longer leaves a stray temporary file (its name ends in `.tmp`) in your project.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-21
 Code review works again on a portable APAD that signs in with its own token.
 
