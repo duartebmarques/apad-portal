@@ -653,6 +653,33 @@ echo HELPER-STANDIN; exec cat > /dev/null
       check("home without a project while Claude Code does not work: the Get started list comes first, the page starts below it and has no main button of its own", after, String(await p.ev(`document.getElementById('home').textContent`)));
       await p.close();
     } finally { two.proc.kill("SIGTERM"); await two.proc.exited; }
+    // the names of closed sessions that can be resumed (two buttons each), measured
+    const names = ["duplicates", "shopping list sorted by aisle and by shop", "MANY WIDE WORDS ".repeat(5).trim()], work = join(root, "demo");
+    writeFileSync(cfgH, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n- config_dir: ${cfgDir}\n`);
+    const three = await start("state-names", {}, {});
+    try {
+      const call = (path: string, o: RequestInit = {}) => fetch(three.base + path, { ...o, headers: { authorization: `Bearer ${three.token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
+      for (const label of names) {
+        const id = (await call("/api/sessions", { method: "POST", body: JSON.stringify({ path: work, label }) })).session.id, now = async () => (await call("/api/sessions")).sessions.find((x: any) => x.id === id);
+        await call(`/api/sessions/${id}/kill`, { method: "POST" }); await until(async () => (await now())?.state === "ended");
+        const dir = join(cfgDir, "projects", work.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${(await now()).claudeSessionId}.jsonl`), "{}\n");
+        await until(async () => (await now())?.canResume);
+      }
+      const p = await b.page(three.url), rows = `document.querySelectorAll('#home-sessions .home-row')`;
+      await p.waitFor(`${rows}.length === 3 && [...${rows}].every((r) => r.querySelectorAll('button').length === 2)`);
+      // cut: the box of the name, or a part of it, is smaller than its text; under: every button starts below the name
+      const measure = () => p.ev(`JSON.stringify({wide:document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1),
+        rows:[...${rows}].map((r)=>{const n=r.querySelector('.home-name'),t=n.querySelector('.hn-t')||n,s=n.querySelector('small'),b=[...r.querySelectorAll('button')],box=n.getBoundingClientRect(),g=document.createRange();g.selectNodeContents(t);
+          return {name:t.textContent.trim(),title:n.title,spoken:r.getAttribute('aria-label'),cut:[n,t].some((e)=>getComputedStyle(e).display!=='inline'&&(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)),
+            lines:Math.round(t.getBoundingClientRect().height/parseFloat(getComputedStyle(t).lineHeight)),state:s.getBoundingClientRect().right<=box.right+1&&s.getBoundingClientRect().width>0,
+            under:b.every((x)=>x.getBoundingClientRect().top>=box.bottom),beside:b.every((x)=>x.getBoundingClientRect().left>=box.right),tall:Math.min(...b.map((x)=>x.getBoundingClientRect().height)),labels:b.map((x)=>x.textContent)}})})`).then((x: any) => JSON.parse(x));
+      const desk = await measure(); await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`);
+      const m = await measure(), of = (n: string) => m.rows.find((r: any) => r.name.startsWith(n.slice(0, 10))) ?? {}; await shot(p, "home-names-phone");
+      check("home on a phone: the name of a closed session that can be resumed is not cut at 10 and at 40 letters, its state beside it and both buttons under it, 44 px high; a longer one is cut after two lines, whole in the title and the spoken name; nothing wider than the screen; the desktop keeps one line",
+        !m.wide && m.rows.length === 3 && names.slice(0, 2).every((n) => of(n).cut === false) && of(names[2]).cut === true && of(names[2]).lines === 2 && names.every((n) => [of(n).title, of(n).spoken].every((x) => x === `${n}, closed by you`))
+        && m.rows.every((r: any) => r.state && r.under && r.tall >= 44 && r.labels.join() === "View last screen,Resume") && !desk.wide && desk.rows.every((r: any) => r.beside), JSON.stringify({ m, desk }));
+      await p.close();
+    } finally { three.proc.kill("SIGTERM"); await three.proc.exited; }
   }
   const startFl = (command: string, state: string) => startTestServer({ config: join(tmp, "absent.md"), state: join(tmp, state), args: ["--port", "0", "--command", command], env: { ...process.env, ...homeEnv } });
   // R12: no Claude Code at all → the Get started checklist, not the helper

@@ -899,7 +899,9 @@
       for (const s of recent) {
         const row = document.createElement("div"); row.className = "home-row";
         const t = document.createElement("span"); t.className = "home-name";
-        t.innerHTML = `<span class="dot ${esc(s.state)}"></span>${esc(sessionTitle(s))} <small>${s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : esc(s.endReason || "ended")}</small>`;
+        const st = s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : s.endReason || "ended", full = `${sessionTitle(s)}, ${st}`;
+        t.innerHTML = `<span class="hn-t"><span class="dot ${esc(s.state)}"></span>${esc(sessionTitle(s))}</span> <small>${esc(st)}</small>`;
+        t.title = full; row.setAttribute("role", "group"); row.setAttribute("aria-label", full); // the whole name, also when it is cut
         row.append(t);
         row.append(btn("home-btn" + (s.state === "live" && !first ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
         if (s.canResume && !s.running) row.append(btn("home-btn", "Resume", "Resume this conversation", () => resumeSession(s)));

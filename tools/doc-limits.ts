@@ -5,6 +5,7 @@
 // A document judged anywhere else would slip past the gate: JUDGED lists them, and tools/rules-test.ts fails when the
 // program's code reads a document of this checkout that is not listed.
 import { changelogProblems, missingHeadings } from "./release-notes";
+import { pictureTextProblems } from "./pictures";
 import { readmeForUsers, textProblems } from "./text-rules";
 
 /** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
@@ -36,9 +37,9 @@ export function docProblems(read: (rel: string) => string | null): string[] {
     const n = [...l].length; if (n > TOOL_LINE_CAP) out.push(`${TOOLS}:${i + 1} has ${n} characters, the limit is ${TOOL_LINE_CAP}: keep the constraint and the command, move the rest to agent/tools/<topic>.md and name that file`);
     for (const m of l.matchAll(/`(agent\/tools\/[\w-]+\.md)`/g)) if (text(m[1]) === null) out.push(`${TOOLS}:${i + 1} names ${m[1]}, which does not exist`);
   });
-  // the front page: no command for users, no old place of personal files, and the headings the download hint names
+  // the front page: no command for users, no old place of personal files, its pictures with their texts, and the headings the download hint names
   const readme = text("README.md"); if (readme === null) out.push("README.md is missing");
-  else { out.push(...textProblems("README.md", readmeForUsers(readme).split("\n"))); for (const h of missingHeadings(readme)) out.push(`README.md has no heading "${h}", which the release page names`); }
+  else { out.push(...textProblems("README.md", readmeForUsers(readme).split("\n")), ...pictureTextProblems(readme)); for (const h of missingHeadings(readme)) out.push(`README.md has no heading "${h}", which the release page names`); }
   const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log)));
   return out;
 }

@@ -1,16 +1,19 @@
-// ./apad ui-tour [--out DIR] [--only desktop|phone] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
+// ./apad ui-tour [--out DIR] [--only desktop|phone] [--pictures] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
 // D76: also every dialog, every page of the APAD menu and each confirmation open, scrolled to the end (`-partNofM`).
 // Headless (no window on the desktop, no model request): its own server on a free port with temp state, a stand-in
 // Claude Code that answers `--version`, `--help`, `auth status` and `-p /usage` (D71) and shows a still screen as a
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
-// and tour.txt (what each shot shows). On Windows the same run gives the Windows rendering (fonts, scaling).
+// and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
+// are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
+import { until } from "./wait";
+import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -19,7 +22,7 @@ const APAD_DIR = resolve(import.meta.dir, "..");
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
 const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uitour-")));
 const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`));
-const only = arg("--only");
+const pictures = process.argv.includes("--pictures"), only = pictures ? undefined : arg("--only"); // both sizes for the pictures
 mkdirSync(out, { recursive: true });
 const WIN = process.platform === "win32";
 
@@ -44,7 +47,7 @@ const fmt = (t: number, tz = "America/New_York") => {
 const usageText = (s: number, w: number, m: number) => { const n = Date.now();
   return `Current session: ${s}% used · 2h 48m of 5h · resets ${fmt(n + 2.2 * 3600e3)}\nCurrent week (all models): ${w}% used · day 4 of 7 · resets ${fmt(n + 3.4 * 86400e3)}\nCurrent week (Fable): ${m}% used · resets ${fmt(n + 1.1 * 86400e3)}\n`; };
 const fake = join(tmp, "claude.ts");
-writeFileSync(fake, `const a = process.argv.slice(2);
+const standIn = (draw: string) => `const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.328 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help") { console.log("Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --remote-control [name]\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\nCommands:\\n  setup-token\\n  auth\\n"); process.exit(0); }
 if (a[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exit(0); }
@@ -54,12 +57,13 @@ if (a[0] === "-p") { const t = require("node:fs").readFileSync(${JSON.stringify(
 // like Claude Code: redrawn for the terminal's width whenever it changes (box fitted, text wrapped at word boundaries)
 const wrap = (t, w, ind) => { const out = []; let l = ""; for (const x of t.split(" ")) { if (l && (l + " " + x).length > w) { out.push(l); l = ind + x; } else l = l ? l + " " + x : x; } out.push(l); return out; };
 let lastCols = 0;
-const draw = () => { const c = Math.max(20, process.stdout.columns || 80); if (c === lastCols) return; lastCols = c;
+${draw}
+draw(); try { process.on("SIGWINCH", draw); } catch {} setInterval(draw, 200);
+for await (const _ of console) {}`;
+writeFileSync(fake, standIn(`const draw = () => { const c = Math.max(20, process.stdout.columns || 80); if (c === lastCols) return; lastCols = c;
   const bw = Math.min(45, c - 1), title = " ✻ Welcome to Claude Code (stand-in)".slice(0, bw - 2);
   const body = [...wrap("> Summarise the open tasks in agent/STATUS.md", c - 1, "  "), "", ...wrap("● Three tasks are open: the usage meters, the rail header, and the release notes.", c - 1, "  "), "", "\\x1b[2m? for shortcuts\\x1b[0m"];
-  process.stdout.write("\\x1b[2J\\x1b[H\\x1b[38;5;173m╭" + "─".repeat(bw - 2) + "╮\\r\\n│" + title.padEnd(bw - 2) + "│\\r\\n╰" + "─".repeat(bw - 2) + "╯\\x1b[0m\\r\\n\\r\\n" + body.join("\\r\\n") + "\\r\\n"); };
-draw(); try { process.on("SIGWINCH", draw); } catch {} setInterval(draw, 200);
-for await (const _ of console) {}`);
+  process.stdout.write("\\x1b[2J\\x1b[H\\x1b[38;5;173m╭" + "─".repeat(bw - 2) + "╮\\r\\n│" + title.padEnd(bw - 2) + "│\\r\\n╰" + "─".repeat(bw - 2) + "╯\\x1b[0m\\r\\n\\r\\n" + body.join("\\r\\n") + "\\r\\n"); };`));
 const port = (() => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; })();
 const cfg = join(tmp, "cfg.md");
 writeFileSync(cfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${root}\n- root: ${join(tmp, "Old Projects", "moved-away-last-month", "no-longer-here")}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${cfgDir}\n`);
@@ -405,7 +409,59 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await p.ev(closeAll);
 }
 
-try {
+// a healthy day: nothing to repair, nothing waiting, one session at work. Its shots are the front page's pictures, so the
+// words on them are checked (NOT_HEALTHY, the run's folder), nothing is cut off in the two pictures, and Health has no row but passed ones
+async function healthyTour() {
+  const hHome = join(tmp, "healthy"), hRoot = join(hHome, "Projects"), hCfgDir = join(hHome, ".claude"), hFake = join(hHome, "claude.ts"), hCfg = join(hHome, "cfg.md");
+  mkdirSync(join(hCfgDir, "sessions"), { recursive: true }); writeFileSync(join(hCfgDir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
+  for (const n of SAMPLE_PROJECTS) { const d = join(hRoot, n); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "README.md"), `# ${n}\n`);
+    for (const x of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "start"]]) Bun.spawnSync(["git", "-C", d, "-c", "user.name=Sample User", "-c", "user.email=sample@example.invalid", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x], { stdout: "ignore", stderr: "ignore" }); }
+  writeFileSync(hFake, standIn(SAMPLE_SCREEN)); writeFileSync(scen, usageText(34, 41, 28));
+  writeFileSync(hCfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${hRoot}\n## Claude\n- command: ${process.execPath} ${hFake}\n- config_dir: ${hCfgDir}\n`);
+  const must = (ok: unknown, what: string) => { if (!ok) throw new Error(`the healthy sample state: ${what}`); };
+  const s = await startServer(join(hHome, "run"), { HOME: hHome, ...(WIN ? { USERPROFILE: hHome } : {}) }, hCfg);
+  const list = async () => (await s.api("/api/sessions")).sessions as any[], P = (n: string) => join(hRoot, n);
+  // two sessions of earlier, closed by the user, each with its conversation where Claude Code keeps it: they can be resumed
+  for (const [name, label] of [["recipes", "shopping list"], ["photos", "find duplicates"]]) {
+    const x = (await s.api("/api/sessions", { method: "POST", body: J({ path: P(name), label }) })).session;
+    await s.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); const now = async () => (await list()).find((y) => y.id === x.id);
+    must(await until(async () => (await now())?.state === "ended"), `the ${name} session did not close`);
+    const id = (await now()).claudeSessionId, dir = join(hCfgDir, "projects", P(name).replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${id}.jsonl`), J({ type: "user", cwd: P(name), sessionId: id, message: { role: "user", content: label } }) + "\n");
+    must(await until(async () => (await now())?.canResume), `the closed ${name} session cannot be resumed`);
+  }
+  const live = (await s.api("/api/sessions", { method: "POST", body: J({ path: P("garden-planner"), label: "days until harvest", cols: 100, rows: 30 }) })).session;
+  // Remote Control connected, in Claude Code's own list; the session's id is the one its status line gives, which comes a moment after the start
+  must(await until(async () => { const x = (await list()).find((y) => y.id === live.id); if (x?.claudeSessionId) writeFileSync(join(hCfgDir, "sessions", "4242.json"), J({ pid: 4242, sessionId: x.claudeSessionId, bridgeSessionId: "session_01Healthy" })); return x?.rc?.link; }, 0, 500), "Remote Control is not connected");
+  // Health: the server's own answer; only the rows about the computer the tour runs on may differ, and they are shown as fine
+  const h = await s.api("/api/health"), bad = (h.results as any[]).filter((r) => r.ok !== true && !COMPUTER_ROWS.includes(r.name));
+  must(!bad.length, `Health has a problem: ${bad.map((r) => `${r.name}: ${r.detail}`).join("; ")}`);
+  const seen = new Set<string>(), results = (h.results as any[]).filter((r) => !seen.has(r.name) && seen.add(r.name)).map((r) => ({ ok: true, name: r.name, detail: HEALTHY_ROWS[r.name] ?? r.detail }));
+  const p = await b.page(s.url, `{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?Promise.resolve(new Response(${J(J({ ...h, problems: 0, results }))},{status:200,headers:{'content-type':'application/json'}})):f(u,o)}`);
+  must(await p.waitFor(`document.body && !document.body.classList.contains('locked')`), "the page did not open");
+  await p.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${J(s.token)}}})`);
+  must(await p.waitFor(`/41/.test(document.getElementById('u-account').textContent)`), "no usage numbers");
+  // what the page says, judged before anyone looks at the picture
+  const judge = async (name: string) => {
+    const r = JSON.parse(await p.ev(`(()=>{const on=(e)=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+      return JSON.stringify({text:document.body.innerText,notes:['notice','topnote','updnote','getstarted','banner','home-warn','home-pb','gs-chip'].filter((i)=>{const e=document.getElementById(i);return e&&on(e)}),
+        cut:[...document.querySelectorAll('body *')].filter((e)=>on(e)&&(getComputedStyle(e).textOverflow==='ellipsis'&&e.scrollWidth>e.clientWidth+1 || getComputedStyle(e).webkitLineClamp!=='none' && e.scrollHeight>e.clientHeight+1)).map((e)=>(e.id||e.className||e.tagName)+': '+e.textContent.trim().slice(0,60)+' (+'+(e.scrollWidth-e.clientWidth)+'px)')})})()`) as string);
+    const text = `${r.text}\n${await p.term()}`, word = NOT_HEALTHY.exec(text)?.[0] ?? (text.includes(basename(tmp)) ? "the run's own folder" : "");
+    if (process.argv.includes("--text")) console.log(`--- ${name}\n${text}`);
+    must(!word, `${name} shows "${word}"`); must(!r.notes.length, `${name} shows a notice (${r.notes.join(", ")})`); must(!r.cut.length || !Object.values(PICTURES).includes(`${name}.png`), `${name} cuts text off (${r.cut.join(" | ")})`);
+  };
+  const shot = async (name: string, what: string, prep?: (pg: Page) => Promise<void>, scroller?: string) => { await shoot(p, name, what, async (pg, size) => { if (prep) await prep(pg); await still(pg); await judge(`${name}-${size}`); }, scroller); };
+  await shot("healthy-home", "a healthy day, no session open: one running, two to resume; no notice (the phone size is a front page picture)");
+  await shot("healthy-health", "APAD menu → Health with every check passed", menuAt("health"), PAGES);
+  await p.ev(closeAll); await p.ev(`window.apad.attachId(${J(live.id)}); 0`);
+  must(await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`), "the Remote Control chip did not light up");
+  await shot("healthy-session", "a healthy day, the running session open with a short invented conversation (the desktop size is a front page picture)", async (pg) => { must(await until(async () => /for shortcuts/.test(await pg.term())), "the conversation is not in the terminal"); });
+  await p.close(); await stop(s);
+  if (!pictures) return;
+  mkdirSync(join(APAD_DIR, PICTURE_DIR), { recursive: true });
+  for (const [f, from] of Object.entries(PICTURES)) { const n = readFileSync(join(out, from)).length; must(n <= PICTURE_CAP, `${f} has ${n} bytes, the limit is ${PICTURE_CAP}`); cpSync(join(out, from), join(APAD_DIR, PICTURE_DIR, f)); console.log(`${PICTURE_DIR}/${f}: ${n} bytes`); }
+}
+async function fullTour() {
   // 1) a normal day: usage fresh, a few sessions (one live, one closed by the user, one with a long label)
   writeFileSync(scen, usageText(34, 62, 81));
   const s = await startServer(join(tmp, "state1"));
@@ -702,10 +758,15 @@ try {
     await shoot(pF, "home-full", "ten sessions closed by the user: the lists fold after six (show all)");
     await shoot(pF, "home-full-expanded", "the same after \"show all 10 sessions\"", async (q) => { await q.ev(`(()=>{const b=[...document.querySelectorAll('#sessions li.more button, #home-sessions li.more button')].find((x)=>x.getClientRects().length);if(b&&/show all/.test(b.textContent))b.click();return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
+}
+
+try {
+  await healthyTour();
+  if (!pictures) await fullTour();
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
-  else if (failed) {} else if (cov.missing.length && !only) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
+  else if (failed) {} else if (cov.missing.length && !only && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
   if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
@@ -713,6 +774,6 @@ writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
 writeFileSync(join(out, "coverage.json"), JSON.stringify({ entries: covEntries, seen: [...covSeen] })); // one size of two: `bun tools/ui-coverage.ts <coverage.json>…` judges them together
 if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
 rmSync(tmp, { recursive: true, force: true });
-const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only ? " (one size only: not enforced)" : ""}` : "";
+const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only || pictures ? ` (${only ? "one size" : "the healthy state"} only: not enforced)` : ""}` : "";
 console.log(failed ? `apad ui-tour: FAIL — ${failed} (${notes.length} shots in ${out}${covLine})` : `apad ui-tour: ${notes.length} shots in ${out}${covLine}`);
 process.exit(failed ? 1 : 0);

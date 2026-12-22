@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { docProblems, isDoc, JUDGED, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
+import { PICTURE_CAP, PICTURE_DIR, pictureFileProblems, PICTURES } from "./pictures";
 import { hintHeadings } from "./release-notes";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
@@ -19,7 +20,8 @@ try {
   const real = docProblems(own);
   check("this checkout's documents pass everything the selftest asks of them: rules files, tool list, imports, front page, newest release notes", real.length === 0, real.join(" | "));
   const R = "# RULES — x\n- allowed: a\n- RU1 WHEN a -> b.\n", C = `x @${RULES} y\n@${PRIVATE_RULES} z\n`;
-  const F = `# x\n${hintHeadings().map((h) => `## ${h}\n`).join("")}## For developers\n./apad start\n`, N = "# log\n\n## APAD 2026-01-01\nOne sentence.\n\n### After updating\nNothing to do.\n";
+  const pics = Object.keys(PICTURES).map((f) => `<img src="${PICTURE_DIR}/${f}" alt="${"what is seen ".repeat(4)}">\n`).join("") + "They show sample data.\n";
+  const F = `# x\n${pics}${hintHeadings().map((h) => `## ${h}\n`).join("")}## For developers\n./apad start\n`, N = "# log\n\n## APAD 2026-01-01\nOne sentence.\n\n### After updating\nNothing to do.\n";
   const probs = (o: Record<string, string | null>) => docProblems((rel) => ({ [RULES]: R, "CLAUDE.md": C, "README.md": F, "CHANGELOG.md": N, ...o } as any)[rel] ?? null);
   const fill = (n: number, t = R) => t + `- WHEN a -> ${"b".repeat(n - Buffer.byteLength(t) - 13)}\n`;
   const at = fill(RULES_CAP), over = fill(RULES_CAP + 1), pat = fill(PRIVATE_RULES_CAP), pover = fill(PRIVATE_RULES_CAP + 1);
@@ -33,9 +35,17 @@ try {
   const t = { at: probs({ [TOOLS]: line(TOOL_LINE_CAP) }), over: probs({ [TOOLS]: line(TOOL_LINE_CAP + 1) }), gone: probs({ [TOOLS]: "- x: `agent/tools/none.md`\n" }), there: probs({ [TOOLS]: "- x: `agent/tools/a.md`\n", "agent/tools/a.md": "detail\n" }) };
   check("the tool list: a line of 400 characters passes, 401 is named with its line; a detail file that does not exist is named",
     !t.at.length && !t.there.length && /agent\/TOOLS\.md:2 has 401 characters, the limit is 400/.test(t.over.join()) && /TOOLS\.md:1 names agent\/tools\/none\.md, which does not exist/.test(t.gone.join()), JSON.stringify(t));
-  const p = { front: probs({ "README.md": F.replace("# x", "# x\nopen a terminal") }), heading: probs({ "README.md": "# x\n" }), notes: probs({ "CHANGELOG.md": N.replace("One sentence.", "One sentence about the selftest.") }), none: probs({ "CHANGELOG.md": "# log\n" }) };
+  const p = { front: probs({ "README.md": F.replace("# x", "# x\nopen a terminal") }), heading: probs({ "README.md": `# x\n${pics}` }), notes: probs({ "CHANGELOG.md": N.replace("One sentence.", "One sentence about the selftest.") }), none: probs({ "CHANGELOG.md": "# log\n" }) };
   check("a front page that tells users to open a terminal or lacks a heading the release page names, and release notes with a word of the team's work or no section, are each named",
     /README\.md:2: open a terminal/.test(p.front.join()) && hintHeadings().length > 0 && p.heading.length === hintHeadings().length && /CHANGELOG\.md line 4: "selftest"/.test(p.notes.join()) && /has no section/.test(p.none.join()), JSON.stringify(p));
+  { const dir = join(APAD_DIR, PICTURE_DIR), names = (() => { try { return readdirSync(dir); } catch { return []; } })(), now = pictureFileProblems((n) => { try { return readFileSync(join(dir, n)); } catch { return null; } }, names);
+    check("the front page's pictures are there, are PNG files and stay under the size limit, and nothing else lies beside them", !now.length, now.join(" | "));
+    const png = (n: number) => { const b = Buffer.alloc(n); b.write("\x89PNG\r\n\x1a\n", "latin1"); return b; }, all = Object.keys(PICTURES), f = (get: (n: string) => Uint8Array | null, more: string[] = []) => pictureFileProblems(get, [...all, ...more]);
+    const t = { fine: f(() => png(PICTURE_CAP)), big: f(() => png(PICTURE_CAP + 1)), gone: f(() => null), other: f(() => Buffer.from("GIF89a...")), stray: f(() => png(9), ["old.png"]),
+      hidden: probs({ "README.md": F.replace(pics, "") }), noAlt: probs({ "README.md": F.replace(/alt="[^"]*"/, 'alt="APAD"') }), noNote: probs({ "README.md": F.replace("sample data", "APAD") }), unlisted: probs({ "README.md": F.replace("They show", '<img src="x.png">\nThey show') }) };
+    check("a picture that is missing, too big, no PNG or one too many, not shown on the front page, without alt text, without the line on sample data or not listed is each named",
+      !t.fine.length && t.big.length === all.length && /the limit is/.test(t.big[0]) && t.gone.length === all.length && /is missing/.test(t.gone[0]) && /not a PNG/.test(t.other[0]) && t.stray.length === 1 && /old\.png/.test(t.stray[0])
+      && t.hidden.length === all.length && /does not show/.test(t.hidden[0]) && t.noAlt.length === 1 && /alt text/.test(t.noAlt[0]) && t.noNote.length === 1 && /sample data/.test(t.noNote[0]) && t.unlisted.length === 1 && /x\.png/.test(t.unlisted[0]), JSON.stringify(t)); }
   { // a document of this checkout read by any code but docProblems would be judged by the selftest and not by the gate
     const reads = (f: string, src: string) => src.split("\n").flatMap((line, i) => {
       const l = line.replace(/\b(writeFileSync|mkdirSync)\([^;]*;/g, ""); // what a test writes into its own folders
