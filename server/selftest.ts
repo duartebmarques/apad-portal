@@ -2077,7 +2077,7 @@ async function suggestPhase() {
 async function projectUpdatePhase() { await Promise.all([1, 2, 3].map(projectUpdatePart)); }
 async function projectUpdatePart(part: number) { // side by side: one after the other they take over 10 minutes on a hosted Windows
   const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "project-update-test.ts"), "--part", String(part)], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
-  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 600_000);
+  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 3600_000); // a hang only
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
   const lines = out.split("\n").filter((l) => /^(ok  |FAIL) project-update: /.test(l));
   for (const l of lines) { const m = l.match(/^(ok  |FAIL) (project-update: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }

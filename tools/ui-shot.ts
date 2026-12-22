@@ -84,7 +84,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
         send, ev, key,
         async shot(file) { const r = await send("Page.captureScreenshot", { format: "png" }); await Bun.write(file, Buffer.from(r.result.data, "base64")); },
         // a throwing/syntax-error expression counts as false (ev() would return the error text, which is truthy)
-        waitFor: (expr, ms = 10000) => until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100),
+        waitFor: (expr, ms = 10000) => until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr),
         async viewport(w, h, dpr = 1, mobile = false) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile }); },
         async type(s) { for (const ch of s) { if (ch === "\n") await key("Enter", { vk: 13, text: "\r" }); else await key(ch, { code: "", text: ch }); } },
         async click(sel) { return !!(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return false;e.click();return true})()`)); },

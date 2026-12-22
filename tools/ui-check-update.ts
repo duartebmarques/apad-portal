@@ -115,7 +115,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const refused = await p.waitFor(noteIs("/Update not started.*has been replaced in the meantime, so nothing was changed\\. Now version 2026-01-12 ddddddd is ready/"), 10000), still = pidNow() === before && readJournal(A)?.state === "rolledback"; await shot(p, "update-refused-other");
     const refusal = await seen(p), TO = "Update to version 2026-01-12 ddddddd";
     // the same version made ready once more: the same words, another copy; the button must ask for that one the next time
-    await form(p); await p.waitFor(`/then update again\\.$/.test(document.getElementById('upd-failed-text').textContent)`, 8000);
+    await form(p); await p.waitFor(`!document.getElementById('upd-failed').hidden && document.getElementById('upd-retry').hidden`, 8000);
     const noRetry = await p.ev(`document.getElementById('upd-retry').hidden && !/choose Retry/.test(document.getElementById('upd-failed-text').textContent)`);
     check("update page: with another copy ready than the one that did not go in, the Update page offers no Retry and does not name it", noRetry === true, await text(p, "upd-failed-text"));
     await p.ev(`document.getElementById('menu').close(),1`); await stage("2026-01-12 ddddddd"); await p.ev(`window.__old=document.querySelector('#updnote button');1`); await press(p, "#updnote button", TO);
