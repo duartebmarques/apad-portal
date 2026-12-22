@@ -160,11 +160,11 @@ jobs:
       - name: every control of the page was shown in a shot of either size
         run: bun tools/ui-coverage.ts "$RUNNER_TEMP"/cov/*/coverage.json
   windows:
-    name: windows (${{ matrix.shard }}/6)
+    name: windows (${{ matrix.shard }}/7)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -187,7 +187,7 @@ jobs:
       - name: selftest
         shell: pwsh
         run: |
-          bun server/selftest.ts -v --shard "${{ matrix.shard }}/6" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
+          bun server/selftest.ts -v --shard "${{ matrix.shard }}/7" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
           exit $LASTEXITCODE
       - name: speed of the status-line wrapper (alone on this computer - it compares times)
         if: matrix.shard == 1

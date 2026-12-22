@@ -41,10 +41,10 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-table-1", "update-table-2", "update-states", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-choices", "notes-ended", "notes-portal", "notes-choose", "notes-stops", "notes-itself", "notes-work", "notes-ends", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 /** `--shard k/n` (hosted checks: n computers at once): every phase is in exactly one shard. The heaviest first, each to the
- *  lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. */
-const WEIGHT: Record<string, number> = { update: 300, "update-table-1": 250, "update-table-2": 200, "update-states": 250, "project-update": 435, m6: 410, "git-safety": 402, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, notes: 241, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, r12: 145, qd: 139, suggest: 132, paths: 130, python: 200, integrate: 200, sweep: 100 };
+ *  lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. integrate, python and sweep run after the others (Windows), so they weigh more than their time. */
+const WEIGHT: Record<string, number> = { update: 300, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 402, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-choices": 430, "notes-ended": 320, "notes-portal": 270, "notes-choose": 500, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
 function shardOf(ids: string[], k: number, n: number): string[] {
   const w = (x: string) => WEIGHT[x] ?? 40, bins = Array.from({ length: n }, () => ({ sum: 0, ids: [] as string[] }));
   for (const id of [...ids].sort((x, y) => w(y) - w(x) || (x < y ? -1 : 1))) { const b = bins.reduce((p, q) => (q.sum < p.sum ? q : p)); b.sum += w(id); b.ids.push(id); }
@@ -435,7 +435,7 @@ const phase = (n: string, f: () => Promise<void>) => { if (!PHASE_IDS.includes(p
 const FAKE2 = join(tmp, "fake2.ts");
 async function run() {
   writeFileSync(FAKE2, `console.log("FAKE2 READY");\nconsole.log("CWD:" + process.cwd());\n${ARGV_JS("process.argv.slice(2)")}\nfor await (const _ of console) {}`);
-  { const all = [2, 3, 4, 6].map((n) => Array.from({ length: n }, (_, i) => shardOf(PHASE_IDS, i + 1, n)));
+  { const all = [2, 3, 4, 7].map((n) => Array.from({ length: n }, (_, i) => shardOf(PHASE_IDS, i + 1, n)));
     check("--shard: every phase is in exactly one shard, and no shard is empty", all.every((s) => s.every((x) => x.length) && s.flat().sort().join() === [...PHASE_IDS].sort().join())); }
   await phase("phase 1", phase1);
   // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
@@ -482,7 +482,7 @@ async function run() {
   }
   { const t = performance.now(); const timed = phase;
     await timed("screen wait", seePhase); // alone: it blocks this process on purpose
-    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("update table 1", () => updateCore("update-states-test.ts", "table-1")), timed("update table 2", () => updateCore("update-states-test.ts", "table-2")), timed("update states", () => updateCore("update-states-test.ts", "rest")), timed("release", releasePhase), timed("notes", notesPhase), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase), timed("project update", projectUpdatePhase), timed("guards", guardsPhase)] : []), timed("ci-tools", ciToolsPhase), timed("port-filter", portFilterPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
+    await Promise.all([timed("configChecks", configChecks), timed("session start", sessionStartPhase), timed("git check", gitCheckPhase), timed("parallel", parallelPhase), timed("git safety", gitSafetyPhase), timed("m4m5", m4m5), timed("qc", qc), timed("qd", qd), timed("m6", m6), timed("r10", r10), timed("tok", tok), timed("qe", qe), timed("paths", paths), timed("claude", claudePhase), timed("leak", leak), timed("personal", personal), timed("migration", migration), timed("update", updateCore), timed("update table 1", () => updateCore("update-states-test.ts", "table-1")), timed("update table 2", () => updateCore("update-states-test.ts", "table-2")), timed("update states", () => updateCore("update-states-test.ts", "rest")), timed("release", releasePhase), timed("notes sync", () => notesPhase("sync")), timed("notes guards", () => notesPhase("guards")), timed("notes choices", () => notesPhase("choices")), timed("notes ended", () => notesPhase("ended")), timed("notes portal", () => notesPortalPhase("answers")), timed("notes choose", () => notesPortalPhase("choose")), timed("notes stops", () => notesPortalPhase("stops")), timed("notes itself", () => notesPortalPhase("itself")), timed("notes work", () => notesPortalPhase("work")), timed("notes ends", () => notesPortalPhase("ends")), timed("artifacts", artifactsPhase), timed("cutoff", cutoffPhase), timed("faults", faultsPhase), timed("reports", reportsPhase), timed("sending", sendingPhase), timed("reports-dev", reportsDevPhase), timed("receive", receivePhase), timed("suggest", suggestPhase), timed("workflows", workflowsPhase), ...(existsSync(join(APAD_DIR, "agent")) ? [timed("rules", rulesPhase), timed("gate", gatePhase), timed("project update", projectUpdatePhase), timed("guards", guardsPhase)] : []), timed("ci-tools", ciToolsPhase), timed("port-filter", portFilterPhase), timed("agents", agentsPhase), ...(WINS ? [] : [timed("python", pythonPhase)]), timed("hud", hudPhase), timed("nudge", nudgePhase), timed("native", nativePhase), ...(WINS ? [] : [timed("integrate", integratePhase)]), r12p]); log(`phase qc+m6+claude (parallel): ${((performance.now() - t) / 1000).toFixed(1)}s`);
     if (WINS) await timed("integrate (after the others: its git runs slow a loaded Windows down)", integratePhase);
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", pythonPhase);
     await timed("sweep (after the others: several hundred requests)", sweepPhase); }
@@ -1924,7 +1924,7 @@ async function tok() {
   const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
   const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NO_STATUS_WINDOW: "1", ...PB_ENV }, APAD_DIR);
   serverPids.push(lpid);
-  await until(() => existsSync(join(lgDir, "url")), 10000);
+  await until(() => existsSync(join(lgDir, "url")) && readFileSync(join(lgDir, "url"), "utf8").includes("token="), 10000); // written, not only made
   const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
   const lH = { authorization: `Bearer ${ltok}` };
   require("node:fs").appendFileSync(join(lgDir, "server.log"), `a line with ${ghV} and ${T}\n`); // as an older APAD may have written it
@@ -2032,14 +2032,9 @@ async function updateCore(file = "update-test.ts", part = "") {
   }
 }
 
-// ================= D101 private notes: tools/notes-test.ts (stand-in GitHub, local bare repositories), its checks as ours =================
-async function notesPhase() {
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "notes-test.ts")], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  const lines = out.split("\n").filter((l) => /^(ok  |FAIL) notes: /.test(l));
-  for (const l of lines) { const m = l.match(/^(ok  |FAIL) (notes: .*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
-  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check("notes: the notes test ran", false, (out + err).slice(-600));
-}
+// ================= D101 private notes: tools/notes-test.ts (the engine) and tools/notes-portal-test.ts (the portal), each in parts =================
+function notesPhase(part: string) { return suitePhase("notes", "notes-test.ts", part); }
+function notesPortalPhase(part: string) { return suitePhase("notes-portal", "notes-portal-test.ts", part); }
 
 // ================= artifact copies: tools/artifacts-test.ts (stand-in GitHub, local bare repositories, the recorded hook shapes), its checks as ours =================
 async function artifactsPhase() {
@@ -2060,12 +2055,12 @@ async function cutoffPhase() {
 }
 
 // ================= D123 problem reports: a tool's own suite (`<label>: ` lines), its checks as ours =================
-async function suitePhase(label: string, file: string) {
-  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", file)], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
+async function suitePhase(label: string, file: string, part = "") {
+  const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", file), ...(part ? ["--part", part] : [])], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_WRITE_TRACE: "" } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   const lines = out.split("\n").filter((l) => l.startsWith(`ok   ${label}: `) || l.startsWith(`FAIL ${label}: `));
   for (const l of lines) { const m = l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)!; check(m[2], m[1] === "ok  ", m[3] ?? ""); }
-  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check(`${label}: the ${file} suite ran`, false, (out + err).slice(-600));
+  if (!lines.length || p.exitCode !== 0 && !lines.some((l) => l.startsWith("FAIL"))) check(`${label}: the ${file} suite${part && ` (${part})`} ran`, false, (out + err).slice(-600));
 }
 function faultsPhase() { return suitePhase("faults", "faults-test.ts"); }
 function reportsPhase() { return suitePhase("reports", "report-test.ts"); }
@@ -3034,7 +3029,7 @@ console.log(JSON.stringify(r));`;
     serverPids.push(p.pid);
     let s: any = null, info = "";
     try {
-      await until(() => existsSync(join(P, "state", "url")), 8000);
+      await until(() => existsSync(join(P, "state", "url")) && readFileSync(join(P, "state", "url"), "utf8").includes("token="), 8000); // written, not only made
       const u = readFileSync(join(P, "state", "url"), "utf8").trim(), tk = decodeURIComponent(u.split("token=")[1] ?? "");
       s = ((await (await fetch(u.replace(/\/\?.*$/, "/api/sessions"), { headers: { "x-apad-token": tk } })).json()) as any).sessions?.find((x: any) => x.id === sid);
     } catch (e) { info = (e as Error).message; }
@@ -3503,6 +3498,13 @@ async function sessionStartPhase() {
     const mBoth = metaA({ extra: ["--append-system-prompt-file=" + ownF, "--append-system-prompt", "MINE"] }), aBoth = mg.buildArgv(mBoth);
     const mGone = metaA({ extra: ["--append-system-prompt-file", join(aBase, "missing.md")] }), aGone = mg.buildArgv(mGone);
     const pv = mg.buildArgv(metaA({ extra: ["--append-system-prompt", "MINE"] }), false), pvFile = pv[pv.indexOf("--append-system-prompt-file") + 1];
+    { // D101 (i): with private notes on, a session the user starts in a project gets the notes text too, in the same option
+      const notesP = join(aBase, "notes-prompt.md"), mn = mgrOf(true), asked: string[] = []; writeFileSync(notesP, "NOTES-TEXT"); Object.assign(mn, { notesPrompt: notesP, notesTold: (p: string) => { asked.push(p); return true; } });
+      const got = [...kinds, ["playbook", { mode: "playbook", path: aPb }], ["apaddir", { mode: "apaddir" }], ["mine", { extra: ["--append-system-prompt", "MINE"] }]].map(([k, o]: any) => { const a = mn.buildArgv(metaA(o)), t = fileOf(a) ?? ""; return `${k} ${count(a)} ${/NOTES-TEXT/.test(t)}${k === "new" || k === "mine" ? ` ${JSON.stringify(t)}` : ""}`; }), task = mn.buildArgv(metaA({ mode: "task", rawArgv: ["x"] }));
+      Object.assign(mn, { notesTold: () => false }); const offA = mn.buildArgv(metaA({}));
+      check("append: with private notes on, a session in a project is told where to keep notes, in the one option; helpers, the playbook's and the APAD folder's session and a task are not; off → as before",
+        got.join("|") === ['new 1 true "APAD-TEXT\\n\\nNOTES-TEXT"', "continue 1 true", "resume 1 true", "pick 1 true", "helper 1 false", "integrate 1 false", "sync 1 false", "playbook 1 false", "apaddir 1 false", 'mine 1 true "MINE\\n\\nAPAD-TEXT\\n\\nNOTES-TEXT"'].join("|") && task.join() === "x" && asked.every((p) => p === aProj) && offA[offA.indexOf("--append-system-prompt-file") + 1] === apadP, `${got.join(" | ")} ${task} ${asked}`);
+    }
     const removed = await (async () => { const s: any = { meta: mText, kill: async () => {}, viewers: new Set(), running: false }; (mg as any).sessions.set(mText.id, s); const f = mg.promptFile(mText.id), had = existsSync(f); await mg.remove(mText.id); return had && !existsSync(f); })();
     const mRed = metaA({ reduced: true, extra: ["--append-system-prompt", "MINE"] }), red = mg.buildArgv(mRed);
     check("append: one option in new/continue/resume/pick/helper/integrate/sync, Remote Control on and off; the user's own text merged; an unreadable user file → theirs kept, APAD's dropped",

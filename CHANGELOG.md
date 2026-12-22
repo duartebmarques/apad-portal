@@ -2,7 +2,12 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-24
-Session names can be read in full on a phone, and Esc works again in Git Bash programs on Windows 11.
+Your projects' private notes can be the same on all your devices, session names can be read in full on a phone, and Esc works again in Git Bash programs on Windows 11.
+
+### Added
+- **Private notes, the same on all your devices** (APAD menu → Private notes, off until you turn it on). Each project's working notes, in its folder `agent/private`, are kept in a private GitHub repository of your own and brought to your other devices, by themselves or when you press Sync now. APAD asks once for each project on each device, and sends nothing of a project before your yes; you can take it back at any time.
+- When the same note was changed on two devices, both versions stay until you choose: one, the other or both, side by side, with Undo.
+- While private notes are on, the Claude sessions you start are told to keep a project's working notes in that folder, which never gets into the project itself. Notes that look like they hold a password or key are not sent.
 
 ### Fixed
 - **Names on a phone's start page.** The name of a closed session was cut off beside its two buttons; it now stands on its own line, with the buttons below.

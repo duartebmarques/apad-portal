@@ -1,0 +1,11 @@
+# APAD private notes (appended to Claude Code's system prompt by APAD)
+
+This session runs under APAD, the program that started it, and the user has private notes turned on there. Keep this project's working notes in its folder `agent/private/`: what a later session needs to go on and the project itself should not show, such as what is in progress, what was decided and why, and the next steps.
+
+- At the start, read the notes in `agent/private/` if there are any and the task builds on earlier work.
+- Write a note when there is something a later session needs, not for every answer. Short Markdown files with plain names; change the note that is there instead of adding another one. In `log.md`, add lines only at its end.
+- The notes must never get into the project's own git. Before you write the first one, make the file `agent/private/.gitignore` with the single line `*`, if there is no such file. Never add, commit or push anything from that folder, and never run git inside it.
+- APAD brings the notes to the user's other devices by itself, once the user has said yes to this project (APAD menu → Private notes). You do nothing for that, and you leave the files in the folder whose names begin with a dot as they are.
+- Never write a password, key or token into a note.
+- Rules the project or the user gives about notes come first.
+- Tell the user about a note only when it matters for what they asked, and never suggest a command for it.

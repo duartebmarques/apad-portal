@@ -670,22 +670,28 @@ export class SessionManager {
   private appendDrops = new WeakMap<Meta, string[]>();
   /** APAD's own instructions for every session (used when the file is there; tests point it elsewhere). */
   apadPrompt = join(APAD_DIR, "prompts", "artifact-copy.md");
+  /** D101 (i): where to keep working notes. Told only to a session the user starts in a project, only while private notes
+   *  are on (`notesTold`: asked at each start), never to a helper, the playbook's or the APAD folder's session or a task. */
+  notesPrompt = join(APAD_DIR, "prompts", "private-notes.md");
+  notesTold: (path: string) => boolean = () => false;
   /** The merged instructions of each session (`<state>/prompts/<id>.md`), removed when the session is dismissed. */
   promptFile(id: string) { return join(this.state, "prompts", `${id}.md`); }
   /** Q4: exactly one append option per session, whatever adds instructions — in order the helper's own file (setup,
-   *  integration, playbook sync), the user's own `--append-system-prompt[-file]` options, APAD's prompts/artifact-copy.md.
+   *  integration, playbook sync), the user's own `--append-system-prompt[-file]` options, APAD's prompts/artifact-copy.md
+   *  and prompts/private-notes.md.
    *  One source → that option (`--append-system-prompt-file <file>`; the user's own option as given); several → their
    *  texts joined by a blank line into the state folder's prompts/<session id>.md (0600), passed as one file option
    *  (never argv text: a .cmd wrapper on Windows mangles new lines and quotes). A user's file that cannot be read →
    *  their options as given, the rest left out (named in `dropped`). Without the file option → the text option; reduced
    *  mode → only the user's own. `write` false (the launch preview) names the file without writing it. */
   private appendArg(meta: Meta, helper: string | null, own: OwnAppend[], write = true): string[] {
-    const apad = existsSync(this.apadPrompt) ? this.apadPrompt : null, asGiven = own.flatMap((o) => o.args);
-    const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...(apad ? ["artifact copy instructions"] : [])]); return asGiven; };
+    const told = !helper && !meta.integrate && !meta.argvOverride && ["new", "continue", "resume", "pick"].includes(meta.mode) && this.notesTold(meta.path);
+    const apad = [{ file: this.apadPrompt, label: "artifact copy instructions" }, ...(told ? [{ file: this.notesPrompt, label: "private notes instructions" }] : [])].filter((x) => existsSync(x.file)), asGiven = own.flatMap((o) => o.args);
+    const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...apad.map((x) => x.label)]); return asGiven; };
     this.appendDrops.delete(meta);
     if (meta.reduced) return lost();
     const src: { file?: string; text?: string; own?: boolean; label?: string }[] = [...(helper ? [{ file: helper, label: "helper instructions" }] : []),
-      ...own.map((o) => (o.kind === "file" ? { file: o.value, own: true } : { text: o.value, own: true })), ...(apad ? [{ file: apad, label: "artifact copy instructions" }] : [])];
+      ...own.map((o) => (o.kind === "file" ? { file: o.value, own: true } : { text: o.value, own: true })), ...apad];
     if (!src.length) return [];
     const noFile = this.caps.appendSystemPromptFile === false;
     if (src.length === 1 && !noFile) return src[0].own ? asGiven : ["--append-system-prompt-file", src[0].file!];

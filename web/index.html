@@ -193,6 +193,7 @@
     <button type="button" class="m-go" data-page="copy"><span class="m-n">Share APAD</span><small>a clean copy, without your data</small></button>
     <button type="button" class="m-go" data-page="playbook"><span class="m-n">Playbook</span><small id="nav-playbook">…</small></button>
     <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Artifacts</span><small>copies of the pages Claude published</small></button>
+    <button type="button" class="m-go" data-page="notes" id="nav-notes-go" hidden><span class="m-n">Private notes</span><small id="nav-notes">off</small></button>
     <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small>tell APAD's developer what keeps failing</small></button>
     <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small>project folders and more</small></button>
     <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">tokens for Claude and GitHub</small></button>
@@ -288,6 +289,12 @@
     <ul id="art-list"></ul>
     <div id="art-err" class="art-note art-bad" hidden><p id="art-err-text"></p><div class="row"><button type="button" id="art-retry">Try again</button></div></div>
     <p id="art-msg" class="dim" role="status"></p>
+  </section>
+  <section class="m-page" data-page="notes" id="notes-sec" hidden><h3>Private notes</h3>
+    <p id="notes-say" role="status"></p>
+    <p class="art-note" id="notes-offline">APAD is not reachable right now, so this page may be out of date.</p>
+    <div id="notes-err" class="art-note art-bad" role="alert" hidden><p id="notes-err-text"></p><div class="row"><button type="button" id="notes-retry">Try again</button></div></div>
+    <div id="notes-body"></div>
   </section>
   <section class="m-page" data-page="reports" id="reports-sec" hidden><h3>Problem reports</h3>
     <p id="rep-loading" class="dim" role="status" hidden>Loading…</p>

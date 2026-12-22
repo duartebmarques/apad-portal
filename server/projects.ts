@@ -66,6 +66,9 @@ export class Projects {
     return e ? { path: e.path, name: e.name } : null;
   }
 
+  /** Every listed project, name and path only. */
+  names(): { name: string; path: string }[] { return this.entries().map(({ name, path }) => ({ name, path })); }
+
   /** fresh = the caller is a visible page polling: git "dirty" older than 5 s is re-checked (QB-01). */
   list(fresh = false): { roots: string[]; projects: Project[] } {
     this.ttl = fresh ? FRESH_TTL : DIRTY_TTL;

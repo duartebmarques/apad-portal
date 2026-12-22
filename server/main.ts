@@ -12,6 +12,7 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
+import { NotesPortal } from "./notes-portal";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
@@ -359,6 +360,12 @@ setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) br
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
 const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
+// D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
+const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => broadcast({ type: "notes", notes: s }),
+  ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
+notes.start();
+sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
 // it cannot read the portal's storage (the token), its calls to /api and /ws carry no token and a non-GET sends
@@ -424,7 +431,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -1026,6 +1033,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     return json({ conversations: projects.conversations(proj.path) });
   }
+  if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
+  if (p === "/api/notes/versions" && req.method === "GET") { const r = await notes.versions(url.searchParams.get("project"), url.searchParams.get("note")); return json(r.body, r.status); }
+  if (p.startsWith("/api/notes/") && req.method === "POST") { const r = await notes.call(p.slice(11), await body(req)); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;
@@ -1706,7 +1716,7 @@ async function shutdown(sig: string, restart = false) {
   closeWindow();
   console.log(`APAD stopping (${sig}); killing ${[...sessions.sessions.values()].filter((s) => s.running).length} running session(s)`);
   server.stop(true);
-  await Promise.race([sessions.shutdown(), Bun.sleep(5000)]);
+  await Promise.race([Promise.all([sessions.shutdown(), notes.stop()]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
   endProbes(); // a check of Claude Code still running must not outlive the server
   for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
   runMark.clean(); // D123: a clean stop (a restart's new server starts its own run)
@@ -1738,7 +1748,7 @@ async function shutdown(sig: string, restart = false) {
     if (switched) { const c = await RT.selfCheck(join(RT.runtimeDir(), RT.fileOf(RT.THIS))); if (c && RT.rollback(APAD_DIR, c)) console.error(`apad: Bun ${switched.to} does not run APAD here (${c}); back on Bun ${switched.from || "the previous version"}`); }
     try {
       server = Bun.serve<ViewerData>({ ...serveOptions, port: BOUND_PORT });
-      stopping = false; sessions.stopping = false; runMark.running();
+      stopping = false; sessions.stopping = false; notes.resume(); runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
       restartFailed = `The restart failed: the new server did not start (APAD menu → Show log has the details). APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
       console.error("apad: " + restartFailed);

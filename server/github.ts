@@ -1,12 +1,16 @@
 // D101 GitHub for the private notes: who am I, find or create the notes repository, is it (still) private.
 // Sign-in: the settings' GitHub token (APAD menu → Sign-in & secrets), else the GitHub CLI's own login (`gh auth token`),
-// the lookup of release.ts; the notes commands pass no settings token (the GitHub CLI only). The token
+// the lookup of release.ts; the developer notes commands pass no settings token (the GitHub CLI only). The token
 // goes only into the Authorization header to the API origin — never into argv, a log, an answer or a session.
-// Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
-import { limit, testSwitch } from "./testswitch";
+// Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named, as in every test run) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
+import { inTestRun, limit, testSwitch } from "./testswitch";
 import { apiBase, auth, type Auth } from "./release";
 
-export const NOTES_REPO = "apad-private-notes";
+const REAL_REPO = "apad-private-notes", other = testSwitch("APAD_TEST_NOTES_REPO");
+/** The one repository. A test run may name another one, only ever `apad-private-notes-…`: the check on the real GitHub. */
+export const NOTES_REPO = other && /^apad-private-notes-[a-z0-9]{1,20}$/.test(other) ? other : REAL_REPO;
+/** A test run asks only a stand-in, or the real GitHub about a repository named for the test: never the user's own notes. */
+const mayAsk = () => !inTestRun() ? !process.env.APAD_NO_FETCH : !!testSwitch("APAD_TEST_GITHUB_API") && (NOTES_REPO !== REAL_REPO || /^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(apiBase()).hostname));
 export const NOTES_DESC = "Private notes kept by APAD (apad-private-notes v1). Keep this repository private.";
 export const MARKER = "apad-notes.json";
 export interface Repo { owner: string; name: string; id: number; private: boolean; description: string }
@@ -19,7 +23,7 @@ const NO_ANSWER = "GitHub could not be reached (no internet connection?).";
 export function signIn(settingsToken = "", gh?: string[] | null): Auth | null { return gh === undefined ? auth(settingsToken) : auth(settingsToken, gh); }
 
 export async function api(method: string, path: string, a: Auth | null, body?: unknown): Promise<Answer> {
-  if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, why: OFF };
+  if (!mayAsk()) return { ok: false, why: OFF };
   const h: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "APAD-notes", "x-github-api-version": "2022-11-28" };
   if (a) h.authorization = `Bearer ${a.token}`;
   if (body !== undefined) h["content-type"] = "application/json";
@@ -73,20 +77,22 @@ async function judge(a: Auth, r: Repo): Promise<Found> {
   if (m === "empty" || (m === "none" && r.description === NOTES_DESC)) return { state: "adopted", repo: r };
   return { state: "refused", why: `${full} already exists and holds other content, so APAD left it untouched. Rename it, or choose another name.` };
 }
-/** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again. */
-export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO): Promise<Found> {
+/** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again.
+ *  create false: one that is not there stays so (404). */
+export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO, create = true): Promise<Found> {
   const g = await getRepo(a, owner, name);
   if (!g.ok) return { state: "local", why: g.why, status: g.status };
   if (g.repo) return judge(a, g.repo);
+  if (!create) return { state: "local", why: `GitHub has no repository ${owner}/${name} that this sign-in can open.`, status: 404 };
   const c = await api("POST", "/user/repos", a, { name, description: NOTES_DESC, private: true, auto_init: true, has_issues: false, has_wiki: false, has_projects: false });
   if (c.ok && c.status === 201) return { state: "created", repo: repoOf(c.json) };
   if (c.ok && c.status === 422) { const again = await getRepo(a, owner, name); if (again.ok && again.repo) return judge(a, again.repo); }
   return { state: "local", why: reason(c, `creating ${owner}/${name}`), status: statusOf(c) };
 }
 /** Is the repository still private? (sync asks before it sends anything) */
-export async function stillPrivate(a: Auth, owner: string, name: string): Promise<{ ok: true; private: boolean } | { ok: false; why: string }> {
+export async function stillPrivate(a: Auth, owner: string, name: string): Promise<{ ok: true; private: boolean } | { ok: false; why: string; status?: number }> {
   const g = await getRepo(a, owner, name);
   if (!g.ok) return g;
-  if (!g.repo) return { ok: false, why: `GitHub has no repository ${owner}/${name} that this sign-in can open.` };
+  if (!g.repo) return { ok: false, why: `GitHub has no repository ${owner}/${name} that this sign-in can open.`, status: 404 };
   return { ok: true, private: g.repo.private };
 }

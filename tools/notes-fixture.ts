@@ -1,0 +1,52 @@
+// The private notes' two devices for a test (tools/notes-portal-test.ts, tools/ui-check-notes.ts): real servers of this
+// checkout, each with a machine id, settings, projects folder and personal folder of its own, against the stand-in
+// GitHub (tools/github-standin.ts) and local bare repositories; no network. Invented names only.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { githubStandIn } from "./github-standin";
+import { startTestServer, type TestServer } from "./test-server";
+import { CAP_MS, until } from "./wait";
+
+const J = JSON.stringify;
+export interface Dev { name: string; root: string; store: string; machine: string; cfg: string; state: string; s: TestServer; call: (route: string, body?: unknown) => Promise<{ status: number; j: any }>; start: (extra?: Record<string, string>) => Promise<void>; stop: () => Promise<void> }
+
+export function notesFixture(base: string) {
+  const gh = githubStandIn(), GB = join(base, "github"), TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
+  const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+  const put = (d: string, files: Record<string, string>) => { for (const [f, t] of Object.entries(files)) { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
+  const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout!.toString().trim() }; };
+  gh.setLogin("ann");
+  gh.onCreate((r) => { const d = join(GB, r.owner.login, `${r.name}.git`), w = join(base, `seed-${r.owner.login}-${r.name}`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); mkdirSync(w); G(w, "init", "-q", "-b", "main"); put(w, { "README.md": "x\n" }); G(w, "add", "-A"); G(w, "commit", "-q", "-m", "Initial commit"); G(w, "push", "-q", d, "main"); });
+  gh.contents((o, n, p) => { const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null; if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
+    const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null; });
+  const REPO = "ann/apad-private-notes", NB = join(GB, "ann", "apad-private-notes.git");
+  const branches = (d = NB) => (existsSync(d) ? G(d, "for-each-ref", "--format=%(refname:short)", "refs/heads/p/").out.split("\n").filter(Boolean) : []);
+  const there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out, tip = (id: string) => G(NB, "rev-parse", "--verify", "--quiet", `p/${id}`).out;
+  // ---- the devices ----
+  const procs: any[] = [], answers: string[] = [];
+  function device(name: string): Dev {
+    const at = join(base, name), root = join(at, "projects"), personal = join(at, "personal"), state = join(personal, "state"), cfg = join(at, "settings.md"), machine = `raw-${name}-${randomBytes(8).toString("hex")}`, home = join(at, "home");
+    for (const d of [root, state, home]) mkdirSync(d, { recursive: true });
+    const fake = join(at, "claude.ts"); writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) console.log("2.1.325 (Claude Code)"); else if (a.includes("--help")) console.log("Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt[-file]\\n  --allowedTools\\n  --disallowedTools"); else if (a.includes("--session-id")) require("node:fs").writeFileSync(${J(join(at, "session.json"))}, JSON.stringify(a)); else console.log('{"loggedIn":true}');\n`);
+    writeFileSync(cfg, `## Portal\n- port: 0\n- device_name: ${name}\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- token: ${TOKEN}\n`);
+    const env: Record<string, string> = { ...process.env as any, APAD_TEST_GH: "none", APAD_TEST_MACHINE: machine, HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
+    Object.assign(env, { APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_TEST_GITHUB_BASE: GB }); delete env.APAD_NO_FETCH;
+    for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR"]) delete env[k];
+    const d: Dev = { name, root, machine, cfg, state, store: join(personal, "notes"), s: null as any,
+      call: async (route, body) => { const r = await fetch(`${d.s.base}/api/notes${route ? `/${route}` : ""}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body === undefined ? {} : { body: J(body) }), signal: AbortSignal.timeout(CAP_MS) }), t = await r.text(); answers.push(t); return { status: r.status, j: JSON.parse(t) }; },
+      start: async (extra = {}) => { d.s = await startTestServer({ config: cfg, state, env: { ...env, ...extra }, onProc: (p) => procs.push(p) }); },
+      stop: async () => { d.s.proc.kill("SIGTERM"); await d.s.proc.exited; } };
+    return d;
+  }
+  /** a project: a repository with one commit and an address (none = no address) */
+  const project = (root: string, name: string, origin: string | null) => { const p = join(root, name); put(p, { "code.txt": "code\n" }); G(p, "init", "-q", "-b", "main"); G(p, "add", "-A"); G(p, "commit", "-q", "-m", "first"); if (origin) G(p, "remote", "add", "origin", origin); return p; };
+  const notesOf = (p: string) => join(p, "agent", "private");
+  const row = (r: { j: any }, name: string) => r.j.projects?.find((x: any) => x.name === name), show = (r: { status?: number; j: any }) => `${r.status} ${J(r.j.error ?? { t: r.j.trouble, run: r.j.running, p: r.j.projects?.map((x: any) => [x.name, x.state, x.id, x.notes, x.text]) })}`;
+  /** a round to its end, and the state after it */
+  const synced = async (d: Dev) => { const r = await d.call("sync", {}); await until(async () => !(await d.call("")).j.running); return d.call(""); };
+  const answer = (d: Dev, r: any, sync: boolean, repo = REPO) => d.call("project", { project: r.project, sync, id: r.id, repo });
+  /** end what still runs */
+  const close = async () => { for (const p of procs) try { if (p.exitCode === null) { p.kill("SIGKILL"); await p.exited; } } catch {} gh.stop(); };
+  return { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, procs, answers, device, project, notesOf, row, show, synced, answer, close };
+}
