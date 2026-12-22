@@ -96,7 +96,7 @@ try {
   { const bad: string[] = []; let n = 0;
     for (const name of ["Müller à l'été APAD", "Омега 日本 APAD ü", "Zoë\u0308 de\u0301compose\u0301 APAD"]) {
       const D2 = folder(name, "new\n"), U2 = join(D2, "PERSONAL", "update"); mkdirSync(U2, { recursive: true });
-      const sw = run(sleeper, join(U2, "swap.ts"), D2).pid, sv = run(sleeper, asServerOf(D2)).pid; for (const p of [sw, sv]) await until(() => !!SW.commandLine(p), 20000);
+      const sw = run(sleeper, join(U2, "swap.ts"), D2).pid, sv = run(sleeper, asServerOf(D2)).pid; for (const p of [sw, sv]) await started(p, "sleeper.ts"); // its own command line: just after the fork it still shows this process's
       const w = await walk({ D: D2, U: U2, J: join(U2, "journal.json") }, ["swapping", "done"], { "running": { pid: sw, live: true }, "ended": { pid: P.dead, live: false }, "pid reused by another program": { pid: P.unrelated, live: false }, "pid reused by the swapper of an APAD folder with a plain name": { pid: P.swapper, live: false }, "pid reused by this folder's server": { pid: sv, live: false } });
       n += w.asks; if (w.wrong.length) bad.push(`${name}: ${w.wrong.length} wrong: ${w.wrong.slice(0, 4).join(" || ")}`);
       // the plain folder, its swapper's pid now that of a process in this one: not its own either
