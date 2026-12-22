@@ -466,10 +466,12 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
     writeFileSync(openLog, ""); writeFileSync(guiLog, "");
     // Windows Script Host cannot open a script under a path that long, so the long-path check runs APAD's own
     // launcher code (what the .vbs hands over to) directly
-    const ll = WIN ? run([existsSync(join(C, "runtime", BUN_NAME)) ? join(C, "runtime", BUN_NAME) : process.execPath, join(CL, "server", "cli.ts"), "open"]) : launch(CL);
+    const direct = (c: string) => run([existsSync(join(C, "runtime", BUN_NAME)) ? join(C, "runtime", BUN_NAME) : process.execPath, join(CL, "server", "cli.ts"), c]);
+    const ll = WIN ? direct("open") : launch(CL);
     const okL = await until(() => opened().length >= 1, 15000);
     check(`long path (${CL.length} characters): APAD starts`, okL, `${ll.out} ${guiLines()} ${read(join(stateOf(CL), "server.log")).slice(-400)}`);
-    cli(CL, "stop"); await until(() => !alive(pidOf(CL)), 8000);
+    const deepPid = pidOf(CL), sl = WIN ? direct("stop") : cli(CL, "stop"); // cmd.exe opens no script under a path that long either
+    check(`long path (${CL.length} characters): APAD stops`, deepPid > 0 && await until(() => !alive(deepPid), 8000), `pid ${deepPid} ${sl.out}`);
   } catch (e) { check(`long path (${CL.length} characters): APAD starts`, false, (e as Error).message); }
   lap("long path");
 } finally {

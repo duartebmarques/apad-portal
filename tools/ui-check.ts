@@ -226,7 +226,8 @@ try {
 
   // ---- QA-01: one reply per query ----
   trigger();
-  const one = await until(() => replies() >= 1, 4000); await Bun.sleep(500);
+  const QUERIES = process.platform !== "win32"; // Windows' console layer answers a program's queries itself
+  const one = QUERIES && await until(() => replies() >= 1, 4000); await Bun.sleep(500);
   if (process.platform !== "win32") check("replies: live query answered exactly once (one viewer)", one && replies() === 1, `${replies()} (${JSON.stringify(recText().slice(0, 80))})`);
   for (let i = 0; i < 3; i++) { await p1.send("Page.reload"); await openSession(p1); }
   await Bun.sleep(800);
@@ -234,14 +235,14 @@ try {
   const p2 = await b.page(url);
   await openSession(p2);
   trigger();
-  await until(() => replies() >= 2, 4000); await Bun.sleep(800);
+  if (QUERIES) await until(() => replies() >= 2, 4000); await Bun.sleep(800);
   if (process.platform !== "win32") check("replies: two tabs → still exactly one reply per query", replies() === 2, String(replies()));
   // the other tab takes over by typing (key bar Esc) → it answers the next query, still once
   const before = recText().length;
   await p1.click('#keys button[data-k="esc"]');
   await until(() => recText().length > before, 2000);
   trigger();
-  await until(() => replies() >= 3, 4000); await Bun.sleep(800);
+  if (QUERIES) await until(() => replies() >= 3, 4000); await Bun.sleep(800);
   if (process.platform !== "win32") check("replies: responder follows the typing tab, one reply", replies() === 3, String(replies()));
   if (process.platform !== "win32") check("replies: OSC 11 colour query answered once per query too", (recText().match(/\]11;rgb:/g) ?? []).length === 3, String((recText().match(/\]11;rgb:/g) ?? []).length));
   rmSync(ctlOn, { force: true }); // the pollers end; sessions started from here on never poll

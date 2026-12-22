@@ -4,7 +4,7 @@ State: built: M1–M6, R10–R15 and the decisions through D128 (SPEC milestones
 Verified for it: Linux selftest 1142/1142; hosted checks on both systems (one Windows check, "gate: another repository that shares the hooks", failed once, passed on a rerun, cause unknown); the whole local Windows VM run, 0 of 16 suites failed.
 Not verified: a review on a real portable APAD with a real token (D127); real GitHub rate-limit answers and comments on a live issue (D123); the port filter (D125) on more than the maintainer's Android device.
 Verify: `./apad selftest`, `./apad uicheck`, `./apad sticktest`, `./apad launchtest`; on Windows the same with `apad.cmd` (`agent/TOOLS.md`).
-Checks on GitHub: each pull request and each push to `main` runs the leak guard, the selftest in shards on Linux and Windows, uicheck and the tour (`pr.yml`, about 6 minutes); the full `ci.yml` is started by hand.
+Checks on GitHub: each pull request and each push to `main` runs the leak guard, the selftest in shards on Linux and Windows, uicheck and the tour, and four more suites on Windows (`pr.yml`, about 6 minutes); the full `ci.yml` is started by hand.
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
