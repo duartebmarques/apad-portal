@@ -73,11 +73,13 @@ async function judge(a: Auth, r: Repo): Promise<Found> {
   if (m === "empty" || (m === "none" && r.description === NOTES_DESC)) return { state: "adopted", repo: r };
   return { state: "refused", why: `${full} already exists and holds other content, so APAD left it untouched. Rename it, or choose another name.` };
 }
-/** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again. */
-export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO): Promise<Found> {
+/** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again.
+ *  create false: one that is not there stays so (404). */
+export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO, create = true): Promise<Found> {
   const g = await getRepo(a, owner, name);
   if (!g.ok) return { state: "local", why: g.why, status: g.status };
   if (g.repo) return judge(a, g.repo);
+  if (!create) return { state: "local", why: `GitHub has no repository ${owner}/${name} that this sign-in can open.`, status: 404 };
   const c = await api("POST", "/user/repos", a, { name, description: NOTES_DESC, private: true, auto_init: true, has_issues: false, has_wiki: false, has_projects: false });
   if (c.ok && c.status === 201) return { state: "created", repo: repoOf(c.json) };
   if (c.ok && c.status === 422) { const again = await getRepo(a, owner, name); if (again.ok && again.repo) return judge(a, again.repo); }

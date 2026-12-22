@@ -372,6 +372,8 @@ export class Artifacts {
   /** Copies recorded here and not yet on GitHub. */
   unsent(): boolean { const L = this.tip(); return !!L && L !== this.remoteTip(); }
 
+  /** Run `f` in this queue: for others that work in the clone of `main` (the private notes, D101). */
+  exclusive<T>(f: () => Promise<T>): Promise<T> { return this.serial(f); }
   private serial<T>(run: () => Promise<T>): Promise<T> { const j = this.queue.then(run, run); this.queue = j.catch(() => {}); return j; }
   /** One publish, start to end; `ack` gets the interim text once it is recorded here. Jobs run one at a time. */
   copy(p: Pub, ack?: (text: string) => void): Promise<Result> {
