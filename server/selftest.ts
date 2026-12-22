@@ -494,7 +494,7 @@ async function nudgePhase() {
   // a program busy 300 ms at a time that writes one line per size change it sees; three reattaches at the same size
   // must each give one: with the size put back after 80 ms most are missed (3 of 10 seen), after 1 s none
   const busy = join(tmp, "busy-tui.ts");
-  writeFileSync(busy, `process.stdout.on("resize", () => process.stdout.write("RESIZED " + process.stdout.columns + "\\n"));\nprocess.stdout.write("BUSY READY\\n");\nsetInterval(() => { const t = Date.now(); while (Date.now() - t < 300) {} }, 10);\n`);
+  writeFileSync(busy, `if (process.argv.includes("agents")) process.exit(1); // the server's own question, not a session: never left running after it\nprocess.stdout.on("resize", () => process.stdout.write("RESIZED " + process.stdout.columns + "\\n"));\nprocess.stdout.write("BUSY READY\\n");\nsetInterval(() => { const t = Date.now(); while (Date.now() - t < 300) {} }, 10);\n`);
   const s = await startServer(cfgFile("nudge.md", `"${process.execPath}" "${busy}"`), join(tmp, "state-nudge"));
   try {
     const A = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
