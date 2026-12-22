@@ -91,7 +91,7 @@ const said = (r: { status: number; j: any }) => `${r.status} ${JSON.stringify(r.
 const swapper = () => { const j = journal(), p = Number(j?.swapPid) || 0; return p ? `swapper ${p} ${alive(p) ? "alive" : "gone"} (journal ${j?.state})` : `no swapper recorded (journal ${j?.state ?? "none"})`; };
 /** /api/update/core once it is not busy any more, or after 20 s as it is: whose a live pid is, the server learns a moment
  *  after it is first asked (Windows' process table), and says busy until then */
-const coreSettled = async () => { let c = await api("/api/update/core"); for (const t = Date.now(); c.j.busy && Date.now() - t < 20000;) { await Bun.sleep(300); c = await api("/api/update/core"); } return c; };
+const coreSettled = async () => { let c = await api("/api/update/core"); await until(async () => !(c = await api("/api/update/core")).j.busy, 20000); return c; };
 const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(5000) })).text(); } catch { return ""; } };
 /** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
@@ -287,7 +287,7 @@ try {
 
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
-    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
+    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
     writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
     const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
     const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;

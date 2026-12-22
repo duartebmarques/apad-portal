@@ -23,7 +23,7 @@ const asServerOf = (d: string) => join(d, "server", "main.ts");
 /** an answer in the form Windows' query gives: program name, line break, command line, as Base64 */
 const answer = (line: string, name = basename(process.execPath)) => Buffer.from(`${name}\n${line}`).toString("base64");
 const deadPid = () => Bun.spawnSync([process.execPath, "-e", ""]).pid;
-import { until } from "./wait";
+import { HANG_MS, until } from "./wait";
 
 try {
   word("");
@@ -133,7 +133,7 @@ try {
     await Promise.all(([["the server it was told to wait for", P.unrelated, 0], ["apad.pid", P.dead, P.unrelated], ["apad.pid, another folder's server", P.dead, P.otherServer], ["apad.pid, this folder's server", P.dead, -1]] as const).map(async ([what, pid, own], i) => {
       const d = folder(`swap ${i}`, "new\n"), st = join(d, "PERSONAL", "state"), mine = own === -1 ? run(sleeper, asServerOf(d)).pid : own; if (mine) { await started(mine, "sleeper.ts"); put(join(st, "apad.pid"), `${mine}\n`); } mkdirSync(join(d, "PERSONAL", "update"), { recursive: true });
       writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "n", fromVersion: "o", pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
-      const t = Date.now(), done = await Promise.race([SW.run(d).then(() => true), Bun.sleep(40000).then(() => false)]), k = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))), said = /Another APAD of this folder was still running/.test(k.error ?? "");
+      const t = Date.now(), done = await Promise.race([SW.run(d).then(() => true), Bun.sleep(HANG_MS).then(() => false)]), k = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))), said = /Another APAD of this folder was still running/.test(k.error ?? "");
       // no staged version is there, so a swap that goes on ends as "could not be put in place"
       if (!done || said !== (own === -1) || k.state !== "rolledback") bad.push(`${what}: ${Date.now() - t} ms, ${k.state} ${k.error ?? ""}`);
     }));

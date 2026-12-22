@@ -268,7 +268,7 @@ async function stopServer(s: Srv) {
   // Windows has no SIGTERM (kill = hard stop, no clean shutdown): ask the server to stop, as `apad stop` does
   if (process.platform === "win32") { try { await fetch(`${s.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(3000) }); } catch {} }
   else s.proc.kill("SIGTERM");
-  const done = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  const done = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(HANG_MS).then(() => false)]);
   if (!done) s.proc.kill("SIGKILL");
   return done;
 }
@@ -1126,7 +1126,7 @@ async function m4m5() {
   const live = await post("/api/sessions", { path: proj });
   const oldPid = s.proc.pid;
   const rr = await post("/api/restart");
-  const exited = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  const exited = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(HANG_MS).then(() => false)]);
   let newPid = 0;
   await until(() => { try { newPid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return newPid > 0 && newPid !== oldPid && existsSync(join(st, "url")); } catch { return false; } }, 8000);
   if (newPid) spawnedPids.push(newPid);
@@ -1433,7 +1433,7 @@ async function qc() {
   check("restart with an invalid config: refused with the reason, portal + live session untouched (QC-01)", rr.status === 409 && /access_token is only 5/.test(rj.error) && alive(a.proc.pid)
     && still?.sessions?.find((x: any) => x.id === ss.id)?.state === "live" && alive(ss.pid), rj.error);
   // QD-01: a mode-only widening of the config file is put back to 600 by the periodic check
-  fs.chmodSync(fa, 0o644); await Bun.sleep(400);
+  fs.chmodSync(fa, 0o644); if (!WINS) await until(() => (fs.statSync(fa).mode & 0o777) === 0o600, 5000);
   if (!WINS) check("config chmod 644 without a content change → back to 600 (QD-01)", (fs.statSync(fa).mode & 0o777) === 0o600, (fs.statSync(fa).mode & 0o777).toString(8));
   // QC-17 on the same server: a foreign Origin on a state-changing route
   const fo = await fetch(`${a.base}/api/sessions/${ss.id}`, { method: "PATCH", headers: { ...HA, origin: "http://evil.example" }, body: JSON.stringify({ label: "x" }) });
@@ -1744,7 +1744,7 @@ async function r10() {
   const late = await slow;
   check("a portal request that is silent for longer than 10 s still gets its answer (Bun closes such a connection by itself)", /^HTTP\/1\.1 400 .*scope must be playbook/s.test(late), late.slice(0, 200));
   const sp = await post("/api/stop");
-  const gone = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(6000).then(() => false)]);
+  const gone = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(HANG_MS).then(() => false)]);
   check("stop from the portal: server exits", sp.status === 200 && gone);
 }
 // ================= R11: path safety per OS (security) =================
