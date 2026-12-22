@@ -19,6 +19,7 @@ const verbose = process.argv.includes("-v");
 const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 600)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+import { commandLine } from "./swap";
 import { until } from "./wait";
 const T0 = performance.now();
 
@@ -398,12 +399,12 @@ try {
 
   // ---- a double-click while this folder is still starting APAD: told at once, nothing started twice ----
   if (WIN) { // a stand-in for the first start: a Bun process whose command line names this folder's server\cli.ts open
-    const first = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30000)", join(C, "server", "cli.ts"), "open"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
-    await Bun.sleep(800);
+    const first = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(C, "server", "cli.ts"), "open"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+    await until(() => !!commandLine(first.pid)?.includes("cli.ts"), 20000);
     writeFileSync(guiLog, ""); writeFileSync(openLog, "");
-    const t0 = Date.now(); const l = launch(); const ms = Date.now() - t0;
+    const l = launch(), still = first.exitCode === null; // the first start never ends by itself: an answer is one that did not wait for it
     first.kill();
-    check("a second double-click while APAD is still starting: one note that it is starting, no second start, at once", l.code === 0 && /already starting/.test(read(guiLog)) && opened().length === 0 && ms < 5000, `${l.code} ${ms} ms ${read(guiLog)} ${opened()}`);
+    check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && /already starting/.test(read(guiLog)) && opened().length === 0 && still, `${l.code} ${read(guiLog)} ${opened()}`);
   }
 
   // ---- D74 the "APAD is running" window: one window, never back after a click, never a tab by itself ----
