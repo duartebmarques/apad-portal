@@ -48,6 +48,7 @@ const MB = 1048576, ITER_CAP = 64 * MB;
 export async function repeat(o: Opts, say: (s: string) => void = console.log): Promise<number> {
   // each ends by itself once this process is gone, however that happened
   const busy = Array.from({ length: o.load ?? 0 }, () => Bun.spawn([process.execPath, "-e", `for (;;) { const t = Date.now(); while (Date.now() - t < 1000); try { process.kill(${process.pid}, 0); } catch { process.exit(0); } }`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+  if (busy.length) { process.env.APAD_TEST_HANG_MS ??= "900000"; process.env.APAD_TEST_LIMIT_X ??= "200"; } // a program can take a hundred times as long to start here
   try { return await rounds(o, say); } finally { for (const b of busy) b.kill("SIGKILL"); await Promise.all(busy.map((b) => b.exited)); }
 }
 async function rounds(o: Opts, say: (s: string) => void): Promise<number> {

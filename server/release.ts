@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { programFiles, APAD_DIR, MANIFEST_NAME } from "./layout";
 import { inside, reservedOnWindows } from "./paths";
 import { WIN } from "./os";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { FORBIDDEN, stage, type Staged } from "./update-core";
 
 export const PKG_EXT = ".apadpkg", SUMS = "SHA256SUMS";
@@ -119,7 +119,7 @@ export function auth(settingsToken: string, gh: string[] | null = Bun.which("gh"
   const k = gh.join("\0"), hit = ghCache.get(k); if (hit && Date.now() - hit.at < 10 * 60e3) return hit.auth; // QK-02: the lookup blocks; once per 10 min
   const put = (x: Auth | null) => { ghCache.set(k, { at: Date.now(), auth: x }); return x; };
   try {
-    const r = Bun.spawnSync([...gh, "auth", "token"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 8000, env: { ...process.env, GH_PROMPT_DISABLED: "1" }, windowsHide: true } as any);
+    const r = Bun.spawnSync([...gh, "auth", "token"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: limit(8000), env: { ...process.env, GH_PROMPT_DISABLED: "1" }, windowsHide: true } as any);
     const t = r.stdout.toString().trim();
     return put(r.exitCode === 0 && /^[A-Za-z0-9_]{20,255}$/.test(t) ? { token: t, from: "gh" } : null);
   } catch { return put(null); }
@@ -133,7 +133,7 @@ const OFFLINE = "APAD could not reach GitHub (no internet connection?). Nothing 
 async function get(url: string, a: Auth | null, accept: string, max: number, ms: number, what = "The update package"): Promise<Got> {
   // QK-01: a test run (APAD_NO_FETCH) never reaches the real GitHub — only a stand-in named by APAD_TEST_GITHUB_API
   if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, error: "Checking for updates is switched off (test run). Nothing was changed." };
-  const origin = new URL(apiBase()).origin, signal = AbortSignal.timeout(ms);
+  const origin = new URL(apiBase()).origin, signal = AbortSignal.timeout(limit(ms));
   const big = `${what} is larger than APAD accepts, so it was not downloaded. Nothing was changed.`;
   try {
     for (let hop = 0; hop < 5; hop++) {

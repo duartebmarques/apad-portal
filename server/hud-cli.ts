@@ -19,7 +19,7 @@ import { childEnv } from "./sessions";
 import { samePath, WIN } from "./os";
 import { inside, real } from "./paths";
 import { setupProblem, launcherSource, findRuntimes, runtimesFor, nodeVersion, NODE_MIN, HUD_ID, HUD_MIN_CLAUDE, HUD_MKT, HUD_REPO, hudDir, installRecord, launcherPath, marketplaceState, noGitSource, optionFiles, probeHud, readChoice, readHudJournal, setupCommand, statusShell, type Choice } from "./hud";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 const say = (s: string) => console.log(s);
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -44,14 +44,14 @@ const push = (s: Step) => { journal!.steps.push(s); saveJ(); };
 
 /** the Claude CLI, its own output passing through to the task's terminal */
 function claude(...a: string[]): { ok: boolean; out: string } {
-  const r = Bun.spawnSync([...cfg.command, ...a], { env: env as any, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300000, windowsHide: true } as any);
+  const r = Bun.spawnSync([...cfg.command, ...a], { env: env as any, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: limit(300000), windowsHide: true } as any);
   const out = r.stdout.toString() + r.stderr.toString();
   if (out.trim()) process.stdout.write(out.endsWith("\n") ? out : out + "\n");
   return { ok: r.exitCode === 0, out };
 }
 const ver = (s: string) => (s.match(/(\d+)\.(\d+)\.(\d+)/) ?? []).slice(1, 4).map(Number);
 const older = (a: number[], b: number[]) => { for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0); return false; };
-function claudeVersion(): number[] { const r = Bun.spawnSync([...cfg.command, "--version"], { env: env as any, stdout: "pipe", stderr: "ignore", timeout: 30000, windowsHide: true } as any); return ver(r.stdout.toString()); }
+function claudeVersion(): number[] { const r = Bun.spawnSync([...cfg.command, "--version"], { env: env as any, stdout: "pipe", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any); return ver(r.stdout.toString()); }
 
 /** One key of Claude Code's settings.json: the rest of the file stays as it is (no copy of the file anywhere);
  *  a symlinked file is written through, its mode kept; a file changed while writing is merged again once. */
@@ -89,7 +89,7 @@ function moveDir(src: string, dst: string) {
 }
 async function online(): Promise<boolean> {
   if (process.env.APAD_HUD_OFFLINE) return false;
-  try { const r = await fetch(testSwitch("APAD_HUD_ONLINE_URL") ?? "https://github.com", { method: "HEAD", signal: AbortSignal.timeout(10000) }); return r.status < 500; } catch { return false; }
+  try { const r = await fetch(testSwitch("APAD_HUD_ONLINE_URL") ?? "https://github.com", { method: "HEAD", signal: AbortSignal.timeout(limit(10000)) }); return r.status < 500; } catch { return false; }
 }
 const hasGit = () => !process.env.APAD_HUD_NO_GIT && !!Bun.which("git", { PATH: env.PATH ?? env.Path ?? "" });
 
@@ -99,7 +99,7 @@ async function noGitCopy(record = true): Promise<string> {
   const dst = noGitSource(CFG), url = testSwitch("APAD_HUD_ARCHIVE_URL") ?? `https://github.com/${HUD_REPO}/archive/HEAD.tar.gz`;
   const tmp = join(tmpdir(), `apad-hud-${process.pid}`); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(120000) }); if (!r.ok) throw new Error(`download: HTTP ${r.status}`);
+    const r = await fetch(url, { signal: AbortSignal.timeout(limit(120000)) }); if (!r.ok) throw new Error(`download: HTTP ${r.status}`);
     writeFileSync(join(tmp, "a.tgz"), new Uint8Array(await r.arrayBuffer()));
     const x = Bun.spawnSync([WIN ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", "-xzf", join(tmp, "a.tgz"), "-C", tmp], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
     const top = readdirSync(tmp).find((n) => n !== "a.tgz" && statSync(join(tmp, n)).isDirectory());
@@ -119,7 +119,7 @@ async function ensureNode(): Promise<string> {
   say("Claude HUD runs on Node.js 22.18 or newer, which this computer does not have. Installing the current Node.js LTS for your user (from nodejs.org, checksum verified)…");
   const tmp = join(tmpdir(), `apad-node-${process.pid}`); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
   try {
-    const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(300000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
+    const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
     const lts = ((await (await get(`${dist}/index.json`)).json()) as any[]).find((x) => x.lts);
     if (!lts) throw new Error("no LTS release listed");
     const arch = process.arch === "arm64" ? "arm64" : "x64", os = WIN ? "win" : process.platform === "darwin" ? "darwin" : "linux";

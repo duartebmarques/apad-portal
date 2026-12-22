@@ -7,7 +7,7 @@
 import { closeSync, constants as fsc, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ANDROID_VM, replaceFile } from "./os";
-import { inTestRun, testSwitch } from "./testswitch";
+import { limit, inTestRun, testSwitch } from "./testswitch";
 
 const SERVICE = "linux_vm_manager";
 export const WRAPPER = "/run/apad-port-filter/stdbuf", DROPIN = `/run/systemd/system/${SERVICE}.service.d/apad-port-filter.conf`;
@@ -93,7 +93,7 @@ export function status(ports: unknown[], w = world()): Seen {
 /** One root command, without a password prompt; its input (a file's text) goes through stdin, never through a file. */
 async function root(w: World, argv: string[], input = ""): Promise<boolean> {
   try {
-    const p = Bun.spawn([...w.sudo, "-n", ...argv], { stdin: new TextEncoder().encode(input), stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true });
+    const p = Bun.spawn([...w.sudo, "-n", ...argv], { stdin: new TextEncoder().encode(input), stdout: "ignore", stderr: "ignore", timeout: limit(30000), windowsHide: true });
     return (await p.exited) === 0;
   } catch { return false; }
 }

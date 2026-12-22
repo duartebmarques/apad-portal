@@ -32,7 +32,7 @@ import { claudeDir } from "./usage";
 import { stampWithAgents as stampProject, syncProjects } from "./agents"; // D104: the stamp, then the role agents
 import * as pih from "./integrate";
 import { ProjectUpdates } from "./projectupdate";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
 import { Reporter } from "./reports";
 import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
@@ -330,7 +330,7 @@ setInterval(() => { if (eventSockets.size) void scanMachine(); }, Number(process
 // and on a click on the strip. The HUD heartbeat (D70) is read only while it does not work.
 const native = new NativeRunner(() => cfg, join(STATE, "usage-probe"), (u, at) => usage.setNative(u, at),
   () => { usage.native = { ...native.st }; broadcast({ type: "usage", usage: usage.snapshot() }); },
-  undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || 30000, Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter
+  undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || limit(30000), Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter
 usage.native = { ...native.st };
 const nativeWorks = () => native.st.at !== null && Date.now() - native.st.at < 15 * 60e3 && native.st.state !== "unavailable" && native.st.state !== "failed";
 const resetPassed = () => { const a = usage.account, t = Date.now(); return !!a && [a.fiveHour, a.sevenDay, ...(a.models ?? [])].some((w) => w?.resetsAt && w.resetsAt < t); };
@@ -700,7 +700,7 @@ async function githubLogin(): Promise<string> {
   const tok = githubToken(); if (!tok) return "";
   if (tokenLogin?.tok === tok) return tokenLogin.login;
   try {
-    const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(limit(10000)) });
     const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
     tokenLogin = { tok, login }; return login;
   } catch { return ""; }
@@ -1719,7 +1719,7 @@ async function shutdown(sig: string, restart = false) {
     // one that does not even start is put back at once
     const RT = await import("./runtimes");
     let switched = movedTo ? null : RT.applyStaged();
-    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
+    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
     const argv = [RT.RUNNING_BUN, join(APAD_DIR, "server", "main.ts"), ...args.filter((a) => a !== "--daemon" && a !== "--safe"), "--daemon"];
     const env = { ...process.env, ...(process.env.APAD_TEST_FAIL_NEXT ? { APAD_FAIL_START: "1" } : {}) };
     delete (env as any).APAD_TEST_FAIL_NEXT;

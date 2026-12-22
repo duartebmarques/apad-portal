@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
 import { guardEnv, NO_HOOKS, repoGuard } from "./gitsafe";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
 export interface Item {
@@ -195,7 +195,7 @@ function guardOf(dir: string): Promise<string[]> {
   for (const [k, v] of guards) if (Date.now() - v.at >= 2_000) guards.delete(k);
   const args = repoGuard(dir); guards.set(dir, { at: Date.now(), args }); return args;
 }
-async function git(dir: string, args: string[], extra: Record<string, string> = {}) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: 30_000 }); }
+async function git(dir: string, args: string[], extra: Record<string, string> = {}) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: limit(30_000) }); }
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
 /** The playbook's tool on `dir`. It runs git there itself (`git status`), so it gets the overrides for every program the
  *  folder's own settings name too (R10-11); where those cannot all be read it is not started. */

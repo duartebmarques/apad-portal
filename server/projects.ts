@@ -1,6 +1,7 @@
 // Projects (M2): list folders under the configured roots with cheap metadata.
 // Branch comes from reading .git/HEAD (no process); "dirty" needs `git status`, which runs in the
 // background (max 2 at once, 5 s timeout) and is cached — a listing never waits for git.
+import { limit as maxTime } from "./testswitch";
 import { badPathReason, inside, key, real, samePath } from "./paths";
 import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -114,7 +115,7 @@ export class Projects {
     try {
       const proc = Bun.spawn(["git", "--no-optional-locks", ...(await repoGuard(p)), "-C", p, "status", "--porcelain"], { // R10-11: no program named by the folder's own git settings
         stdout: "pipe", stderr: "ignore", stdin: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, windowsHide: true } as any);
-      const t = setTimeout(() => proc.kill("SIGKILL"), GIT_TIMEOUT);
+      const t = setTimeout(() => proc.kill("SIGKILL"), maxTime(GIT_TIMEOUT));
       const out = await new Response(proc.stdout).text();
       const code = await proc.exited;
       clearTimeout(t);

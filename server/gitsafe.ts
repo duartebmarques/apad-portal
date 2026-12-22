@@ -16,6 +16,7 @@
 // ssh or local address, gets no network git call and no token from APAD: netRisk() says why, and the caller reports
 // the server as not checked. This user's own (global and system) settings are trusted as the user's.
 // OS-neutral: the "no hooks" path is the only per-OS value.
+import { limit } from "./testswitch";
 import { existsSync } from "node:fs";
 import { WIN } from "./os";
 
@@ -39,13 +40,13 @@ export const goodRemote = (u: string) => /^(https?|ssh|file):\/\//i.test(u) || (
 async function outN(argv: string[], env: Record<string, string>): Promise<string | null> {
   try {
     const p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, windowsHide: true } as any);
-    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 8000);
+    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000));
     const [o] = await Promise.all([new Response(p.stdout as any).text(), p.exited]); clearTimeout(t);
     return p.exitCode === 0 ? o : null;
   } catch { return null; }
 }
 function outSyncN(argv: string[], env: Record<string, string>): string | null {
-  try { const r = Bun.spawnSync(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, timeout: 8000, windowsHide: true } as any); return r.exitCode === 0 ? r.stdout.toString() : null; } catch { return null; }
+  try { const r = Bun.spawnSync(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, timeout: limit(8000), windowsHide: true } as any); return r.exitCode === 0 ? r.stdout.toString() : null; } catch { return null; }
 }
 const out = async (argv: string[], env: Record<string, string>) => (await outN(argv, env)) ?? "";
 const outSync = (argv: string[], env: Record<string, string>) => outSyncN(argv, env) ?? "";

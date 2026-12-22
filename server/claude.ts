@@ -1,6 +1,7 @@
 // R12: APAD must work on machines with a missing, old or misconfigured Claude Code. This module probes the
 // configured `claude` without spending model tokens (only --version, --help, `auth status`) and reports
 // what works, what is reduced and what the portal can offer. OS-neutral: per-OS install locations.
+import { limit } from "./testswitch";
 import { killAll } from "./os";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -80,7 +81,7 @@ const live = new Set<number>();
 export function endProbes(): void { for (const pid of live) killAll(pid); live.clear(); }
 
 type RunResult = { code: number | null; out: string; err: string; hung: boolean; spawnError?: string };
-async function run(argv: string[], env: Record<string, string>, ms = 6000, cwd?: string): Promise<RunResult> {
+async function run(argv: string[], env: Record<string, string>, ms = limit(6000), cwd?: string): Promise<RunResult> {
   let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try { p = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env, cwd, windowsHide: true } as any); }
   catch (e) { return { code: null, out: "", err: "", hung: false, spawnError: (e as any)?.code ?? (e as Error).message }; }
@@ -116,7 +117,7 @@ export function managedSettingsPath() {
 }
 
 export async function probeClaude(cfg: Config, env: Record<string, string>, opts: { timeoutMs?: number } = {}): Promise<Probe> {
-  const T = opts.timeoutMs ?? 6000;
+  const T = opts.timeoutMs ?? limit(6000);
   const configured = cfg.command[0] ?? "claude";
   const caps = Object.fromEntries(Object.keys(CAP_FLAGS).map((k) => [k, false])) as Record<Cap, boolean>;
   const r: Probe = { configured, path: null, candidates: [], state: "missing", detail: "", version: null, caps, missingCaps: [], signIn: { state: "unknown" },
@@ -127,7 +128,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   if (!r.path) {
     // QG-13: only offer a candidate that answers like Claude Code
     const found = knownLocations(env.HOME || env.USERPROFILE).filter(runnable), good: string[] = [];
-    for (const c of found) { const v = await run([c, "--version"], env, Math.min(T, 4000)); if (v.code === 0 && /\d+\.\d+.*Claude Code/i.test(v.out)) good.push(c); }
+    for (const c of found) { const v = await run([c, "--version"], env, Math.min(T, limit(4000))); if (v.code === 0 && /\d+\.\d+.*Claude Code/i.test(v.out)) good.push(c); }
     r.candidates = good;
     r.detail = r.candidates.length ? `Claude Code was found at ${r.candidates[0]}, but APAD's command (\`${configured}\`) does not reach it` : "Claude Code is not installed on this computer";
   } else {
@@ -160,7 +161,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
         let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, T);
         // a start of Claude Code now and then takes longer than the limit while the next one answers at once
         // (KNOWN_ISSUES): one more try, with more time, before the sign-in is called unknown
-        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, Math.max(T, 6000) + 2000);
+        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, Math.max(T, limit(6000)) + 2000);
         let st: any = null; try { st = JSON.parse(a.out); } catch {}
         if (!st) r.signIn = { state: "unknown", note: a.hung ? "the sign-in check did not answer" : "the sign-in check gave no answer" };
         else if (st.loggedIn && st.loginExpiresAt && Date.parse(st.loginExpiresAt) < Date.now()) r.signIn = { state: "expired", method: st.authMethod, expiresAt: st.loginExpiresAt };
@@ -170,7 +171,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       if (!cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
         const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env;
         let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
-        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own, Math.max(T, 6000) + 2000);
+        if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own, Math.max(T, limit(6000)) + 2000);
         let st: any = null; try { st = JSON.parse(a.out); } catch {}
         r.machineSignIn = !st ? { state: "unknown" } : !st.loggedIn ? { state: "none" }
           : { state: st.loginExpiresAt && Date.parse(st.loginExpiresAt) < Date.now() ? "expired" : "machine", method: st.authMethod, expiresAt: st.loginExpiresAt ?? null };

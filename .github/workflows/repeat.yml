@@ -66,7 +66,7 @@ jobs:
           COUNT: ${{ inputs.count }}
           TEMP_LENGTH: ${{ inputs.temp_length }}
           LOAD: ${{ inputs.load }}
-        run: bun tools/repeat-run.ts --only "$ONLY" ${TEMP_LENGTH:+--temp-length "$TEMP_LENGTH"} -n "$COUNT" --load "$LOAD" --out "$RUNNER_TEMP/repeat" --iteration-s 900 --deadline-min 170
+        run: bun tools/repeat-run.ts --only "$ONLY" ${TEMP_LENGTH:+--temp-length "$TEMP_LENGTH"} -n "$COUNT" --load "$LOAD" --out "$RUNNER_TEMP/repeat" --iteration-s ${{ inputs.load != '0' && '4800' || '900' }} --deadline-min 170
       - name: failing iterations (output, server logs, temp folders)
         if: always()
         uses: actions/upload-artifact@v7
@@ -108,7 +108,7 @@ jobs:
           LOAD: ${{ inputs.load }}
         run: |
           $sel = @("--only", $env:ONLY); if ($env:TEMP_LENGTH) { $sel += @("--temp-length", $env:TEMP_LENGTH) }
-          bun tools/repeat-run.ts @sel -n $env:COUNT --load $env:LOAD --out "$env:RUNNER_TEMP\repeat" --iteration-s 900 --deadline-min 170
+          bun tools/repeat-run.ts @sel -n $env:COUNT --load $env:LOAD --out "$env:RUNNER_TEMP\repeat" --iteration-s ${{ inputs.load != '0' && '4800' || '900' }} --deadline-min 170
           exit $LASTEXITCODE
       - name: failing iterations (output, server logs, temp folders)
         if: always()

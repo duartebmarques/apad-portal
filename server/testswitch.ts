@@ -4,3 +4,7 @@
 // every test harness sets for itself and the servers it starts. Outside a test run they are ignored.
 export const inTestRun = () => process.env.APAD_TEST === "1";
 export const testSwitch = (name: string): string | undefined => (inTestRun() ? process.env[name] || undefined : undefined);
+/** Every time limit APAD puts on a program or an answer goes through this. In a test run it is APAD_TEST_LIMIT_X times
+ *  as long (the selftest sets 20): on a loaded computer a healthy program never runs into it, so no check depends on
+ *  the load. A test of a limit itself has a stand-in that never answers, and sets 1. Outside a test run: unchanged. */
+export const limit = (ms: number): number => ms * (Number(testSwitch("APAD_TEST_LIMIT_X")) || 1);

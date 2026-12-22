@@ -11,7 +11,7 @@ import { stamp } from "./playbook";
 import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
 import { guardEnv, repoGuard } from "./gitsafe";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import type { ProjectUpdates } from "./projectupdate";
 
 /** The branch name the playbook's adopting-a-project file names for an adoption. */
@@ -115,7 +115,7 @@ export async function clone(o: { link: Link; dest: string; token?: string; git?:
 async function run(argv: string[], cwd?: string, timeout = 60_000, env: Record<string, string> = {}) {
   try {
     const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...gitEnv(), ...env }, windowsHide: true } as any);
-    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeout);
+    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(timeout));
     const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
     clearTimeout(t);
     return { code: p.exitCode ?? 1, out, err };

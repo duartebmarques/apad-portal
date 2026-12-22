@@ -47,6 +47,7 @@
 // (the 7 hex of the tag), made from this checkout's history.
 // Sign-in: GITHUB_TOKEN (the workflow's own token: issues write, contents read), only in the Authorization header to
 // GITHUB_API_URL. Same code on Linux and Windows.
+import { limit } from "../server/testswitch";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as R from "../server/report-schema";
@@ -112,7 +113,7 @@ export function restGh(base: string, repo: string, token: string): Gh {
   const root = `${base.replace(/\/+$/, "")}/repos/${repo}`;
   const call = async (method: string, path: string, body?: unknown, okMissing = false): Promise<any> => {
     const r = await fetch(root + path, { method, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "apad-reports-workflow", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(limit(30000)) });
     if (okMissing && (r.status === 404 || r.status === 422)) return null;
     if (!r.ok) throw new Error(`GitHub answered ${r.status} to ${method} ${path.replace(/\?.*$/, "")}`);
     return r.status === 204 ? null : r.json();

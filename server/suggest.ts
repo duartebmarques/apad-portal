@@ -10,7 +10,7 @@ import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink } from "./integrate";
 import { redact } from "./redact";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 /** The branch of the user's fork that carries the suggestion; one open suggestion per copy, updated in place. */
 export const SUGGEST_BRANCH = "apad-suggestions";
@@ -18,7 +18,7 @@ export interface Upstream { owner: string; repo: string; branch: string }
 
 async function g(pb: string, argv: string[], env?: Record<string, string>, timeout = 15000) {
   const p = Bun.spawn(["git", "-C", pb, ...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: env ?? { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, windowsHide: true } as any);
-  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeout);
+  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(timeout));
   const [out, err, code] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text(), p.exited]);
   clearTimeout(t);
   return { code, out, err };

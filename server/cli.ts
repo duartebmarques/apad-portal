@@ -1,5 +1,6 @@
 // APAD command line, one code base for Linux and Windows (R11). `apad` (bash) and `apad.cmd` only find Bun
 // and run this file; everything else happens here. Run without arguments for the list of commands.
+import { limit } from "./testswitch";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -27,7 +28,7 @@ if (existsSync(userBin) && !(process.env.PATH ?? "").split(PSEP).includes(userBi
 async function whoami(state: string): Promise<{ pid: number; dirKey: string } | null> {
   const u = read(join(state, "url")).replace(/\?.*$/, "").replace(/\/$/, "");
   if (!u) return null;
-  try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2500) }); return r.ok ? await r.json() as any : null; } catch { return null; }
+  try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(limit(2500)) }); return r.ok ? await r.json() as any : null; } catch { return null; }
 }
 /** pid of the server running from THIS folder with `state` as its state folder, or 0. A copied apad.pid that
  *  names another folder's server — or any other process — is stale (QC-08). A folder renamed while running is
@@ -58,7 +59,7 @@ function switchRuntime(): { from: string; to: string } | null {
   const R = require("./runtimes") as typeof import("./runtimes");
   const mine = join(RUNTIME, BUN_NAME), fromRuntime = existsSync(mine) && samePath(BUN, mine);
   const sw = R.applyStaged(); if (!sw) return null;
-  let ok = false; try { ok = Bun.spawnSync([mine, "--version"], { stdout: "ignore", stderr: "ignore", timeout: 30000, windowsHide: true } as any).exitCode === 0; } catch {}
+  let ok = false; try { ok = Bun.spawnSync([mine, "--version"], { stdout: "ignore", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any).exitCode === 0; } catch {}
   if (!ok) { R.rollback(APAD_DIR, "it does not start on this computer"); return null; }
   return fromRuntime ? sw : null;
 }
@@ -161,7 +162,7 @@ async function cmdStop(): Promise<number> {
   const pid = r.pid;
   if (WIN) { // no SIGTERM on Windows: ask the server to stop itself (it ends its sessions cleanly)
     const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
-    try { await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(3000) }); } catch {}
+    try { await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(limit(3000)) }); } catch {}
   } else try { process.kill(pid, "SIGTERM"); } catch {}
   for (let i = 0; i < 70; i++) { if (!alive(pid)) { say(`apad: stopped (pid ${pid})`); return 0; } await Bun.sleep(100); }
   killTree(pid, true); say(`apad: killed (pid ${pid} did not stop in 7s)`); return 1;
@@ -276,7 +277,7 @@ async function cmdExpose(cmd: string, a: string[]): Promise<number> {
   if (r) {
     const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
     try {
-      const x = await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/port-filter`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? ""), "content-type": "application/json" }, body: JSON.stringify({ [cmd]: port }), signal: AbortSignal.timeout(10000) });
+      const x = await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/port-filter`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? ""), "content-type": "application/json" }, body: JSON.stringify({ [cmd]: port }), signal: AbortSignal.timeout(limit(10000)) });
       const j = await x.json() as any; if (!x.ok) { say(`apad: FAIL — ${j.error}`); return 1; }
       say(`apad: allowed ports: ${j.ports.join(", ")} (${j.state})`); if (j.detail) say(`apad: left out of the list: ${j.detail}`); return 0;
     } catch (e) { say(`apad: FAIL — the running APAD did not answer (${(e as Error).message})`); return 1; }
@@ -344,7 +345,7 @@ async function cmdSession(): Promise<number> {
   const bin = join(process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook"), "bin"), gate = join(bin, "route-gate"), counter = join(bin, "breaches");
   if (!existsSync(gate) || !existsSync(counter)) return off("the playbook folder has no bin/route-gate or bin/breaches (git submodule update --init)");
   const py = (await import("./os")).pythonArgv(); if (!py) return off("no Python 3 runs here, which the playbook's route-gate needs");
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: APAD_DIR }, go = (argv: string[], input: string) => { const r = Bun.spawnSync([...py, ...argv], { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", env, timeout: 10000, windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: APAD_DIR }, go = (argv: string[], input: string) => { const r = Bun.spawnSync([...py, ...argv], { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", env, timeout: limit(10000), windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
   const probe = go([gate], JSON.stringify({ tool_name: "Bash", tool_input: { command: "true" }, session_id: sid, cwd: APAD_DIR })); // a call no row refuses: the hook itself has to work
   if (probe.code !== 0 && !/agent\/guards\.json/.test(probe.err) || /could not decide/.test(probe.err)) return off(`the playbook's route-gate failed (${probe.err.split("\n").pop() || `exit ${probe.code}`})`);
   const line = go([counter, "line", "--project", APAD_DIR], "");

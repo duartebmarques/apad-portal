@@ -47,6 +47,12 @@ jobs:
       - name: selftest
         shell: bash
         run: bun server/selftest.ts -v --shard "${{ matrix.shard }}/3" 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
+      - name: speed of the status-line wrapper (alone on this computer - it compares times)
+        if: matrix.shard == 1
+        shell: bash
+        env:
+          APAD_TEST_SPEED: "1"
+        run: bun server/selftest.ts -v --only phase-m2m3 2>&1 | tee "$RUNNER_TEMP/logs/speed.log"
       - name: checkout untouched (no test left a file in it)
         if: always()
         run: |
@@ -152,6 +158,14 @@ jobs:
         shell: pwsh
         run: |
           bun server/selftest.ts -v --shard "${{ matrix.shard }}/6" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
+          exit $LASTEXITCODE
+      - name: speed of the status-line wrapper (alone on this computer - it compares times)
+        if: matrix.shard == 1
+        shell: pwsh
+        env:
+          APAD_TEST_SPEED: "1"
+        run: |
+          bun server/selftest.ts -v --only phase-m2m3 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\speed.log"
           exit $LASTEXITCODE
       - name: checkout untouched (no test left a file in it)
         if: always()

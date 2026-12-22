@@ -27,6 +27,7 @@ if (!process.env.APAD_SELFTEST_TMP) {
 }
 const RUN_TMP = process.env.APAD_SELFTEST_TMP;
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
+process.env.APAD_TEST_LIMIT_X ??= "20"; // no healthy program runs into a time limit of APAD, however loaded the computer (server/testswitch.ts)
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself unless a check asks for it
 
@@ -166,7 +167,7 @@ const fakeBuilt = (() => {
         writeFileSync(src, `import { readFileSync } from "node:fs";
   const k = JSON.parse(readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));
   const a = process.argv.slice(2);
-  if (k.hang) await Bun.sleep(30000);
+  if (k.hang) await Bun.sleep(600_000);
   if (k.eatFlags && ["--settings", "--session-id", "--append-system-prompt-file", "--allowedTools"].includes(a[0])) { console.error("error: unknown option " + a[0]); process.exit(2); }
   if (k.eatLaunch && a.some((x: string) => x === "--continue" || x === "--resume")) { console.error("error: unknown option"); process.exit(2); }
   if (k.eatRc && a.includes("--remote-control")) { console.error("error: unknown option '--remote-control'"); process.exit(1); }
@@ -563,6 +564,8 @@ async function m2m3() {
     // right here (warm — the runs above were the warm-up — best of 2), never against a fixed number of ms: a cold or
     // slow machine fails that without any fault of APAD's (Windows PowerShell alone can take seconds to start).
     // Floor = the same outer shell starting Bun on an empty script (+ the user's command in its own shell).
+    // A comparison of times: only where nothing else runs (APAD_TEST_SPEED=1, a step of its own in pr.yml), never in a whole run
+    if (process.env.APAD_TEST_SPEED !== "1") continue;
     const env = { ...ce({ apiKey: "", oauthToken: "", configDir: "" } as any), APAD_USAGE_DIR: capDir, ...(innerPs ? { APAD_TEST_NO_GIT_BASH: "1" } : {}) };
     // every run blocks this process (spawnSync, for a clean time): hand the event loop back after each one, or the
     // phase running alongside loses its timers for the whole series (on Windows the series can take a minute, long enough for a 1.5 s timeout to fire late)
@@ -1130,7 +1133,7 @@ async function m4m5() {
   let newPid = 0;
   await until(() => { try { newPid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return newPid > 0 && newPid !== oldPid && existsSync(join(st, "url")); } catch { return false; } }, 8000);
   if (newPid) spawnedPids.push(newPid);
-  const ls = await until(() => false, 300) || await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: H() }).catch(() => null))?.json().catch(() => null) as any;
+  let ls: any = null; await until(async () => !!(ls = await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: H() }).catch(() => null))?.json().catch(() => null)));
   check("restart: old server exits, new one serves the same port + state, sessions interrupted", rr.status === 200 && exited && alive(newPid)
     && ls?.sessions?.find((x: any) => x.id === live.j.session.id)?.state === "interrupted", JSON.stringify({ exited, newPid, st: ls?.sessions?.map((x: any) => x.state) }));
   if (newPid) { process.kill(newPid, "SIGTERM"); await until(() => !alive(newPid), 6000); }
@@ -2558,15 +2561,15 @@ async function r12() {
     const f = join(base, name);
     const help = `Usage: claude [options]\\nOptions:\\n${(o.flags ?? ALL).map((x) => "  " + x).join("\\n")}\\nCommands:\\n${(o.cmds ?? ["setup-token", "auth", "agents"]).map((x) => "  " + x).join("\\n")}`;
     writeFileSync(f, `#!/bin/bash
-${o.hang ? 'exec sleep 30' : ''}
-${(o as any).hangChild ? `sleep 31 & echo $! > '${join(base, "grandchild.pid")}'; wait` : ''}
+${o.hang ? 'exec sleep 600' : ''}
+${(o as any).hangChild ? `sleep 601 & echo $! > '${join(base, "grandchild.pid")}'; wait` : ''}
 ${o.eatFlags ? 'case "$1" in --settings|--session-id|--append-system-prompt-file|--allowedTools) echo "error: unknown option $1" >&2; exit 2;; esac' : ''}
 ${o.eatLaunch ? 'for a in "$@"; do case "$a" in --continue|--resume) echo "error: unknown option $a" >&2; exit 2;; esac; done' : ''}
 ${o.eatRc ? 'for a in "$@"; do [ "$a" = --remote-control ] && { echo "error: unknown option \'--remote-control\'" >&2; exit 1; }; done' : ''}
 for a in "$@"; do [ "$a" = --version ] && { echo "${o.version ?? "2.1.325"} (Claude Code)"; exit 0; }; done
 case "$1" in
   --help) printf '${help}\\n'; exit 0;;
-  auth) ${(o as any).authHangOnce ? `[ -e '${join(base, name + ".once")}' ] || { touch '${join(base, name + ".once")}'; exec sleep 30; }` : ''}
+  auth) ${(o as any).authHangOnce ? `[ -e '${join(base, name + ".once")}' ] || { touch '${join(base, name + ".once")}'; exec sleep 600; }` : ''}
     echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
 esac
 ${o.exitAtOnce ? 'echo "Error: something is wrong with this Claude Code"; exit 1' : ''}
@@ -2593,12 +2596,12 @@ echo "FAKEARGV:$*"; exec cat > /dev/null
   if (WINS || process.env.APAD_TEST_FAKEW) fake = fakeW; // APAD_TEST_FAKEW=1: try the Windows fakes on Linux
   const cfgWith = (command: string, extra = "") => { const f = join(base, `cfg-${Math.random().toString(36).slice(2)}.md`); writeFileSync(f, `## Projects\n- root: ${root}\n## Claude\n- command: ${command}\n${extra}`); return loadConfig(f); };
   const env: Record<string, string> = { PATH: process.env.PATH!, HOME: join(base, "home"), ...(WINS ? { USERPROFILE: join(base, "home"), SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : {}) }; mkdirSync(env.HOME, { recursive: true });
-  const P = (c: any) => CL.probeClaude(c, env, { timeoutMs: 1500 });
+  const P = (c: any, timeoutMs?: number) => CL.probeClaude(c, env, { timeoutMs }); // a limit only for a stand-in that never answers
   const T0 = performance.now(); const lap = (n: string) => log(`    r12 ${n}: ${((performance.now() - T0) / 1000).toFixed(1)}s`);
   const missing = await P(cfgWith(join(base, "nope", "claude")));
   const notexec = await P(cfgWith(fake("noexec", { exec: false })));
-  const hcP = WINS ? Promise.resolve(null) : P(cfgWith(fake("hangs-child", { hangChild: true } as any)));
-  const tH = performance.now(); const hangs = await P(cfgWith(fake("hangs", { hang: true }))); const hangMs = Math.round(performance.now() - tH); await hcP;
+  const hcP = WINS ? Promise.resolve(null) : P(cfgWith(fake("hangs-child", { hangChild: true } as any)), 1500);
+  const hangs = await P(cfgWith(fake("hangs", { hang: true })), 1500); await hcP;
   if (!WINS) { // QG-09: a timed-out probe takes its grandchildren down too
     const gp = Number(readFileSync(join(base, "grandchild.pid"), "utf8").trim() || 0);
     check("probe timeout ends the whole process tree (no orphaned grandchild) (QG-09)", gp > 0 && !alive(gp), String(gp));
@@ -2642,12 +2645,12 @@ console.log("stand-in installer: claude placed");`);
     check("no Claude Code on this computer: APAD installs it by itself (installer task), finds it in the user's .local/bin and it is usable in the same run — no click (D63a)", okI && ranTask && existsSync(join(binI, exe)), JSON.stringify({ state: last?.state, usable: last?.usable, path: last?.path, ranTask }));
   }
   if (!WINS) { // a sign-in check that does not answer once (a slow start of Claude Code) is asked again before it counts as unknown
-    const once = await P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)));
+    const once = await P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)), 10_000); // its other answers come long before
     check("probe: a sign-in check that does not answer in time is asked once more, so one slow start does not make the sign-in unknown", once.state === "ok" && once.signIn.state === "machine", JSON.stringify(once.signIn));
   }
   check("probe: missing / not runnable / hangs / ok — plain details, no model request (R12)", missing.state === "missing" && /not installed/.test(missing.detail)
     && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /did not answer within/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
-    JSON.stringify([missing.state, notexec.state, hangs.state, `${hangs.detail} after ${hangMs} ms, path ${hangs.path}`, good.state, good.usable, good.signIn, good.configDirIssue]));
+    JSON.stringify([missing.state, notexec.state, hangs.state, `${hangs.detail}, path ${hangs.path}`, good.state, good.usable, good.signIn, good.configDirIssue]));
   // too old: each capability missing in turn → named effect
   const lacking: string[] = [];
   for (const [flag, cap] of [["--settings", "settings"], ["--session-id", "sessionId"], ["-r, --resume", "resume"], ["-c, --continue", "continue"], ["--allowedTools", "allowedTools"]] as const) {

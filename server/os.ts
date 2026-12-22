@@ -6,7 +6,7 @@ import { homedir, release, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
 import { checkWrite } from "./layout";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 
 export const WIN = process.platform === "win32";
 export const OS_NAME = WIN ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
@@ -50,7 +50,7 @@ export function bornMark(pid: number): string {
       return created(pid);
     }
     if (process.platform === "linux") { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" ")[19] ?? ""; }
-    return Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, stderr: "ignore", timeout: 10_000, windowsHide: true } as any).stdout.toString().trim().split(/\s+/).join("_");
+    return Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, stderr: "ignore", timeout: limit(10_000), windowsHide: true } as any).stdout.toString().trim().split(/\s+/).join("_");
   } catch { return ""; }
 }
 /** Does the process `pid` with this mark still run? Numbers are handed out again, on Windows at once. Without a mark
@@ -242,7 +242,7 @@ export class ResizeSpare {
 /** Run briefly, capture output, never through a shell. */
 export function runQuiet(argv: string[], timeoutMs = 20000, env?: Record<string, string | undefined>): { ok: boolean; out: string } {
   try {
-    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, env: (env ?? process.env) as any, windowsHide: true } as any);
+    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", timeout: limit(timeoutMs), env: (env ?? process.env) as any, windowsHide: true } as any);
     return { ok: r.exitCode === 0, out: r.stdout.toString() + r.stderr.toString() };
   } catch { return { ok: false, out: "" }; }
 }

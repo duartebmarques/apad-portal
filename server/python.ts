@@ -12,7 +12,7 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { inTestRun, testSwitch } from "./testswitch";
+import { limit, inTestRun, testSwitch } from "./testswitch";
 const WIN = process.platform === "win32"; // (no import of ./os: os.ts asks this file where APAD's Python is)
 
 export const PY_MIN: [number, number] = [3, 7];
@@ -31,7 +31,7 @@ export function pythonVersion(argv: string[]): string | null {
   const key = argv.join("\0"); if (verCache.has(key)) return verCache.get(key)!;
   let v: string | null = null;
   try {
-    const r = Bun.spawnSync([...argv, "--version"], { stdout: "pipe", stderr: "pipe", timeout: 15000, windowsHide: true } as any);
+    const r = Bun.spawnSync([...argv, "--version"], { stdout: "pipe", stderr: "pipe", timeout: limit(15000), windowsHide: true } as any);
     const m = (r.stdout.toString() + r.stderr.toString()).match(/Python (\d+)\.(\d+)(?:\.(\d+))?/);
     if (r.exitCode === 0 && m && (+m[1] > PY_MIN[0] || (+m[1] === PY_MIN[0] && +m[2] >= PY_MIN[1]))) v = `${m[1]}.${m[2]}${m[3] ? `.${m[3]}` : ""}`;
   } catch {}
@@ -50,7 +50,7 @@ const plain = (e: unknown, site: string) => {
   const m = (e as Error).message;
   return new Error(`APAD could not install Python here (${/fetch|network|timed out|connect|HTTP|Unable to/i.test(m) ? `${site} could not be reached` : m}). Nothing was changed; APAD menu → Health → Install Python tries again.`);
 };
-const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(300000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
+const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
 /** The most a Python download may be (the builds are 10-60 MB); a bigger one is refused while it arrives. */
 export const PY_MAX_DOWNLOAD = 150 * 1024 * 1024;
 export async function download(u: string, max = PY_MAX_DOWNLOAD): Promise<Uint8Array> {
