@@ -52,6 +52,7 @@ const { makeCopy } = await import("../server/copy");
 const { covered, programFiles, programList } = await import("../server/layout");
 const core = await import("../server/update-core");
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-release-test-")));
+{ const own = join(base, "tmp"); mkdirSync(own); for (const k of ["TMPDIR", "TEMP", "TMP"]) process.env[k] = own; } // what is left behind is looked for below: other tests use the shared one
 const TOKEN = `fake-release-token-${randomBytes(12).toString("hex")}`;
 const A = join(base, "daily APAD"), UPD = join(A, "PERSONAL", "update"), STAGING = join(UPD, "staging");
 const answers: unknown[] = []; // every result a caller (the portal) would see: the token must be in none

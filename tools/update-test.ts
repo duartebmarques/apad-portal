@@ -80,9 +80,9 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
-const api = async (p: string, method = "GET", b?: unknown) => {
+const api = async (p: string, method = "GET", b?: unknown, ms = CAP_MS) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
-  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) });
+  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(ms) });
   return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
 };
 /** a route's answer for a failed check's detail: its status and error text (else its body) */
@@ -107,10 +107,11 @@ async function restartVia(path: string, want: string): Promise<boolean> {
   // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
   // 60 s for the old server to end, 10 s per held file and 120 s for the new server to answer.
   const otherEnd = () => { const j = journal(); return !!j && j.at !== atBefore && j.state !== want && ["done", "undone", "rolledback"].includes(j.state) && !SWP.swapperRuns(A, j); };
-  const t0 = Date.now(); let ok = false;
-  await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) return false; const p = pidNow(); if (!p || p === before || !alive(p)) return false; try { return (await api("/api/info")).status === 200; } catch { return false; } })()); }, WIN ? 200000 : 60000);
+  const t0 = Date.now(); let ok = false, lacks = "", unanswered = 0;
+  await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) { lacks = `journal ${j?.state}`; return false; } const p = pidNow(); if (!p || p === before || !alive(p)) { lacks = `pid ${p} (before ${before}, ${p && alive(p) ? "alive" : "gone"})`; return false; }
+    try { const s = (await api("/api/info", "GET", undefined, CAP_MS / 4)).status; lacks = `status ${s}`; return s === 200; } catch (e) { unanswered++; lacks = `no answer at ${read(join(STATE, "url")).trim().replace(/\?.*/, "")}: ${(e as Error).name} ${(e as Error).message}`; return false; } })()); }, WIN ? 200000 : 60000);
   // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
-  if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
+  if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, lacks, unanswered, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
   pids.add(pidNow()); return ok;
 }
 
