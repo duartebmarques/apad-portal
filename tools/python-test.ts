@@ -16,7 +16,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} python: ${name}${!ok || verbose ? ` — ${detail.replace(/\s+/g, " ").slice(0, 900)}` : ""}`); };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-python-")));
-const until = async (f: () => Promise<boolean> | boolean, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await Bun.sleep(150); } return false; };
+import { until } from "./wait";
 const servers: { proc: ReturnType<typeof Bun.spawn> }[] = [];
 
 // ---- stand-in Pythons: a script on Linux, one compiled program (its answer in <name>.json beside it) on Windows ----

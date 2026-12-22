@@ -1,6 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
+import { HANG_MS, never, until } from "../tools/wait";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -40,14 +41,28 @@ const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
 const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "release", "notes", "artifacts", "cutoff", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
+/** `--shard k/n` (hosted checks: n computers at once): every phase is in exactly one shard. The heaviest first, each to the
+ *  lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. */
+const WEIGHT: Record<string, number> = { update: 564, "project-update": 435, m6: 410, "git-safety": 402, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, notes: 241, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, r12: 145, qd: 139, suggest: 132, paths: 130, python: 200, integrate: 200, sweep: 100 };
+function shardOf(ids: string[], k: number, n: number): string[] {
+  const w = (x: string) => WEIGHT[x] ?? 40, bins = Array.from({ length: n }, () => ({ sum: 0, ids: [] as string[] }));
+  for (const id of [...ids].sort((x, y) => w(y) - w(x) || (x < y ? -1 : 1))) { const b = bins.reduce((p, q) => (q.sum < p.sum ? q : p)); b.sum += w(id); b.ids.push(id); }
+  return bins[k - 1].ids;
+}
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
 const ONLY: Set<string> | null = (() => {
   const a = process.argv.slice(2); let only: Set<string> | null = null;
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "-v") continue;
+    const sh = a[i] === "--shard" ? a[++i] : a[i].startsWith("--shard=") ? a[i].slice(8) : undefined;
+    if (sh !== undefined) {
+      const m = /^([1-9]\d?)\/([1-9]\d?)$/.exec(sh), k = Number(m?.[1]), n = Number(m?.[2]);
+      if (!m || k > n) { console.log(`apad selftest: --shard needs k/n, such as 1/4`); process.exit(2); }
+      only = new Set([...(only ?? []), ...shardOf(PHASE_IDS, k, n)]); continue;
+    }
     if (a[i] === "--list") { console.log(PHASE_IDS.join("\n")); process.exit(0); }
     const v = a[i] === "--only" ? a[++i] : a[i].startsWith("--only=") ? a[i].slice(7) : undefined;
-    if (v === undefined) { console.log(`apad selftest: unknown argument ${JSON.stringify(a[i])} (use -v, --only <phase>[,<phase>…], --list)`); process.exit(2); }
+    if (v === undefined) { console.log(`apad selftest: unknown argument ${JSON.stringify(a[i])} (use -v, --only <phase>[,<phase>…], --shard <k>/<n>, --list)`); process.exit(2); }
     const ids = v.split(",").map((x) => x.trim()).filter(Boolean), bad = ids.filter((x) => !PHASE_IDS.includes(x));
     if (!ids.length || bad.length) { console.log(`apad selftest: --only needs phase names from --list${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`); process.exit(2); }
     only = new Set([...(only ?? []), ...ids]);
@@ -137,13 +152,7 @@ function check(name: string, ok: boolean, detail = "") {
   log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-async function until2(fn: () => Promise<boolean>, ms: number) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await Bun.sleep(150); } return fn(); }
-async function until(fn: () => boolean, ms: number) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (fn()) return true; await Bun.sleep(25); }
-  if (fn()) return true;
-  await Bun.sleep(150); return fn(); // what arrived while this process was blocked past the end is read first (see `see`)
-}
+const until2 = until;
 
 // ---- fixture ----
 // real path: on Windows the temp folder is often written with an 8.3 short name (RUNNER~1); APAD works on real paths
@@ -235,7 +244,7 @@ async function startServer(cfg: string, state: string, extraEnv: Record<string, 
   });
   const reader = proc.stdout.getReader();
   let out = "";
-  const deadline = Date.now() + (WINS ? 45000 : 10000); const t0s = Date.now(), s0 = stallMs; // a loaded Windows starts many servers at once slowly
+  const deadline = Date.now() + HANG_MS; const t0s = Date.now(), s0 = stallMs; // a loaded Windows starts many servers at once slowly
   // keep ONE pending read across timeouts: racing a fresh read() each time dropped the chunk of the losing
   // read — under load the "open http…" line could be lost and a healthy server reported as not started
   let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
@@ -293,12 +302,8 @@ class Viewer {
   /** Waits for `re` on the screen; the deadline moves out by the time this process was stalled meanwhile. `seen` is
    *  what a failed check names: the time waited and the screen's last characters, escaped. */
   async see(re: RegExp | string, ms: number): Promise<{ ok: boolean; seen: string }> {
-    const t0 = Date.now(), s0 = stallMs, has = () => shows(this.text, re);
-    const over = () => Date.now() - (stallMs - s0) >= t0 + ms;
-    // past its time only when that still holds a moment later: after a stall this wakes up before the messages that came
-    // meanwhile are read and before the stall is counted
-    while (!has()) { if (over()) { await Bun.sleep(150); if (has() || over()) break; } await Bun.sleep(50); }
-    const ok = has();
+    const t0 = Date.now(), s0 = stallMs;
+    const ok = await until(() => shows(this.text, re), ms);
     if (Date.now() - t0 > 2000) log(`slow screen line ${JSON.stringify(String(re))}: ${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms`);
     return { ok, seen: `${ok ? "seen" : "not seen"} after ${Date.now() - t0} ms (${Math.round(stallMs - s0)} ms of it this process stalled): ${JSON.stringify(this.text.slice(-240))}` };
   }
@@ -429,6 +434,8 @@ const phase = (n: string, f: () => Promise<void>) => { if (!PHASE_IDS.includes(p
 const FAKE2 = join(tmp, "fake2.ts");
 async function run() {
   writeFileSync(FAKE2, `console.log("FAKE2 READY");\nconsole.log("CWD:" + process.cwd());\n${ARGV_JS("process.argv.slice(2)")}\nfor await (const _ of console) {}`);
+  { const all = [2, 3, 4, 6].map((n) => Array.from({ length: n }, (_, i) => shardOf(PHASE_IDS, i + 1, n)));
+    check("--shard: every phase is in exactly one shard, and no shard is empty", all.every((s) => s.every((x) => x.length) && s.flat().sort().join() === [...PHASE_IDS].sort().join())); }
   await phase("phase 1", phase1);
   // r12 (the longest phase, it waits for the compiled fake) runs alongside m2m3 to keep the selftest inside its budget
   const r12p = phase("r12", r12);
@@ -484,8 +491,8 @@ async function run() {
 async function seePhase() {
   const v = Object.assign(Object.create(Viewer.prototype), { text: "" }) as Viewer;
   setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1500) {} }, 100); setTimeout(() => { v.text = "LATE"; }, 900);
-  const r = await v.see("LATE", 1000), no = await v.see("NEVER", 300);
-  check("selftest: a wait on the screen does not give up on what arrived while its own process was blocked, and still ends without it", r.ok && !no.ok, `${r.seen}; ${no.seen}`);
+  const r = await v.see("LATE", 1000), no = await never(() => v.text === "NEVER", 300), late = await never(() => v.text === "LATE", 300);
+  check("selftest: a wait on the screen does not give up on what arrived while its own process was blocked, and still ends without it", r.ok && no && !late, `${r.seen}; ${no} ${late}`);
 }
 
 // ================= the reattach nudge reaches a program busy when the signals land =================
@@ -1295,8 +1302,8 @@ async function m6() {
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: Hd })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
   const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), inFolder: (p: string) => shows(v.text, `CWD:${p}`), seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
-  await until(() => false, 50);
-  let info: any = {}; await until(() => false, 0);
+  await Bun.sleep(50);
+  let info: any = {};
   for (let i = 0; i < 600 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
   check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));

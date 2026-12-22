@@ -142,3 +142,17 @@ export function coverageReport(entries: CovEntry[], seen: Map<string, string[]>)
   }
   return { missing, text: lines.join("\n") + "\n" };
 }
+
+// bun tools/ui-coverage.ts <coverage.json>… : the tour's coverage check over tours that each took one size (hosted checks)
+if (import.meta.main) {
+  const fs = await import("node:fs"), files = process.argv.slice(2), entries = new Map<string, CovEntry>(), seen = new Map<string, string[]>(), empty: string[] = [];
+  for (const f of files) {
+    const j = JSON.parse(fs.readFileSync(f, "utf8")) as { entries: CovEntry[]; seen: [string, string[]][] };
+    if (!j.entries.length) empty.push(f);
+    for (const e of j.entries) entries.set(e.key, e);
+    for (const [k, l] of j.seen) seen.set(k, [...(seen.get(k) ?? []), ...l]);
+  }
+  const all = [...entries.values()], miss = coverageReport(all, seen).missing, bad = files.length < 2 || empty.length > 0 || miss.length > 0;
+  console.log(bad ? `ui-coverage: FAIL — ${files.length < 2 ? "needs the coverage.json of each size" : empty.length ? `no controls in ${empty.join(", ")}` : `${miss.length} never shown, visible and enabled: ${miss.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (add a shot, or an exception with its reason)`}` : `ui-coverage: OK — ${all.length} controls shown or excepted over ${files.length} tours`);
+  process.exit(bad ? 1 : 0);
+}

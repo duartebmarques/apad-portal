@@ -19,7 +19,7 @@ const verbose = process.argv.includes("-v");
 const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 600)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+import { until } from "./wait";
 const T0 = performance.now();
 
 const base = mkdtempSync(join(WIN ? (process.env.APAD_TEST_OTHER_DRIVE ?? tmpdir()) : tmpdir(), "apad-launch-"));

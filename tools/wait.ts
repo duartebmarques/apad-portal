@@ -1,0 +1,24 @@
+// The tests' one wait. It ends when the thing awaited is there; time only ends a real hang. So a slow or loaded computer
+// makes a check slower, never red: the limit is at least HANG_MS whatever the caller expects, and time in which this very
+// process was blocked (another phase's synchronous call, a starved machine) does not count.
+// A wait for something that must NOT happen says so: `never(f, ms)` looks for `ms` and is true when it stayed away.
+export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
+type Cond = () => unknown;
+
+async function look(f: Cond, limit: number, step: number): Promise<boolean> {
+  let used = 0, last = performance.now();
+  for (;;) {
+    if (await f()) return true;
+    if (used >= limit) { await Bun.sleep(150); return !!(await f()); } // what came while this process was blocked is read first
+    await Bun.sleep(step);
+    const n = performance.now(); used += Math.min(n - last, step + 250); last = n; // a longer gap is a stall, not waiting
+  }
+}
+/** true once `f` holds; false only after a hang. `expected` = the caller's usual time, a floor for the limit, never a deadline. */
+export async function until(f: Cond, expected = 0, step = 50): Promise<boolean> {
+  const t = performance.now(), ok = await look(f, Math.max(expected, HANG_MS), step);
+  if (!ok) console.log(`wait: gave up after ${Math.round(performance.now() - t)} ms: ${String(f).replace(/\s+/g, " ").slice(0, 160)}`);
+  return ok;
+}
+/** true when `f` stayed false for `ms` of this process's own running time */
+export const never = async (f: Cond, ms: number, step = 50): Promise<boolean> => !(await look(f, ms, step));

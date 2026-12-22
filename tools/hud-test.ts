@@ -18,7 +18,7 @@ const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud: ${name}${!ok || verbose ? ` — ${detail.replace(/\s*\n\s*/g, " | ").slice(0, 900)}` : ""}`); }; // one line: the selftest reads it line by line
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const json = (f: string) => { try { return JSON.parse(read(f)); } catch { return undefined; } };
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await Bun.sleep(150); } return !!(await f()); };
+import { until } from "./wait";
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-hud-")));
 process.env.APAD_TEST = "1"; process.env.APAD_HUD_MANAGED = ""; process.env.APAD_TEST_NODE_IS_BUN = "1"; process.env.APAD_TEST_SYSTEM_NODE_DIRS = ""; // the stand-in Node.js is Bun answering as Node // never the computer's own managed settings // nor its own Node.js
 const SECRET = `sk-ant-oat01-fake-${"x".repeat(40)}`;

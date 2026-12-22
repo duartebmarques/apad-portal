@@ -23,7 +23,7 @@ const asServerOf = (d: string) => join(d, "server", "main.ts");
 /** an answer in the form Windows' query gives: program name, line break, command line, as Base64 */
 const answer = (line: string, name = basename(process.execPath)) => Buffer.from(`${name}\n${line}`).toString("base64");
 const deadPid = () => Bun.spawnSync([process.execPath, "-e", ""]).pid;
-const until = async (f: () => boolean | Promise<boolean>, ms: number) => { for (const t = Date.now(); Date.now() - t < ms;) { if (await f()) return true; await Bun.sleep(50); } return !!(await f()); };
+import { until } from "./wait";
 
 try {
   word("");

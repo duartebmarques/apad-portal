@@ -703,6 +703,7 @@ try {
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
 writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
+writeFileSync(join(out, "coverage.json"), JSON.stringify({ entries: covEntries, seen: [...covSeen] })); // one size of two: `bun tools/ui-coverage.ts <coverage.json>…` judges them together
 if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
 rmSync(tmp, { recursive: true, force: true });
 const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only ? " (one size only: not enforced)" : ""}` : "";

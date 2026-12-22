@@ -15,7 +15,14 @@ concurrency:
 env:
   BUN_VERSION: "1.4.5"
 jobs:
+  # The selftest's phases slow each other down on one small computer, so they are spread over several (`--shard k/n`:
+  # every phase is in exactly one). fail-fast off: one red shard never hides what the others found.
   linux:
+    name: linux (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -32,12 +39,13 @@ jobs:
       - name: logs folder (uploaded when the job fails, DP15)
         run: mkdir -p "$RUNNER_TEMP/logs"
       - name: leak check (tracked files + the new commits)
+        if: matrix.shard == 1
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
       - name: selftest
         shell: bash
-        run: bun server/selftest.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
+        run: bun server/selftest.ts -v --shard "${{ matrix.shard }}/3" 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
       - name: checkout untouched (no test left a file in it)
         if: always()
         run: |
@@ -47,11 +55,16 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-linux-logs
+          name: pr-linux-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7
-  ui-coverage:
+  ui-tour:
+    name: ui-tour (${{ matrix.size }})
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [desktop, phone]
     # D124 (D-2): every control the page can show appears, visible and enabled, in a ui-tour shot or carries its
     # reason (data-cov-except / covExcept); its own job beside the selftests, Linux only (the page's controls are the
     # same on both systems; headless Chrome of the runner image)
@@ -67,24 +80,53 @@ jobs:
         run: |
           curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-      - name: ui-tour with its coverage check
+      - name: ui-tour
         # the runner image's Chrome cannot use its sandbox there (no user namespaces for it): headless, own pages only
         env:
           APAD_BROWSER: google-chrome --no-sandbox
         run: |
           google-chrome --version
-          bun tools/ui-tour.ts --out "$RUNNER_TEMP/tour"
+          bun tools/ui-tour.ts --only "${{ matrix.size }}" --out "$RUNNER_TEMP/tour"
+      - name: which controls this size showed (the ui-coverage job reads both)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-coverage-${{ matrix.size }}
+          path: ${{ runner.temp }}/tour/coverage.json
+          retention-days: 1
       - name: what each shot shows and where each control was seen (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-ui-coverage
+          name: pr-ui-tour-${{ matrix.size }}
           path: |
             ${{ runner.temp }}/tour/coverage.txt
             ${{ runner.temp }}/tour/tour.txt
           if-no-files-found: ignore
           retention-days: 7
+  ui-coverage:
+    needs: ui-tour
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ui-coverage-*
+          path: ${{ runner.temp }}/cov
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: every control of the page was shown in a shot of either size
+        run: bun tools/ui-coverage.ts "$RUNNER_TEMP"/cov/*/coverage.json
   windows:
+    name: windows (${{ matrix.shard }}/6)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -106,7 +148,7 @@ jobs:
       - name: selftest
         shell: pwsh
         run: |
-          bun server/selftest.ts -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
+          bun server/selftest.ts -v --shard "${{ matrix.shard }}/6" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\selftest.log"
           exit $LASTEXITCODE
       - name: checkout untouched (no test left a file in it)
         if: always()
@@ -118,7 +160,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-windows-logs
+          name: pr-windows-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7

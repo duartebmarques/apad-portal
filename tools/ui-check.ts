@@ -30,7 +30,7 @@ const shotsDir = process.argv.includes("--shots") ? resolve(process.argv[process
 const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
-const until = async (fn: () => boolean | Promise<boolean>, ms: number) => { const e = Date.now() + ms; while (Date.now() < e) { if (await fn()) return true; await Bun.sleep(100); } return fn(); };
+import { until } from "./wait";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
