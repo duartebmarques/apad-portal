@@ -216,15 +216,15 @@ export function loadConfig(file?: string | null): Config {
   const roots: string[] = [];
   const notYet: { r: string; e: (typeof rootEntries)[number] }[] = [];
   for (const e of rootEntries) {
-    if (!e.v) { warnings.push(`${at(e)}: empty root ignored`); continue; }
+    if (!e.v) { warnings.push(`${at(e)}: an empty projects folder line is ignored`); continue; }
     const r = resolvePath(e.v);
     let st;
     try { st = statSync(r); } catch { // D87: not there yet but the folder it goes in is — kept for New project, which makes it
       let parentOk = false; try { parentOk = statSync(dirname(r)).isDirectory(); } catch {}
       if (parentOk) notYet.push({ r, e }); else warnings.push(`${at(e)}: the projects folder ${e.v} does not exist — change or remove it in APAD menu → Settings`);
       continue; }
-    if (!st.isDirectory()) { warnings.push(`${at(e)}: root ${e.v} is not a folder`); continue; }
-    try { readdirSync(r); } catch { warnings.push(`${at(e)}: root ${e.v} cannot be read`); continue; } // empty is fine (QC-14)
+    if (!st.isDirectory()) { warnings.push(`${at(e)}: the projects folder ${e.v} is not a folder — change or remove it in APAD menu → Settings`); continue; }
+    try { readdirSync(r); } catch { warnings.push(`${at(e)}: the projects folder ${e.v} cannot be read — change or remove it in APAD menu → Settings`); continue; } // empty is fine (QC-14)
     roots.push(r);
   }
   if (!rootEntries.some((e) => e.v)) roots.push(resolvePath("~/Projects"));
@@ -244,11 +244,11 @@ export function loadConfig(file?: string | null): Config {
     if (wanted) { roots.push(n.r); if (!samePathHere(n.r, resolvePath("~/Projects"))) warnings.push(`${at(n.e)}: the projects folder ${n.e.v} does not exist yet — APAD makes it with your first new project (or change it in APAD menu → Settings)`); }
     else warnings.push(`${at(n.e)}: the projects folder ${n.e.v} does not exist — change or remove it in APAD menu → Settings`);
   }
-  if (rootEntries.some((e) => e.v) && !roots.length) warnings.push("no usable project root — fix the root lines in the Projects section");
+  if (rootEntries.some((e) => e.v) && !roots.length) warnings.push("none of your projects folders can be used — choose one in APAD menu → Settings");
   for (const e of allHere("new_projects_root", "projects")) {
     if (!e.v) continue;
     const r = resolvePath(e.v);
-    if (!roots.some((x) => (process.platform === "win32" ? x.toLowerCase() === r.toLowerCase() : x === r))) { warnings.push(`${at(e)}: new_projects_root ${e.v} is not one of the roots — "New project" will not offer it`); continue; }
+    if (!roots.some((x) => (process.platform === "win32" ? x.toLowerCase() === r.toLowerCase() : x === r))) { warnings.push(`${at(e)}: the folder for new projects ${e.v} is not one of your projects folders, so "New project" does not offer it — change or remove it in APAD menu → Settings`); continue; }
     newProjectsRoots.push(r);
   }
   if (!allHere("new_projects_root", "projects").some((e) => e.v) && roots[0]) newProjectsRoots.push(roots[0]);

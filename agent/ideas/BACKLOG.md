@@ -15,7 +15,5 @@
 - [todo] Key bar Esc lost on a heavily loaded Windows computer: log the server's terminal writes for that session under load — tells whether the server wrote the byte (KNOWN_ISSUES).
 - [todo] Release tool: a size limit on notes, the right line number in the empty-section refusal, the dry run says that What is new hides the page-only hint, a pre-release that cannot ask GitHub still takes a new section — the black-box pass's open points.
 - [todo] Public pictures: a healthy sample state for the tour (no warning, no test path, no stand-in text) and two pictures on the front page — a newcomer sees the product before installing.
-- [todo] Screen wording from the product pass: the empty home offers one clear first action; "roots" and "RC" said in plain words — first-run clarity.
-- [todo] Usage strip: show the time into the window that Claude Code now prints ("1h 45m of 5h") — pace at a glance.
 - [rejected] The playbook's main branch takes pull requests only — the maintainer's own sessions publish directly; pull requests are how other people's suggestions arrive. Still open as an idea: a development-clone mark so that a copy sessions load live refuses commits.
 - [todo] Playbook `bin/run-checks`: a check left running by a hard-killed run no longer holds its group, and the hosted run's warning annotations are not read (the OK line says so) — no two checks of a group together, DP11 in one command.

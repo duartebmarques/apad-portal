@@ -993,8 +993,8 @@ async function configChecks() {
     const H = { authorization: `Bearer ${sw.token}`, "content-type": "application/json" };
     const info = await (await fetch(`${sw.base}/api/info`, { headers: H })).json() as any;
     const w = (info.warnings ?? []).join(" | ");
-    check("config: warnings name the line (missing/empty root) and reach the portal", /line 5: the projects folder .*nope does not exist/.test(w)
-      && /line 6: empty root ignored/.test(w), w.slice(0, 200));
+    check("config: warnings name the line (missing/empty projects folder) and reach the portal", /line 5: the projects folder .*nope does not exist/.test(w)
+      && /line 6: an empty projects folder line is ignored/.test(w), w.slice(0, 200));
     const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
     const be = (await bc.json() as any).error ?? "";
     check("bad command: clean error without internal paths", bc.status === 500 && /command not found/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
@@ -2440,6 +2440,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode 
     check("native usage: the session and week lines of Claude Code 2.1.346 (\"N% used · 3h 0m of 5h · resets …\", \"· day 4 of 7 ·\") and the older shape read the same",
       got.every((g) => g.endsWith("=" + want)), got.join(" "));
     const week = `\nCurrent week (all models): 50% used · resets ${rWs}`;
+    const intoOf = (t: string) => { const r = P(t, now0); return r.ok ? [r.usage.fiveHour, r.usage.sevenDay].map((w: any) => (w?.into ? `${w.into.text}@${w.into.at === now0}` : "-")).join("/") : "refused"; };
+    const mid = (m: string) => intoOf(`Current session: 10% used · ${m} · resets ${r5s}${week}`);
+    const gi = [intoOf(shapes.new), intoOf(shapes.old), mid("45m of 5h"), mid("1d 2h of 7d"), mid("about half"), mid("3h 0m")];
+    check("native usage: the time into the window is kept word for word with its time; absent in the older shape; any other middle text is read past",
+      gi.join(" ") === "3h 0m of 5h@true/day 4 of 7@true -/- 45m of 5h@true/- 1d 2h of 7d@true/- -/- -/-", gi.join(" "));
+    { // a status line's newer numbers keep it while the window is the same one (its reset did not move), not in the next window
+      const { UsageStore: US } = await import(join(APAD_DIR, "server", "usage.ts")), sd = join(d, "st-into"), us = new US(sd, () => "subscription");
+      const r = P(shapes.new, now0); if (r.ok) us.setNative(r.usage, now0);
+      const line = (reset: number, t: number) => { const f = us.file("s1"); writeFileSync(f, JSON.stringify({ rate_limits: { five_hour: { used_percentage: 11, resets_at: reset / 1000 }, seven_day: { used_percentage: 51, resets_at: rW / 1000 } } })); require("node:fs").utimesSync(f, new Date(t), new Date(t)); us.poll("s1"); return `${us.account?.fiveHour?.pct}:${us.account?.fiveHour?.into?.text ?? "-"}`; };
+      const same = line(r5, now0 + 60e3), next = line(r5 + 5 * 3600e3, now0 + 120e3), old = P(shapes.old, now0); if (old.ok) us.setNative(old.usage, now0);
+      check("native usage: a session's newer numbers keep the time into the same window, a new window or an answer without it has none",
+        same === "11:3h 0m of 5h" && next === "11:-" && !us.account?.sevenDay?.into, JSON.stringify({ same, next, week: us.account?.sevenDay }));
+    }
     const badMid = [`10% used · 3h 0m of 5h`, `10% used · 40% of 5h · resets ${r5s}`, `10% used · 3h · 0m · resets ${r5s}`, `10% used · resets 3pm · resets ${r5s}`,
       `10% used · ${"x".repeat(41)} · resets ${r5s}`, `10% used ·  · resets ${r5s}`, `10% used · (3h) · resets ${r5s}`, `10% used · 3h 0m of 5h · resets soon`];
     const v = badMid.map((b) => read(`Current session: ${b}${week}`));

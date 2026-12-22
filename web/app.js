@@ -534,10 +534,11 @@
   }
   function renderChips() {
     const s = current, rc = s && s.running ? s.rc : null;
-    chip("rc-chip", !!rc, rc && rc.on ? "RC" : "RC off", rc && rc.on && rc.link ? "ok" : "",
+    chip("rc-chip", !!rc, rc && rc.on ? "Remote Control" : "Remote Control off", rc && rc.on && rc.link ? "ok" : "",
       !rc ? "" : rc.own ? "Remote Control: chosen by this session's own options" : rc.on ? (rc.link ? `Remote Control is on, as "${rc.name}": open this session in the Claude app or at claude.ai/code` : `Remote Control was asked for, as "${rc.name}", and is not connected (yet); Claude Code says why in the session`) : `Remote Control is off for this session: ${rc.why}`,
       () => { if (!rc) return; if (rc.on && rc.link) { if (/^https:\/\//.test(rc.link)) window.open(rc.link, "_blank", "noopener"); return; }
         actionTopnote(esc($("rc-chip").title) + ".", rc.on ? [] : [{ label: "Settings", run: () => openMenu("settings") }]); });
+    if (rc) $("rc-chip").innerHTML = `Remote<span class="chip-l"> Control</span>${rc.on ? "" : " off"}`; // a phone's bar has room for the first word
     if (typeof renderGitChips === "function") renderGitChips();
   }
   // D96: each project's git state (pushed by the server), the chip for the open session's project, the launch dialog's line
@@ -733,8 +734,10 @@
     if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
     if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return `<span class="meter warn" title="${esc(full)}: implausible value from Claude Code (${esc(String(x.pct))}%)">${name}<span class="m-bar"><i></i></span><span class="m-pct">?</span></span>`;
     const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
-    const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
-    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${lim ? `<small class="m-reset m-lim">limit · back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
+    // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
+    const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
+    const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
+    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim">limit · back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
   }
   // D74d: the strip is rendered often (usage pushes); its DOM is replaced only when the markup changed, so the
   // element under the mouse and its tooltip stay put
@@ -869,7 +872,7 @@
   let sessionsExpanded = false;
 
   // ---- projects rail ----
-  let lastProjects = { roots: [], projects: [] };
+  const NOT_ASKED = { roots: [], projects: [] }; let lastProjects = NOT_ASKED;
   async function startSession(p, opts = {}) {
     try {
       fit.fit();
@@ -882,6 +885,12 @@
   function renderHome() {
     const hs = $("home-sessions"), hp = $("home-projects");
     if (!hs || !hp) return;
+    // no project yet: one first action, everything else on the page quieter than it
+    const first = lastProjects !== NOT_ASKED && !lastProjects.projects.length;
+    $("home-first").hidden = !first;
+    $("home-new").classList.toggle("primary", !(info.claude && info.claude.usable === false)); // Claude Code missing or not signed in: the Get started list above is what comes first
+    $("home-title").textContent = first ? "Start with your first project" : "No session open";
+    $("home-lead").textContent = first ? "A project is a folder that Claude Code works in. Create one, and a session opens in it." : "Start a Claude Code session in a project, or pick one up again.";
     const order = { live: 0, interrupted: 1, ended: 2 };
     const recent = [...lastSessions].filter((s) => s.mode !== "task").sort((a, b) => order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
     hs.replaceChildren();
@@ -892,7 +901,7 @@
         const t = document.createElement("span"); t.className = "home-name";
         t.innerHTML = `<span class="dot ${esc(s.state)}"></span>${esc(sessionTitle(s))} <small>${s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : esc(s.endReason || "ended")}</small>`;
         row.append(t);
-        row.append(btn("home-btn" + (s.state === "live" ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
+        row.append(btn("home-btn" + (s.state === "live" && !first ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
         if (s.canResume && !s.running) row.append(btn("home-btn", "Resume", "Resume this conversation", () => resumeSession(s)));
         hs.append(row);
       }
@@ -917,7 +926,7 @@
     // keyed by path + listed name: an alias and its target are separate rows (QB-10)
     for (const s of lastSessions) if (s.running) live.set(s.path + "\0" + s.name, (live.get(s.path + "\0" + s.name) || 0) + 1);
     const shown = lastProjects.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || (p.git && (p.git.branch || "").toLowerCase().includes(f)));
-    if (!shown.length) { const l = li("empty"); l.textContent = lastProjects.projects.length ? `no projects match “${$("filter").value.trim()}” (name or branch)` : "no projects in the configured roots"; ul.append(l); return; }
+    if (!shown.length) { const l = li("empty"); l.textContent = lastProjects.projects.length ? `no projects match “${$("filter").value.trim()}” (name or branch)` : lastProjects === NOT_ASKED ? "loading…" : `no projects yet in your projects folder${lastProjects.roots.length > 1 ? "s" : ""}`; ul.append(l); return; }
     const multi = lastProjects.roots.length > 1;
     for (const root of lastProjects.roots) {
       const group = shown.filter((p) => p.root === root).sort((a, b) => a.name.localeCompare(b.name)); // stable: no jumping rows (QB-10)
@@ -1125,8 +1134,8 @@
   }
   let gsOpen = false;
   /** the update's result, the top note and Get started, one under the other (placed again when one changes its height) */
-  function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; if (id === "topnote") $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px"); } } // the page under the notes starts below them
-  { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote"]) r.observe($(id)); }
+  function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; if (id === "getstarted") $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px"); } } // the page under the notes starts below them
+  { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote", "getstarted"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
     info = i || {}; if (info.portQuestions !== undefined) pfHere = info.portQuestions;
@@ -1136,7 +1145,7 @@
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    renderGetStarted();
+    renderGetStarted(); renderHome();
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
     if (updNoteUp()) {
@@ -1192,6 +1201,8 @@
   }
 
   // ---- new project (M5) ----
+  $("home-new").onclick = () => $("new-project").click();
+  $("home-add").onclick = () => $("integrate-project").click();
   $("new-project").onclick = () => {
     const sel = $("newproj-root"); sel.replaceChildren();
     for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
@@ -1199,7 +1210,7 @@
     $("newproj-name").value = ""; $("newproj-create").disabled = true; newprojWhere();
     $("newproj-error").textContent = info.playbook === false
       ? "The playbook folder is missing — APAD menu → Health shows how to get it back"
-      : !(info.newProjectsRoots || []).length ? "No new_projects_root configured (Settings helper)." : "";
+      : !(info.newProjectsRoots || []).length ? "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." : "";
     $("newproj").showModal();
     $("newproj-name").focus();
   };

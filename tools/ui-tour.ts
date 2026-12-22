@@ -42,7 +42,7 @@ const fmt = (t: number, tz = "America/New_York") => {
   return `${p.month} ${p.day}, ${p.hour}${p.minute === "00" ? "" : ":" + p.minute}${String(p.dayPeriod).toLowerCase()} (${tz})`;
 };
 const usageText = (s: number, w: number, m: number) => { const n = Date.now();
-  return `Current session: ${s}% used · 2h 48m of 5h · resets ${fmt(n + 2.2 * 3600e3)}\nCurrent week (all models): ${w}% used · resets ${fmt(n + 3.4 * 86400e3)}\nCurrent week (Fable): ${m}% used · resets ${fmt(n + 1.1 * 86400e3)}\n`; };
+  return `Current session: ${s}% used · 2h 48m of 5h · resets ${fmt(n + 2.2 * 3600e3)}\nCurrent week (all models): ${w}% used · day 4 of 7 · resets ${fmt(n + 3.4 * 86400e3)}\nCurrent week (Fable): ${m}% used · resets ${fmt(n + 1.1 * 86400e3)}\n`; };
 const fake = join(tmp, "claude.ts");
 writeFileSync(fake, `const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.328 (Claude Code)"); process.exit(0); }

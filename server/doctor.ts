@@ -28,7 +28,7 @@ const cfgPath = cfg.source || W.config;
 if (mode === "check-config") {
   for (const e of cfg.errors) console.log(`error: ${e}`);
   for (const w of cfg.warnings) console.log(`warning: ${w}`);
-  const restartHint = "a running portal picks up roots/new_projects_root/command/api_key/config_dir by itself; bind/port/access_token need a restart";
+  const restartHint = "a running portal picks up root/new_projects_root/command/api_key/config_dir by itself; bind/port/access_token need a restart";
   if (cfg.errors.length) { console.log(`check-config: FAIL — ${cfg.errors.length} error(s) in ${cfgName}; the portal will not start until they are fixed`); process.exit(1); }
   console.log(`check-config: OK — ${cfgName}${cfg.warnings.length ? ` (${cfg.warnings.length} warning(s))` : ""}; ${restartHint}`);
   process.exit(0);
@@ -118,7 +118,7 @@ const fixCfg = pr.state === "ok" ? "helper" : "form:settings";
 if (cfg.errors.length) line(false, "config", `${cfgName}: ${cfg.errors.join("; ")}`, fixCfg);
 else line(cfg.warnings.length ? "warn" : true, "config", `${cfgName}${cfg.warnings.length ? ": " + cfg.warnings.join("; ") : " valid"}`, cfg.warnings.length ? fixCfg : undefined);
 const roots = cfg.roots.map((r) => { try { const n = readdirSync(r).filter((x) => !x.startsWith(".")).length; return `${r.replace(process.env.HOME ?? "\0", "~")} (${n} project${n === 1 ? "" : "s"})`; } catch { return `${r} (missing)`; } });
-line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable root");
+line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable projects folder");
 const state = W.state, personal = W.personal;
 // D60: it never creates a folder (APAD's start does); a missing one counts when the folder that would hold it takes
 // new files. A real write probe (os.canWriteIn): fs.access cannot see a Windows deny ACL

@@ -801,3 +801,12 @@ dialog#rules::backdrop { background: #0008; }
   dialog#rules { width: calc(100vw - 16px); max-height: calc(100vh - 16px); padding: 12px; }
 }
 #integ-error.info { color: var(--fg); }
+
+/* the home page without a project: one first action, the other way in quieter */
+#home-first { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 16px; }
+#home-first[hidden] { display: none; }
+#home-new { padding: 9px 18px; font-size: 15px; }
+.home-btn.quiet { border-color: transparent; padding-inline: 4px; color: var(--fg2); text-decoration: underline; text-underline-offset: 3px; }
+/* the time into the window (D71) stands before its reset */
+.m-into { color: var(--dim); } .m-into + .m-reset::before { content: "· "; }
+@media (max-width: 720px) { .chip-l { display: none; } }
