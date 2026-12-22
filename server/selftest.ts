@@ -3738,7 +3738,8 @@ async function hostileGitConfig(d: string) {
       const q = repo(name, url, keys);
       const risk = await netRisk(q), st = await gc.check(q, { fetch: true }), tip = await gc.remoteTip(q);
       // the overrides alone (what every other git call carries): a fetch through them runs nothing either
-      const direct = !/^(ext|ssh|wt-ssh|wt-insteadof|wt-credential)/.test(name) ? null : Bun.spawnSync(["git", ...(await repoGuard(q, noTokenEnv)), "-C", q, "fetch", "--quiet", "origin"], { stdout: "pipe", stderr: "pipe", env: noTokenEnv, timeout: CAP_MS });
+      const direct = !/^(ext|ssh|wt-ssh|wt-insteadof|wt-credential)/.test(name) ? null : Bun.spawn(["git", ...(await repoGuard(q, noTokenEnv)), "-C", q, "fetch", "--quiet", "origin"], { stdout: "ignore", stderr: "ignore", env: noTokenEnv, timeout: CAP_MS }); // never spawnSync: the server it asks runs in this process
+      await direct?.exited;
       out[name] = { risk, reach: st.reach?.kind, tip: tip.reach?.kind, direct: direct?.exitCode, text: st.text.slice(0, 160) };
     }
     const benign = repo("benign", "https://github.com/test-owner/x.git", [["http.postBuffer", "524288000"]]);
