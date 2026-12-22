@@ -180,6 +180,7 @@ try {
 
   await engineChecks(A1.apad, own);
   await deviceChecks();
+  await choiceChecks();
   const older = process.argv.indexOf("--older"); if (older > 0) await olderChecks(await import(join(resolve(process.argv[older + 1]), "server", "notes.ts")));
 
   // ---- find or create: the other answers ----
@@ -420,6 +421,69 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
     const list = G(NB, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").out, dump = Bun.spawnSync(["git", "-C", NB, "cat-file", "--batch"], { stdin: Buffer.from(`${list}\n`), stdout: "pipe", windowsHide: true } as any).stdout!.toString("latin1");
     check("devices: a computer's own id is nowhere in the repository, only its hash", dump.includes(ia) && ![MA, MB, MC].some((m) => dump.includes(m)) && ia === D.deviceId(MA) && /^[0-9a-f]{12}$/.test(ia), `${dump.length}`);
   }
+}
+/** A note changed on both sides, and what the user keeps: the same on both devices afterwards, both versions in the
+ *  history; also when the program is ended after any step. Two computers = two machine ids. */
+async function choiceChecks() {
+  const J = JSON.stringify, on = async <T>(machine: string, f: () => Promise<T>): Promise<T> => { const was = process.env.APAD_TEST_MACHINE; process.env.APAD_TEST_MACHINE = machine; try { return await f(); } finally { if (was === undefined) delete process.env.APAD_TEST_MACHINE; else process.env.APAD_TEST_MACHINE = was; } };
+  const put = (d: string, files: Record<string, string | Buffer | null>) => { for (const [f, t] of Object.entries(files)) { if (t === null) { rmSync(join(d, f), { recursive: true, force: true }); continue; } mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
+  const notes = (d: string) => { const s = snap(d); for (const f of [".here", ".gitattributes", ".gitignore", "README.md"]) delete s[f]; return Object.fromEntries(Object.entries(s).sort().map(([k, v]) => [k, Buffer.from(v, "base64").toString("latin1")])); };
+  const MX = `raw-choice-${randomBytes(8).toString("hex")}`, MY = `raw-choice-${randomBytes(8).toString("hex")}`, sx = join(base, "choice-x"), sy = join(base, "choice-y");
+  let n = 0;
+  /** the first device ("Attic") sent `there`, the second ("Cellar", where the choice is made) has `here`; both began with `from` */
+  const clash = async (from: Record<string, string | Buffer>, here: Record<string, string | Buffer | null>, there: Record<string, string | Buffer | null>) => {
+    const k = ++n, x = { ...dev(`choice${k}-x`), store: sx }, y = { ...dev(`choice${k}-y`), store: sy }, X = mountOf(x), Y = mountOf(y), id = `ann--choice${k}`, at = { id, addresses: [`ann/choice${k}`] };
+    if (k === 1) { await on(MX, () => N.keepDevice(x, { name: "Attic" })); await on(MY, () => N.keepDevice(y, { name: "Cellar" })); }
+    put(X, from); await on(MX, async () => { await N.init(x, at); await N.sync(x); }); await on(MY, async () => { await N.init(y, at); await N.sync(y); });
+    put(X, there); await on(MX, () => N.sync(x)); put(Y, here); const r = await on(MY, () => N.sync(y));
+    const read_ = (note: string) => on(MY, () => N.versions(y, { note })), pick = (v: any, keep: any): any => ({ ...v.versions.choice, keep, as: v.versions.as, time: v.versions.here.time, from: v.versions.from });
+    return { x, y, X, Y, id, r, versions: read_, pick, tip: () => G(NB, "rev-parse", `p/${id}`).out, settle: (choices: any[]) => on(MY, () => N.settle(y, { choices })), sync: (choices: any[] = []) => on(MY, () => N.sync(y, { choices })), other: () => on(MX, () => N.sync(x)), history: () => G(NB, "log", "-m", "-p", "--text", "--format=", `p/${id}`).out };
+  };
+  const base_ = { "plan/next.md": "one\n", "rest.md": "r\n" }, H = { "plan/next.md": "cellar's\n", "mine.md": "m\n" }, T = { "plan/next.md": "attic's\n", "rest.md": "r2\n" };
+  for (const [keep, want] of [["here", { "plan/next.md": "cellar's\n" }], ["other", { "plan/next.md": "attic's\n" }], ["both", { "plan/next (from Attic).md": "attic's\n", "plan/next.md": "cellar's\n" }]] as const) {
+    const k = await clash(base_, H, T), v = await k.versions("plan/next.md"), t0 = k.tip(), s0 = J(notes(k.Y)), V = v.versions!, a = await k.settle([]), same = k.tip() === t0 && J(notes(k.Y)) === s0, b = await k.settle([k.pick(v, keep)]), c = await k.sync(), d = await k.other(), all_ = { "mine.md": "m\n", ...want, "rest.md": "r2\n" };
+    check(`choose ${keep}: ${keep === "both" ? "the other device's version gets its name behind the note's" : "that version is the note"}; both devices end the same, the other notes with it, and both versions are in the history`,
+      k.r.state === "choose" && V?.here.text === "cellar's\n" && V.other.text === "attic's\n" && V.from.name === "Attic" && !!V.from.time && !!V.here.time && V.as === "plan/next (from Attic).md" && a.state === "choose" && same && b.ok && c.state === "synced" && d.state === "synced" && J(notes(k.Y)) === J(Object.fromEntries(Object.entries(all_).sort())) && J(notes(k.X)) === J(notes(k.Y)) && ["cellar's", "attic's"].every((w) => k.history().includes(w)), `${J(V)} ${a.state} ${same} ${b.state} ${c.state} ${d.state} ${J(notes(k.Y))} ${J(notes(k.X))} ${all(b)}`);
+  }
+  { // deleted on one side
+    const got: string[] = [];
+    for (const [side, keep, left] of [["here", "here", ""], ["here", "other", "attic's\n"], ["other", "here", "cellar's\n"], ["other", "other", ""]] as const) {
+      const k = await clash(base_, side === "here" ? { "plan/next.md": null } : H, side === "other" ? { "plan/next.md": null } : T), v = await k.versions("plan/next.md"), V = v.versions!, twice = await k.settle([k.pick(v, "both")]), b = await k.settle([k.pick(v, keep)]), c = await k.sync(), d = await k.other();
+      const ok = V[side].deleted && V[side].version === "" && !V[side === "here" ? "other" : "here"].deleted && !V.as && V.from.name === "Attic" && twice.state === "choose" && b.ok && c.state === "synced" && d.state === "synced" && read(join(k.Y, "plan/next.md")) === left && J(notes(k.X)) === J(notes(k.Y)) && k.history().includes(side === "here" ? "attic's" : "cellar's");
+      got.push(ok ? "ok" : `${side} ${keep}: ${J(V)} ${twice.state} ${b.state} ${all(b)} ${c.state} ${d.state} ${J(notes(k.Y))}`);
+    }
+    check("choose, deleted on one side: the note is kept or deleted on both devices, never kept twice; its text stays in the history", got.every((g) => g === "ok"), got.join(" || "));
+  }
+  { // a file against a folder of its name, both ways
+    const got: string[] = [];
+    for (const [here, there, who] of [[{ "ideas": "a file\n" }, { "ideas/a.md": "in a folder\n" }, "Cellar"], [{ "ideas/a.md": "in a folder\n" }, { "ideas": "a file\n" }, "Attic"]] as const) {
+      const k = await clash(base_, here, there), v = await k.versions("ideas"), V = v.versions!, one = await k.settle([k.pick(v, "here")]), b = await k.settle([k.pick(v, "both")]), c = await k.sync(), d = await k.other(), all_ = notes(k.Y);
+      got.push(k.r.state === "choose" && V?.choice.folder && V.as === `ideas (from ${who})` && !V.here.deleted && !V.other.deleted && one.state === "choose" && b.ok && c.state === "synced" && d.state === "synced" && all_[`ideas (from ${who})`] === "a file\n" && all_["ideas/a.md"] === "in a folder\n" && Object.keys(all_).length === 4 && J(notes(k.X)) === J(all_) ? "ok" : `${who} ${J(k.r.choose)} ${J(V)} ${one.state} ${b.state} ${all(b)} ${c.state} ${d.state} ${J(all_)}`);
+    }
+    check("choose, a file here and a folder of that name there (and the other way round): only both can be kept, the file gets its device's name", got.every((g) => g === "ok"), got.join(" || "));
+  }
+  { // not text; the second name taken; several notes, one still open
+    const A = Buffer.from([1, 0, 2, 255]), B = Buffer.from([1, 0, 3, 254, 9]), k = await clash({ "x.dat": "x", "y.md": "y\n", "Y (from attic).md": "taken\n" }, { "x.dat": A, "y.md": "yc\n" }, { "x.dat": B, "y.md": "ya\n" });
+    const vx = await k.versions("x.dat"), vy = await k.versions("y.md"), t0 = k.tip(), one = await k.sync([k.pick(vx, "both")]), wait = one.state === "choose" && k.tip() === t0, b = await k.sync([k.pick(vx, "both"), k.pick(vy, "both")]), d = await k.other(), f = notes(k.Y);
+    check("choose: a version that is no text is told by its size and kept byte for byte; a second name that is taken in any letter case gets a number; nothing is sent while another note still needs a choice", vx.versions?.here.text === null && vx.versions.here.bytes === 4 && vx.versions.other.bytes === 5 && vy.versions?.as === "y (from Attic) 2.md" && wait && b.state === "synced" && d.state === "synced" && f["x.dat"] === A.toString("latin1") && f["x (from Attic).dat"] === B.toString("latin1") && f["y (from Attic) 2.md"] === "ya\n" && f["Y (from attic).md"] === "taken\n" && J(notes(k.X)) === J(f), `${J(vx.versions)} ${vy.versions?.as} ${one.state} ${b.state} ${d.state} ${J(f)}`);
+  }
+  { // a choice counts only for the versions that were shown
+    const k = await clash(base_, H, T), v = await k.versions("plan/next.md"), p = k.pick(v, "other"); put(k.Y, { "plan/next.md": "cellar's, later\n" }); const a = await k.settle([p]), h = read(join(k.Y, "plan/next.md")); put(k.X, { "plan/next.md": "attic's, later\n" }); await k.other();
+    const v2 = await k.versions("plan/next.md"), q = k.pick(v2, "other"), t0 = k.tip(), b = await k.sync([q]);
+    check("a choice made for other versions than there are now changes nothing, whichever side changed meanwhile", a.state === "choose" && h === "cellar's, later\n" && v2.versions?.here.text === h && b.state === "choose" && k.tip() === t0 && read(join(k.Y, "plan/next.md")) === h && b.choose[0]?.other !== q.other, `${a.state} ${h} ${b.state} ${J(b.choose)}`);
+  }
+  { // ended after each step, as if killed; then an ordinary sync with the same choices
+    const got: string[] = [];
+    for (const step of ["recorded", "merged", "written", "moved", "sent"]) for (const keep of ["other", "both"] as const) {
+      const k = await clash(base_, H, T), v = await k.versions("plan/next.md"), p = k.pick(v, keep); put(k.Y, { "late.md": "late\n" }); G(k.y.apad, "init", "-q"); G(k.y.apad, "remote", "add", "origin", `https://github.com/ann/${k.id.slice(5)}.git`);
+      const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: sy, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false, choices: [p] })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
+      const [said, err] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]), ended = said === "", has = (w: string) => Object.values(notes(k.Y)).some((t) => t.includes(w)) || G(k.Y, "log", "-m", "-p", "--format=", "HEAD", `refs/remotes/origin/p/${k.id}`).out.includes(w), kept = ["cellar's", "attic's", "late"].filter((w) => !has(w));
+      const b = await k.sync([p]), c = await k.sync(), d = await k.other(), f = notes(k.Y), want = { "late.md": "late\n", "mine.md": "m\n", ...(keep === "both" ? { "plan/next (from Attic).md": "attic's\n", "plan/next.md": "cellar's\n" } : { "plan/next.md": "attic's\n" }), "rest.md": "r2\n" };
+      if (!(ended && !kept.length && b.ok && c.state === "synced" && d.state === "synced" && J(f) === J(want) && J(notes(k.X)) === J(f) && ["cellar's", "attic's"].every((w) => k.history().includes(w)) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) got.push(`${step} ${keep}: ended ${ended} ${said} ${err} lost ${kept} ${b.state} ${all(b)} ${c.state} ${d.state} ${J(f)} ${readdirSync(join(k.Y, ".git"))}`);
+    }
+    check("choose: ended after each step (recorded, merged, written, moved, sent), no text is lost, and the next sync brings both devices to what was chosen, once", !got.length, got.join(" || "));
+  }
+  check("choose: devices are named in the second name as their user named them, in a form every system can use", (await (async () => { const C = await import("../server/notes-choose"), f = new Map<string, string>(); return [C.secondName(base, f, "a.b/x.y.md", "A/B: c?", "1".repeat(40)), C.secondName(base, f, ".gitignore", "Attic", "1".repeat(40)), Buffer.byteLength(C.secondName(base, f, `${"é".repeat(125)}.md`, "Attic", "1".repeat(40))) <= 240]; })()).join("|") === "a.b/x.y (from A-B- c-).md|.gitignore (from Attic)|true");
 }
 /** An older APAD `O` beside this one `N`: folders made by either are read and written by both, nothing converted. */
 async function olderChecks(O: typeof N) {

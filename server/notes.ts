@@ -9,7 +9,7 @@
 //        file over 1 MB, a name Windows cannot hold or two names differing only by case: left out, named with the
 //        reason) → commit as this device → merge (union for log files; histories that began apart too) → push. The
 //        same note changed on both sides stops the sync: this device's version is recorded here, no file is changed
-//        and nothing is sent until one is chosen. A file changed by another program while the sync runs, or one git
+//        and nothing is sent until one is chosen (server/notes-choose.ts; both versions stay in the history). A file changed by another program while the sync runs, or one git
 //        ignores here, is never overwritten: the sync stops instead. All notes gone from the folder = a cleanup: they
 //        come back from the last commit and no deletion is sent.
 // One APAD at a time in a mount (notegit.takeLock). A project's folder may bring git settings of its own: git calls in
@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
+import { authorName, canKeep, endAfter, filesOf, lastBy, rewrite, sameVersions, secondFor, sideOf, timeHere, treeWith, type Choice, type Chosen, type Keep, type Versions } from "./notes-choose";
 import { renameRetry } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
@@ -61,9 +62,6 @@ export interface Ctx {
 export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
 export interface Left { path: string; why: string; kind: LeftKind; line?: number }
-/** A note changed on both sides: the two versions and the one both came from, as git's ids ("" = not there, deleted).
- *  `folder` = on one side a folder has this name. */
-export interface Choice { note: string; here: string; other: string; base: string; folder?: true }
 export type Trouble = { kind: "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
  *  state: synced = the same on GitHub · waiting = recorded here, not sent (trouble says why; null = asked not to, or
@@ -72,11 +70,11 @@ export type Trouble = { kind: "offline" | "public" | "right" | "signin" | "gone"
 export interface Outcome {
   state: "synced" | "waiting" | "choose" | "held" | "busy" | "stopped"; trouble: Trouble | null;
   notes: number; bytes: number; sent: number; received: number; /** notes brought back after a cleanup */ back: number;
-  /** recorded here and not on GitHub */ unsent: boolean;
+  /** recorded here and not on GitHub */ unsent: boolean; /** what is here and GitHub's version (as last seen) were put together, or `choose` says what is in the way */ compared: boolean;
   left: Left[]; held: string[]; choose: Choice[]; /** this device's and GitHub's commit */ here: string; other: string;
 }
 export interface Result extends Outcome { ok: boolean; lines: string[] }
-const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, unsent: false, left: [], held: [], choose: [], here: "", other: "" });
+const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, unsent: false, compared: false, left: [], held: [], choose: [], here: "", other: "" });
 /** A file that counts as a note: not git's own, not the device's name, not the folder's README. */
 export const isNote = (rel: string) => !/^(\.git[^/]*|\.here|README\.md)$/.test(rel);
 /** GitHub's or git's answer → the kind of trouble. */
@@ -506,9 +504,9 @@ function inTheWay(m: GitCtx, M: string, added: string[], tree: string, known: Se
 /** The user stopped this folder in a portal of this computer (any APAD folder's): nothing works in it until a new yes. */
 const OFF_KEY = "apad.notes-off", STOPPED = "notes: syncing of this folder was stopped in the portal (APAD menu → Private notes); nothing was done";
 const isOff = (m: GitCtx, M: string) => runGit(m, M, ["config", "--get", OFF_KEY]).out.trim() !== "";
-/** `repo`: the repository the user said yes to; a folder set to another one is not sent. */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): Promise<Result> {
-  const r = starting(c), { say, done } = r;
+/** `f` as the only APAD in a mount that is set up, on its branch, not stopped and (when named) set to `repo`. */
+async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>): Promise<Result> {
+  const { say, done } = r;
   const M = mountOf(c);
   if (!existsSync(join(M, ".git"))) { say("notes: the notes folder is not set up — `./apad notes init`"); return done(false); }
   const m = inMount(c);
@@ -518,7 +516,15 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
   return alone(c, branch, r, async () => {
     if (isOff(m, M)) { say(STOPPED); return done(false); }
     const full = runGit(m, M, ["config", "apad.notes-repo"]).out.trim();
-    if (o.repo !== undefined && o.repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${o.repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
+    if (repo !== undefined && repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
+    return f(m, M, branch, full);
+  });
+}
+/** `repo`: the repository the user said yes to; a folder set to another one is not sent. `choices`: what the user chose
+ *  for notes changed on both sides; they count when there is one for each such note, for exactly these versions. */
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; choices?: Chosen[] } = {}): Promise<Result> {
+  const r = starting(c), { say, done } = r;
+  return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "";
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };
@@ -535,11 +541,37 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
         if ("why" in n) not(n.why, n.kind); else R = n.R;
       }
     }
-    return round(c, m, M, branch, { a, url, full, R, send: true, why }, r);
+    return round(c, m, M, branch, { a, url, full, R, send: true, why, choices: o.choices }, r);
   });
 }
-/** Record this folder, bring in R (GitHub's commit) and send. why set = record only; send false = all but the sending. */
-async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth | null; url: string; full: string; R: string; send: boolean; why: string }, r: ReturnType<typeof starting>): Promise<Result> {
+const seen = (m: GitCtx, M: string, branch: string) => runGit(m, M, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).out.trim();
+/** The choices put into the notes here, with GitHub's version as it was last seen; nothing is asked or sent. */
+export async function settle(c: Ctx, o: { repo?: string; choices: Chosen[] }): Promise<Result> {
+  const r = starting(c);
+  return inFolder(c, r, o.repo, (m, M, branch, full) => round(c, m, M, branch, { a: null, url: "", full, R: seen(m, M, branch), send: false, why: "", choices: o.choices }, r));
+}
+/** Both versions of a note that needs a choice, as they are now: this folder is recorded first, no file changes and
+ *  GitHub is not asked. `again`: a choice that was taken back, whose versions are in the history. */
+export async function versions(c: Ctx, o: { repo?: string; note: string; again?: Chosen }): Promise<Result & { versions?: Versions }> {
+  const r = starting(c); let v: Versions | undefined;
+  const res = await inFolder(c, r, o.repo, async (m, M, branch, full) => {
+    const show = (x: Choice, tree: string, time: string, from: Chosen["from"]) => { v = { choice: x, here: sideOf(m, M, x, x.here, time, MAX_NOTE), other: sideOf(m, M, x, x.other, from.time, MAX_NOTE), from, as: canKeep(x, "both") ? secondFor(m, M, x, filesOf(m, M, tree), me(c).name, otherName(c, from)) : "" }; };
+    if (o.again) { const { note, here, other, base, folder } = o.again; show({ note, here, other, base, ...(folder ? { folder } : {}) }, "HEAD", o.again.time, o.again.from); return r.done(true, { state: "waiting" }); }
+    const R = seen(m, M, branch);
+    return round(c, m, M, branch, { a: null, url: "", full, R, send: false, why: "", look: (choose, tree) => { const x = choose.find((y) => y.note === o.note); if (x) show(x, tree, timeHere(m, M, x.note), lastBy(m, M, R, x.note)); } }, r);
+  });
+  return { ...res, ...(v ? { versions: v } : {}) };
+}
+const otherName = (c: Ctx, a: Chosen["from"]) => authorName(readDevices(join(storeOf(c), "main")), a);
+/** Another choice after an undo: written as an ordinary change, which the next sync records and sends. */
+export async function chooseAgain(c: Ctx, o: { repo?: string; was: Chosen; keep: Keep; as: string }): Promise<Result & { changed?: true }> {
+  const r = starting(c); let changed = false;
+  const res = await inFolder(c, r, o.repo, async (m, M) => { const x = rewrite(m, M, o.was, o.keep, o.as); if (x.ok) return r.done(true, { state: "waiting", unsent: true }); changed = !!x.changed; return r.done(false, { trouble: { kind: "git", text: x.why } }); });
+  return { ...res, ...(changed ? { changed: true } : {}) };
+}
+/** Record this folder, bring in R (GitHub's commit) and send. why set = record only; send false = all but the sending;
+ *  look = stop before anything received is written, telling the notes to choose between and the merged tree. */
+async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth | null; url: string; full: string; R: string; send: boolean; why: string; choices?: Chosen[]; look?: (choose: Choice[], tree: string) => void }, r: ReturnType<typeof starting>): Promise<Result> {
   const { say, done, out } = r, { R } = n, g = (...x: string[]) => runGit(m, M, x), split = (s: string) => s.split("\0").filter(Boolean);
   const fail = (text: string, why: string, more: Partial<Outcome> = {}) => { say(text); return done(false, { state: "waiting", trouble: { kind: "git", text: why }, ...more }); };
   const headOld = g("rev-parse", "--verify", "--quiet", "HEAD").out.trim(); out.here = headOld; out.other = R;
@@ -582,6 +614,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const ct = runGit(m, M, ["commit-tree", tree, ...(headOld ? ["-p", headOld] : []), "-m", `notes: ${device} ${new Date().toISOString().slice(0, 16)}Z`], { env }); C = ct.out.trim();
     if (!C) { resetIndex(); return fail("notes: git could not record the notes; nothing was sent", ct.why); }
     const up = g("update-ref", "HEAD", C, ...(headOld ? [headOld] : [])); if (up.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${up.why}); nothing was sent`, up.why); }
+    endAfter("recorded");
   }
   out.here = C; out.unsent = !!C && C !== g("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`).out.trim();
   if (n.why) { say(`notes: ${C !== headOld ? "changes recorded" : "nothing new"} on this computer only — not sent (${n.why})`); return done(true, { state: "waiting" }); }
@@ -592,15 +625,21 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   else if (R && C && R !== C && !anc(R, C)) {
     const mb = g("merge-base", C, R), mt = mb.code > 1 ? mb : g("merge-tree", "--write-tree", "-z", "--no-messages", ...(mb.out.trim() ? [] : ["--allow-unrelated-histories"]), C, R);
     const parts = mt.out.split("\0"), choose = mt.code === 1 ? choices(parts.slice(1), C, R) : [];
-    if (choose.length) {
+    const picks = choose.flatMap((x) => { const k = n.choices?.find((y) => sameVersions(x, y) && canKeep(x, y.keep)); return k ? [{ ...k, ...x }] : []; });
+    let tree = parts[0];
+    if (choose.length && (n.look || picks.length < choose.length)) {
+      n.look?.(choose, tree); out.compared = true;
       say(`notes: the same note was changed here and on another device (${choose.map((x) => x.note).join(", ")}); nothing was changed here and nothing was sent (this device's version is recorded here). Keep one version of it, then sync again.`);
       return done(false, { state: "choose", choose });
     }
     // only 1 with its list is a choice; anything else is git failing (128, 129: a git too old for this)
-    if (mt.code !== 0 || !/^[0-9a-f]{40,64}$/.test(parts[0])) return fail(`notes: git could not combine the notes here with those on GitHub (${mt.why}); your changes are recorded here and nothing was sent`, mt.why);
-    const ct = runGit(m, M, ["commit-tree", parts[0], "-p", C, "-p", R, "-m", `notes: ${device} merge`], { env }); Mg = ct.out.trim();
+    if (picks.length) { const t = treeWith(m, M, tree, picks, { C, R, mine: device, name: (a) => otherName(c, a) }); if ("why" in t) return fail(`notes: git could not combine the notes here with those on GitHub (${t.why}); your changes are recorded here and nothing was sent`, t.why); tree = t.tree; }
+    else if (mt.code !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return fail(`notes: git could not combine the notes here with those on GitHub (${mt.why}); your changes are recorded here and nothing was sent`, mt.why);
+    const ct = runGit(m, M, ["commit-tree", tree, "-p", C, "-p", R, "-m", `notes: ${device} merge`], { env }); Mg = ct.out.trim();
     if (!Mg) return fail(`notes: git could not combine the notes here with those on GitHub (${ct.why}); your changes are recorded here and nothing was sent`, ct.why);
   }
+  if (n.look) { n.look([], ""); return done(true, { state: "waiting", compared: true }); }
+  if (Mg !== C) endAfter("merged");
   // 4. the received notes are written — git refuses to overwrite a file that changed since it was read (another program
   //    writing a note just now): the sync stops, nothing is sent
   const changed = (x: string, y: string) => { const o = split(x ? g("diff-tree", "-r", "-z", "--no-renames", "--name-status", x, y).out : g("ls-tree", "-r", "-z", "--name-only", y).out); return x ? o.flatMap((v, i) => (i % 2 ? [] : [{ how: v, path: o[i + 1] }])) : o.map((path) => ({ how: "A", path })); };
@@ -612,9 +651,10 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
     const rt = C ? g("read-tree", "-m", "-u", C, Mg) : g("read-tree", "-m", "-u", Mg);
     if (rt.code !== 0) { say(`notes: a note changed while syncing (or a file here is in the way of one from the other device), so nothing was overwritten and nothing was sent. Your changes are recorded here; sync again. (${rt.why})`); return done(false, { state: "held" }); }
-    const up = g("update-ref", "HEAD", Mg); if (up.code !== 0) return fail(`notes: git could not record the received notes (${up.why}); nothing was sent`, up.why);
-    out.here = Mg; out.received = ch.filter((x) => isNote(x.path)).length;
+    endAfter("written"); const up = g("update-ref", "HEAD", Mg); if (up.code !== 0) return fail(`notes: git could not record the received notes (${up.why}); nothing was sent`, up.why);
+    out.here = Mg; out.received = ch.filter((x) => isNote(x.path)).length; endAfter("moved");
   }
+  out.compared = true;
   if (!n.send) return done(true, { state: "waiting" });
   // 5. push
   const sending = !!Mg && Mg !== R;
@@ -625,7 +665,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
       const race = /non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why);
       say(`notes: the notes could not be sent (${pu.why}); they are recorded here — sync again`); return done(false, { state: "waiting", trouble: race ? null : { kind: /remote rejected/i.test(pu.err) ? "right" : troubleKind(undefined, pu.err + pu.why), text: pu.why } });
     }
-    g("update-ref", `refs/remotes/origin/${branch}`, Mg);
+    endAfter("sent"); g("update-ref", `refs/remotes/origin/${branch}`, Mg);
     out.sent = changed(R, Mg).filter((x) => isNote(x.path)).length;
   }
   out.unsent = false;
@@ -634,3 +674,4 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
 }
 
 export { NOTES_REPO };
+export type { Choice, Chosen, Keep, Versions };

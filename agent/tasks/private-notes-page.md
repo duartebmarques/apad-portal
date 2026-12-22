@@ -23,7 +23,9 @@ Done when:
 - Page contract (branch work/notes-page, `tools/ui-notes-states.ts` there and its Log): every POST answers the new state; 409 of `on` carries `sameAs`; times as ISO text; for "moved" the `id` changes whenever the address changes again.
 - Five review points of steps 1 and 2 fixed, each with a check that failed before.
 - Step 3 done (same branch), `available` false. Decided there: no skipping of unchanged projects (10,000 notes: about 5 s in the worker); a "moved" id is `<old>><new>`; an id of another host carries a hash of the address where joining could be read two ways; public, gone and taken wait for the user, a refused sign-in 1 hour or another token. For the page: `system` is `linux`, `windows`, `mac` or `other`.
-- Next: step 4 (versions, choose, undo; `Outcome.choose` holds the notes with both ids).
+- Five points of the deep review of steps 1 to 3 fixed, each with a check that failed before; the first (a note's name read as a pattern by git) is a commit of its own that also applies to `main`.
+- Step 4 done (same branch), SPEC D101 (h). Decided there: after an undo of a choice already in the notes the project syncs on (the note stays as chosen), so the page's sentence "the project's other notes wait until then" is not true for it: `versions` says `again: true`; a file against a folder has no undo; a deletion's version id is ""; a choice is put into the notes at once, also without GitHub.
+- Next: step 5's page against the real server (`again`), step 6, step 7.
 
 ## Design: Private notes in the portal (D101, phase 2)
 

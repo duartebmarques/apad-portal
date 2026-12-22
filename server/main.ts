@@ -1033,6 +1033,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ conversations: projects.conversations(proj.path) });
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get()); // D101 (g)
+  if (p === "/api/notes/versions" && req.method === "GET") { const r = await notes.versions(url.searchParams.get("project"), url.searchParams.get("note")); return json(r.body, r.status); }
   if (p.startsWith("/api/notes/") && req.method === "POST") { const r = await notes.call(p.slice(11), await body(req)); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
