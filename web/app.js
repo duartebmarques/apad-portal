@@ -2288,7 +2288,7 @@
   // open: the open row · consent: the question as shown (its id and repository are what Yes sends) · cmp: the two versions
   // done: the project of the last choice · err: { k, text } beside the control it came from · busy: the control at work
   const nUi = { view: "main", open: null, consent: null, cmp: null, done: null, q: "", err: null, busy: null, clash: null, name: null, rename: null, devices: false, every: null };
-  const nReset = () => { Object.assign(nUi, { view: "main", open: null, consent: null, cmp: null, done: null, q: "", err: null, clash: null, name: null, rename: null, devices: false }); $("notes-say").textContent = ""; nDraw(); };
+  const nReset = () => { Object.assign(nUi, { view: "main", open: null, consent: null, cmp: null, done: null, q: "", err: null, clash: null, name: null, rename: null, devices: false, every: null }); $("notes-say").textContent = ""; nDraw(); };
   const nEl = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((x) => x !== null && x !== undefined && x !== "")); return e; };
   const nKey = (e, k) => { e.dataset.k = k; return e; };
   // o: k = its name for the focus, main = the one first action, post = it calls the server, wait = its words meanwhile, label = more words for a screen reader
@@ -2344,7 +2344,7 @@
     try { const r = await api(`/api/notes/${path}`, { method: "POST", body: JSON.stringify(body) }); nUi.busy = null; if (Array.isArray(r.projects)) nSet(r); else await loadNotes(); }
     catch (e) { bad = e; nUi.busy = null; }
     if (!bad) return then ? then() : nDraw(k);
-    if (bad.message === "unauthorized") return nDraw();
+    if (bad.message === "unauthorized") { nUi.every = null; return nDraw(); }
     nUi.err = { k, text: artWhy(bad) }; nSay(nUi.err.text);
     if (failed) await failed(bad); else nDraw(k);
   }
@@ -2357,12 +2357,18 @@
     s.className = t && t.kind !== "offline" ? "notes-bad" : t || (notes.on && need) ? "notes-warn" : "";
   }
   /** Draws the page; `focus` = the control to go to, else the focus stays where it was. */
+  let nComposing = false; // a word being put together (Japanese, a dead key): a redraw would cut it off, so it waits for its end
+  $("notes-body").addEventListener("compositionstart", () => { nComposing = true; });
+  $("notes-body").addEventListener("compositionend", () => { nComposing = false; setTimeout(() => nDraw()); });
   function nDraw(focus) {
     nNav();
-    const box = $("notes-body"), pages = document.querySelector("#menu .m-pages"), a = document.activeElement, had = box.contains(a), k = focus || (had && a.dataset.k), y = pages.scrollTop;
+    if (nComposing && !focus && $("notes-body").contains(document.activeElement)) return;
+    nComposing = false;
+    const box = $("notes-body"), pages = document.querySelector("#menu .m-pages"), a = document.activeElement, had = box.contains(a), k = focus || (had && a.dataset.k), y = pages.scrollTop, read = new Map([...box.querySelectorAll("pre[data-k]")].map((e) => [e.dataset.k, e.scrollTop]));
     const at = had && !focus && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
     document.querySelector("#notes-sec > h3").hidden = nUi.view === "choose";
     box.replaceChildren(...(!notes ? [nEl("p", "dim", "Loading…")] : !notes.available ? [nEl("p", "dim", "Private notes are not part of this APAD yet.")] : !notes.on ? nOff() : nUi.view === "choose" ? nChoose() : nMain()).filter(Boolean));
+    for (const e of box.querySelectorAll("pre[data-k]")) e.scrollTop = read.get(e.dataset.k) || 0; // where the user was reading
     pages.scrollTop = y;
     if (!k || menuPage !== "notes") return;
     const e = [...box.querySelectorAll("[data-k]")].find((x) => x.dataset.k === k) || box.querySelector("[data-k=top]");
@@ -2560,7 +2566,7 @@
     const card = (x, twin, who, title, keep, verb) => {
       const h = nEl("h4", "", title), size = x.bytes ? ` ${nSize(x.bytes)}.` : "";
       return nEl("div", "notes-ver", h, nEl("span", "notes-meta", x.deleted ? `deleted, ${verb} ${artWhen(x.time)}` : `${verb} ${artWhen(x.time)}`),
-        x.deleted ? nEl("p", "notes-none", `Deleted on ${who}.`) : typeof x.text !== "string" ? nEl("p", "notes-none", `Not text, so it cannot be shown here.${size}`) : (() => { const t = nText(x.text, typeof twin.text === "string" ? twin.text : null); t.setAttribute("aria-label", `The version from ${who}`); t.setAttribute("role", "region"); return t; })(),
+        x.deleted ? nEl("p", "notes-none", `Deleted on ${who}.`) : typeof x.text !== "string" ? nEl("p", "notes-none", `Not text, so it cannot be shown here.${size}`) : (() => { const t = nText(x.text, typeof twin.text === "string" ? twin.text : null); t.setAttribute("aria-label", `The version from ${who}`); t.setAttribute("role", "region"); return nKey(t, `text-${keep}`); })(),
         v.only === "both" ? null : nBtn(!dels ? "Keep this one" : x.deleted ? "Delete it" : "Keep the note", { k: `keep-${keep}`, post: true, wait: "Saving…", label: `${!dels ? "Keep this one" : x.deleted ? "Delete it" : "Keep the note"}: ${who}` }, () => choose(keep, `keep-${keep}`)));
     };
     const said = dels ? `${c.name}: deleted on ${v.other.deleted ? other : nMe()} and changed on ${v.other.deleted ? nMe() : other} before they synced.` : `${c.name}: changed on ${nMe()} and on ${other} before they synced.`;

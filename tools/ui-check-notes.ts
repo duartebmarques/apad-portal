@@ -150,6 +150,15 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await push(STATES.on); const left = await pg.waitFor(`${key("sync")}`);
     check("private notes page: Undo opens the comparison again; a note that changed meanwhile is loaded and shown again with the reason; one decided on another device closes the comparison", (await posts("undo")).length === 1 && reads1 === reads0 + 1 && atTop === "top" && left, J({ reads0, reads1, atTop, left }));
 
+    const long = Array.from({ length: 80 }, (_, i) => `- line ${i}`).join("\n");
+    await open(STATES.choose, { versions: { ...VERSIONS.both, other: { ...VERSIONS.both.other, text: long } } }); await press("cmp:/sample/website:next-steps.md"); await pg.waitFor(key("text-other"));
+    await pg.ev(`(()=>{const e=${key("text-other")};e.focus();e.scrollTop=300;return 1})()`); await push({ ...STATES.choose, last: new Date().toISOString() });
+    const reading = await js(`[document.activeElement.dataset.k, ${key("text-other")}.scrollTop]`);
+    check("private notes page: a new state while the user reads a long version keeps the place in it and the focus", J(reading) === J(["text-other", 300]), J(reading));
+    await open({ ...STATES.ask, projects: [ask("website", { notes: 0, bytes: 0 })] }); await press("ask:/sample/website"); await focusIs("consent:/sample/website");
+    const noNotes = (await text()).replace(/\s+/g, " ");
+    check("private notes page: the question for a project without notes on this machine says so, and that later ones are sent", noNotes.includes("agent/private (none yet) from this machine (Desk)") && noNotes.includes("as soon as there are some and whenever they change"), noNotes.slice(0, 600));
+
     // ---- devices, how often, trouble ----
     await open(STATES.on, { on: { device: [{ status: 409, body: { error: "Tower is already the name of another of your devices (Windows, last seen Dec 13)." } }, { state: { ...STATES.on, me: { ...STATES.on.me, name: "Bench" }, devices: STATES.on.devices.map((d: any) => (d.me ? { ...d, name: "Bench" } : d)) } }, {}] } });
     await press("devices"); await press("rename"); await focusIs("newname");
@@ -177,6 +186,11 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     check("private notes page: project, note and device names that hold HTML are shown as text, everywhere", clean1 === true && clean2 === true && shows, J({ clean1, clean2, shows }));
     await open(STATES.many); await press("devices"); await press("row:/sample/apad"); await pg.ev(`(()=>{${key("find")}.focus();return 1})()`); await pg.type("docs"); await pg.waitFor(`document.querySelectorAll('#notes-body .notes-row').length === 1`);
     await push({ ...STATES.many, last: new Date().toISOString() }); const typing = await js(`[document.activeElement.id, document.activeElement.value, document.activeElement.selectionStart, document.querySelectorAll('#notes-body .notes-row').length]`);
+    await pg.ev(`(()=>{const e=${key("find")};e.value='';e.dispatchEvent(new Event('input'));${key("find")}.focus();window.__find=${key("find")};return 1})()`);
+    await pg.send("Input.imeSetComposition", { text: "do", selectionStart: 2, selectionEnd: 2 }); await push({ ...STATES.many, last: null });
+    const whole = await pg.ev(`window.__find === document.activeElement && window.__find.isConnected && window.__find.value === 'do'`); await pg.send("Input.insertText", { text: "docs" });
+    const composed = await pg.waitFor(`${key("find")}.value === 'docs' && document.querySelectorAll('#notes-body .notes-row').length === 1`);
+    check("private notes page: a word composed in the search field (an input method) is not cut off by a redraw; the list follows when it is done", whole === true && composed, J({ whole, composed }));
     await pg.ev(`(()=>{const e=${key("find")};e.value='';e.dispatchEvent(new Event('input'));${key("top")}.focus();return 1})()`);
     const want = Number(await pg.ev(`[...document.querySelectorAll('#notes-body button, #notes-body a, #notes-body input, #notes-body select, #notes-body summary')].filter((e)=>e.checkVisibility()).length`)), seen = new Set<string>();
     for (let i = 0; i < want + 4; i++) { await pg.key("Tab", { code: "Tab", vk: 9 }); const k = String(await pg.ev(`document.activeElement.closest('#notes-body') ? document.activeElement.dataset.k : ''`)); if (k) seen.add(k); }
