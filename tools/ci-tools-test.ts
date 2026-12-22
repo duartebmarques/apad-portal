@@ -149,7 +149,7 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1], how = process.env.HOW; console.log("how " + how);
 if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); }
 if (how === "late") setTimeout(() => require("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a%20b\\n"), 1500);
-setTimeout(() => {}, 60000);`);
+setTimeout(() => {}, 3600_000);`);
   const go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
     try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
   const late = await go("late"), ends = await go("ends"), may = await go("ends", { mayEnd: true }), never = await go("never", { ms: 800 });

@@ -355,7 +355,7 @@ try {
     { // the killed server's and tool's numbers now belong to another program (Windows hands them out again at once)
       const recs = join(base, "state", "project-updates.json"), d = mk2(), h = head(d);
       kill(d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "2" }); aged(d);
-      const other = Bun.spawn([process.execPath, "-e", "setTimeout(()=>{},300000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const other = Bun.spawn([process.execPath, "-e", "setTimeout(()=>{},3600_000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       try {
         const j = JSON.parse(txt(recs)), q = j.projects[d].pending, was = q.born, save = () => writeFileSync(recs, JSON.stringify(j)), pid = other.pid;
         q.pid = pid; q.born = bornMark(pid); save(); const w = await mk().refresh(proj(d), { auto: true }); // that very process still runs

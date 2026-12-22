@@ -40,7 +40,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const pidNow = () => { try { return Number(readFileSync(join(state, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
   const pages: Page[] = [], started = new Set<number>();
   // the new version's server answers a moment before the swapper records the update as done: this one starts in that moment
-  const swapping = Bun.spawn([process.execPath, "-e", "await Bun.sleep(120000)", join(upd(A), "swap.ts"), A], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+  const swapping = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(upd(A), "swap.ts"), A], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
   const placed: Journal = { state: "placed", kind: "update", version: "2026-01-10 aaaaaaa", fromVersion: "2026-01-08 9999999", pid: 0, swapPid: swapping.pid, argv: [], bun: process.execPath, stateDir: state, steps: [], at: new Date().toISOString() };
   saveJournal(A, placed);
   try {

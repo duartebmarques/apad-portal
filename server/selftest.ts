@@ -2413,7 +2413,7 @@ const mode = fs.readFileSync(${JSON.stringify(modeF)}, "utf8").trim();
 // D74b Claude Code's answer for a sign-in without a plan view (a portable token always; "nosignin": the config folder's own too)
 const cost = "Estimated cost:        $0.0000\\nTotal duration (API):  0s\\nUsage:                 0 input, 0 output";
 if (process.env.CLAUDE_CODE_OAUTH_TOKEN || mode === "nosignin") { console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0, result: cost })); process.exit(0); }
-if (mode === "hang") await Bun.sleep(60000);
+if (mode === "hang") await Bun.sleep(3600_000);
 if (mode === "text") { console.log("Usage: claude [options]"); process.exit(1); }
 await Bun.sleep(150);
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: mode === "error", total_cost_usd: 0, result: fs.readFileSync(${JSON.stringify(resF)}, "utf8") }));`);
@@ -3349,7 +3349,7 @@ async function migration() {
       const d = fresh({ "state/token": "t", "state/server.log": "log" });
       const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep 60"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: join(d, "state", "server.log") } });
       spawnedPids.push(h.pid);
-      const rd = h.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(15000)]);
+      const rd = h.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(HANG_MS)]);
       const r = await mig(d); h.kill(); await h.exited; await Bun.sleep(500); const r2 = await mig(d);
       if (JSON.stringify(r.r?.pending) !== '["state"]' || JSON.stringify(r2.r?.moved) !== '["state"]' || readFileSync(join(d, "PERSONAL", "state", "server.log"), "utf8") !== "log") bad.push(`held file: ${JSON.stringify([r.r, r2.r])}`);
     }
