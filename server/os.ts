@@ -227,16 +227,28 @@ export const consoleTakesKeyEvents = (build = WIN ? Number(release().split(".")[
 /** Releasing Shift, in the form the Windows console reads key events from a terminal (win32-input-mode,
  *  `ESC [ Vk;Sc;Uc;Kd;Cs;Rc _`): an event that types nothing. */
 export const MSYS_SPARE_KEY = "\x1b[16;42;0;0;0;1_";
+/** Esc pressed and released, in the same form */
+export const ESC_KEY = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 /** The MSYS runtime throws away one key event too many when two of its threads meet at a size change, so the first key
  *  typed after a resize is now and then lost (msys2/msys2-runtime issue 414; rates: agent/KNOWN_ISSUES.md). A spare
  *  event gives it something else to throw away: one right after the resize, one in front of the next input (either
- *  alone still lost or held back a line now and then). Both methods return what to write first, "" = nothing. */
+ *  alone still lost or held back a line now and then).
+ *  Once a console has received one such event, build 26100 no longer takes an ESC that ends the input for the Esc key:
+ *  it keeps it as the start of a sequence and drops it at the next key (microsoft/terminal, stateMachine.cpp,
+ *  EncounteredWin32InputModeSequence). So from the first spare event on, that Esc is sent as a key event too. */
 export class ResizeSpare {
-  private due = false;
+  private due = false; private sent = false;
   constructor(private on: boolean) {}
   static for(argv: string[]) { return new ResizeSpare(consoleTakesKeyEvents() && runsMsys(argv)); }
-  resized(): string { this.due = this.on; return this.due ? MSYS_SPARE_KEY : ""; }
-  typing(): string { const d = this.due; this.due = false; return d ? MSYS_SPARE_KEY : ""; }
+  /** what to write right after a resize, "" = nothing */
+  resized(): string { this.due = this.sent = this.on; return this.due ? MSYS_SPARE_KEY : ""; }
+  /** typed input as it is to be written, in one write: the spare event stays in front */
+  typed(data: Uint8Array | string): Uint8Array | string {
+    if (!this.sent) return data;
+    const first = this.due ? MSYS_SPARE_KEY : ""; this.due = false;
+    // Esc alone, or Alt with a character that could go on as a sequence (`ESC [`, `ESC O`, `ESC #` …); latin1 keeps every byte
+    return Buffer.from(first + Buffer.from(data as Uint8Array).toString("latin1").replace(/\x1b(?=[ -\/OPX[\]^_]?$)/, ESC_KEY), "latin1");
+  }
 }
 
 /** Run briefly, capture output, never through a shell. */

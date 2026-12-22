@@ -2,10 +2,11 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-24
-Session names can be read in full on a phone.
+Session names can be read in full on a phone, and Esc works again in Git Bash programs on Windows 11.
 
 ### Fixed
 - **Names on a phone's start page.** The name of a closed session was cut off beside its two buttons; it now stands on its own line, with the buttons below.
+- On Windows 11 (24H2), Esc works again in a session whose command is a Git Bash program after the terminal changed its size.
 
 ### After updating
 - Nothing to do.

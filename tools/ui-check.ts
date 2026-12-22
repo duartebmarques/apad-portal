@@ -269,13 +269,15 @@ try {
   const tee = await p1.ev(`(()=>{const r=(k)=>document.querySelector('#keys [data-k="'+k+'"]').getBoundingClientRect(),u=r('up'),d=r('down'),l=r('left'),g=r('right'),e=r('esc');
     return Math.abs(u.left-d.left)<1 && u.bottom<=d.top+1 && Math.abs(l.top-d.top)<1 && Math.abs(g.top-d.top)<1 && l.right<=d.left+1 && g.left>=d.right-1 && Math.abs(u.top-e.top)<1 && g.right>=innerWidth-12})()`);
   check("key bar: arrows as an inverted T at phone width", tee === true);
-  // a lone Esc: Windows' console layer (ConPTY) waits a moment to tell it from the start of a key sequence — a key that
-  // follows too soon can swallow it (seen on CI), so the next key comes only after that wait
+  // what the program read since `mark`, without the console's own answers (device attributes, status) to the queries of the
+  // reply checks above: Windows answers those itself, on a loaded computer only now
+  const typed = () => recText().slice(mark).replace(/\^\[\[(\?[\d;]*c|0n)/g, "");
+  // the key after Esc comes once the program has read the Esc (D128: by the event, not after a pause)
   const sentMark = await p1.ev(`window.__sent.length`);
-  for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); await Bun.sleep(k === "esc" && process.platform === "win32" ? 600 : 60); }
+  for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); if (k === "esc") await until(() => typed() === "^[", 3000); else await Bun.sleep(60); }
   await p1.click('#keys button[data-k="ctrl"]'); await p1.type("c");
-  await until(() => recText().slice(mark).includes("^C"), 3000); // the last key
-  const got = recText().slice(mark);
+  await until(() => typed().includes("^C"), 3000); // the last key
+  const got = typed();
   // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
   check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", `${JSON.stringify(got)}; the page sent ${await p1.ev(`JSON.stringify(window.__sent.slice(${sentMark}))`)}`);
   check("key bar: buttons never take focus (soft keyboard stays)", (await p1.ev(`document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')`)) === true);

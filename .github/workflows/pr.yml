@@ -212,12 +212,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   windows-suites:
-    name: windows ${{ matrix.suite }}
+    name: windows ${{ matrix.suite }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         suite: [ui-check, launch-test, stick-test, program-intact-test]
-    runs-on: windows-2022
+        os: [windows-2022]
+        include: # the console of Windows 11 24H2 (build 26100) treats keys differently from build 20348
+          - { suite: ui-check, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
@@ -243,7 +246,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-windows-${{ matrix.suite }}
+          name: pr-windows-${{ matrix.suite }}-${{ matrix.os }}
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7

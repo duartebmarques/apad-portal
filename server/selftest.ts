@@ -1759,7 +1759,7 @@ async function r10() {
 // ================= R11: path safety per OS (security) =================
 async function paths() {
   { // a Git Bash program on Windows loses the first key typed after a resize unless a spare event goes first (server/os.ts)
-    const { Session } = await import(join(APAD_DIR, "server", "sessions.ts")), { MSYS_SPARE_KEY: K, ResizeSpare, runsMsys, consoleTakesKeyEvents } = await import(join(APAD_DIR, "server", "os.ts"));
+    const { Session } = await import(join(APAD_DIR, "server", "sessions.ts")), { MSYS_SPARE_KEY: K, ESC_KEY: E, ResizeSpare, runsMsys, consoleTakesKeyEvents } = await import(join(APAD_DIR, "server", "os.ts"));
     const run = (on: boolean) => {
       const did: string[] = [], s = new Session({ id: "spare", state: "live" }, {}, 100, 30), v: any = { data: {}, send() {}, getBufferedAmount: () => 0 };
       s.proc = { terminal: { write: (d: any) => did.push(Buffer.from(d).toString()), resize: (c: number, r: number) => did.push(`${c}x${r}`) } };
@@ -1770,6 +1770,12 @@ async function paths() {
     const plain = JSON.stringify(["a", "90x30", "é\x1b[A", "c"]);
     check("resize: a Git Bash program gets a spare key event after it and in front of the next input only; any other program gets none",
       run(true) === JSON.stringify(["a", "90x30", K, K + "é\x1b[A", "c"]) && run(false) === plain, `${run(true)} ${run(false)}`);
+    // Windows 11 24H2 keeps an ESC that ends the input for the start of a sequence once it has seen a key event, and drops it
+    const typed = (on: boolean, resized: boolean, xs: string[]) => { const p = new ResizeSpare(on); if (resized) { p.resized(); p.typed("a"); } return xs.map((x) => Buffer.from(p.typed(new TextEncoder().encode(x))).toString()); };
+    const lone = ["\x1b", "ab\x1b", "\x1b[", "\x1bO", "\x1b#"], whole = ["\x1b[A", "\x1bOA", "\x1b\r", "\x1bx", "\x1b[Z", "é[", "\x1b[200~a\x1b[201~", "[", ""];
+    check("resize: from the first spare key event on, an Esc that ends the input is sent as the Esc key itself; whole sequences, a session without a resize and any other program stay byte for byte",
+      JSON.stringify(typed(true, true, lone)) === JSON.stringify(lone.map((x) => x.replace("\x1b", E))) && JSON.stringify(typed(true, true, whole)) === JSON.stringify(whole)
+      && JSON.stringify(typed(true, false, [...lone, ...whole])) === JSON.stringify([...lone, ...whole]) && JSON.stringify(typed(false, true, [...lone, ...whole])) === JSON.stringify([...lone, ...whole]), JSON.stringify(typed(true, true, [...lone, ...whole])));
     check("resize: Git Bash is recognised by its runtime file, APAD's own Bun is not; only a console known to take such events (not Windows 10) gets one", consoleTakesKeyEvents(20348) && consoleTakesKeyEvents(26100) && !consoleTakesKeyEvents(19045) && consoleTakesKeyEvents() === (WINS && Number(require("node:os").release().split(".")[2]) >= 20348) && runsMsys([process.execPath]) === false && runsMsys(["bash"]) === (WINS && !/system32|windowsapps/i.test(Bun.which("bash") ?? "")), `bash: ${Bun.which("bash")} ${runsMsys(["bash"])}`);
   }
   const fs = require("node:fs");

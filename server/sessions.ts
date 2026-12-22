@@ -3,7 +3,7 @@
 // M2: metadata persisted in PERSONAL/state/sessions.json, final screens in PERSONAL/state/screens/<id>.bin, so ended
 // and interrupted (server restart / ./apad stop) sessions stay viewable and resumable.
 import type { ServerWebSocket } from "bun";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, replaceFile, ResizeSpare, WIN } from "./os";
@@ -228,7 +228,7 @@ export class Session {
   // TUIs set these once at start; once the ring drops that prefix, a replay would lose them.
   private modes = new Map<string, string>();
   private modeCarry = "";
-  private spare = new ResizeSpare(false); // Windows, a Git Bash program: keeps the first key typed after a resize
+  private spare = new ResizeSpare(false); // Windows, a Git Bash program: keeps the first key typed after a resize, and Esc
   readonly viewers = new Set<Viewer>();
   // Exactly one viewer answers terminal queries (DA, DSR, OSC colour…) so the program gets one
   // reply per query (QA-01): the one that last typed or resized — the same one that owns the size.
@@ -418,23 +418,32 @@ export class Session {
     if (this.responder === v) this.setResponder([...this.viewers].at(-1) ?? null);
   }
 
+  /** test switch APAD_TEST_INPUT_TRACE=<file> (test runs only, D128): what came from a page and what was handed to the
+   *  terminal, one JSON line each, in order. Typed keys are written nowhere outside a test run. */
+  private trace(op: "in" | "in-size" | "write" | "size", data: Uint8Array | string, ret?: unknown) {
+    const f = testSwitch("APAD_TEST_INPUT_TRACE"); if (!f) return;
+    appendFileSync(f, JSON.stringify({ s: this.id, t: Math.round(performance.timeOrigin + performance.now()), op, d: typeof data === "string" ? data : Buffer.from(data).toString("latin1"), ret }) + "\n");
+  }
+  private write(data: Uint8Array | string) { const n = this.proc?.terminal?.write(data as any); this.trace("write", data, n); }
+
   input(v: Viewer | null, data: Uint8Array | string) {
     if (!this.running) return;
+    this.trace("in", data);
     if (v) this.setResponder(v);
     this.typed = true;
     if (typeof data === "string" ? data.includes("\r") : data.includes(13)) this.lastEnterAt = Date.now();
-    const first = this.spare.typing();
-    this.proc?.terminal?.write(first ? Buffer.concat([Buffer.from(first), Buffer.from(data as Uint8Array)]) : data); // one write: the spare event stays in front
+    this.write(this.spare.typed(data));
   }
 
   /** every size change of the terminal goes through here */
   private setSize(cols: number, rows: number) {
-    this.proc?.terminal?.resize(cols, rows);
-    const s = this.spare.resized(); if (s) this.proc?.terminal?.write(s);
+    this.proc?.terminal?.resize(cols, rows); this.trace("size", `${cols}x${rows}`);
+    const s = this.spare.resized(); if (s) this.write(s);
   }
 
   resize(v: Viewer, colsIn: unknown, rowsIn: unknown) {
     if (!this.running) return;
+    this.trace("in-size", `${colsIn}x${rowsIn}`);
     const cols = CLAMP(colsIn, COLS[0], COLS[1], this.cols), rows = CLAMP(rowsIn, ROWS[0], ROWS[1], this.rows);
     const nudge = v.data.nudgePending;
     v.data.nudgePending = false;
