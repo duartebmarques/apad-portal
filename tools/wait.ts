@@ -7,13 +7,19 @@ export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
 export const CAP_MS = 4 * HANG_MS;
 type Cond = () => unknown;
 
+// The time this process itself was running: a longer gap between two ticks is a stall and counts as one tick.
+let awakeMs = 0, tick = performance.now();
+const beat = () => { const n = performance.now(); awakeMs += Math.min(n - tick, 300); tick = n; };
+(setInterval(beat, 100) as any).unref?.();
+
 async function look(f: Cond, limit: number, step: number): Promise<boolean> {
-  let used = 0, last = performance.now();
+  beat(); const a0 = awakeMs, t0 = performance.now();
   for (;;) {
     if (await f()) return true;
-    if (used >= limit) { await Bun.sleep(150); return !!(await f()); } // what came while this process was blocked is read first
+    beat();
+    // ten times the limit by the clock ends it too: a condition that itself blocks this process never counts as running
+    if (awakeMs - a0 >= limit || performance.now() - t0 >= 10 * limit) { await Bun.sleep(150); return !!(await f()); } // what came while this process was blocked is read first
     await Bun.sleep(step);
-    const n = performance.now(); used += Math.min(n - last, step + 250); last = n; // a longer gap is a stall, not waiting
   }
 }
 /** true once `f` holds; false only after a hang. `expected` = the caller's usual time, a floor for the limit, never a deadline. */

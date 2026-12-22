@@ -493,7 +493,9 @@ async function seePhase() {
   const v = Object.assign(Object.create(Viewer.prototype), { text: "" }) as Viewer;
   setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1500) {} }, 100); setTimeout(() => { v.text = "LATE"; }, 900);
   const r = await v.see("LATE", 1000), no = await never(() => v.text === "NEVER", 300), late = await never(() => v.text === "LATE", 300);
-  check("selftest: a wait on the screen does not give up on what arrived while its own process was blocked, and still ends without it", r.ok && no && !late, `${r.seen}; ${no} ${late}`);
+  // a condition that takes long to answer uses up the limit too, whether it waits or blocks
+  const t0 = performance.now(), slow = await never(async () => { await Bun.sleep(700); return false; }, 1000), t1 = performance.now(), blocks = await never(() => { Bun.sleepSync(400); return false; }, 200), t2 = performance.now();
+  check("selftest: a wait on the screen does not give up on what arrived while its own process was blocked, and still ends without it", r.ok && no && !late && slow && blocks, `${r.seen}; ${no} ${late}; slow ${Math.round(t1 - t0)} ms, blocking ${Math.round(t2 - t1)} ms`);
 }
 
 // ================= the reattach nudge reaches a program busy when the signals land =================
