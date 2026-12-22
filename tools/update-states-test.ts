@@ -22,7 +22,7 @@ const procs: Bun.Subprocess[] = [], run = (...a: string[]) => { const p = Bun.sp
 const asServerOf = (d: string) => join(d, "server", "main.ts");
 /** an answer in the form Windows' query gives: program name, line break, command line, as Base64 */
 const answer = (line: string, name = basename(process.execPath)) => Buffer.from(`${name}\n${line}`).toString("base64");
-const deadPid = () => Bun.spawnSync([process.execPath, "-e", ""]).pid;
+const deadPid = () => 2_147_483_644; // no system gives this number out; that of a program just ended may be another's a moment later (Windows)
 import { HANG_MS, until } from "./wait";
 
 try {
