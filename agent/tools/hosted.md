@@ -1,4 +1,5 @@
 # hosted runs and their local counterparts — the detail behind agent/TOOLS.md, one section per line there
+- `repeat.yml` / `repeat-run.ts` `load`: that many busy programs run beside the tests; limits and hang waits are stretched for it (D128).
 
 ## ci-local
 - Before every push that touches code or workflows: `ci-local` green on both systems. `runtime/bun tools/ci-local.ts [--workflow pr.yml] [--job NAME] [--src DIR] [--workspace DIR] [--bun FILE] [--pressure N] [--keep] [-v]` (D103) — the workflow's job run here as on a hosted runner: its steps read from the workflow file, a fresh checkout as actions/checkout makes it for a push (no submodule content, no notes folder), an empty home without git identity or Claude Code, `CI`/`GITHUB_*` set, only the system's program folders on the search path, Windows `pwsh` for `shell: pwsh`; `--pressure N` runs N busy processes beside it. Not emulated: programs a runner image carries (for example a Node.js for all users); the hosted run stays the last confirmation.

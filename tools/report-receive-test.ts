@@ -6,6 +6,7 @@
 // into the older open report; a later reporter's comment counted; a regression comment reopening a fixed report (and
 // not one closed for another reason, nor one made before the close); a non-report issue and a pull request left
 // alone; forged markers ignored; a report of an older release checked against that release's vocabulary (--history).
+import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -79,7 +80,7 @@ const cli = async (event: object, eventName = "issues", args = ["--vocab", vocab
   const ev = join(base, `event-${Math.random().toString(36).slice(2)}.json`); writeFileSync(ev, JSON.stringify(event));
   const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "report-receive.ts"), ...args], { cwd: base, stdout: "pipe", stderr: "pipe",
     env: { ...process.env, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "test-owner/demo", GITHUB_TOKEN: "fake-token-receive", GITHUB_API_URL: API } });
-  const t = setTimeout(() => p.kill(), 60000);
+  const t = setTimeout(() => p.kill(), CAP_MS);
   const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
   return { code: p.exitCode, out: o + e };
 };

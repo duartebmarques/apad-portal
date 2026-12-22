@@ -29,7 +29,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} integrate: ${name}${!ok || verbose ? ` — ${String(detail).slice(0, 3000)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-int-")));
 const ID = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
 Object.assign(process.env, ID, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(base, "gitconfig") });
@@ -268,7 +268,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
   const env = { ...process.env, HOME: home, USERPROFILE: home, APAD_HUD_AUTO: "off", APAD_NO_FETCH: "1", APAD_CONFIG_POLL_MS: "300", GH_TOKEN: TOKEN, APAD_TEST_GITHUB_BASE: gh, APAD_TEST_GITHUB_API: `http://127.0.0.1:${ghApi.port}`, APAD_TEST_WRITE_TRACE: "" } as Record<string, string>;
   delete env.APAD_PROBE_CAPS;
   let log = ""; const { proc: srv } = await startTestServer({ config: conf, state: st, env, onLog: (t) => { log += t; } });
-  const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-int-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(30000) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
+  const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-int-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
   const recOf = async (id: string) => (await api("/api/integrations")).j.integrations?.find((r: any) => r.id === id);
   const runs = () => readdirSync(outDir).sort().map((f) => JSON.parse(read(join(outDir, f))));
   try {

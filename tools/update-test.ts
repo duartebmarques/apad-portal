@@ -27,7 +27,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
 /** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
 const whoIs = (pid: number) => !pid ? "no pid" : alive(pid) ? `pid ${pid} alive: ${JSON.stringify(SWP.commandLine(pid)?.slice(0, 200) ?? "command line not readable")}` : `pid ${pid} gone`;
@@ -78,11 +78,11 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
   APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_STAGE_WAIT_MS: "8000", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
   APAD_TEST_GITHUB_API: gh.url, GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
-const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
+const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
 const api = async (p: string, method = "GET", b?: unknown) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
-  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(60000) });
+  const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) });
   return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
 };
 /** a route's answer for a failed check's detail: its status and error text (else its body) */
@@ -92,7 +92,7 @@ const swapper = () => { const j = journal(), p = Number(j?.swapPid) || 0; return
 /** /api/update/core once it is not busy any more, or after 20 s as it is: whose a live pid is, the server learns a moment
  *  after it is first asked (Windows' process table), and says busy until then */
 const coreSettled = async () => { let c = await api("/api/update/core"); await until(async () => !(c = await api("/api/update/core")).j.busy, 20000); return c; };
-const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(5000) })).text(); } catch { return ""; } };
+const page = async () => { const u = read(join(STATE, "url")).trim(); try { return await (await fetch(u.replace(/\?.*$/, ""), { signal: AbortSignal.timeout(CAP_MS) })).text(); } catch { return ""; } };
 /** the page the server serves holds `mark` — asked until it does (a loaded computer may answer a single 5 s try late) */
 const pageHas = (mark: string) => until(async () => (await page()).includes(mark), WIN ? 45000 : 20000);
 const journal = () => { try { return JSON.parse(read(join(U, "journal.json"))); } catch { return null; } };

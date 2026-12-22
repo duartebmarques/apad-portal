@@ -118,9 +118,9 @@ try {
     const hang = join(base, "git-hang.ts");
     writeFileSync(hang, `if (process.argv.includes("fetch")) { await Bun.sleep(3600_000); process.exit(0); }\nconst r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`);
     writeFileSync(join(M2, "quiet.md"), "q2\n"); await N.sync(A2);
-    process.env.APAD_TEST_NOTES_STALL_S = "2";
+    process.env.APAD_TEST_NOTES_STALL_S = "15";
     const h = await N.sync({ ...A1, git: [process.execPath, hang] }); delete process.env.APAD_TEST_NOTES_STALL_S;
-    check("sync: a git download that shows no progress is ended after the stall limit, with that reason (no sync waits for ever)", /could not be downloaded \(git fetch showed no progress for 2 s and was ended\)/.test(all(h)), all(h));
+    check("sync: a git download that shows no progress is ended after the stall limit, with that reason (no sync waits for ever)", /could not be downloaded \(git fetch showed no progress for 15 s and was ended\)/.test(all(h)), all(h));
     await N.sync(A1);
   }
   // ---- a conflict: both edit one file ----

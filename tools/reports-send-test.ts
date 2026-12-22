@@ -10,7 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -861,7 +861,7 @@ collectFaultDir(${JSON.stringify(dir)}, () => kept++, () => bad++);
 collectFaultDir(${JSON.stringify(linked)}, () => kept2++, () => {});
 console.log(JSON.stringify({ kept, bad, kept2 }));
 `);
-    const cr = Bun.spawnSync([process.execPath, child], { stdout: "pipe", stderr: "pipe", timeout: 120_000, env: { ...process.env, APAD_TEST: "1" } });
+    const cr = Bun.spawnSync([process.execPath, child], { stdout: "pipe", stderr: "pipe", timeout: CAP_MS, env: { ...process.env, APAD_TEST: "1" } });
     let out: any = {}; try { out = JSON.parse(cr.stdout.toString().trim().split("\n").pop() ?? "{}"); } catch {}
     const kept = out.kept ?? -1, bad = out.bad ?? -1, kept2 = out.kept2 ?? -1, left = readdirSync(dir).sort();
     check(`F1: the collector reads a regular record, drops an oversized one, never waits on a FIFO (${fifo}) nor reads a link to a device (${dev}) and leaves them where they are; a fault folder that is a link is not read, nothing in its target deleted`,

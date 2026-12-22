@@ -9,6 +9,7 @@
 // to the API (never to the storage host, in argv, answers or files); `gh auth token` as the fallback sign-in; the
 // release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import { CAP_MS } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync, inflateRawSync } from "node:zlib";
@@ -267,7 +268,7 @@ try {
   if (WIN) { const c = Bun.spawnSync([process.execPath, "build", "--compile", join(base, "gh-rec.ts"), "--outfile", join(shimDir, "gh.exe")], { stdout: "pipe", stderr: "pipe" }); if (c.exitCode !== 0) throw new Error("could not build the stand-in gh"); }
   else { gShim = join(shimDir, "gh"); writeFileSync(gShim, `#!/bin/sh\nexec "${process.execPath}" "${join(base, "gh-rec.ts")}" "$@"\n`); chmodSync(gShim, 0o755); }
   env[PATHK] = shimDir + delimiter + (env[PATHK] ?? "");
-  const rel = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: 120000 }); const out = r.stdout.toString().trim().split("\n").pop() ?? ""; let j: any = {}; try { j = JSON.parse(out); } catch {} return { code: r.exitCode, j, err: r.stderr.toString() }; };
+  const rel = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); const out = r.stdout.toString().trim().split("\n").pop() ?? ""; let j: any = {}; try { j = JSON.parse(out); } catch {} return { code: r.exitCode, j, err: r.stderr.toString() }; };
   const n1 = rel("--dry-run", "--out", join(base, "n1"));
   g(base, "init", "-q", "--bare", O); g(T, "remote", "add", "origin", O); g(T, "push", "-q", "origin", "HEAD:refs/heads/main"); g(T, "fetch", "-q", "origin");
   g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");

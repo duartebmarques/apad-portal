@@ -1,7 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
-import { HANG_MS, never, until } from "../tools/wait";
+import { CAP_MS, HANG_MS, never, until } from "../tools/wait";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -267,7 +267,7 @@ async function startServer(cfg: string, state: string, extraEnv: Record<string, 
 async function stopServer(s: Srv) {
   stopping.add(s.proc.pid);
   // Windows has no SIGTERM (kill = hard stop, no clean shutdown): ask the server to stop, as `apad stop` does
-  if (process.platform === "win32") { try { await fetch(`${s.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(3000) }); } catch {} }
+  if (process.platform === "win32") { try { await fetch(`${s.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(CAP_MS) }); } catch {} }
   else s.proc.kill("SIGTERM");
   const done = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(HANG_MS).then(() => false)]);
   if (!done) s.proc.kill("SIGKILL");
@@ -961,7 +961,7 @@ async function configChecks() {
   const runBad = async (name: string, body: string, extra: string[] = []) => {
     const f = join(tmp, name); writeFileSync(f, body);
     const p = Bun.spawn([process.execPath, join(APAD_DIR, "server/main.ts"), "--config", f, "--state", join(tmp, "state-" + name), ...extra], { stdout: "pipe", stderr: "pipe" });
-    const t = setTimeout(() => p.kill("SIGKILL"), 5000);
+    const t = setTimeout(() => p.kill("SIGKILL"), CAP_MS);
     const code = await p.exited; clearTimeout(t);
     const err = await new Response(p.stderr).text();
     return { code, err: err.trim() };
@@ -1358,8 +1358,7 @@ async function m6() {
   await Bun.sleep(20); w(join(pC, "agent", "LEARNINGS.md"), "# L\n- more\n");
   writeCfg("## Playbook\n- playbook_sync: auto\n- playbook_sync_min_hours: 12\n");
   let autoOpen: any[] = [];
-  // until it is open, stalls of this process apart: on a loaded Windows it opened after the 3 s this once waited (0/1)
-  for (const t0 = Date.now(), s0 = stallMs; !(autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length && Date.now() - t0 - (stallMs - s0) < 20000;) await Bun.sleep(50);
+  await until(async () => (autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length > 0);
   for (const x of autoOpen as any[]) if (x.pid) spawnedPids.push(x.pid);
   for (const x of autoOpen as any[]) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: Hd });
   w(join(pA, "agent", "LEARNINGS.md"), "# L\n- even more\n");
@@ -2839,7 +2838,7 @@ console.log("stand-in installer: claude placed");`);
     let late = "";
     if (pf.signIn.state === "unknown" && /did not answer/.test(pf.signIn.note ?? "")) {
       const t0 = Date.now(), lp = Bun.spawn([real, "auth", "status"], { env: { ...env, PATH: process.env.PATH! }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-      let at6 = ""; const snap = setTimeout(() => { at6 = procSnap(lp.pid); }, 6000), kill = setTimeout(() => lp.kill("SIGKILL"), 30000);
+      let at6 = ""; const snap = setTimeout(() => { at6 = procSnap(lp.pid); }, 6000), kill = setTimeout(() => lp.kill("SIGKILL"), CAP_MS);
       const lo = await new Response(lp.stdout).text(); await lp.exited; clearTimeout(snap); clearTimeout(kill);
       late = JSON.stringify({ ms: Date.now() - t0, answered: /loggedIn/.test(lo), at6 });
     }
@@ -3079,7 +3078,7 @@ console.log(JSON.stringify(r));`;
     const CP = await import(join(APAD_DIR, "server", "copy.ts")), M = await import(join(APAD_DIR, "tools", "bun-mirror.ts")), fs = require("node:fs");
     const F = join(base, "hybrid src", "APAD"); CP.makeCopy(F, {});
     const mine = WINS ? "bun.exe" : "bun", other = WINS ? "bun" : "bun.exe", rt = join(F, "runtime");
-    const keep = async (url: string) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), 90000); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; }; // async: the mirror answers from this process
+    const keep = async (url: string) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), CAP_MS); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; }; // async: the mirror answers from this process
     const bad = M.bunMirror(M.fakeBin("bad"), { bad: true });
     const k0 = await keep(bad.url); bad.stop();
     const badOk = k0.code === 1 && /checksum/.test(k0.out) && !existsSync(join(rt, other)) && existsSync(join(rt, mine));
@@ -3097,8 +3096,8 @@ console.log(JSON.stringify(r));`;
     const ciPins = [".github/workflows/ci.yml", ".github/workflows/leak.yml", ".github/workflows/pr.yml"].filter((f) => existsSync(join(APAD_DIR, f))).map((f) => (readFileSync(join(APAD_DIR, f), "utf8").match(/BUN_VERSION: "([^"]+)"/) ?? [])[1]);
     check("runtime pin (D79): this run is on the Bun version this APAD names (server/bun.version), and the workflows name the same", /^\d+\.\d+\.\d+$/.test(pin) && Bun.version === pin && ciPins.every((x) => x === pin), `${(await import("./runtimes")).pinHint()} ${JSON.stringify({ pin, running: Bun.version, ciPins })}`.trim());
     {
-      const R = (c: string, env: Record<string, string> = {}) => { const r = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), c], { env: { ...process.env, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe", timeout: 90000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
-      const keepA = async (url: string, env: Record<string, string> = {}) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), 90000); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; };
+      const R = (c: string, env: Record<string, string> = {}) => { const r = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), c], { env: { ...process.env, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+      const keepA = async (url: string, env: Record<string, string> = {}) => { const r = Bun.spawn([process.execPath, join(F, "server", "runtimes.ts"), "keep"], { env: { ...process.env, APAD_BUN_BASE_URL: url, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => r.kill(), CAP_MS); const out = await new Response(r.stdout).text() + await new Response(r.stderr).text(); const code = await r.exited; clearTimeout(t); return { code, out }; };
       const head = (f: string) => { try { return readFileSync(f).subarray(0, 8).toString(); } catch { return ""; } };
       const ver = (part = "") => { try { return JSON.parse(readFileSync(join(rt, part, "versions.json"), "utf8")); } catch { return {}; } };
       const size0 = fs.statSync(join(rt, mine)).size;
@@ -3134,7 +3133,7 @@ console.log(JSON.stringify(r));`;
     const H = join(base, "hybrid home"); mkdirSync(H, { recursive: true });
     const sepP = WINS ? ";" : ":", noClaude = (process.env.PATH ?? "").split(sepP).filter((d) => !existsSync(join(d, WINS ? "claude.exe" : "claude"))).join(sepP);
     const envD: Record<string, string> = {}; for (const [k, x] of Object.entries(process.env)) if (!/^path$/i.test(k) && x !== undefined) envD[k] = x;
-    const doc = Bun.spawnSync([process.execPath, join(F, "server", "cli.ts"), "doctor", "--json"], { env: { ...envD, PATH: noClaude, HOME: H, USERPROFILE: H, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe", timeout: 90000 });
+    const doc = Bun.spawnSync([process.execPath, join(F, "server", "cli.ts"), "doctor", "--json"], { env: { ...envD, PATH: noClaude, HOME: H, USERPROFILE: H, APAD_NO_FETCH: "1" }, stdout: "pipe", stderr: "pipe", timeout: CAP_MS });
     let res: any[] = []; try { res = JSON.parse(doc.stdout.toString().trim().split("\n").pop()!).results ?? []; } catch {}
     const cl = res.find((x) => x.name === "claude"), old = res.find((x) => x.name === "old claude"), sys = res.find((x) => x.name === "systems");
     const rm = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), "remove-claude"], { stdout: "pipe", stderr: "pipe" });
@@ -3739,7 +3738,7 @@ async function hostileGitConfig(d: string) {
       const q = repo(name, url, keys);
       const risk = await netRisk(q), st = await gc.check(q, { fetch: true }), tip = await gc.remoteTip(q);
       // the overrides alone (what every other git call carries): a fetch through them runs nothing either
-      const direct = !/^(ext|ssh|wt-ssh|wt-insteadof|wt-credential)/.test(name) ? null : Bun.spawnSync(["git", ...(await repoGuard(q, noTokenEnv)), "-C", q, "fetch", "--quiet", "origin"], { stdout: "pipe", stderr: "pipe", env: noTokenEnv, timeout: 20000 });
+      const direct = !/^(ext|ssh|wt-ssh|wt-insteadof|wt-credential)/.test(name) ? null : Bun.spawnSync(["git", ...(await repoGuard(q, noTokenEnv)), "-C", q, "fetch", "--quiet", "origin"], { stdout: "pipe", stderr: "pipe", env: noTokenEnv, timeout: CAP_MS });
       out[name] = { risk, reach: st.reach?.kind, tip: tip.reach?.kind, direct: direct?.exitCode, text: st.text.slice(0, 160) };
     }
     const benign = repo("benign", "https://github.com/test-owner/x.git", [["http.postBuffer", "524288000"]]);

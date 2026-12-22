@@ -19,10 +19,10 @@ const verbose = process.argv.includes("-v");
 const onlyAt = process.argv.indexOf("--only"), only = onlyAt > 0 ? (process.argv[onlyAt + 1] ?? "").split(",") : null;
 const results: [boolean | null, string, string][] = [];
 const check = (name: string, ok: boolean | null, detail = "") => { results.push([ok, name, detail]); console.log(`${ok === null ? "skip" : ok ? "ok  " : "FAIL"} ${name}${ok !== true || verbose ? ` — ${detail.slice(0, 700)}` : ""}`); };
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const sh = (argv: string[], env?: Record<string, string>) => { const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: env ?? process.env as any, timeout: 90000 }); return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() }; };
+const sh = (argv: string[], env?: Record<string, string>) => { const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: env ?? process.env as any, timeout: CAP_MS }); return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() }; };
 
 const base = mkdtempSync(join(tmpdir(), "apad-window-"));
 // the on-screen gate, before EVERY window
@@ -68,7 +68,7 @@ function closeBox(pid: number): string {
 function pressButton(pid: number, label: string): string {
   const py = `import sys, gi\ngi.require_version('Atspi', '2.0')\nfrom gi.repository import Atspi\npid, label = int(sys.argv[1]), sys.argv[2]\ndef walk(a, d=0):\n    if a is None or d > 25: return None\n    try:\n        if a.get_role_name() in ('push button', 'button') and (a.get_name() or '').replace('_', '').replace('&', '') == label: return a\n        for i in range(a.get_child_count()):\n            r = walk(a.get_child_at_index(i), d + 1)\n            if r: return r\n    except Exception: return None\n    return None\ndesk = Atspi.get_desktop(0)\nfor i in range(desk.get_child_count()):\n    app = desk.get_child_at_index(i)\n    try:\n        if app is None or app.get_process_id() != pid: continue\n    except Exception: continue\n    b = walk(app)\n    if b:\n        print('pressed' if b.do_action(0) else 'no action'); sys.exit(0)\nprint('button not found'); sys.exit(1)\n`;
   let last = "";
-  for (let i = 0; i < 20; i++) { const r = Bun.spawnSync(["python3", "-c", py, String(pid), label], { stdout: "pipe", stderr: "ignore", timeout: 30000 }); last = r.stdout.toString().trim().split("\n").pop() ?? ""; if (r.exitCode === 0) return last; Bun.sleepSync(300); }
+  for (let i = 0; i < 20; i++) { const r = Bun.spawnSync(["python3", "-c", py, String(pid), label], { stdout: "pipe", stderr: "ignore", timeout: CAP_MS }); last = r.stdout.toString().trim().split("\n").pop() ?? ""; if (r.exitCode === 0) return last; Bun.sleepSync(300); }
   return last;
 }
 const freePort = () => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; };

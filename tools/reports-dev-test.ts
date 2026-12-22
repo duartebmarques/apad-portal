@@ -8,7 +8,7 @@
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
 //            never shows them.
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ const plus = (sig: string, version: string, os: string) => `<!-- apad-report-plu
 /** the CLI as the developer runs it (asynchronously: a blocking spawn would stall the stand-in in this process) */
 async function cli(args: string[], env: Record<string, string> = {}) {
   const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "reports-cli.ts"), ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } as any, windowsHide: true } as any);
-  const kill = setTimeout(() => p.kill(), 60_000);
+  const kill = setTimeout(() => p.kill(), CAP_MS);
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(kill);
   return { code: p.exitCode, out: out + err };
 }
@@ -204,7 +204,7 @@ async function serverPart() {
   const s = await startTestServer({ apad: A, config: cfg, state: st, env, onProc: (p) => procs.push(p) }).catch((e) => e as Error);
   if (s instanceof Error) { check("server: the install's server started", false, s.message); return; }
   const p = s.proc, b = s.base, tok = s.token;
-  const call = async (path: string) => { const r = await fetch(b + path, { headers: { authorization: "Bearer " + tok, origin: b }, signal: AbortSignal.timeout(20_000) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
+  const call = async (path: string) => { const r = await fetch(b + path, { headers: { authorization: "Bearer " + tok, origin: b }, signal: AbortSignal.timeout(CAP_MS) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
   try {
     const before = await call("/api/reports"), up = await call("/api/update"), after = await call("/api/reports");
     const row = (l: any, sig: string) => l?.j?.rows?.find((x: any) => x.sig === sig);

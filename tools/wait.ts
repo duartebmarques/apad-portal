@@ -3,6 +3,8 @@
 // process was blocked (another phase's synchronous call, a starved machine) does not count.
 // A wait for something that must NOT happen says so: `never(f, ms)` looks for `ms` and is true when it stayed away.
 export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
+/** For a program or an answer a test waits for as a whole: only a hang takes this long. */
+export const CAP_MS = 4 * HANG_MS;
 type Cond = () => unknown;
 
 async function look(f: Cond, limit: number, step: number): Promise<boolean> {

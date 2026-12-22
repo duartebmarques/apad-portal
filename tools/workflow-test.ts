@@ -1,5 +1,6 @@
 // bun tools/workflow-test.ts [-v] — SPEC D103: tools/workflow-check.ts against sample workflows and a local stand-in
 // for GitHub's API (no network). In the selftest as phase `workflows`. One line per check; exit 1 on a failure.
+import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,7 +19,7 @@ writeFileSync(pins, "# test table\nactions/checkout v7 2026-11-28\nactions/setup
 const tool = async (dir: string, env: Record<string, string> = {}, ...extra: string[]) => {
   const e: Record<string, string> = { ...process.env as any, ...env }; if (!("APAD_TEST_GITHUB_API" in env)) delete e.APAD_TEST_GITHUB_API;
   const p = Bun.spawn([process.execPath, join(APAD_DIR, "tools", "workflow-check.ts"), "-C", dir, ...(extra.includes("--pins") ? [] : ["--pins", pins]), ...extra], { env: e, stdout: "pipe", stderr: "pipe" });
-  const t = setTimeout(() => p.kill(), 60000);
+  const t = setTimeout(() => p.kill(), CAP_MS);
   const [o, er] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
   return { code: p.exitCode, out: o + er };
 };

@@ -20,7 +20,7 @@ const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 600)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { commandLine } from "./swap";
-import { until } from "./wait";
+import { CAP_MS, until } from "./wait";
 const T0 = performance.now();
 
 const base = mkdtempSync(join(WIN ? (process.env.APAD_TEST_OTHER_DRIVE ?? tmpdir()) : tmpdir(), "apad-launch-"));
@@ -44,7 +44,7 @@ const withPath = (e: Record<string, string>, p: string) => { const o: Record<str
 const env: Record<string, string> = { ...process.env as any, APAD_GUI_LOG: guiLog, APAD_OPENER_LOG: openLog, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" };
 // never the user's or the runner's own Bun on PATH: the copy must use runtime\bun.exe it downloads/carries
 const pathNoBun = (process.env.PATH ?? "").split(WIN ? ";" : ":").filter((p) => !existsSync(join(p, WIN ? "bun.exe" : "bun"))).join(WIN ? ";" : ":");
-const run = (argv: string[], e: Record<string, string> = {}, cwd = base) => { const r = Bun.spawnSync(argv, { cwd, env: withPath({ ...env, ...e }, e.PATH ?? pathNoBun), stdout: "pipe", stderr: "pipe", timeout: 240000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
+const run = (argv: string[], e: Record<string, string> = {}, cwd = base) => { const r = Bun.spawnSync(argv, { cwd, env: withPath({ ...env, ...e }, e.PATH ?? pathNoBun), stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };
 const BUN_NAME = WIN ? "bun.exe" : "bun";
 const launch = (dir = C, e: Record<string, string> = {}) => WIN ? run(["wscript.exe", "//nologo", "//B", join(dir, "Start APAD (Windows).vbs"), "/wait"], e) : run(["bash", join(dir, "apad"), "open"], e);
 const cli = (dir: string, ...a: string[]) => WIN ? run(["cmd.exe", "/d", "/c", join(dir, "apad.cmd"), ...a]) : run(["bash", join(dir, "apad"), ...a]);
@@ -105,7 +105,7 @@ try {
   if (WIN) {
     // async: the checksum test's mirror runs in this process. PSModulePath of the CI's PowerShell 7 removed
     // (Windows PowerShell 5.1 then finds its own modules, as after a double-click)
-    const ps = async (e: Record<string, string>) => { const env2: Record<string, string> = withPath({ ...env, ...e }, e.PATH ?? pathNoBun); delete env2.PSModulePath; const p = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(C, "tools", "bootstrap-bun.ps1")], { cwd: base, env: env2, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => p.kill(), 240000); const [o, er] = [await new Response(p.stdout).text(), await new Response(p.stderr).text()]; const code = await p.exited; clearTimeout(t); return { code, out: o + er }; };
+    const ps = async (e: Record<string, string>) => { const env2: Record<string, string> = withPath({ ...env, ...e }, e.PATH ?? pathNoBun); delete env2.PSModulePath; const p = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(C, "tools", "bootstrap-bun.ps1")], { cwd: base, env: env2, stdout: "pipe", stderr: "pipe" }); const t = setTimeout(() => p.kill(), CAP_MS); const [o, er] = [await new Response(p.stdout).text(), await new Response(p.stderr).text()]; const code = await p.exited; clearTimeout(t); return { code, out: o + er }; };
     const ver = run(["powershell.exe", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"]).out.trim();
     writeFileSync(guiLog, "");
     const no = await ps({ APAD_GUI_ANSWER: "no" });
@@ -392,7 +392,7 @@ try {
   // ---- D85 the real form with nobody to show it to (SSH, a service) never answers "stop"; with a desktop it does when its server is gone ----
   if (WIN) {
     const O = await import(join(C, "server", "os.ts"));
-    const f = Bun.spawnSync(O.runningWindowArgv("APAD is running", "test", "Stop APAD"), { env: { ...process.env, APAD_PARENT_PID: "999999", APAD_MSG_TEXT: "test", APAD_MSG_TITLE: "APAD is running", APAD_MSG_YES: "Open portal", APAD_MSG_NO: "Stop APAD" }, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true, timeout: 30000 } as any);
+    const f = Bun.spawnSync(O.runningWindowArgv("APAD is running", "test", "Stop APAD"), { env: { ...process.env, APAD_PARENT_PID: "999999", APAD_MSG_TEXT: "test", APAD_MSG_TITLE: "APAD is running", APAD_MSG_YES: "Open portal", APAD_MSG_NO: "Stop APAD" }, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true, timeout: CAP_MS } as any);
     const fo = f.stdout.toString().trim(), noDesk = f.exitCode === 3; // 3 = the form could not be shown
     check(`status window: the real form ${noDesk ? "cannot be shown here (no desktop) and says nothing — APAD keeps running" : "closes itself when its server is gone and says so"} (D85)`, noDesk ? fo === "" : /^stop \w+$/.test(fo), `${f.exitCode} out=${fo} err=${f.stderr.toString().slice(0, 200)}`);
   }
