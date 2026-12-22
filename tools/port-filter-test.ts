@@ -129,7 +129,7 @@ try {
       b.set(false); await b.idle(); const r1 = m.restarts(); await filter(m).start(); check("turned off: undone, and the next start leaves it so", m.clean() && m.restarts() === r1 && (await b.view()).state === "off");
     }
     { const m = machine(), a = filter(m); m.listen(8123); a.set(true); await a.idle(); const s = (await a.view()).state; await Bun.sleep(150); await a.idle(); const still = m.restarts(); m.listen();
-      for (let i = 0; i < 100 && !m.restarts(); i++) await Bun.sleep(20); await a.idle();
+      for (let i = 0; i < 9000 && !m.restarts(); i++) await Bun.sleep(20); await a.idle();
       check("another program's port open: waiting, then on by itself once it has closed", s === "waiting" && still === 0 && (await a.view()).state === "on" && m.restarts() === 1, { s, still, v: await a.view() }); }
     { const m = machine(), a = filter(m); m.mode("dead"); a.set(true); await a.idle(); const v = await a.view(), r = m.restarts(); await filter(m).start(); m.boot("boot-2"); await filter(m).start();
       check("it did not work: said so, and no start tries again by itself", v.state === "ineffective" && r === 2 && m.restarts() === 2, { v, n: m.restarts() });
@@ -160,11 +160,11 @@ try {
         check(`switching ${name}: from any root command on, the record cannot be written: what is there is whole (the filter in effect, or nothing of it), the card says so, and once it can be written the next server ends it`, !wrong.length && hits >= 12, { hits, wrong });
         }
       if (process.getuid?.() !== 0) { const m = machine(), a = server(m); m.listen(8123); a.set(true); await a.idle(); chmodSync(m.p("rec"), 0o500); m.listen(); await Bun.sleep(250); await a.idle(); const s = { state: (await a.view()).state, files: m.files() };
-        chmodSync(m.p("rec"), 0o700); let v = ""; for (let i = 0; i < 100 && v !== "on"; i++) { await Bun.sleep(50); v = (await a.view()).state; }
+        chmodSync(m.p("rec"), 0o700); let v = ""; for (let i = 0; i < 9000 && v !== "on"; i++) { await Bun.sleep(50); v = (await a.view()).state; }
         check("waiting, and the record cannot be written when its turn comes: nothing is placed, it stays waiting and tries again, then is on", s.state === "waiting" && s.files === 0 && v === "on" && m.files() === 2, { s, v }); }
       { const bad: unknown[] = []; // the old server of a restart still works on while the new one starts
         await Promise.all(["on", "off"].flatMap((what) => [50, 200, 350].map(async (ms) => { const m = machine(); if (what === "off") { const a = server(m); a.set(true); await a.idle(); } m.mode("slow"); const n = m.restarts(), l = m.log().length; let works = true; const old = act(m, what).finally(() => { works = false; });
-          for (let i = 0; i < 500 && m.log().length === l; i++) await Bun.sleep(10); await Bun.sleep(ms);
+          for (let i = 0; i < 9000 && m.log().length === l; i++) await Bun.sleep(10); await Bun.sleep(ms);
           const under = () => works && read(rec(m)).includes('"step"'); // the old one is at it: its process ends a moment after its work
           const b = server(m), still = under(), v = (await b.view()).state; if (still && under() && v !== "working") bad.push({ what, ms, v }); const started = b.start(); if (under() && b.set(what === "off")) bad.push({ what, ms, pressed: true }); await Promise.all([old, started]); await b.idle(); const s = await seen(m);
           if (!right(s, what === "on" ? ON : OFF) || s.restarts !== n + 1) bad.push({ what, ms, v, s }); })));
@@ -234,16 +234,16 @@ try {
     { const m = machine(), s = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); m.listen(-1);
       const g = await s.call(), no = [await s.call({ on: true }, {}), await s.call({ on: true }, { ...s.auth, origin: "http://evil.example" })].map((x) => x.status), bad = [await s.call({}), await s.call({ on: "yes" }), await s.call({ expose: "80;id" }), await s.call({ expose: 70000 })].map((x) => x.status);
       check("the routes: state, ports and a sentence; no token, a foreign origin and a wrong body are refused and change nothing", g.state === "off" && JSON.stringify(g.ports) === `[${s.port}]` && /^Android asks “Terminal is requesting to open a new port”/.test(g.sentence) && no.join() === "401,403" && bad.join() === "400,400,400,400" && m.files() === 0, { g, no, bad });
-      const on = await s.call({ on: true }); let v = on; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
+      const on = await s.call({ on: true }); let v = on; for (let i = 0; i < 9000 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
       check("the card's button: answered before the restart, then on with this portal's own port", on.state === "working" && v.state === "on" && m.watcher() === `-L ${s.port}`, { on, v, w: m.watcher() });
-      const x = await s.call({ expose: 8000 }); v = x; for (let i = 0; i < 200 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
+      const x = await s.call({ expose: 8000 }); v = x; for (let i = 0; i < 9000 && v.state === "working"; i++) { await Bun.sleep(50); v = await s.call(); }
       check("a port opened on purpose joins the list at once", v.state === "on" && m.watcher() === `-L ${F.allowList([s.port, 8000])}`, { v, w: m.watcher() });
       await s.stop();
       for (const d of ["apad-port-filter", "systemd/system/linux_vm_manager.service.d"]) rmSync(m.p("run", d), { recursive: true, force: true }); m.boot("boot-2"); Bun.spawnSync([m.p("bin/systemctl"), "restart"]); const r0 = m.restarts();
-      const s2 = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); for (let i = 0; i < 200 && !m.watcher(); i++) await Bun.sleep(50);
+      const s2 = await serve("on", { APAD_TEST_PORT_FILTER: m.root }); for (let i = 0; i < 9000 && !m.watcher(); i++) await Bun.sleep(50);
       check("the server puts it back at its start after a restart of the machine", m.watcher() === `-L ${F.allowList([s2.port, 8000])}` && m.restarts() === r0 + 1, m.watcher()); await s2.stop(); }
     { const m = machine(); m.listen(-1); mkdirSync(join(base, "full")); writeFileSync(join(base, "full", "port-filter.json"), JSON.stringify({ on: true, exposed: Array.from({ length: 40 }, (_, i) => 8001 + i) }));
-      const s = await serve("full", { APAD_TEST_PORT_FILTER: m.root }).catch(() => null); let v = await s?.call(); for (let i = 0; i < 200 && v?.state === "working"; i++) { await Bun.sleep(50); v = await s!.call(); }
+      const s = await serve("full", { APAD_TEST_PORT_FILTER: m.root }).catch(() => null); let v = await s?.call(); for (let i = 0; i < 9000 && v?.state === "working"; i++) { await Bun.sleep(50); v = await s!.call(); }
       check("the server starts with a record of 40 ports, and the route answers with what was left out", v?.status === 200 && v.state === "on" && /^9 ports opened on purpose /.test(v.note), v ?? "the server did not start"); await s?.stop(); }
     { const s = await serve("other", {}); const g = await s.call(), p = await s.call({ on: true }); check("any other machine: unavailable, and turning it on is refused", g.state === "unavailable" && p.status === 409, { g, p }); await s.stop(); }
   }

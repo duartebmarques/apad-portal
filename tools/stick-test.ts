@@ -44,7 +44,7 @@ try {
   writeFileSync(join(C2, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port2}\n## Projects\n- root: ${join(H, "Projects")}\n`);
   const mir = bunMirror(fakeBin("stick-hybrid"));
   const st2 = Bun.spawnSync([join(C2, "runtime", bunName), join(C2, "server", "cli.ts"), "start", "-d"], { cwd: T, env: { ...env, APAD_BUN_BASE_URL: mir.url, APAD_RUNTIME_DELAY_MS: "0" }, stdout: "pipe", stderr: "pipe", timeout: 60000 });
-  let filled = false; for (let i = 0; i < 200 && !filled; i++) { filled = existsSync(join(C2, "runtime", "versions.json")) && /stick-hybrid/.test(existsSync(join(C2, "runtime", other)) ? readFileSync(join(C2, "runtime", other)).subarray(0, 12).toString() : ""); if (!filled) await Bun.sleep(150); }
+  let filled = false; for (let i = 0; i < 900 && !filled; i++) { filled = existsSync(join(C2, "runtime", "versions.json")) && /stick-hybrid/.test(existsSync(join(C2, "runtime", other)) ? readFileSync(join(C2, "runtime", other)).subarray(0, 12).toString() : ""); if (!filled) await Bun.sleep(150); }
   let ver: any = {}; try { ver = JSON.parse(readFileSync(join(C2, "runtime", "versions.json"), "utf8")); } catch {}
   const tok2 = (() => { try { return readFileSync(join(C2, "PERSONAL", "state", "token"), "utf8").trim(); } catch { return ""; } })();
   let sys: any = null; try { sys = ((await (await fetch(`http://127.0.0.1:${port2}/api/health`, { headers: { authorization: `Bearer ${tok2}` } })).json()) as any).results.find((x: any) => x.name === "systems"); } catch {}

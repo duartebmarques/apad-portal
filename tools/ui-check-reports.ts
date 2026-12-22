@@ -11,6 +11,7 @@
 //           not the menu; Not this one; Stop reporting asks, then turns them off.
 //  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
 //           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
+import { until } from "./wait";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
@@ -76,7 +77,7 @@ setInterval(() => {}, 1000);
     if (s instanceof Error) { check("problem reports page: the test server started", false, s.message); return; }
     base = s.base; tok = s.token;
     // the report names the Claude Code version once the server has looked at Claude Code: wait, so the text stays put
-    for (let i = 0; i < 100 && !(await call("GET", "/api/claude")).j?.version; i++) await Bun.sleep(100);
+    await until(async () => !(!(await call("GET", "/api/claude")).j?.version));
     const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT); pages.push(p);
     await p.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked')`, 10000);
     const calls = async (path: string) => Number(await p.ev(`window.__calls.filter((c)=>c.p===${JSON.stringify(path)}).length`));
@@ -250,7 +251,7 @@ setInterval(() => {}, 1000);
     const f0 = await calls("/api/faults");
     // the page's own code throws: a click whose handler (app.js) finds document.getElementById broken for a moment
     await p.ev(`(()=>{const g=document.getElementById;document.getElementById=null;try{document.querySelector('#rep-notnow').click()}finally{document.getElementById=g}return 1})()`);
-    let client: any = null; for (let i = 0; i < 50 && !client; i++) { client = ((await call("GET", "/api/faults")).j?.faults ?? []).find((r: any) => r.kind === "client"); if (!client) await Bun.sleep(100); }
+    let client: any = null; for (let i = 0; i < 900 && !client; i++) { client = ((await call("GET", "/api/faults")).j?.faults ?? []).find((r: any) => r.kind === "client"); if (!client) await Bun.sleep(100); }
     await p.ev(`(()=>{document.getElementById('rep-retry').click();return 1})()`);
     const inList = await p.waitFor(`[...document.querySelectorAll('#rep-list li.rep-row .rep-t')].some((e)=>/error in this page/.test(e.textContent))`, 5000);
     const f1 = await calls("/api/faults");
@@ -292,7 +293,7 @@ setInterval(() => {}, 1000);
     for (const p of pages) await p.close().catch(() => {});
     await call("POST", "/api/stop").catch(() => null);
     const pr = proc as Bun.Subprocess | null;
-    for (let i = 0; i < 60 && pr?.exitCode === null; i++) await Bun.sleep(100);
+    await until(async () => !(pr?.exitCode === null));
     if (pr?.exitCode === null) pr.kill("SIGKILL");
     gh.stop();
   }

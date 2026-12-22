@@ -111,6 +111,36 @@ jobs:
             ${{ runner.temp }}/tour/tour.txt
           if-no-files-found: ignore
           retention-days: 7
+  uicheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public)
+        shell: bash
+        run: for n in 1 2 3; do git submodule update --init --quiet && exit 0; sleep $((n * 5)); done; exit 1 # GitHub refuses some of many clones made at once (403)
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: uicheck (the portal's screens, headless Chrome of the runner image)
+        shell: bash
+        env:
+          APAD_BROWSER: google-chrome --no-sandbox
+        run: bun tools/ui-check.ts --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
+      - name: its log and shots (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-uicheck
+          path: |
+            ${{ runner.temp }}/uicheck.log
+            ${{ runner.temp }}/uicheck
+          if-no-files-found: ignore
+          retention-days: 7
   ui-coverage:
     needs: ui-tour
     runs-on: ubuntu-24.04

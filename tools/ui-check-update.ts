@@ -4,6 +4,7 @@
 //           restart, above any other notice and the Get started list, also in a page opened later, until OK.
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
+import { until } from "./wait";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -133,7 +134,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const undoAsked = await p.waitFor(askIs("/restarts again and puts version 2026-01-10 aaaaaaa back/"), 8000); await p.click("#ask-yes"); const undone = await p.waitFor(noteIs("/Update undone.*back on version 2026-01-10 aaaaaaa/"), 60000);
     check("update page: Undo says that APAD restarts again and which version comes back, and it does", undoAsked && undone, JSON.stringify({ undoAsked, undone, note: await seen(p) }));
     // an undo that a held file stopped half-way (its swapper has ended): the reason, until OK; the menu keeps it
-    for (let i = 0; i < 100 && alive(readJournal(A)?.swapPid ?? 0); i++) await Bun.sleep(100);
+    await until(async () => !(alive(readJournal(A)?.swapPid ?? 0)));
     const HALF = "Going back to version 2026-01-10 aaaaaaa did not finish. Another program is using a file of APAD. Close other programs that may use this folder, or restart the computer, then quit APAD and start it again: it finishes that then.", ended = readJournal(A)!;
     saveJournal(A, { ...ended, state: "undoing", error: HALF, seen: false, at: new Date(Date.now() - 300_000).toISOString(), swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid });
     const h = await open(), half = await h.waitFor(noteIs("/Undo did not finish/"), 10000), hn = await seen(h); await shot(h, "undo-half-way"); await press(h, "#updnote button", "OK"); const hid = await h.waitFor(`document.getElementById('updnote').hidden`, 8000);
@@ -145,9 +146,9 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     swapping.kill();
     for (const p of pages) await p.close().catch(() => {});
     started.add(pidNow()); const sw = readJournal(A)?.swapPid ?? 0;
-    for (let i = 0; i < 100 && sw && alive(sw); i++) await Bun.sleep(100); // a finished swapper ends by itself
+    await until(async () => !(sw && alive(sw))); // a finished swapper ends by itself
     started.add(pidNow());
     for (const pid of started) if (pid) { if (process.platform === "win32") Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" }); else try { process.kill(pid, "SIGTERM"); } catch {} }
-    for (let i = 0; i < 50 && [...started].some(alive); i++) await Bun.sleep(100);
+    await until(async () => !([...started].some(alive)));
   }
 }

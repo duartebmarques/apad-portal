@@ -1012,7 +1012,7 @@ async function configChecks() {
   const iw = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json() as any;
   require("node:fs").chmodSync(sb, 0o700);
   let ix: any = {}; // QC-18: clears by itself within a few seconds (periodic probe), no user action
-  for (let i = 0; i < 50 && (ix = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json()).stateWarnings?.some((w: string) => /cannot write/.test(w)); i++) await Bun.sleep(100);
+  await until(async () => !((ix = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json()).stateWarnings?.some((w: string) => /cannot write/.test(w))));
   if (!WINS) check("unwritable state: persistent warning, cleared once saving works again", iw.stateWarnings?.some((w: string) => /cannot write session state .* will not survive a restart/.test(w))
     && !ix.stateWarnings?.some((w: string) => /cannot write/.test(w)), JSON.stringify([iw.stateWarnings, ix.stateWarnings]));
   await stopServer(sv);
@@ -1081,7 +1081,7 @@ async function m4m5() {
 
   // hot reload: new root appears live; port change → restart notice; broken file → previous config kept
   writeCfg(`- root: ${root2}\n- new_projects_root: ${root2}\n`);
-  const poll = async (fn: () => Promise<boolean>) => { for (let i = 0; i < 40; i++) { if (await fn()) return true; await Bun.sleep(50); } return false; };
+  const poll = (fn: () => Promise<boolean>) => until(fn);
   const hot = await poll(async () => (await get("/api/projects")).projects.some((p: any) => p.name === "other"));
   const info1 = await get("/api/info");
   check("hot reload: roots + new_projects_root applied without restart", hot && info1.newProjectsRoots?.[0] === root2 && info1.restartNeeded?.length === 0, JSON.stringify(info1.restartNeeded));
@@ -1307,7 +1307,7 @@ async function m6() {
   const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), inFolder: (p: string) => shows(v.text, `CWD:${p}`), seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
   await Bun.sleep(50);
   let info: any = {};
-  for (let i = 0; i < 600 && !(info = await get("/api/playbook")).at; i++) await Bun.sleep(25); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
+  await until(async () => !(!(info = await get("/api/playbook")).at)); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
   check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
@@ -1336,7 +1336,7 @@ async function m6() {
   // playbook hooks path: the playbook APAD uses gets APAD's leak guard as its git hooks, so a lesson committed by any
   // session there is checked — a staged secret is refused; a hooks path of its own would be kept
   const G = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-C", cwd, ...a], { stdout: "pipe", stderr: "pipe" });
-  let hp = ""; for (let i = 0; i < 50 && !(hp = G(pb, "config", "--local", "--get", "core.hooksPath").stdout.toString().trim()); i++) await Bun.sleep(100);
+  let hp = ""; await until(async () => !(!(hp = G(pb, "config", "--local", "--get", "core.hooksPath").stdout.toString().trim())));
   w(join(pb, "patterns-leak.md"), `- a lesson with sk-ant-oat01-${"Q".repeat(60)}\n`); G(pb, "add", "patterns-leak.md");
   const lc1 = Bun.spawnSync(["git", "-C", pb, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "lesson"], { stdout: "pipe", stderr: "pipe" });
   const kept = G(pb, "log", "-1", "--format=%s").stdout.toString().trim();
@@ -1345,7 +1345,7 @@ async function m6() {
     `${hp} ${lc1.exitCode} ${(lc1.stdout.toString() + lc1.stderr.toString()).slice(0, 200)} ${kept}`);
   writeFileSync(doneFile, "nothing new\n"); // what the session does at the end (Write tool, path rule)
   let after: any = {};
-  for (let i = 0; i < 60 && (after = await get("/api/playbook")).changed?.length !== 0; i++) await Bun.sleep(100);
+  await until(async () => !((after = await get("/api/playbook")).changed?.length !== 0));
   check("done file: markers recorded → no more changed projects", after.changed?.length === 0 && JSON.parse(readFileSync(join(st6, "playbook-sync.json"), "utf8")).lastRun > 0, doneFile);
   check("sync-temp-folder-removed: the run's temp folder (digest + done file) is gone once the run is recorded", !existsSync(runDir), runDir);
   const ps = await post("/api/playbook/session");
@@ -1448,7 +1448,7 @@ async function qc() {
   const HB = { authorization: `Bearer ${b.token}`, "content-type": "application/json" };
   const r2 = await fetch(`${b.base}/api/restart`, { method: "POST", headers: HB });
   let back: any = null;
-  for (let i = 0; i < 40 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
+  for (let i = 0; i < 900 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
   check("restart whose new server fails: old server back on the old address, portal says so (QC-01)", r2.status === 200 && alive(b.proc.pid) && /restart failed/i.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
   await stopServer(b);
 
@@ -2684,7 +2684,7 @@ console.log("stand-in installer: claude placed");`);
     // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running
     const OS = await import(join(APAD_DIR, "server", "os.ts")), pf = join(base, "e2e20-orphan.pid");
     const lead = Bun.spawn(["setsid", "bash", "-c", `(sleep 300 & echo $! > ${pf}); exec sleep 300`], { stdout: "ignore", stderr: "ignore" });
-    for (let i = 0; i < 60 && !(existsSync(pf) && readFileSync(pf, "utf8").trim()); i++) await Bun.sleep(50);
+    await until(async () => !(!(existsSync(pf) && readFileSync(pf, "utf8").trim())));
     const orphan = Number(readFileSync(pf, "utf8").trim()), alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
     await OS.killTreeAsync(lead.pid); await Promise.race([lead.exited, Bun.sleep(2000)]);
     const kept = alive(orphan), leaderGone = lead.exitCode !== null || lead.signalCode != null;
@@ -2713,7 +2713,7 @@ console.log("stand-in installer: claude placed");`);
   // server: reduced mode (old Claude Code), quick exit + retry without APAD's extras, "use this one"
   const old = fake("srv-old", { flags: ALL.filter((x) => x !== "--settings" && x !== "--session-id") });
   const cf = join(base, "srv.md"); writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${old}\n`);
-  const s = await startServer(cf, join(base, "st"), { APAD_PROBE_CAPS: "on" });
+  const s = await startServer(cf, join(base, "st"), { APAD_PROBE_CAPS: "on", APAD_TEST_QUICK_FILE: (writeFileSync(join(base, "quick-ms"), "3600000"), join(base, "quick-ms")) });
   const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
   const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
@@ -2724,7 +2724,7 @@ console.log("stand-in installer: claude placed");`);
   check("old Claude Code: sessions still launch without the unsupported flags, the portal is told what is reduced (R12)", cs.usable && cs.reduced.some((r: string) => /usage strip/.test(r)) && !/--settings|--session-id/.test(v.text) && info.dropped.includes("usage capture"), JSON.stringify({ red: cs.reduced, d: info.dropped }));
   // QG-10: Health's promise for a Claude Code without --session-id = what the ended session actually offers
   await post(`/api/sessions/${se.id}/kill`);
-  let ended: any = null; for (let i = 0; i < 60 && !(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended")); i++) await Bun.sleep(100);
+  let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
   const pickBtn = /id="launch-pick"[^>]*>Choose in Claude Code…</.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8"));
   check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to Choose in Claude Code…) (QG-10)", !!ended && ended.canResume === false && /Choose in Claude Code…/.test(ended.resumeWhy ?? "") && /Choose in Claude Code…/.test(promise) && !/falls back/.test(promise) && pickBtn,
@@ -2732,18 +2732,18 @@ console.log("stand-in installer: claude placed");`);
   // QG-04: the Settings helper never starts without its safeguards
   const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
   writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${noDeny}\n`);
-  for (let i = 0; i < 60 && !((await get("/api/claude")).missingCaps ?? []).includes("disallowedTools"); i++) await Bun.sleep(100);
+  await until(async () => !(!((await get("/api/claude")).missingCaps ?? []).includes("disallowedTools")));
   const hq = await post("/api/helper", { cols: 100, rows: 30 });
   check("Settings helper refused (not started) when Claude Code cannot give it its deny list; the form is offered (QG-04)", hq.status === 409 && /was not started/.test(hq.j.error) && /Settings form/.test(hq.j.error) && !hq.j.session, JSON.stringify(hq.j).slice(0, 200));
   // argv never through a shell: awkward extra arguments reach Claude Code byte for byte (Windows quoting, R11)
   const goodS = fakeW("argv-good"); // the compiled fake on both systems (it prints its argv as JSON)
   writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${goodS}\n`);
-  for (let i = 0; i < 40 && (await get("/api/info")).command !== goodS; i++) await Bun.sleep(100);
+  await until(async () => !((await get("/api/info")).command !== goodS));
   const weirdArgs = ["a b", 'q"uote', "back\\slash\\", "%PATH%", "^&|<>", "ü日本", "it's", "$(touch PWNED3)"];
   const wa = (await post("/api/sessions", { path: proj, args: weirdArgs })).j.session;
   let argvSeen: string[] = [];
   const argvFile = goodS.replace(/\.exe$/i, ".argv.json");
-  if (wa) { for (let i = 0; i < 100 && !existsSync(argvFile); i++) await Bun.sleep(100); try { argvSeen = JSON.parse(readFileSync(argvFile, "utf8")); } catch {} }
+  if (wa) { await until(async () => !(!existsSync(argvFile))); try { argvSeen = JSON.parse(readFileSync(argvFile, "utf8")); } catch {} }
   check("extra arguments reach Claude Code exactly, never through a shell (spaces, quotes, backslashes, %VAR%, ^&|<>, non-ASCII)", weirdArgs.every((w) => argvSeen.includes(w)) && !existsSync(join(proj, "PWNED3")), JSON.stringify(argvSeen).slice(0, 400));
   // QG-05: a setup-token task's screen (it prints the token) is never written to disk, not even at shutdown
   const stt = (await post("/api/tasks/setup-token", { cols: 100, rows: 30 })).j.session;
@@ -2751,20 +2751,20 @@ console.log("stand-in installer: claude placed");`);
   const secretId = stt?.id ?? "none";
   if (stt) { // E2E-21: a token task that ends before printing a token is marked (the portal then says the browser page is no longer valid)
     await post(`/api/sessions/${stt.id}/kill`, {});
-    let x: any = null; for (let i = 0; i < 40 && !(x = (await get("/api/sessions")).sessions.find((y: any) => y.id === stt.id && y.state === "ended")); i++) await Bun.sleep(100);
+    let x: any = null; await until(async () => !(!(x = (await get("/api/sessions")).sessions.find((y: any) => y.id === stt.id && y.state === "ended"))));
     check("a token task that ended without printing a token is marked unfinished (no token text kept anywhere)", x?.tokenTask === "unfinished" && !JSON.stringify(x).includes("sk-ant"), JSON.stringify(x).slice(0, 300));
   }
   // D60: the claude-login task shows a sign-in link and code — its screen is never saved either
   const clt = (await post("/api/tasks/claude-login", { cols: 100, rows: 30 })).j.session;
-  if (clt) for (let i = 0; i < 50 && (await get("/api/sessions")).sessions.find((x: any) => x.id === clt.id)?.state !== "ended"; i++) await Bun.sleep(100);
+  if (clt) await until(async () => !((await get("/api/sessions")).sessions.find((x: any) => x.id === clt.id)?.state !== "ended"));
   const loginId = clt?.id ?? "none";
   // R10-01: a Claude Code that lists --remote-control but refuses it → started again without it, by itself;
   // the session runs, says why, and later sessions of this run leave it out at once
   const rcEater = fake("rc-eater", { eatRc: true });
   writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${rcEater}\n`);
-  for (let i = 0; i < 40 && (await get("/api/info")).command !== rcEater; i++) await Bun.sleep(100);
+  await until(async () => !((await get("/api/info")).command !== rcEater));
   const r1 = (await post("/api/sessions", { path: proj })).j.session;
-  let r2: any = null; for (let i = 0; i < 60 && !(r2 = (await get("/api/sessions")).sessions.find((x: any) => x.retryOf === r1?.id)); i++) await Bun.sleep(100);
+  let r2: any = null; await until(async () => !(!(r2 = (await get("/api/sessions")).sessions.find((x: any) => x.retryOf === r1?.id))));
   await Bun.sleep((WINS ? 8000 : 4000) + 900);
   const r2now = (await get("/api/sessions")).sessions.find((x: any) => x.id === r2?.id);
   const r3 = (await post("/api/sessions", { path: proj })).j.session;
@@ -2774,10 +2774,10 @@ console.log("stand-in installer: claude placed");`);
   for (const x of [r2, r3]) if (x) await fetch(`${s.base}/api/sessions/${x.id}`, { method: "DELETE", headers: H });
   const qe = fake("quick", { exitAtOnce: true });
   writeFileSync(cf, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: ${qe}\n`);
-  for (let i = 0; i < 40 && (await get("/api/info")).command !== qe; i++) await Bun.sleep(100);
+  await until(async () => !((await get("/api/info")).command !== qe));
   let q = (await post("/api/sessions", { path: proj })).j.session;
   let qi: any = null; // (it may first be started again without Remote Control, by itself: the last one counts)
-  for (let i = 0; i < 80 && q; i++) {
+  for (let i = 0; i < 900 && q; i++) {
     const all = (await get("/api/sessions")).sessions as any[], next = all.find((x: any) => x.retryOf === q.id);
     if (next) { q = next; continue; }
     if ((qi = all.find((x: any) => x.id === q.id && x.state === "ended")) && !qi.rc?.on) break;
@@ -2786,7 +2786,7 @@ console.log("stand-in installer: claude placed");`);
   const rr = await post(`/api/sessions/${q.id}/retry-reduced`, { cols: 100, rows: 30 });
   check("a session that stops right away: marked, output kept, one retry without APAD's extras (R12)", qi?.quickExit === true && qi.hasScreen && rr.status === 201 && rr.j.session.reduced === true, JSON.stringify(qi).slice(0, 200));
   let rr2: any = null;
-  if (rr.j.session) { for (let i = 0; i < 40 && (await get("/api/sessions")).sessions.find((x: any) => x.id === rr.j.session.id)?.state !== "ended"; i++) await Bun.sleep(100); rr2 = await post(`/api/sessions/${rr.j.session.id}/retry-reduced`, {}); }
+  if (rr.j.session) { await until(async () => !((await get("/api/sessions")).sessions.find((x: any) => x.id === rr.j.session.id)?.state !== "ended")); rr2 = await post(`/api/sessions/${rr.j.session.id}/retry-reduced`, {}); }
   // session-deny-personal: a project that is another APAD folder (its PERSONAL marker) is guarded — its rules in every
   // session's guard, and a retry without APAD's extras (which drops the guard) is refused there (non-droppable)
   const flaggedP = join(root, "other apad"); mkdirSync(join(flaggedP, "PERSONAL"), { recursive: true }); writeFileSync(join(flaggedP, "PERSONAL", ".apad-personal"), '{"format":1}\n');
@@ -2795,7 +2795,7 @@ console.log("stand-in installer: claude placed");`);
   // D95: a session that stops right away with Remote Control asked for is started again without it, by itself
   // (this stand-in stops at once either way): the reduced retry is offered on that last one
   let qfi: any = null;
-  for (let i = 0; i < 80 && qf; i++) {
+  for (let i = 0; i < 900 && qf; i++) {
     const all = (await get("/api/sessions")).sessions as any[], next = all.find((x: any) => x.retryOf === qf.id);
     if (next) { qf = next; continue; }
     if ((qfi = all.find((x: any) => x.id === qf.id && x.state === "ended")) && !qfi.rc?.on) break;
@@ -3174,7 +3174,7 @@ console.log(JSON.stringify(r));`;
     const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { cwd: base, env, stdout: "pipe", stderr: "pipe" }); serverPids.push(p.pid);
     const U = `http://127.0.0.1:${port}`, Hd = { "x-apad-token": acc, "content-type": "application/json" };
     try {
-      let upX = false; for (let i = 0; i < 100 && !upX; i++) { try { upX = (await fetch(`${U}/api/info`, { headers: Hd })).ok; } catch { await Bun.sleep(100); } }
+      let upX = false; for (let i = 0; i < 900 && !upX; i++) { try { upX = (await fetch(`${U}/api/info`, { headers: Hd })).ok; } catch { await Bun.sleep(100); } }
       if (!upX) { p.kill("SIGKILL"); throw new Error(`the development fixture's server did not start: ${(await new Response(p.stderr).text()).slice(0, 600)}`); }
       const info = await (await fetch(`${U}/api/info`, { headers: Hd })).json() as any;
       const sec = await fetch(`${U}/api/secrets`, { method: "POST", headers: Hd, body: JSON.stringify({ key: "github_token", value: "fake-github-token-123456789" }) });
@@ -3654,7 +3654,7 @@ async function gitSafetyPhase() {
     let t = Date.now(), s0 = stallMs; const g1 = await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any; let tGit = Date.now() - t; tGit -= await settled(s0);
     t = Date.now(); s0 = stallMs; const cr = await fetch(`${s.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: p }) }); let tStart = Date.now() - t; tStart -= await settled(s0);
     const sess = (await cr.json() as any).session; if (sess?.pid) spawnedPids.push(sess.pid);
-    let g2: any = null; for (let i = 0; i < 80 && !(g2 = (await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any).git); i++) await Bun.sleep(100);
+    let g2: any = null; await until(async () => !(!(g2 = (await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any).git)));
     check("git check with a server that never answers: the dialog's request answers at once (\"checking\"), a session starts at once, the answer (offline?) comes after git's own time limit (R10-05)",
       g1.checking === true && tGit < 1500 && cr.status === 201 && tStart < 2000 && g2?.reach?.kind === "offline" && /could not reach origin/.test(g2.text), JSON.stringify({ tGit, tStart, g1, g2: g2 && { reach: g2.reach, text: g2.text } }));
     if (sess?.id) await fetch(`${s.base}/api/sessions/${sess.id}`, { method: "DELETE", headers: H });

@@ -272,7 +272,7 @@ setInterval(() => {}, 1000);
     for (const p of pages) { try { await p.close(); } catch {} }
     try { await call("POST", "/api/stop"); } catch {}
     const pr = proc as Bun.Subprocess | null;
-    for (let i = 0; i < 60 && pr && pr.exitCode === null; i++) await Bun.sleep(100);
+    await wait(() => !(pr && pr.exitCode === null));
     if (pr && pr.exitCode === null) pr.kill("SIGKILL");
   }
 }

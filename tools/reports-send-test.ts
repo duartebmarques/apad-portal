@@ -10,6 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
+import { until } from "./wait";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -958,7 +959,7 @@ setInterval(() => {}, 1000);
     check("server: malformed input to each reports route is refused with 400 and a message naming the field", bad.every((x) => x.status === 400 && typeof x.j?.error === "string"), JSON.stringify(bad));
     // the report names the Claude Code version once the server's look at Claude Code is done: wait for it, so the
     // text previewed is the text sent (a text that changed in between is refused, C3)
-    for (let i = 0; i < 100 && !(await call("GET", "/api/claude")).j?.version; i++) await Bun.sleep(100);
+    await until(async () => !(!(await call("GET", "/api/claude")).j?.version));
     const m = await call("POST", "/api/reports/mode", { mode: "ask" }), l1 = await call("GET", "/api/reports"), pv = await call("GET", `/api/reports/preview?sig=${sig}`);
     const s = await call("POST", "/api/reports/send", { sig, hash: pv.j?.hash }), iss = gh.issues.find((i) => i.repo === repo && i.body.includes(sig)), l2 = await call("GET", "/api/reports");
     check("server: opt in (ask): the sign-in is the settings' token, its login and eligibility not asked of GitHub before the first confirmed send; the preview is the exact text, Send creates the issue with it and the row and the Sent list say so; no answer holds the token",
@@ -970,14 +971,14 @@ setInterval(() => {}, 1000);
     const ses = (await call("POST", "/api/sessions", { path: proj })).j?.session;
     const fd = join(st, "usage", `${ses?.id}.faults`), had = existsSync(fd);
     const recs = () => { try { return readdirSync(fd).filter((x) => /^\d+-\d+\.json$/.test(x)).length; } catch { return 0; } };
-    for (let i = 0; i < 100 && recs() < 3; i++) await Bun.sleep(100); // the stand-in wrote its two, the hook its one
+    await until(async () => !(recs() < 3)); // the stand-in wrote its two, the hook its one
     const before = ((await call("GET", "/api/faults")).j?.faults ?? []).filter((r: any) => r.kind === "hook" || r.kind === "tool-crash").length; // not read yet: no fast timer
     if (ses) await call("POST", `/api/sessions/${ses.id}/kill`); // its end collects the folder
     let rows: any[] = []; for (let i = 0; i < 50; i++) { rows = (await call("GET", "/api/faults")).j?.faults ?? []; if (rows.some((r) => r.kind === "hook") && rows.some((r) => r.kind === "tool-crash")) break; await Bun.sleep(100); }
     const dropped = (await call("GET", "/api/faults")).j?.dropped;
     const hook = rows.find((r) => r.kind === "hook"), tool = rows.find((r) => r.kind === "tool-crash");
     if (ses) await call("DELETE", `/api/sessions/${ses.id}`);
-    let gone = false; for (let i = 0; i < 50 && !(gone = !existsSync(fd)); i++) await Bun.sleep(100);
+    let gone = false; await until(async () => !(!(gone = !existsSync(fd))));
     check("server (S8): a session gets PLAYBOOK_FAULT_DIR = its fault folder; a hook forced to throw writes one record there (kind hook, top frame in APAD's hook code, APAD's) and exits as before; a playbook tool's record is collected; a record of a source a session may not write is dropped and counted; nothing reads the folder on a fast timer, its end collects it; the folder goes with the session",
       had && before === 0 && !!hook && (headHas("server/hookfault.ts") ? hook.topFrame === "server/hookfault.ts:hookTestFault" && hook.who === "apad" : hook.topFrame === "<other>") && !!tool && tool.who === "playbook" && dropped >= 1 && gone,
       JSON.stringify({ had, before, hook, tool, dropped, gone, log: log().slice(-400) }));
@@ -995,7 +996,7 @@ setInterval(() => {}, 1000);
     check("server: Stop reporting → mode off, every row unsendable", stop.j?.mode === "off" && l3.j.rows.every((x: any) => !x.canSend), JSON.stringify(stop.j));
   } finally {
     await call("POST", "/api/stop").catch(() => null);
-    for (let i = 0; i < 100 && p.exitCode === null; i++) await Bun.sleep(100);
+    await until(async () => !(p.exitCode === null));
   }
 }
 

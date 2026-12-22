@@ -8,6 +8,7 @@
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
 //            never shows them.
+import { until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -213,7 +214,7 @@ async function serverPart() {
       JSON.stringify({ before: before.j?.rows?.map((x: any) => x.state), up: up.j, after: after.j?.rows?.map((x: any) => [x.state, x.fixedIn]), log: s.log().slice(-300) }));
   } finally {
     await fetch(b + "/api/stop", { method: "POST", headers: { authorization: "Bearer " + tok, origin: b } }).catch(() => null);
-    for (let i = 0; i < 100 && p.exitCode === null; i++) await Bun.sleep(100);
+    await until(async () => !(p.exitCode === null));
   }
 }
 
