@@ -10,7 +10,7 @@ import { nameProblem } from "./paths";
 import { stamp } from "./playbook";
 import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
-import { guardEnv, repoGuard } from "./gitsafe";
+import { guardEnv, literalPaths, repoGuard } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
 import type { ProjectUpdates } from "./projectupdate";
 
@@ -121,7 +121,7 @@ async function run(argv: string[], cwd?: string, timeout = 60_000, env: Record<s
     return { code: p.exitCode ?? 1, out, err };
   } catch (e) { return { code: 127, out: "", err: (e as Error).message }; }
 }
-const git = async (dir: string, ...a: string[]) => run(["git", ...(await repoGuard(dir)), "-C", dir, ...a]); // R10-11
+const git = async (dir: string, ...a: string[]) => run(["git", ...(await repoGuard(dir)), "-C", dir, ...a], undefined, undefined, literalPaths(a)); // R10-11
 
 export interface WorkState { git: boolean; branch: string | null; dirty: number; busy: string | null }
 /** Version control, branch, uncommitted entries, and an operation in progress (merge, rebase, …). */

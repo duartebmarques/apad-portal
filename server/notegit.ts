@@ -1,7 +1,8 @@
 // The git calls of everything APAD keeps in the private repository (D101: notes; more uses share them): no prompts, no
-// hooks, the token only as a github.com header in this one process's environment (gitEnv), never in argv or a
-// repository's config; every call has an end. Same code on Linux and Windows.
+// hooks, a file name never read as a pattern (gitsafe.literalPaths), the token only as a github.com header in this one
+// process's environment (gitEnv), never in argv or a repository's config; every call has an end. Same code on Linux and Windows.
 import { gitEnv, SAFE_GIT } from "./integrate";
+import { literalPaths } from "./gitsafe";
 import { killTree } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
@@ -17,7 +18,7 @@ const stallS = () => Number(testSwitch("APAD_TEST_NOTES_STALL_S")) || NET_STALL_
 function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string> }, net: boolean) {
   const env = gitEnv(o.token);
   if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=${Math.ceil(NET_STALL_S / 15)}`;
-  Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...(o.env ?? {}) });
+  Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...literalPaths(args), ...(o.env ?? {}) });
   const argv = [...(c.git ?? ["git"]), "-C", cwd, ...SAFE_GIT, "-c", "credential.interactive=never", "-c", "core.askPass=", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
     ...(net ? ["-c", "http.lowSpeedLimit=1", "-c", `http.lowSpeedTime=${NET_STALL_S}`, "-c", "maintenance.auto=false"] : []), ...args];
   return { argv, env };

@@ -7,6 +7,7 @@ Session names can be read in full on a phone, and Esc works again in Git Bash pr
 ### Fixed
 - **Names on a phone's start page.** The name of a closed session was cut off beside its two buttons; it now stands on its own line, with the buttons below.
 - On Windows 11 (24H2), Esc works again in a session whose command is a Git Bash program after the terminal changed its size.
+- **Private notes:** a note with square brackets in its name could take another note along when it was sent, also one that is held back because it looks like it holds a password. Names are now taken exactly as they are.
 
 ### After updating
 - Nothing to do.
