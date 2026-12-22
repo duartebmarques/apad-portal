@@ -17,7 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
-import { guardEnv, NO_HOOKS, parseZ, REFUSE, repoGuardBasis, sameBasis } from "./gitsafe";
+import { guardEnv, literalPaths, NO_HOOKS, parseZ, REFUSE, repoGuardBasis, sameBasis } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
@@ -198,7 +198,7 @@ async function guardOf(dir: string): Promise<string[]> {
   const ask = repoGuardBasis(dir).then(({ args, basis }) => ({ args, same: () => sameBasis(basis) })); guards.set(dir, ask);
   return (await ask).args;
 }
-async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: limit(30_000), input }); }
+async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv({ ...literalPaths(args), ...extra }), timeout: limit(30_000), input }); }
 /** Paths for git's standard input (`-z --stdin`), and its answer of that form. */
 const zIn = (paths: string[]) => paths.map((p) => `${p}\0`).join(""), zOut = (out: string) => out.split("\0").filter(Boolean);
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;

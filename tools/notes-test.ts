@@ -158,6 +158,14 @@ try {
   const miss = wantOut.filter(([f, re]) => !all(y12).split(" | ").some((l) => l.includes(`left out — ${f}:`) && re.test(l)) || tree.includes(f.replace(/\/$/, "/x.md")));
   check(`upload checks: a secret-shaped line, this folder's own secret, a 2 MB file, a nested repository${linkMade ? ", a link" : ""}${WIN ? "" : ", a name Windows cannot hold, two names differing by case"} → each left out and named; the rest is sent (CRLF kept)`,
     y12.ok && !miss.length && tree.includes("ok.md") && !all(y12).includes(secret) && !all(y12).includes(own) && Buffer.from(Bun.spawnSync(["git", "-C", NB, "show", `${BR}:ok.md`], { stdout: "pipe" }).stdout).equals(Buffer.from("fine\r\n")), `${JSON.stringify(miss)} ${all(y12)}`);
+  { // a note's name is that name, never a pattern: `plan[12].md` also matches `plan1.md`, which is left out
+    const sha = remoteSha(), key = ["sk", "ant", "oat01", "Q7".repeat(24)].join("-"); writeFileSync(join(M1, "plan[12].md"), "fine\n"); writeFileSync(join(M1, "plan1.md"), `${key}\n`); writeFileSync(join(M1, "old[12].md"), "o\n"); writeFileSync(join(M1, "old1.md"), "stays\n");
+    const p1 = await N.sync(A1), t1 = G(NB, "ls-tree", "-r", "--name-only", BR).out.split("\n"), rec = G(M1, "ls-tree", "-r", "--name-only", "HEAD").out.split("\n");
+    check("a note with brackets in its name is sent alone: a left-out note that the name would match as a pattern is neither sent nor recorded", p1.ok && remoteSha() !== sha && t1.includes("plan[12].md") && !t1.includes("plan1.md") && !rec.includes("plan1.md") && /left out — plan1\.md: looks like a secret/.test(all(p1)), `${t1} ${all(p1).replaceAll(key, "<key>")}`);
+    rmSync(join(M1, "old[12].md")); await N.sync(A1); const t2 = G(NB, "ls-tree", "-r", "--name-only", BR).out.split("\n");
+    check("deleting a note with brackets in its name deletes only that one on GitHub", !t2.includes("old[12].md") && t2.includes("old1.md"), String(t2));
+    for (const f of ["plan[12].md", "plan1.md", "old1.md"]) rmSync(join(M1, f));
+  }
   const st = N.status(A1);
   check("status: names the branch, the repository and each file left out", st.ok && /branch p\/test-owner--apad, repository test-owner\/apad-private-notes/.test(st.lines.join("\n")) && /left out — big\.md/.test(st.lines.join("\n")), st.lines.join(" | "));
   for (const f of ["s1.md", "s2.md", "big.md", "link.md", "a:b.md", "A.md", "a.md"]) rmSync(join(M1, f), { force: true }); rmSync(join(M1, "nested"), { recursive: true, force: true });

@@ -10,7 +10,7 @@ import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
 import { pythonArgv, replaceFile } from "./os";
-import { repoGuard } from "./gitsafe";
+import { literalPaths, repoGuard } from "./gitsafe";
 import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
 
@@ -31,7 +31,7 @@ async function sh(argv: string[], opts: { cwd?: string; timeout?: number; input?
 const guardFor = async (cwd: string) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd); };
 const FETCH_ENV = (): Record<string, string> => ({ GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
   ...(process.env.GIT_SSH_COMMAND || process.env.GIT_SSH ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=5" }) });
-const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: limit(10000) });
+const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: limit(10000), env: literalPaths(a) });
 
 // ---------------- managed projects ----------------
 export interface Proj { name: string; path: string }
@@ -643,7 +643,7 @@ export async function bump(pb = playbookDir()) {
   // D104: APAD's own generated agent types follow the playbook in the same commit
   const ag = await import("./agents"), paths = [sub];
   if (samePath(sup, APAD_DIR)) for (const l of ag.writeAgents(sup, pb).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
-  const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000) });
+  const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
   if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${c.err.trim().split("\n")[0] || c.out.trim()}` }; }
   return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready` };
 }

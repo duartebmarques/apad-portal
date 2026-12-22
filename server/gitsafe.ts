@@ -22,6 +22,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { WIN } from "./os";
 
+/** The environment of a git call that names files: a name is that name, never a pattern (git reads `[ ] * ?` and a leading
+ *  `:` as one, so `plan[12].md` also means `plan1.md`). check-ignore refuses the switch and takes names as they are; stash
+ *  passes a pattern of its own to git clean. */
+export const literalPaths = (args: string[]): Record<string, string> => (args[0] === "check-ignore" || args[0] === "stash" ? {} : { GIT_LITERAL_PATHSPECS: "1" });
 export const NO_HOOKS = WIN ? "NUL" : "/dev/null"; // a hooks path that is not a folder: no hook ever runs
 /** Only the https, http, ssh and file transports (file: local folders, which git allows when a user asks for them;
  *  plain http carries no token: APAD gives it only to https://github.com/). */
