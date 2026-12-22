@@ -2,11 +2,14 @@
 // hooks, the token only as a github.com header in this one process's environment (gitEnv), never in argv or a
 // repository's config; every call has an end. Same code on Linux and Windows.
 import { gitEnv, SAFE_GIT } from "./integrate";
-import { killTree } from "./os";
+import { mkdirSync, readFileSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { bornMark, killTree, stillRuns, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
-export interface GitCtx { git?: string[] }
+export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard) */ pre?: string[] }
 export interface G { code: number; out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
 /** Every git call has an end. Local calls: LOCAL_MAX_MS. Network calls (ls-remote, fetch, push, clone; any transport,
  *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
@@ -19,7 +22,7 @@ function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; en
   if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=${Math.ceil(NET_STALL_S / 15)}`;
   Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...(o.env ?? {}) });
   const argv = [...(c.git ?? ["git"]), "-C", cwd, ...SAFE_GIT, "-c", "credential.interactive=never", "-c", "core.askPass=", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
-    ...(net ? ["-c", "http.lowSpeedLimit=1", "-c", `http.lowSpeedTime=${NET_STALL_S}`, "-c", "maintenance.auto=false"] : []), ...args];
+    ...(net ? ["-c", "http.lowSpeedLimit=1", "-c", `http.lowSpeedTime=${NET_STALL_S}`, "-c", "maintenance.auto=false"] : []), ...(c.pre ?? []), ...args];
   return { argv, env };
 }
 const silentWhy = (cmd: string, code: number, s: number, signal?: string | null) => signal ? `git ${cmd} was ended by ${signal} after ${s} s`
@@ -57,3 +60,34 @@ export async function runGitNet(c: GitCtx, cwd: string, args: string[], o: { tok
 }
 const lastLine = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 200) ?? "";
 
+// ---------------- one APAD at a time in a repository ----------------
+export type Lock = { release: () => void } | "busy" | { error: string };
+/** The lock of a repository APAD writes: the folder `<git folder>/apad-notes.lock` with its owner in it (process and its
+ *  mark). It is made aside and renamed into place, so it is never seen without an owner (every file system APAD runs
+ *  from has that, unlike a link). One whose owner no longer runs is taken over, and what a git ended half-way left
+ *  locked is freed. An older APAD does not know it: git's own locks still hold there. */
+export function takeLock(gitDir: string, branch = ""): Lock {
+  const at = join(gitDir, "apad-notes.lock"), token = randomBytes(8).toString("hex"), mine = `${at}.${token}`;
+  const owner = (d: string): { pid?: number; born?: string; token?: string } => { try { return JSON.parse(readFileSync(join(d, "owner"), "utf8")) ?? {}; } catch { return {}; } };
+  const drop = (d: string) => { try { rmSync(d, { recursive: true, force: true }); } catch {} };
+  try { mkdirSync(mine); writeFileSync(join(mine, "owner"), JSON.stringify({ pid: process.pid, born: bornMark(process.pid), token })); }
+  catch (e) { drop(mine); return { error: (e as Error).message }; }
+  let why = "", took = false;
+  for (let i = 0; i < 20; i++) {
+    try {
+      renameSync(mine, at);
+      if (took) for (const f of ["index", "HEAD", "config", "packed-refs", ...(branch ? [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`] : [])]) try { rmSync(join(gitDir, `${f}.lock`), { force: true }); } catch {}
+      return { release: () => { if (owner(at).token !== token) return; try { renameSync(at, mine); drop(mine); } catch { drop(at); } } }; // aside first: never seen half removed
+    } catch (e) { why = (e as Error).message; }
+    if (!existsSync(at)) { if (WIN) Bun.sleepSync(25); continue; } // released meanwhile, or Windows still holds the name
+    const o = owner(at);
+    if (o.pid && stillRuns(o.pid, o.born)) { drop(mine); return "busy"; }
+    if (!o.token && !existsSync(at)) continue;
+    // its owner is gone: moved aside; when another APAD took it over in between, that one's lock is put back
+    const old = `${mine}.old`;
+    try { renameSync(at, old); } catch { continue; }
+    if (owner(old).token !== o.token) { try { renameSync(old, at); } catch { drop(old); } continue; }
+    drop(old); took = true;
+  }
+  drop(mine); return { error: why };
+}

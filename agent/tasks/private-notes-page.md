@@ -18,6 +18,7 @@ Done when:
 
 ## Log
 - Design settled (below). Defaults taken: the yes is asked once per project on each device; projects without a git address stay left out with the reason; sessions are told to keep notes once private notes are on.
+- Step 1 done (branch work/notes-engine). Differs from the design: the lock is a folder with its owner in it, not a file (a file can be seen before its owner is written, and not every file system has links); a sync fetches before it records (the other devices' ignore list must be known first); found besides: git replaces an ignored file with a received one without a word, now refused.
 - Next: step 1 (branch work/notes-engine) beside step 5 (branch work/notes-page).
 
 ## Design: Private notes in the portal (D101, phase 2)

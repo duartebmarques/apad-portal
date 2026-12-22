@@ -1,6 +1,6 @@
 // D101 GitHub for the private notes: who am I, find or create the notes repository, is it (still) private.
 // Sign-in: the settings' GitHub token (APAD menu → Sign-in & secrets), else the GitHub CLI's own login (`gh auth token`),
-// the lookup of release.ts; the notes commands pass no settings token (the GitHub CLI only). The token
+// the lookup of release.ts; the developer notes commands pass no settings token (the GitHub CLI only). The token
 // goes only into the Authorization header to the API origin — never into argv, a log, an answer or a session.
 // Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
 import { limit, testSwitch } from "./testswitch";
@@ -84,9 +84,9 @@ export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO): P
   return { state: "local", why: reason(c, `creating ${owner}/${name}`), status: statusOf(c) };
 }
 /** Is the repository still private? (sync asks before it sends anything) */
-export async function stillPrivate(a: Auth, owner: string, name: string): Promise<{ ok: true; private: boolean } | { ok: false; why: string }> {
+export async function stillPrivate(a: Auth, owner: string, name: string): Promise<{ ok: true; private: boolean } | { ok: false; why: string; status?: number }> {
   const g = await getRepo(a, owner, name);
   if (!g.ok) return g;
-  if (!g.repo) return { ok: false, why: `GitHub has no repository ${owner}/${name} that this sign-in can open.` };
+  if (!g.repo) return { ok: false, why: `GitHub has no repository ${owner}/${name} that this sign-in can open.`, status: 404 };
   return { ok: true, private: g.repo.private };
 }

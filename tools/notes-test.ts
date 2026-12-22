@@ -1,4 +1,4 @@
-// bun tools/notes-test.ts [-v] — D101 private notes (server/notes.ts, server/github.ts), both systems, headless, no
+// bun tools/notes-test.ts [-v] [--older DIR] — D101 private notes (server/notes.ts, server/github.ts), both systems, headless, no
 // network: GitHub's API is the local stand-in (tools/github-standin.ts via APAD_TEST_GITHUB_API), its git side local
 // bare repositories (APAD_TEST_GITHUB_BASE), the GitHub CLI a stand-in printing a fake token. Two "devices" = two
 // development folders on this computer. Cases: find or create (none → created private with the description and the
@@ -6,13 +6,15 @@
 // used; "name exists" → looked up again; 401/403/no answer → this computer only, one line; public → refused); init
 // keeps every byte and a second init changes nothing; sync both ways, union of log.md, a conflict stops with nothing
 // changed or sent, a file changed during the sync is not overwritten; the upload checks; CRLF bytes kept; the token in
-// no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request. One line per check.
+// no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request; the engine's guards
+// (engineChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
+// this one work in the same folders and the same repository (olderChecks). One line per check.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
-import { quietNetSelf } from "../server/os";
+import { bornMark, quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
@@ -129,8 +131,8 @@ try {
   const r0 = remoteSha(), h2 = G(M2, "rev-parse", "HEAD").out, s2 = snap(M2);
   writeFileSync(join(M2, "shared.md"), "version two\n"); const s2b = snap(M2);
   const y8 = await N.sync(A2);
-  check("sync: both edit one file → the sync stops and says so; this device's files, branch and index unchanged; nothing sent",
-    y7.ok && !y8.ok && /changed here and on another device \(shared\.md\)/.test(all(y8)) && /nothing was changed here and nothing was sent/.test(all(y8)) && remoteSha() === r0 && G(M2, "rev-parse", "HEAD").out === h2
+  check("sync: both edit one file → the sync stops and says so; this device's files unchanged, its version recorded here on the last commit; nothing sent",
+    y7.ok && !y8.ok && /changed here and on another device \(shared\.md\)/.test(all(y8)) && /nothing was changed here and nothing was sent/.test(all(y8)) && remoteSha() === r0 && G(M2, "rev-parse", "HEAD~1").out === h2 && G(M2, "show", "HEAD:shared.md").out === "version two"
       && JSON.stringify(snap(M2)) === JSON.stringify(s2b) && G(M2, "diff", "--cached", "--quiet").code === 0 && s2["shared.md"] !== s2b["shared.md"], all(y8));
   writeFileSync(join(M2, "shared.md"), "version one\n"); const y9 = await N.sync(A2);
   check("sync: after keeping one version, the next sync goes through", y9.ok, all(y9));
@@ -167,6 +169,9 @@ try {
   { const prev = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API; process.env.APAD_NO_FETCH = "1"; const n0 = gh.seen.length;
     const y14 = await N.sync(A1); delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = prev;
     check("a test run (APAD_NO_FETCH, no stand-in) asks GitHub nothing; the notes are recorded here only", y14.ok && gh.seen.length === n0 && /this computer only/.test(all(y14)) && remoteSha() === r2, all(y14)); }
+
+  await engineChecks(A1.apad, own);
+  const older = process.argv.indexOf("--older"); if (older > 0) await olderChecks(await import(join(resolve(process.argv[older + 1]), "server", "notes.ts")));
 
   // ---- find or create: the other answers ----
   const fresh = async (login: string, setup: () => void) => { gh.setLogin(login); setup(); const c = dev(`F-${login}`); const r = await N.init(c, { id: `${login}--x`, addresses: [`${login}/x`] }); return { r, c }; };
@@ -205,6 +210,129 @@ try {
 finally {
   gh.stop();
   for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
+}
+/** The engine's guards, each in a project of its own in the same repository. Device names are invented. `apadDir`,
+ *  `ownSecret`: an APAD folder whose settings hold that secret. */
+async function engineChecks(apadDir: string, ownSecret: string) {
+  /** a git that behaves differently for one command (`body` sees `a`, the arguments) */
+  const gitThat = (name: string, body: string) => { const f = join(base, `git-${name}.ts`); writeFileSync(f, `const a = process.argv.slice(2);\n${body}\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`); return [process.execPath, f]; };
+  const put = (d: string, files: Record<string, string>) => { for (const [f, t] of Object.entries(files)) { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
+  const tip = (id: string) => G(NB, "rev-parse", "--verify", "--quiet", `p/${id}`).out, there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out;
+  const at = (id: string) => ({ id, addresses: [id.replace("--", "/")] });
+  const two = (n: string) => { const x = dev(`${n}-desk`), y = dev(`${n}-pocket`); put(mountOf(x), { ".here": "desk\n" }); put(mountOf(y), { ".here": "pocket\n" }); return { x, y, X: mountOf(x), Y: mountOf(y), id: `ann--${n}` }; };
+  const s = (r: any) => `${r.state} ${JSON.stringify(r.trouble)} ${all(r)}`;
+
+  { // a second device's own version
+    const { x, y, X, Y, id } = two("differs"), ignore = "big/\n" + N.IGNORE;
+    put(X, { "next.md": "from desk\n", ".gitignore": ignore }); await N.init(x, at(id)); await N.sync(x); const t0 = tip(id);
+    put(Y, { "next.md": "from pocket\n", "only.md": "pocket's own\n", "big/x.md": "large\n" });
+    const i: any = await N.init(y, at(id)), r: any = await N.sync(y), blob = (d: string, rev: string) => G(d, "rev-parse", `${rev}:next.md`).out;
+    check("a second device whose note differs from the one on GitHub is asked, by init and by sync: both versions named, GitHub's and this device's unchanged",
+      !!t0 && tip(id) === t0 && there(id, "next.md") === "from desk" && read(join(Y, "next.md")) === "from pocket\n" && i.state === "choose" && !r.ok && r.state === "choose" && r.choose.length === 1 && r.choose[0].note === "next.md"
+        && r.choose[0].here === blob(Y, "HEAD") && r.choose[0].other === blob(X, "HEAD") && r.choose[0].base === "", `${s(i)} || ${s(r)} ${JSON.stringify(r.choose)}`);
+    put(Y, { "next.md": "from desk\n" }); const r2: any = await N.sync(y), r3: any = await N.sync(x);
+    check("after the choice both devices have the same notes, and the version not kept stays in the history; the other device's list of ignored files replaced only APAD's own template",
+      r2.ok && r2.state === "synced" && r3.ok && read(join(X, "only.md")) === "pocket's own\n" && read(join(Y, ".gitignore")) === ignore && !there(id, "big/x.md") && G(NB, "log", "-p", "--format=", `p/${id}`, "--", "next.md").out.includes("from pocket"), `${s(r2)} || ${s(r3)}`);
+  }
+  { // recorded before the first contact
+    const { x, y, X, Y, id } = two("apart");
+    for (const [c, M, n] of [[x, X, "desk"], [y, Y, "pocket"]] as const) { put(M, { [`${n}.md`]: `${n}\n`, "log.md": `both\n${n} line\n` }); await N.init({ ...c, gh: null }, at(id)); await N.sync({ ...c, gh: null }); }
+    const apart = G(X, "rev-parse", "HEAD").code === 0 && G(Y, "rev-parse", "HEAD").code === 0;
+    await N.init(x, at(id)); const r1: any = await N.sync(x); await N.init(y, at(id)); const r2: any = await N.sync(y), r3: any = await N.sync(x);
+    check("two devices that recorded notes before their first contact with GitHub join: every note on both, log.md with both devices' lines",
+      apart && r1.ok && r2.ok && r3.ok && [X, Y].every((M) => read(join(M, "desk.md")) === "desk\n" && read(join(M, "pocket.md")) === "pocket\n" && ["desk line", "pocket line"].every((l) => read(join(M, "log.md")).includes(l))) && G(X, "rev-parse", "HEAD").out === G(Y, "rev-parse", "HEAD").out, `${s(r1)} || ${s(r2)} || ${s(r3)}`);
+  }
+  { // another device writes main between this one's fetch and push
+    const store = join(base, "main-store"), c = { ...dev("main-desk"), store }, flag = join(base, "main-once"), other = join(base, "main-other"); Bun.spawnSync(["git", "clone", "-q", "-b", "main", NB, other], { windowsHide: true } as any);
+    const race = gitThat("race", `if (a.includes("push") && a.at(-1).endsWith("main") && !require("node:fs").existsSync(${JSON.stringify(flag)})) {
+  require("node:fs").writeFileSync(${JSON.stringify(flag)}, ""); const o = ${JSON.stringify(other)}; const g = (...x) => Bun.spawnSync(["git", "-C", o, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...x], { windowsHide: true });
+  g("commit", "-q", "--allow-empty", "-m", "faster"); g("push", "-q", "origin", "HEAD:main"); }`);
+    const r1 = await N.init({ ...c, git: race }, at("ann--main-one")), r2 = await N.init({ ...dev("main-second"), store }, at("ann--main-two"));
+    const on = (id: string) => G(NB, "cat-file", "-e", `main:projects/${id}.json`).code === 0;
+    check("a push to main that another device was faster with is done again on the newer version; the next registration goes through too", existsSync(flag) && r1.ok && r2.ok && /registered ann--main-one/.test(all(r1)) && on("ann--main-one") && on("ann--main-two") && G(NB, "log", "--format=%s", "main").out.includes("faster"), `${all(r1)} || ${all(r2)}`);
+    // the clone as a refused push left it: a commit of its own beside GitHub's newer ones
+    const reg = join(store, "main"); put(reg, { "projects/ann--main-three.json": '{"addresses":["ann/main-three"]}\n' }); G(reg, "add", "-A"); G(reg, "commit", "-q", "-m", "never sent");
+    G(other, "pull", "-q", "--ff-only"); G(other, "commit", "-q", "--allow-empty", "-m", "newer"); G(other, "push", "-q", "origin", "HEAD:main");
+    const r3 = await N.init(c, at("ann--main-one"));
+    check("a main left with an unsent commit beside newer ones is set right, and what that commit registered is sent after all", r3.ok && !/could not be sent/.test(all(r3)) && on("ann--main-three") && G(NB, "log", "--format=%s", "main").out.includes("newer") && G(reg, "rev-parse", "HEAD").out === G(NB, "rev-parse", "main").out, all(r3));
+  }
+  { // a git that cannot do the merge
+    const { x, y, X, Y, id } = two("oldgit"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id));
+    put(X, { "a.md": "a2\n" }); await N.sync(x); put(Y, { "b.md": "b\n" }); const t0 = tip(id);
+    const r: any = await N.sync({ ...y, git: gitThat("129", `if (a.includes("merge-tree")) { console.error("usage: git merge-tree"); process.exit(129); }`) });
+    check("a git that fails to combine the notes (129) is named as that, never as a note changed on both sides; nothing is sent", !r.ok && r.trouble?.kind === "git" && !r.choose?.length && !/changed here and on another device/.test(all(r)) && tip(id) === t0 && read(join(Y, "b.md")) === "b\n", s(r));
+    const r2: any = await N.sync(y); check("the next sync with a working git goes through", r2.ok && r2.state === "synced" && r2.sent === 1 && r2.received === 1 && there(id, "b.md") === "b", `${s(r2)} ${r2.sent} ${r2.received}`);
+  }
+  { // the lock
+    const { x, X, id } = two("lock"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); await N.sync(x);
+    const lock = join(X, ".git", "apad-notes.lock"), hold = (pid: number, born: string) => put(lock, { owner: JSON.stringify({ pid, born, token: "t" }) });
+    hold(process.pid, bornMark(process.pid)); put(X, { "a.md": "a2\n" }); const t0 = tip(id), h0 = G(X, "rev-parse", "HEAD").out, ix = readFileSync(join(X, ".git", "index")).toString("base64");
+    const r: any = await N.sync(x), i: any = await N.init(x, at(id));
+    check("while another APAD works in the folder, sync and init do nothing and say so", !r.ok && r.state === "busy" && i.state === "busy" && tip(id) === t0 && G(X, "rev-parse", "HEAD").out === h0 && readFileSync(join(X, ".git", "index")).toString("base64") === ix, `${s(r)} || ${s(i)}`);
+    const dead = Bun.spawnSync([process.execPath, "-e", ""], { windowsHide: true } as any).pid; hold(dead, "ended"); put(X, { ".git/index.lock": "" });
+    const r2: any = await N.sync(x);
+    check("a lock whose owner ended is taken over, with what its git left locked; afterwards no lock is left", r2.ok && there(id, "a.md") === "a2" && !readdirSync(join(X, ".git")).some((f) => /lock/.test(f)), `${s(r2)} ${readdirSync(join(X, ".git"))}`);
+  }
+  { // all notes gone
+    const { x, X, id } = two("gone"); put(X, { "a.md": "a\n", "b/c.md": "c\n" }); await N.init(x, at(id)); await N.sync(x); const t0 = tip(id);
+    for (const f of readdirSync(X)) if (f !== ".git") rmSync(join(X, f), { recursive: true, force: true });
+    const r: any = await N.sync(x);
+    check("all notes gone from the folder (a cleanup): they come back and no deletion is sent", r.ok && r.back === 2 && read(join(X, "a.md")) === "a\n" && read(join(X, "b", "c.md")) === "c\n" && tip(id) === t0, `${s(r)} ${r.back}`);
+    rmSync(join(X, "a.md"), { force: true }); const r2: any = await N.sync(x); const one = !there(id, "a.md") && there(id, "b/c.md") === "c";
+    rmSync(join(X, "b", "c.md"), { force: true }); const r3: any = await N.sync(x);
+    check("a note deleted by itself is deleted on GitHub too, also the last one", r2.ok && one && r3.ok && !r3.back && !there(id, "b/c.md") && !existsSync(join(X, "b", "c.md")), `${s(r2)} || ${s(r3)}`);
+    put(X, { "m.md": "m\n", "n.md": "n\n" }); await N.sync(x); for (const f of ["m.md", "n.md"]) { put(X, { [`old/${f}`]: read(join(X, f)) }); rmSync(join(X, f)); }
+    const r4: any = await N.sync(x); check("notes moved into a folder are moved, not brought back", r4.ok && !r4.back && !existsSync(join(X, "m.md")) && there(id, "old/m.md") === "m" && !there(id, "m.md"), s(r4));
+  }
+  { // files here that git would replace without a word, or that cannot be sent
+    const { x, y, X, Y, id } = two("way"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id));
+    writeFileSync(join(Y, ".git", "info", "exclude"), "mine.md\n"); put(Y, { "mine.md": "kept here\n" }); put(X, { "mine.md": "from desk\n" }); await N.sync(x);
+    const r: any = await N.sync(y);
+    check("a received note never replaces a file here that git ignores", !r.ok && r.state === "held" && String(r.held) === "mine.md" && read(join(Y, "mine.md")) === "kept here\n", s(r));
+    rmSync(join(Y, "mine.md")); await N.sync(y);
+    const key = ["sk", "ant", "oat01", "K9".repeat(24)].join("-"); put(Y, { "a.md": `fine\n${key}\n` }); put(X, { "a.md": "a3\n" }); await N.sync(x); const r2: any = await N.sync(y);
+    check("a note left out here and changed on another device waits, named, with the line of the secret and never its value; nothing is overwritten", r2.state === "held" && String(r2.held) === "a.md" && r2.left[0]?.kind === "secret" && r2.left[0]?.line === 2 && read(join(Y, "a.md")).includes(key) && !JSON.stringify(r2).includes(key), `${r2.state} ${r2.held} ${JSON.stringify(r2.left?.map((l: any) => [l.kind, l.line]))}`);
+  }
+  { // git settings a project's folder brings
+    const { x, X, id } = two("settings"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); const ran = join(base, "filter-ran"), prog = join(base, "filter.ts"); writeFileSync(prog, `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "x"); process.stdout.write(require("node:fs").readFileSync(0));`);
+    G(X, "config", "filter.x.clean", `"${process.execPath.replaceAll("\\", "/")}" "${prog.replaceAll("\\", "/")}"`); writeFileSync(join(X, ".git", "info", "attributes"), "*.md filter=x\n");
+    const r: any = await N.sync(x); check("a program named by the notes folder's own git settings is never started", r.ok && there(id, "a.md") === "a" && !existsSync(ran), s(r));
+    const away = join(base, "away"), t0 = tip(id), AB = join(away, "test-owner", "apad-private-notes.git"); mkdirSync(AB, { recursive: true }); G(AB, "init", "-q", "--bare");
+    G(X, "config", `url.${away}.insteadOf`, GB); put(X, { "a.md": "a2\n" }); const r2: any = await N.sync(x);
+    check("a setting there that would send the notes to another address stops the sending; the notes are recorded here", r2.state === "waiting" && r2.trouble?.kind === "git" && !G(AB, "for-each-ref").out && tip(id) === t0 && G(X, "show", "HEAD:a.md").out === "a2", s(r2));
+    G(X, "config", "--unset", `url.${away}.insteadOf`); G(X, "remote", "set-url", "origin", AB); const r3: any = await N.sync(x);
+    check("the notes go to the repository that was asked to be private, whatever address the folder names as its origin", r3.ok && there(id, "a.md") === "a2" && !G(AB, "for-each-ref").out, s(r3));
+  }
+  { // an ordinary project beside APAD, signed in with the settings' token
+    const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");
+    mkdirSync(project); G(project, "init", "-q"); G(project, "remote", "add", "origin", "https://github.com/ann/website.git"); put(M, { "plan.md": "plan\n", "keys.md": `x\n\n${ownSecret}\n` });
+    const c: any = { apad: apadDir, project, store: join(base, "engine-store"), token, gh: null }, n0 = gh.seen.length, i: any = await N.init(c), r: any = await N.sync(c), used = gh.seen.slice(n0).filter((q) => q.host === "api");
+    check("another project's notes: named by its own address, signed in with the settings' token, this APAD's secrets found in them, no README written; the result counts the notes",
+      i.ok && r.ok && r.state === "synced" && there(id, "plan.md") === "plan" && !there(id, "keys.md") && r.notes === 1 && r.bytes === 5 && r.sent === 1 && r.left[0]?.path === "keys.md" && r.left[0]?.line === 3 && !existsSync(join(M, "README.md")) && used.length > 0 && used.every((q) => q.auth === `Bearer ${token}`), `${s(i)} || ${s(r)}`);
+    const rp = gh.repos.get("test-owner/apad-private-notes")!, kinds: string[] = [], kind = async (k: any = c) => kinds.push(((await N.sync(k)) as any).trouble?.kind);
+    rp.private = false; await kind(); rp.private = true; for (const m of ["401", "403"] as const) { gh.setMode(m); await kind(); gh.setMode("ok"); }
+    await kind({ ...c, token: "" }); gh.repos.delete("test-owner/apad-private-notes"); await kind(); gh.repos.set("test-owner/apad-private-notes", rp);
+    check("public, 401, 403, no sign-in and a repository that is gone are told apart", kinds.join() === "public,signin,right,signin,gone", kinds.join());
+    gh.seen.splice(n0); // judged above: the check of the token's places reads the rest
+  }
+}
+/** An older APAD `O` beside this one `N`: folders made by either are read and written by both, nothing converted. */
+async function olderChecks(O: typeof N) {
+  const at = (id: string) => ({ id, addresses: [id.replace("--", "/")] }), there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out;
+  const w = (d: string, f: string, t: string) => writeFileSync(join(d, f), t);
+  const olderStore = join(base, "older-store"), id = "ann--older", o = dev("older-desk"), n = { ...dev("older-pocket"), store: olderStore }, OM = mountOf(o), NM = mountOf(n); w(OM, ".here", "desk\n"); w(NM, ".here", "pocket\n");
+  w(OM, "log.md", "one\n"); w(OM, "a.md", "a\n"); await O.init(o, at(id)); const r0 = await O.sync(o), c0 = read(join(OM, ".git", "config")), f0 = JSON.stringify(snap(OM)), h0 = G(OM, "rev-parse", "HEAD").out;
+  const r1 = await N.sync(o);
+  check("older: a folder made by the older version is in sync for this one: files, git settings and history unchanged", r0.ok && r1.ok && read(join(OM, ".git", "config")) === c0 && JSON.stringify(snap(OM)) === f0 && G(OM, "rev-parse", "HEAD").out === h0, `${all(r0)} || ${all(r1)}`);
+  w(NM, "b.md", "b\n"); const r2 = await N.init(n, at(id)), r3 = await N.sync(n), r4 = await O.sync(o);
+  check("older: a device with this version joins, and its note reaches the device with the older one", r2.ok && r3.ok && r4.ok && read(join(NM, "a.md")) === "a\n" && read(join(OM, "b.md")) === "b\n", `${all(r2)} || ${all(r3)} || ${all(r4)}`);
+  w(OM, "log.md", "one\nold\n"); await O.sync(o); w(NM, "log.md", "one\nnew\n"); const r5 = await N.sync(n), r6 = await O.sync(o);
+  check("older: both add to log.md and both keep both lines", r5.ok && r6.ok && [OM, NM].every((d) => ["old", "new"].every((l) => read(join(d, "log.md")).includes(l))), `${all(r5)} || ${all(r6)}`);
+  w(OM, "a.md", "old\n"); await O.sync(o); w(NM, "a.md", "new\n"); const r7: any = await N.sync(n), r8 = await O.sync(n), kept = there(id, "a.md") === "old" && read(join(NM, "a.md")) === "new\n";
+  w(NM, "a.md", "old\n"); const r9 = await O.sync(n), r10 = await O.sync(o), r11 = await N.sync(o);
+  check("older: a note this version recorded and left to choose stops the older version in the same folder too; after the choice both go on", r7.state === "choose" && !r8.ok && kept && r9.ok && r10.ok && r11.ok && G(OM, "rev-parse", "HEAD").out === G(NM, "rev-parse", "HEAD").out, `${all(r7)} || ${all(r8)} || ${all(r9)} || ${all(r10)}`);
+  const r12 = await O.init(n, at(id)), r13 = await O.init({ ...dev("older-third"), store: olderStore }, at("ann--older-two")), r14 = await N.init(o, at(id));
+  check("older: either version's clone of main serves the other, and init again changes nothing", r12.ok && r13.ok && r14.ok && !/could not be sent/.test(all(r12) + all(r13) + all(r14)) && G(NB, "cat-file", "-e", "main:projects/ann--older-two.json").code === 0, `${all(r12)} || ${all(r13)} || ${all(r14)}`);
 }
 function k(o: Record<string, string>, f: string) { return f in o; }
 const badN = results.filter((x) => !x).length;
