@@ -9,10 +9,10 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readHook } from "./artifacts";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { hookFault, hookTestFault } from "./hookfault";
 
-const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || 20_000;
+const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000);
 const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Artifacts), with its link to your private GitHub repository.";
 const say = (text: string): never => {
   if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));

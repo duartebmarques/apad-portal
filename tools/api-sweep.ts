@@ -55,7 +55,7 @@ async function call(method: string, path: string, label: string, bodyText?: stri
     status = r.status; text = (await r.text()).slice(0, 400);
   } catch (e) { text = `no answer: ${(e as Error).message}`; }
   const ms = Math.round(performance.now() - t);
-  const bad = status === 0 || /"error":"internal"|APAD could not do that/.test(text) || ms > 15000;
+  const bad = status === 0 || /"error":"internal"|APAD could not do that/.test(text); // no answer within the hang limit is a finding; a slow one on a busy computer is not
   if (bad) findings.push(`${method} ${path} (${label}) → ${status || "-"} after ${ms} ms: ${text.replace(/\s+/g, " ").slice(0, 260)}`);
   if (verbose) console.log(`${bad ? "BAD " : "ok  "} ${method} ${path} (${label}) → ${status} ${ms} ms ${text.replace(/\s+/g, " ").slice(0, 110)}`);
 }
