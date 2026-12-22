@@ -109,6 +109,8 @@ export function inTheWay(e: unknown): { what: string; fix: string } | null {
 }
 /** How every failed update reads: the reason and what to do first; then what is so now. */
 export const notUpdated = (from: string, why: string, next: string) => `${why} ${next}, then choose Retry. ${from && from !== "unknown" ? `Version ${from}` : "The version you had"} still runs; nothing of yours was changed.`;
+/** Files that could not go back yet: why, and what finishes it (every start tries again). */
+export function notBack(e: unknown): string { const way = inTheWay(e); return `${way ? `${way.what} ${way.fix}, then quit` : codeOf(e) === "ENOSPC" ? "The drive APAD is on is full. Delete something you no longer need or empty the trash, then quit" : "APAD does not know why. Quit"} APAD and start it again: it finishes that then.`; }
 /** The sentence for an error of any kind. */
 export function whyNot(from: string, e: unknown): string {
   const way = inTheWay(e); if (way) return notUpdated(from, way.what, way.fix);
@@ -382,15 +384,20 @@ function putBack(apad: string, j: Journal): string {
   const back = () => { try { reverse(apad, j); return null; } catch (e) { return e; } };
   let err = back(); if (err) { sleep(2000); err = back(); }
   const way = inTheWay(err);
+  if (err) { // for the portal, which may come up all the same
+    j.error = `${j.kind === "undo" ? goingBack(j) : "The last update was cut off, and the previous version could not be put back completely yet."} ${notBack(err)}`; j.detail = `Not put back: ${said(err)}`; j.seen = false; try { saveJournal(apad, j); } catch {}
+  }
   if (err) return way
     ? `The last update was cut off, and the previous version could not be put back yet. ${way.what} ${way.fix}, then start APAD again.`
     : `the interrupted update could not be put back yet (${(err as Error).message}); APAD tries again at the next start`;
+  delete j.detail; delete j.error;
   if (j.kind === "undo") { j.state = "undone"; rmSync(join(upd(apad), "previous"), { recursive: true, force: true }); }
   else { j.state = "rolledback"; j.error = notUpdated(j.fromVersion, "The update was cut off before it was finished.", "Leave the computer on"); j.cause = "interrupted"; }
   j.seen = false; saveJournal(apad, j);
   return j.kind === "undo" ? "the interrupted undo was finished" : "the interrupted update was put back";
 }
 
+export const goingBack = (j: Journal) => `Going back to ${j.version && j.version !== "unknown" ? `version ${j.version}` : "the previous version"} did not finish.`;
 type Fail = (msg: string, o: { cause: Journal["cause"]; errno?: string; file?: string; detail?: string }) => Promise<number>;
 const said = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
 export async function run(apad: string): Promise<number> {
@@ -408,12 +415,12 @@ export async function run(apad: string): Promise<number> {
   }
   const U = upd(apad);
   const fail: Fail = async (msg, { cause, errno, file, detail }) => {
-    try { reverse(apad, j); } catch (e) { msg += ` Some files could not be put back yet (${(e as Error).message}); APAD finishes that at its next start.`; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    try { reverse(apad, j); } catch (e) { j.error = `The last update did not go in, and the previous version could not be put back completely yet. ${notBack(e)}`; j.detail = `${detail ?? msg} Not put back: ${said(e)}`; j.seen = false; saveJournal(apad, j); await startServer(apad, j); return 1; }
     j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; j.detail = detail; if (errno) j.errno = errno; j.seen = false; saveJournal(apad, j);
     await startServer(apad, j); return 1;
   };
   if (j.kind === "undo") {
-    try { reverse(apad, j); } catch (e) { const way = inTheWay(e); j.error = way ? `${way.what} ${way.fix}, then quit APAD and start it again: going back is finished then.` : (e as Error).message; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    try { reverse(apad, j); } catch (e) { j.error = `${goingBack(j)} ${notBack(e)}`; j.detail = `Not put back: ${said(e)}`; j.seen = false; saveJournal(apad, j); await startServer(apad, j); return 1; }
     j.state = "undone"; j.seen = false; rmSync(join(U, "previous"), { recursive: true, force: true }); saveJournal(apad, j);
     const l = takeStageLock(apad); if ("release" in l) l.release(); // a lock left by a cut-off stage goes: the version now in place may not know it
     await startServer(apad, j); return 0;

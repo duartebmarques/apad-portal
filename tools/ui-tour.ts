@@ -72,7 +72,7 @@ for (const d of [pbDir, pbPlain]) cpSync(join(APAD_DIR, "agentic-pipeline-playbo
   g("init", "-q"); g("config", "user.name", "Sample User"); g("config", "user.email", "sample@example.invalid"); g("add", "-A"); g("commit", "-qm", "playbook"); }
 mkdirSync(join(tmp, "drives", "USB STICK"), { recursive: true }); // a stand-in removable drive: never this computer's own in a shot
 const env = { ...process.env, APAD_TEST_RC: "on", APAD_TEST_COPY_PLACES: join(tmp, "drives"), APAD_NO_FETCH: "1", APAD_TEST_GITHUB_API: "http://127.0.0.1:9", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NATIVE_GAP_MS: "0", APAD_NATIVE_TICK_MS: "500",
-  APAD_PLAYBOOK_DIR: pbDir, HOME: home, ...(WIN ? { USERPROFILE: home } : {}), GH_CONFIG_DIR: join(tmp, "gh"), GH_HOST: "github.invalid" } as Record<string, string>;
+  APAD_PLAYBOOK_DIR: pbDir, HOME: home, ...(WIN ? { USERPROFILE: home } : {}), GH_TELEMETRY: "false", GH_CONFIG_DIR: join(tmp, "gh"), GH_HOST: "github.invalid" } as Record<string, string>;
 // no GitHub sign-in but the tour's own (D120's copies are sent only with one): never this computer's GitHub CLI login,
 // which `gh auth token` finds by these variables, in its configuration folder (on Windows under %AppData%) or in the
 // system's keyring for its default host (here a host that does not exist)

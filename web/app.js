@@ -1066,7 +1066,8 @@
       const cutList = lastSessions.filter((s) => s.state === "interrupted" && Date.parse(s.endedAt) >= Date.parse(u.at)), cut = cutList.length, can = cutList.filter((s) => s.canResume).length;
       // "resume" only where the list offers it: a session without a conversation yet has nothing to go on with
       const paused = !cut ? "" : ` ${cut} session${cut > 1 ? "s were" : " was"} ${can ? "paused" : "closed"}; ` + (!can ? `${cut > 1 ? "they" : "it"} had no conversation yet.` : can === cut ? `resume ${cut > 1 ? "them" : "it"} from the list of sessions.` : `${can} of them can be resumed from the list of sessions.`);
-      if (u.state === "done") x = { head: "Update done", kind: "ok", html: `APAD is now version ${esc(u.version)}.${paused}${u.canUndo ? ` <b>Undo last update</b> brings ${esc(verName(u.fromVersion) || "the previous version")} back and restarts APAD again.` : ""}`, actions: [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])] };
+      if (u.stuck) x = { head: u.kind === "undo" ? "Undo did not finish" : "Update did not finish", kind: "bad", html: esc(u.error) + paused, actions: [ok] };
+      else if (u.state === "done") x = { head: "Update done", kind: "ok", html: `APAD is now version ${esc(u.version)}.${paused}${u.canUndo ? ` <b>Undo last update</b> brings ${esc(verName(u.fromVersion) || "the previous version")} back and restarts APAD again.` : ""}`, actions: [ok, ...(u.canUndo ? [{ label: "Undo last update", quiet: true, run: () => updateCoreGo("undo") }] : [])] };
       else if (u.state === "undone") x = { head: "Update undone", kind: "ok", html: `APAD is back on version ${esc(u.version)}. Nothing else was changed.${paused}`, actions: [ok] };
       else x = { head: "Update did not go in", kind: "bad", html: esc(updWhy(u.error, u.retry) || "The previous version still runs; nothing of yours was changed.") + paused, actions: [...(u.retry ? [{ label: "Retry", run: () => updateCoreGo("apply") }] : []), ok] };
     }
@@ -2895,8 +2896,8 @@
       $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = stagedText(c);
       $("upd-undo").hidden = !c.canUndo; 
       // the last update did not go in: said here until one does, also after the note's OK (D60)
-      const failed = c.last && c.last.state === "rolledback", again = failed && c.staged && c.staged.id === (c.last.stagedId || undefined);
-      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${updWhy(c.last.error, again)}`; $("nav-update").textContent = "the last update did not go in"; }
+      const failed = c.last && (c.last.state === "rolledback" || !!c.interrupted), again = failed && !c.interrupted && c.staged && c.staged.id === (c.last.stagedId || undefined);
+      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (c.interrupted) { $("upd-failed-text").textContent = c.interrupted; $("nav-update").textContent = "the last update did not finish"; } else if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${updWhy(c.last.error, again)}`; $("nav-update").textContent = "the last update did not go in"; }
       const go = c.staged && !nothingToDo(c.staged); $("upd-apply").hidden = !go || !!again; $("updf-go").hidden = !go; if (go) $("upd-apply").textContent = $("updf-go").textContent = goLabel(c.staged);
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");

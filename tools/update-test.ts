@@ -76,7 +76,7 @@ function newer(name: string, version: string, edit: (d: string) => void): string
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
   XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
   APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_RUNTIME_KEEP: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_SWAP_RETRY_MS: "1500", APAD_TEST_STAGE_WAIT_MS: "8000", APAD_TEST_SWAP_LOCKFILE: lockFile, APAD_TEST_SWAP_CUTFILE: join(base, "cut.txt"),
-  APAD_TEST_GITHUB_API: gh.url, GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
+  APAD_TEST_GITHUB_API: gh.url, GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh-not-signed-in") };
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: 60000 }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
@@ -295,7 +295,20 @@ try {
     check("the swap waits for the folder's own server too: one still running → nothing changed, said plainly (its pid file kept)", rc === 1 && jj.state === "rolledback" && /Another APAD of this folder was still running/.test(jj.error) && read(join(st, "apad.pid")).trim() === String(live.pid), JSON.stringify(jj)); }
 
   // ---- cut off half-way → the next double-click / start puts it back ----
-  const ok6 = await restartVia("/api/update/undo", "undone");
+  { // an undo that a held file stops half-way: the portal says why until it is answered, and the next start finishes it
+    writeFileSync(lockFile, "web/index.html"); const p0 = pidNow();
+    const r = await api("/api/update/undo", "POST", { id: (await api("/api/update/core")).j.last?.at });
+    const core = async () => { try { return (await api("/api/update/core")).j; } catch { return null; } };
+    const up = await until(async () => { const p = pidNow(); return !!p && p !== p0 && alive(p) && !!(await core())?.interrupted; }, WIN ? 200000 : 60000); pids.add(pidNow());
+    const c = await core(), u = (await api("/api/info")).j.update, again = await api("/api/update/undo", "POST", { id: c?.last?.at });
+    await api("/api/update/seen", "POST"); const after = (await api("/api/info")).j.update, still = (await core())?.interrupted;
+    const WHY = /^Going back to .+ did not finish\. Another program is using a file of APAD in the folder .+ then quit APAD and start it again: it finishes that then\.$/;
+    check("an undo stopped half-way by a held file: the portal says what is in the way and what helps, a second Undo gets the same answer, OK hides the notice while the menu keeps the reason",
+      r.status === 200 && up && WHY.test(c?.interrupted ?? "") && u?.stuck === true && u.kind === "undo" && u.error === c.interrupted && again.j.error === c.interrupted && after === null && still === c.interrupted && journal()?.state === "undoing",
+      JSON.stringify({ r: said(r), up, core: c?.interrupted, note: u, again: said(again), after, journal: journal()?.state, log: read(join(U, "swap.log")).slice(-300) }));
+    rmSync(lockFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000); cli("start", "-d"); pids.add(pidNow());
+  }
+  const ok6 = journal()?.state === "undone" && !journal()?.error && (await api("/api/update/core")).j.interrupted === null;
   await api("/api/update/stage", "POST", { source: B });
   cli("stop"); await until(() => !pidNow(), 10000);
   const SW = await import("./swap");
