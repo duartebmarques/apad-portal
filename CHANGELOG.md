@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-24
+Session names can be read in full on a phone.
+
+### Fixed
+- **Names on a phone's start page.** The name of a closed session was cut off beside its two buttons; it now stands on its own line, with the buttons below.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-23
 Clearer first steps, quicker updates of your projects' rules files, and an undo that says why it stopped.
 

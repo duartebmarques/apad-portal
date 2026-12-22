@@ -6,7 +6,12 @@ Pick a project folder on this computer and work with Claude Code in it from your
 
 The playbook is the shared rule set APAD gives every project it creates. It brings ready-made agent roles (architect, backend, frontend, docs, reviewer, qa, ux, product and release, with a coordinator that runs them in stages), which APAD installs as agent types in each project, and rules kept short on purpose: every session loads one core file of about 9 KB and reads the others only when a task calls for them.
 
-<!-- Picture: the portal with a session open goes here (a later task). -->
+<p>
+<img src=".github/pictures/portal-desktop.png" width="640" alt="APAD in a browser on a computer: on the left the list of sessions and projects, in the middle a running Claude Code session that has changed a file and run its tests, at the bottom how much of the plan is used.">
+<img src=".github/pictures/portal-phone.png" width="190" alt="APAD at the size of a phone: the start page with one running session to open, two closed ones to resume, a button for a new session in each project, and the plan usage at the bottom.">
+</p>
+
+The pictures show sample data: the projects, the conversation and the numbers are invented.
 
 ## What you need
 - **Claude Code and a sign-in to it.** If Claude Code is missing, APAD offers to install it (Anthropic's official installer, in a session you can watch); sign-in is Claude Code's own.
