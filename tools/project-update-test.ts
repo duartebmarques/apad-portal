@@ -182,13 +182,15 @@ try {
     const starts = async (f: () => Promise<unknown>) => {
       const t = join(base, `starts-${++n}`), s0 = stats.spawns; mkdirSync(t); process.env.GIT_TRACE2_EVENT = t;
       try { await f(); } finally { delete process.env.GIT_TRACE2_EVENT; }
-      return { git: readdirSync(t).length, tool: stats.spawns - s0, argv: readdirSync(t).sort().map((x) => txt(join(t, x)).match(/"event":"start".*?"argv":\[(.*?)\]/)?.[1].replace(/"-c","[^"]*",/g, "").slice(0, 160)) };
+      return { git: readdirSync(t).length, tool: stats.spawns - s0, argv: readdirSync(t).sort().map((x) => { // whole: a cut line loses what a check looks for where the folder's path is long
+        const a: string[] = txt(join(t, x)).split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.event === "start")?.argv ?? [];
+        return a.slice(1).filter((v, i, all) => !/^-[cC]$/.test(v) && !/^-[cC]$/.test(all[i - 1] ?? "")).join(" "); }) };
     };
     const up = await starts(() => pu.refresh(proj(d), { auto: true })), last = pu.record(d).last, un = await starts(() => pu.undo(proj(d)));
     check(`an update starts at most 36 git programs and 3 of the tool, its Undo at most 26 and 2, whatever the number of files (${last?.files.length} files: ${up.git} and ${up.tool}, ${un.git} and ${un.tool})`,
       !!last?.commit && !!pu.record(d).last?.undone?.commit && up.git > 5 && up.git <= 36 && up.tool <= 3 && un.git > 5 && un.git <= 26 && un.tool <= 2, { up, un });
     const d2 = fixture(AGES[0]); await pu.refresh(proj(d2), { auto: false });
-    const asks = (x: { argv: (string | undefined)[] }) => x.argv.filter((a) => a?.includes("--git-common-dir")).length;
+    const asks = (x: { argv: string[] }) => x.argv.filter((a) => a.includes("--git-common-dir")).length;
     const shown = await starts(() => pu.view(proj(d2))), next = await starts(() => pu.refresh(proj(d2), { force: true, auto: false }));
     check("the next operation after the dialog was shown reads the project's git settings anew, once: no answer from before it is used", asks(shown) === 1 && asks(next) === 1, { shown, next });
   }
