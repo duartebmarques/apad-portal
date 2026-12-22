@@ -430,7 +430,15 @@ async function phase1() {
 }
 /** A phase that throws is one failed check, never the end of the run: the phases beside it and after it still run
  *  and are counted (an error here once hid half of the checks). */
-const phase = (n: string, f: () => Promise<void>) => { if (!PHASE_IDS.includes(phaseId(n))) check(`selftest: phase "${phaseId(n)}" is in the --only list`, false); if (ONLY && !ONLY.has(phaseId(n))) return Promise.resolve(); const t = performance.now(); return inPhase.run(phaseId(n), f).then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => inPhase.run(phaseId(n), () => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600) + (/ECONNREFUSED|Unable to connect/.test(String(e)) ? ` | test servers that ended without stopServer: ${ended.slice(-4).join(" ; ") || "none"}` : "")))); };
+/** At most two phases per core at work, the others wait their turn: started all at once they starve a small computer (4
+ *  cores, 4 GB: a whole run took over 25 minutes). A phase started by a phase goes on at once. */
+const SLOTS = Math.max(4, 2 * (navigator.hardwareConcurrency || 4)), waiting: (() => void)[] = []; let busySlots = 0;
+const slot = async <T,>(f: () => Promise<T>): Promise<T> => {
+  if (inPhase.getStore()) return f();
+  if (busySlots >= SLOTS) await new Promise<void>((go) => waiting.push(go)); else busySlots++;
+  try { return await f(); } finally { const next = waiting.shift(); if (next) next(); else busySlots--; }
+};
+const phase = (n: string, f: () => Promise<void>) => { if (!PHASE_IDS.includes(phaseId(n))) check(`selftest: phase "${phaseId(n)}" is in the --only list`, false); if (ONLY && !ONLY.has(phaseId(n))) return Promise.resolve(); let t = performance.now(); return slot(() => { t = performance.now(); return inPhase.run(phaseId(n), f); }).then(() => log(`  ${n}: ${((performance.now() - t) / 1000).toFixed(1)}s`), (e) => inPhase.run(phaseId(n), () => check(`${n}: the phase ran to the end`, false, String((e as Error).stack || e).slice(0, 600) + (/ECONNREFUSED|Unable to connect/.test(String(e)) ? ` | test servers that ended without stopServer: ${ended.slice(-4).join(" ; ") || "none"}` : "")))); };
 /** a stand-in Claude Code that prints its cwd and argv (m4m5 and m6 use it; written before any phase, for `--only`) */
 const FAKE2 = join(tmp, "fake2.ts");
 async function run() {
