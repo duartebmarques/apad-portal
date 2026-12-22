@@ -1924,7 +1924,7 @@ async function tok() {
   const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
   const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NO_STATUS_WINDOW: "1", ...PB_ENV }, APAD_DIR);
   serverPids.push(lpid);
-  await until(() => existsSync(join(lgDir, "url")), 10000);
+  await until(() => existsSync(join(lgDir, "url")) && readFileSync(join(lgDir, "url"), "utf8").includes("token="), 10000); // written, not only made
   const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
   const lH = { authorization: `Bearer ${ltok}` };
   require("node:fs").appendFileSync(join(lgDir, "server.log"), `a line with ${ghV} and ${T}\n`); // as an older APAD may have written it
@@ -3035,7 +3035,7 @@ console.log(JSON.stringify(r));`;
     serverPids.push(p.pid);
     let s: any = null, info = "";
     try {
-      await until(() => existsSync(join(P, "state", "url")), 8000);
+      await until(() => existsSync(join(P, "state", "url")) && readFileSync(join(P, "state", "url"), "utf8").includes("token="), 8000); // written, not only made
       const u = readFileSync(join(P, "state", "url"), "utf8").trim(), tk = decodeURIComponent(u.split("token=")[1] ?? "");
       s = ((await (await fetch(u.replace(/\/\?.*$/, "/api/sessions"), { headers: { "x-apad-token": tk } })).json()) as any).sessions?.find((x: any) => x.id === sid);
     } catch (e) { info = (e as Error).message; }
