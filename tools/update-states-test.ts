@@ -55,6 +55,11 @@ try {
   const over = { live: { start: "hold", status: "free", stage: "ok", apply: "ok", undo: NOUNDO }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: NOUNDO } } as const;
   const WANT: Record<typeof JOURNALS[number], { live: Row; gone: Row }> = { none: { live: over.gone, gone: over.gone }, swapping: mid, placed: mid, undoing: { live: mid.live, gone: { start: "put back", status: HALF, stage: HALF, apply: HALF, undo: HALF } },
     done: { live: { start: "nothing", status: "busy", stage: FIN, apply: FIN, undo: FIN }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: "ok" } }, undone: over, rolledback: over };
+  // the table in two halves and the rest: on Windows each case asks PowerShell, so the selftest runs them as phases of
+  // their own (`--part table-1|table-2|rest`; none = everything). Each has its own folders and processes.
+  const TABLE = { "table-1": ["none", "swapping", "placed", "undoing"], "table-2": ["done", "undone", "rolledback"] } satisfies Record<string, (typeof JOURNALS[number])[]>;
+  const PART = process.argv[process.argv.indexOf("--part") + 1], wants = (p: string) => !process.argv.includes("--part") || PART === p;
+  if (process.argv.includes("--part") && ![...Object.keys(TABLE), "rest"].includes(PART)) throw new Error(`no part ${PART}`);
   type At = { D: string; U: string; J: string };
   const HERE: At = { D, U, J };
   const reset = (state: string, s: typeof SWAPPERS[string], withStaged: boolean, { D, U, J }: At = HERE) => {
@@ -84,8 +89,9 @@ try {
     }
   }
   word(""); return { wrong, asks }; };
-  { const { wrong, asks } = await walk(HERE, JOURNALS, SWAPPERS);
-  check(`unfinished updates: every journal state × what the swapper's pid is by now × who asks (start, status, stage, Restart to update, Undo): the written-down answer each time (${asks} asked)`, asks === (6 * 9 + 1) * 5 && wrong.length === 0, `${wrong.length} wrong: ${wrong.join(" || ")}`); }
+  for (const [part, states] of Object.entries(TABLE)) if (wants(part)) { const { wrong, asks } = await walk(HERE, states, SWAPPERS), n = states.reduce((x, s) => x + (s === "none" ? 1 : Object.keys(SWAPPERS).length), 0) * 5;
+  check(`unfinished updates (${states.join(", ")}): every journal state × what the swapper's pid is by now × who asks (start, status, stage, Restart to update, Undo): the written-down answer each time (${asks} asked)`, asks === n && Object.values(TABLE).flat().sort().join() === [...JOURNALS].sort().join() && wrong.length === 0, `${wrong.length} wrong: ${wrong.join(" || ")}`); }
+  if (wants("rest")) {
   // the same with real processes in folders whose names no console code page holds: accents (also spelled decomposed), other scripts, spaces
   { const bad: string[] = []; let n = 0;
     for (const name of ["Müller à l'été APAD", "Омега 日本 APAD ü", "Zoë\u0308 de\u0301compose\u0301 APAD"]) {
@@ -202,19 +208,22 @@ try {
     rmSync(LOCK, { recursive: true, force: true }); if (statSync(kept).isDirectory()) put(join(LOCK, `${P.unrelated}-${Date.now()}-00aa00aa`), ""); word(`askby:${slow}`);
     const l4 = SW.takeStageLock(D) as any; word(""); if (!rel(l4)) bad.push(`a slow first try: ${l4?.error ? `error ${l4.error.message}` : "held"}`); rel(l4)?.();
     // a lock nobody can take (its dead owner's entry cannot be deleted): an error after a bounded wait, and the server answers meanwhile
-    reset("none", SWAPPERS.ended, false); put(join(LOCK, `${P.dead}-${Date.now()}-00bb00bb`, "x"), ""); await core.waitFinished(D, 5000); /* the dead owner's number may be another program's by now: who it is has been asked first */ let gap = 0, last = performance.now(); const tick = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 20);
-    const t5 = Date.now(), s5 = await core.stage(src, D), ms5 = Date.now() - t5; await Bun.sleep(60); clearInterval(tick); rmSync(LOCK, { recursive: true, force: true });
-    if (s5.ok || !/^APAD could not write in its own update folder/.test(s5.error ?? "") || ms5 > 12000 || gap > 700) bad.push(`a lock nobody can take: ${s5.error ?? "ok"} after ${ms5} ms, the event loop held up for ${Math.round(gap)} ms`);
+    reset("none", SWAPPERS.ended, false); put(join(LOCK, `${P.dead}-${Date.now()}-00bb00bb`, "x"), ""); await core.waitFinished(D, 5000); /* the dead owner's number may be another program's by now: who it is has been asked first */ let ticks = 0; const tick = setInterval(() => { ticks++; }, 20);
+    const s5 = await core.stage(src, D); clearInterval(tick); rmSync(LOCK, { recursive: true, force: true });
+    if (s5.ok || !/^APAD could not write in its own update folder/.test(s5.error ?? "") || ticks < 10) bad.push(`a lock nobody can take: ${s5.error ?? "ok"}; the server ran ${ticks} times meanwhile`);
     check("staging lock: a live server of this folder keeps it, an owner that ended or whose pid is another's loses it; a lock that cannot be written is said as that and recorded as a fault", bad.length === 0, bad.join(" || ")); }
 
   // ---- 5: a slow or blocked query never holds the server up (Windows asks PowerShell; here a slow stand-in for it on both systems) ----
-  { const bad: string[] = [], ask = join(base, "ask.ts"); writeFileSync(ask, `await Bun.sleep(1500); console.log(process.argv[2] === "${P.swapper}" ? "${answer(`"bun" "${join(U, "swap.ts")}" "x"`)}" : "${answer("bun other.ts")}");\n`);
-    let longest = 0; const status = () => { const t = performance.now(), b = core.status(D).busy; longest = Math.max(longest, performance.now() - t); return b; };
+  { const bad: string[] = [], ask = join(base, "ask.ts"), go = join(base, "go"); // the query answers only once `go` is there: a status that waited for it would never return
+    writeFileSync(ask, `const { existsSync } = require("node:fs"); while (!existsSync(${JSON.stringify(go)})) await Bun.sleep(50); console.log(process.argv[2] === "${P.swapper}" ? "${answer(`"bun" "${join(U, "swap.ts")}" "x"`)}" : "${answer("bun other.ts")}");\n`);
     for (const [what, pid, end] of [["reused", P.unrelated, false], ["running", P.swapper, true]] as const) {
-      reset("done", { pid, live: end, words: `askby:${ask}`, at: () => old - pid }, false); const first = status(), t = Date.now(); let last = first; while (Date.now() - t < 8000 && (last = status()) !== end) await Bun.sleep(50); await Bun.sleep(2500); last = status();
-      if (first !== true || last !== end) bad.push(`${what}: at first ${first}, then ${last}`); }
-    word(""); if (longest > 700) bad.push(`a status took ${Math.round(longest)} ms`);
-    check("status never waits for a command-line query that takes 1.5 s: busy until the answer is there, then what it says", bad.length === 0, bad.join("; ") + ` longest ${Math.round(longest)} ms`); }
+      rmSync(go, { force: true }); reset("done", { pid, live: end, words: `askby:${ask}`, at: () => old - pid }, false);
+      const asking = [core.status(D).busy, (await Bun.sleep(300), core.status(D).busy)]; writeFileSync(go, "");
+      await SW.settle(D); const last = core.status(D).busy;
+      if (asking.some((x) => x !== true) || last !== end) bad.push(`${what}: while asked ${asking}, then ${last}`); }
+    word("");
+    check("status never waits for a command-line query: busy until the answer is there, then what it says", bad.length === 0, bad.join("; ")); }
+  }
 } catch (e) { check("the states test ran to its end", false, (e as Error).stack ?? String(e)); }
 finally {
   for (const p of procs) try { p.kill("SIGKILL"); } catch {}

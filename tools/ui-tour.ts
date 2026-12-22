@@ -108,18 +108,22 @@ const OVER_SEL = "'#usage *, #home *, #strip > *, dialog[open] *'";
 // a shot of the screen; with `scroller` (a selector, or one per size) the scrolling part is shot from its top to its end,
 // one picture per screenful (`-part1of3`), so a critic sees every dialog completely (D76: every dialog is shown completely)
 const helpBad: string[] = [];
+/** The page has drawn what it was told to: no change to it for 150 ms and no animation running; at most 1 s, as a page may
+ *  count seconds for ever. A picture waits for this, not for a fixed time. */
+const still = (p: Page) => p.ev(`new Promise((done) => { const t0 = performance.now(); let at = t0; const o = new MutationObserver(() => { at = performance.now(); }); o.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const look = () => { const n = performance.now(), moving = document.getAnimations().some((a) => a.playState === "running" && a.effect && a.effect.getComputedTiming().endTime !== Infinity); if ((n - at >= 150 && !moving) || n - t0 > 1000) { o.disconnect(); done(1); } else requestAnimationFrame(look); }; requestAnimationFrame(look); })`);
 async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size: string) => Promise<void>, scroller?: string | ((size: string) => string)) {
   for (const [size, w, h, dpr, mobile] of sizes) {
-    await p.viewport(w, h, dpr, mobile); await Bun.sleep(400);
+    await p.viewport(w, h, dpr, mobile); await still(p);
     if (prep) await prep(p, size);
-    await Bun.sleep(500);
+    await still(p);
     const sel = typeof scroller === "function" ? scroller(size) : scroller;
     const find = `[...document.querySelectorAll(${JSON.stringify(sel ?? "")})].find((x)=>x.getClientRects().length)`;
     const geo = sel ? await p.ev(`(()=>{const e=${find};if(!e)return null;e.scrollTop=0;return [e.scrollHeight,e.clientHeight]})()`) as [number, number] | null : null;
     const step = geo ? Math.max(80, geo[1] - 48) : 0, parts = geo && geo[0] > geo[1] + 4 ? Math.min(8, Math.ceil((geo[0] - geo[1]) / step) + 1) : 1;
     let f = "";
     for (let i = 0; i < parts; i++) {
-      if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await Bun.sleep(250); }
+      if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await still(p); }
       f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
     }
     if (geo) await p.ev(`(()=>{const e=${find};if(e)e.scrollTop=0;return 1})()`);
