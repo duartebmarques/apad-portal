@@ -211,3 +211,39 @@ jobs:
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7
+  windows-suites:
+    name: windows ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ui-check, launch-test, stick-test, program-intact-test]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public)
+        shell: bash
+        run: for n in 1 2 3; do git submodule update --init --quiet && exit 0; sleep $((n * 5)); done; exit 1 # GitHub refuses some of many clones made at once (403)
+      - name: Bun (official installer)
+        shell: pwsh
+        run: |
+          iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
+          "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: ${{ matrix.suite }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\logs" | Out-Null
+          bun "tools/${{ matrix.suite }}.ts" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\${{ matrix.suite }}.log"
+          exit $LASTEXITCODE
+      - name: its log (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-windows-${{ matrix.suite }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
+          retention-days: 7
