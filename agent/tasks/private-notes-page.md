@@ -71,7 +71,7 @@ Done when:
 | Commits | author = name, e-mail `apad-<id>@invalid`; a version's device is found by id, then by a name in `name`/`was`, else the author name as written |
 | Rename | changes the entry, the old name goes to `was`; old versions then show the new name. Note texts and file names are not rewritten |
 | `.here` | stays as it is for ever: it is the file-safe name behind `handoff/<device>.md`, and rewriting it would orphan those files. Its value is added to `was`. New folders get the name in file-safe form |
-| Same name twice | refused, any letter case: "Pocket is already the name of another of your devices (Linux, last seen Dec 19)". Choices: another name, or "It is the same machine, set up again" (old entry removed, its name and id go to `was`). Both chosen while apart: shown as "Pocket (Windows)" and "Pocket (Linux)" with a hint to rename |
+| Same name twice | refused, any letter case: "Pocket is already the name of another of your devices (Linux, last seen Dec 19)". Choices when turning on: another name, or "It is the same machine, set up again" (old entry removed, its name and id go to `was`); when renaming: another name only. Both chosen while apart: shown as "Pocket (Windows)" and "Pocket (Linux)" with a hint to rename |
 | No longer used | "Remove from the list": its notes and versions stay. If it syncs again it reappears, and the page says so |
 | Older APAD | keeps syncing; no entry is made; it shows by its `.here` name; it leaves `devices/` alone |
 
@@ -88,7 +88,7 @@ Done when:
 
 **Project text**
 > **Sync the private notes of "website"?**
-> APAD would send the 2 notes in this project's folder agent/private (12 KB) from this machine (Desk) to your private GitHub repository ann/apad-private-notes, and bring in the notes your other devices send for this project. Anyone you give access to that repository can read them.
+> APAD would send the notes in this project's folder agent/private (now 2 notes, 12 KB) from this machine (Desk) to your private GitHub repository ann/apad-private-notes, now and whenever they change, and bring in the notes your other devices send for this project. Anyone you give access to that repository can read them.
 > Notes that look like they hold a password or key are left out. So that the notes never get into the project itself, APAD adds one line to the project's own ignore list on this machine; that list is not shared.
 > You can stop at any time here. Notes already sent stay in the repository until you delete them on GitHub.
 > [Yes, sync website] [Leave it out]

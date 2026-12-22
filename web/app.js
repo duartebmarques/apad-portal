@@ -2447,8 +2447,8 @@
     const answer = (sync, at) => nPost("project", { project: c.project, sync, id: c.id, repo: c.repoName }, at,
       () => { nUi.consent = null; nSay(sync ? `The notes of ${c.name} sync from now on.` : `${c.name} is left out. Nothing of it is sent.`); nDraw(`row:${k}`); },
       async (e) => { if (e.status === 409) { nUi.err.k = `yes:${k}`; await loadNotes(); const now = notes.projects.find((x) => x.project === k); if (now && (now.state === "ask" || now.state === "out")) return nAsk(now); nUi.consent = null; } nDraw(at); });
-    const what = c.notes ? `APAD would send the ${nCount(c.notes, "note")} in this project's folder agent/private (${nSize(c.bytes)}) from ${nMe()} to your private GitHub repository ${c.repoName}, and bring in the notes your other devices send for this project.`
-      : `This project has no notes on ${nMe()} yet. APAD would send what is written in its folder agent/private to your private GitHub repository ${c.repoName}, and bring in the notes your other devices send for this project.`;
+    const what = c.notes ? `APAD would send the notes in this project's folder agent/private (now ${nCount(c.notes, "note")}, ${nSize(c.bytes)}) from ${nMe()} to your private GitHub repository ${c.repoName}, now and whenever they change, and bring in the notes your other devices send for this project.`
+      : `APAD would send the notes in this project's folder agent/private (none yet) from ${nMe()} to your private GitHub repository ${c.repoName}, as soon as there are some and whenever they change, and bring in the notes your other devices send for this project.`;
     return nEl("div", "notes-consent", nErr(`yes:${k}`), nErr(`no:${k}`), t, nEl("p", "", `${what} Anyone you give access to that repository can read them.`),
       c.from.length ? nEl("p", "", `${nList(c.from)} already keep${c.from.length === 1 ? "s" : ""} notes of this project there.`) : null,
       nEl("p", "", "Notes that look like they hold a password or key are left out. So that the notes never get into the project itself, APAD adds one line to the project's own ignore list on this machine; that list is not shared."), nLeft(c),
