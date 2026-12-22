@@ -48,11 +48,12 @@ try {
     "pid reused by another program": { pid: P.unrelated, live: false }, "pid reused by another APAD folder's swapper": { pid: P.otherSwapper, live: false }, "pid reused by this folder's server": { pid: P.server, live: false },
     "alive, unreadable, journal written just now": { pid: P.unrelated, words: "nocmd", live: true }, "alive, unreadable, journal written 11 min ago": { pid: P.unrelated, words: "nocmd", written: 11 * MIN, live: false } };
   const MOVING = "An update is being put in place right now.", FIN = "The last update is still being finished. Try again in a moment.", CUT = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
+  const HALF = "Going back to version n did not finish. Quit APAD and start it again: it finishes that then.";
   const STOP = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.", NOUNDO = "There is no update to undo.";
   type Row = { start: "nothing" | "hold" | "put back"; status: string; stage: string; apply: string; undo: string };
   const mid = { live: { start: "hold", status: "busy", stage: `${MOVING} Wait until APAD has restarted.`, apply: MOVING, undo: MOVING }, gone: { start: "put back", status: "interrupted", stage: CUT, apply: STOP, undo: STOP } } as const;
   const over = { live: { start: "hold", status: "free", stage: "ok", apply: "ok", undo: NOUNDO }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: NOUNDO } } as const;
-  const WANT: Record<typeof JOURNALS[number], { live: Row; gone: Row }> = { none: { live: over.gone, gone: over.gone }, swapping: mid, placed: mid, undoing: mid,
+  const WANT: Record<typeof JOURNALS[number], { live: Row; gone: Row }> = { none: { live: over.gone, gone: over.gone }, swapping: mid, placed: mid, undoing: { live: mid.live, gone: { start: "put back", status: HALF, stage: HALF, apply: HALF, undo: HALF } },
     done: { live: { start: "nothing", status: "busy", stage: FIN, apply: FIN, undo: FIN }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: "ok" } }, undone: over, rolledback: over };
   type At = { D: string; U: string; J: string };
   const HERE: At = { D, U, J };

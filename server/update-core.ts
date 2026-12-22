@@ -66,6 +66,8 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
  *  chose (D68: a release unpacked into a temp folder) — shown instead of the path, not remembered for next time. */
 export const STILL_FINISHING = "The last update is still being finished. Try again in a moment.";
 const SWAPPING = "An update is being put in place right now.", NOT_FINISHED = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.";
+/** An unfinished update or undo whose swapper has ended: why (as the swapper left it), else what helps. */
+const unfinished = (j: Journal, general: string) => j.error ?? (j.kind === "undo" ? `${SW().goingBack(j)} Quit APAD and start it again: it finishes that then.` : general);
 /** What an unfinished update means for a stage, apply or undo now: null = nothing in the way. The swapper's identity
  *  comes from the kept answer (never a blocking query in the server); the routes bring it up to date first (waitFinished). */
 function blocked(dir: string, j: Journal | null): "swapping" | "interrupted" | "finishing" | null {
@@ -87,7 +89,7 @@ export async function stage(src: string, dir = APAD_DIR, o: { from?: string } = 
   if (kind(dir) === "dev") return { ok: false, error: "This is the development folder: it is updated with git (Check for updates). Update from a folder… is for your daily APAD." };
   src = resolve(src);
   const bad = sourceProblem(src, dir); if (bad) return { ok: false, error: bad };
-  const no = () => { const why = blocked(dir, readJournal(dir)); return why && { ok: false, error: why === "finishing" ? STILL_FINISHING : why === "swapping" ? `${SWAPPING} Wait until APAD has restarted.` : INTERRUPTED }; };
+  const no = () => { const why = blocked(dir, readJournal(dir)); return why && { ok: false, error: why === "finishing" ? STILL_FINISHING : why === "swapping" ? `${SWAPPING} Wait until APAD has restarted.` : unfinished(readJournal(dir)!, INTERRUPTED) }; };
   const before = no(); if (before) return before;
   const l = await SW().takeStageLockAsync(dir);
   if ("held" in l) return { ok: false, error: STILL_FINISHING };
@@ -155,7 +157,7 @@ export function status(dir = APAD_DIR) {
     // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
     busy: why === "swapping" || why === "finishing",
     // the same journal with no swapper: nothing can be staged until a start has put the previous version back
-    interrupted: why === "interrupted" ? INTERRUPTED : null,
+    interrupted: why === "interrupted" ? unfinished(j!, INTERRUPTED) : null,
     unread: !j && existsSync(join(U, "journal.json")), // there, but not readable at this moment
   };
 }
@@ -167,7 +169,7 @@ function leftover(staged: Staged, j: Journal | null, running: string | null): bo
   if (!j || j.kind !== "update" || j.state !== "done") return false;
   return staged.id ? j.stagedId === staged.id : staged.version === j.version && staged.version === running;
 }
-export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen && !SW().MID.includes(j.state)) { j.seen = true; saveJournal(dir, j); } }
+export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen && (!SW().MID.includes(j.state) || blocked(dir, j) === "interrupted")) { j.seen = true; saveJournal(dir, j); } }
 
 function launch(dir: string, j: Journal, swapSrc: string): void {
   const U = upd(dir); mkdirSync(U, { recursive: true, mode: 0o700 });
@@ -179,7 +181,7 @@ const base = (argv: string[], pid: number, dir: string) => ({ pid, argv: argv.fi
 
 export const OTHER_STAGED = "The version that was ready has been replaced in the meantime, so nothing was changed.";
 const OLD_PAGE = "This page is older than the APAD that runs now, so nothing was changed. Reload the page, then try again.";
-const refusal = (dir: string) => { const b = blocked(dir, readJournal(dir)); return b && { swapping: SWAPPING, interrupted: NOT_FINISHED, finishing: STILL_FINISHING }[b]; };
+const refusal = (dir: string) => { const j = readJournal(dir), b = blocked(dir, j); return b && { swapping: SWAPPING, interrupted: unfinished(j!, NOT_FINISHED), finishing: STILL_FINISHING }[b]; };
 /** Step 3: the staged version goes in after this server stops (the caller stops it as Restart does). `id` = the staged
  *  copy the user was shown and confirmed: another one staged meanwhile is not put in (an older core's has none). */
 export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string): string | null {

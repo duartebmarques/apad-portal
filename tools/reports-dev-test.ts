@@ -197,7 +197,7 @@ async function serverPart() {
   gh.publish(NEWER, compose({ tag: NEWER, notes: "APAD gets better.\n\n### After updating\nNothing to do.", machine: [`Fixes reports: ${sigs[0]} ${sigs[1]}@${mine}`] }), []);
   writeFileSync(fake, `if (process.argv.includes("--version")) console.log("2.1.325 (Claude Code)"); else if (process.argv[2] === "auth") console.log('{"loggedIn":true}'); else console.log("Usage: claude");\n`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(S, "projects")}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
-  const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_NO_FETCH: "1", APAD_TEST_GH: "none", HOME: home, USERPROFILE: home, GH_CONFIG_DIR: join(home, "gh-not-signed-in"),
+  const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_NO_FETCH: "1", APAD_TEST_GH: "none", HOME: home, USERPROFILE: home, GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh-not-signed-in"),
     APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_WRITE_TRACE: "" };
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_REPORT_REPOS", "APAD_TEST_REPORT_VOCAB", "APAD_TEST_REPORT_GIT"]) delete env[k];
   const s = await startTestServer({ apad: A, config: cfg, state: st, env, onProc: (p) => procs.push(p) }).catch((e) => e as Error);

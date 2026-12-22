@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-23
+An update that cannot be undone completely now says why.
+
+### Fixed
+- **"Undo last update" that stops half-way tells you what is in the way.** When another program held a file of APAD, or the drive was full, going back to the previous version could stop without a word. APAD now shows a notice and says on its Update page what stopped it and what to do; it finishes the undo at its next start.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-22
 Updates of your projects' rules files no longer get stuck after an interruption, above all on Windows.
 

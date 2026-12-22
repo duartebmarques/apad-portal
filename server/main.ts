@@ -480,9 +480,9 @@ async function greenProblem(): Promise<string | null> {
 }
 const PLAIN_COPY_UPDATE = "This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.";
 const LEGACY_NOTE = "Your personal files move into the PERSONAL folder the next time APAD starts after Stop or after this computer restarts.";
-/** The result of the last update / undo, until the user has seen it. `retry`: the version that did not go in is still ready. */
+/** The result of the last update / undo, until the user has seen it (`stuck`: it stopped half-way, `error` says why). `retry`: the version that did not go in is still ready. */
 function updateNote() {
-  try { const s = updateCore.status(), l = s.last; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? { ...l, canUndo: s.canUndo, retry: l.state === "rolledback" && !!s.staged } : null; } catch { return null; }
+  try { const s = updateCore.status(), l = s.last; if (l && !l.seen && s.interrupted) return { ...l, stuck: true, error: s.interrupted, canUndo: false, retry: false }; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? { ...l, canUndo: s.canUndo, retry: l.state === "rolledback" && !!s.staged } : null; } catch { return null; }
 }
 /** This server may be the new version itself, answering a moment before the swapper records the update as done: the pages
  *  already open are told the result then. */

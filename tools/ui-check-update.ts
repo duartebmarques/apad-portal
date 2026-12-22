@@ -34,7 +34,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const settings = `## Portal\n- port: ${testPort()}\n- access_token: ${["fake", "update", "page", "token", "0123456789abcdef"].join("-")}\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${join(S, "claudecfg")}\n`;
   writeFileSync(cfg, settings);
   const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off",
-    APAD_TEST_SWAP_LOCKFILE: lock, APAD_TEST_SWAP_RETRY_MS: "1500", APAD_CONFIG_POLL_MS: "300", GH_CONFIG_DIR: join(home, "gh") };
+    APAD_TEST_SWAP_LOCKFILE: lock, APAD_TEST_SWAP_RETRY_MS: "1500", APAD_CONFIG_POLL_MS: "300", GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh") };
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
   const pidNow = () => { try { return Number(readFileSync(join(state, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
   const pages: Page[] = [], started = new Set<number>();
@@ -132,6 +132,14 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await p.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await p.waitFor(`document.getElementById('upd-undo').getClientRects().length`, 8000); await p.click("#upd-undo");
     const undoAsked = await p.waitFor(askIs("/restarts again and puts version 2026-01-10 aaaaaaa back/"), 8000); await p.click("#ask-yes"); const undone = await p.waitFor(noteIs("/Update undone.*back on version 2026-01-10 aaaaaaa/"), 60000);
     check("update page: Undo says that APAD restarts again and which version comes back, and it does", undoAsked && undone, JSON.stringify({ undoAsked, undone, note: await seen(p) }));
+    // an undo that a held file stopped half-way (its swapper has ended): the reason, until OK; the menu keeps it
+    for (let i = 0; i < 100 && alive(readJournal(A)?.swapPid ?? 0); i++) await Bun.sleep(100);
+    const HALF = "Going back to version 2026-01-10 aaaaaaa did not finish. Another program is using a file of APAD. Close other programs that may use this folder, or restart the computer, then quit APAD and start it again: it finishes that then.", ended = readJournal(A)!;
+    saveJournal(A, { ...ended, state: "undoing", error: HALF, seen: false, at: new Date(Date.now() - 300_000).toISOString(), swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid });
+    const h = await open(), half = await h.waitFor(noteIs("/Undo did not finish/"), 10000), hn = await seen(h); await shot(h, "undo-half-way"); await press(h, "#updnote button", "OK"); const hid = await h.waitFor(`document.getElementById('updnote').hidden`, 8000);
+    await h.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await h.waitFor(`document.getElementById('upd-failed').getClientRects().length`, 8000);
+    const menuSays = await text(h, "upd-failed"), nav = await text(h, "nav-update"); await shot(h, "undo-half-way-menu"); saveJournal(A, ended);
+    check("update page: an undo stopped half-way says so with what is in the way and what helps; after OK the update page still says it, without Retry", half && hn.text.includes(HALF) && hn.buttons?.join() === "OK" && hn.free === true && hid && menuSays === HALF, JSON.stringify({ half, hn, hid, menuSays, nav }));
   } catch (e) { check("update page: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     swapping.kill();
