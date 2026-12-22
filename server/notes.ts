@@ -1,7 +1,7 @@
 // D101 Private notes, the engine: a project's `agent/private/` folder (the mount) is a git repository of its own, on
 // branch `p/<id>` of the user's private notes repository (GitHub, found or created by server/github.ts); the
-// repository's `main` holds the marker (`apad-notes.json`) and one `projects/<id>.json` per project, cloned into
-// the personal folder's `notes/main/`. Nothing here is ever part of the project's tracked text (D101b).
+// repository's `main` holds the marker (`apad-notes.json`), one `projects/<id>.json` per project and one
+// `devices/<id>.json` per device (server/notes-devices.ts), cloned into the personal folder's `notes/main/`. Nothing here is ever part of the project's tracked text (D101b).
 //  init  find or create the repository; make the mount a repository IN PLACE (its files kept byte for byte, nothing
 //        overwritten); write the mount's .gitattributes, .gitignore, README.md and .here only when missing; join the
 //        notes another device already sent (as a sync does, without sending).
@@ -21,6 +21,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
 import { runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
+import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, nameIssue, parseDevice, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { nameProblem } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
@@ -94,13 +95,16 @@ const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { re
 /** The address git uses: GitHub's plain https address (no token in it); tests: a folder of bare repositories. */
 export const remoteUrl = (owner: string, name: string) => testSwitch("APAD_TEST_GITHUB_BASE") ? join(testSwitch("APAD_TEST_GITHUB_BASE")!, owner, `${name}.git`) : `https://github.com/${owner}/${name}.git`;
 
-/** This device's name: the mount's `.here` (never synced), else the computer's name. */
+/** The name in a mount's `.here`, "" = none. It stays as it is for ever: it is the name of the device's own files there. */
+export function hereName(mount: string): string { const h = read(join(mount, ".here")).trim(); return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(h) ? h : ""; }
+/** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
+const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
+/** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */
 export function deviceName(mount: string): string {
-  const h = read(join(mount, ".here")).trim();
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(h)) return h;
+  const h = hereName(mount); if (h) return h;
   return (hostname().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "device").slice(0, 64);
 }
-const author = (device: string) => ({ GIT_AUTHOR_NAME: device, GIT_AUTHOR_EMAIL: "apad-notes@invalid", GIT_COMMITTER_NAME: device, GIT_COMMITTER_EMAIL: "apad-notes@invalid" });
+const author = (name: string, email = "apad-notes@invalid") => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
 
 /** The project's id and addresses from its git origin: `owner--name` (lower case) and `owner/name`. */
 export function projectOf(c: Ctx): { id: string; address: string } | null {
@@ -160,7 +164,7 @@ async function writeMain(c: Ctx, reg: string, a: Auth, repo: Repo, fresh: boolea
     const kept: Record<string, string> = {};
     if (there && mine && g("merge-base", "--is-ancestor", mine, there).code !== 0) {
       const base = g("merge-base", mine, there).out.trim();
-      for (const p of g(...(base ? ["diff", "--name-only", "-z", "--diff-filter=AM", base, mine] : ["ls-tree", "-r", "--name-only", "-z", mine])).out.split("\0")) if (/^projects\/[^/]+\.json$/.test(p)) kept[p] = g("show", `${mine}:${p}`).out;
+      for (const p of g(...(base ? ["diff", "--name-only", "-z", "--diff-filter=AM", base, mine] : ["ls-tree", "-r", "--name-only", "-z", mine])).out.split("\0")) if (/^projects\/[^/]+\.json$/.test(p) || p === deviceFile(deviceId())) kept[p] = g("show", `${mine}:${p}`).out;
     }
     g("symbolic-ref", "HEAD", "refs/heads/main");
     if (there) { const r = g("reset", "-q", "--hard", MAIN); if (r.code !== 0) return { ok: false, why: r.why }; }
@@ -172,11 +176,13 @@ async function writeMain(c: Ctx, reg: string, a: Auth, repo: Repo, fresh: boolea
         g("add", "--", rel);
       }
     };
-    put(Object.fromEntries(Object.entries(kept).map(([rel, t]) => { const now = read(join(reg, ...rel.split("/"))); return [rel, addressesOf(t).every((x) => addressesOf(now).includes(x)) && now ? now : projectEntry([...addressesOf(now), ...addressesOf(t)])]; })));
+    put(Object.fromEntries(Object.entries(kept).flatMap(([rel, t]): [string, string | null][] => { const now = read(join(reg, ...rel.split("/"))); 
+      const id = rel.match(DEVICE_FILE)?.[1]; if (id) { const d = parseDevice(id, t); return d ? [[rel, t], ...d.was.map((w) => deviceFile(w)).filter((f) => DEVICE_FILE.test(f)).map((f): [string, null] => [f, null])] : []; }
+      return [[rel, addressesOf(t).every((x) => addressesOf(now).includes(x)) && now ? now : projectEntry([...addressesOf(now), ...addressesOf(t)])]]; })));
     const r = o.register?.(reg);
     put({ [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n", ...(r?.files ?? {}) });
     if (g("diff", "--cached", "--quiet").code !== 0) {
-      const cm = runGit(c, reg, ["commit", "-q", "-m", r?.message ?? "notes: marker"], { env: author(o.device ?? deviceName(mountOf(c))) });
+      const cm = runGit(c, reg, ["commit", "-q", "-m", r?.message ?? "notes: marker"], { env: o.device ? author(o.device) : author(me(c).name, me(c).email) });
       if (cm.code !== 0) return { ok: false, why: cm.why };
     }
     const head = rev("HEAD"); if (!head || head === there) return null;
@@ -184,6 +190,35 @@ async function writeMain(c: Ctx, reg: string, a: Auth, repo: Repo, fresh: boolea
     if (pu.code === 0) return { ok: true, why: "" };
     if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return { ok: false, why: pu.why };
   }
+}
+
+// ---------------- this device among the devices ----------------
+export type Named = { ok: true; me: Device; devices: Device[]; /** GitHub has it (false: recorded here, sent with the next contact) */ sent: boolean } | { ok: false; why: string; clash?: Device; trouble?: Trouble };
+const notReached = (e: Exclude<Ensured, { ok: true }>): Trouble => ({ kind: e.kind === "none" ? "signin" : e.kind === "refused" ? (/ is public/.test(e.why) ? "public" : "taken") : troubleKind("status" in e ? e.status : undefined, e.why), text: e.why });
+/** Write this device's entry: its first name, a new one, or only that it was seen today (nothing is written when that
+ *  stands already, so at most once a day). Judged against GitHub's list as it is at that moment. A name another device
+ *  has is refused, whatever the letter case, unless `sameAs` says that entry is this very machine, set up again. An
+ *  entry removed on another device comes back. `was`: names this machine had elsewhere (the `.here` of its folders). */
+export async function keepDevice(c: Ctx, o: { name: string; sameAs?: string; was?: string[]; day?: string }): Promise<Named> {
+  const bad = nameIssue(o.name); if (bad) return { ok: false, why: bad };
+  let made: ReturnType<typeof entryFor> | null = null;
+  const e = await ensureRepo(c, { register: (reg) => {
+    made = entryFor(readDevices(reg), { id: deviceId(), system: thisSystem(), day: o.day ?? today() }, { name: o.name, sameAs: o.sameAs, was: [...(o.was ?? []), hereName(mountOf(c))] });
+    if ("clash" in made) return null;
+    return { files: { [deviceFile(made.entry.id)]: deviceText(made.entry), ...Object.fromEntries(made.gone.map((id) => [deviceFile(id), null])) }, message: "notes: devices" };
+  } });
+  if (!e.ok) return { ok: false, why: e.why, trouble: notReached(e) };
+  const m = made as ReturnType<typeof entryFor> | null;
+  if (!m || "clash" in m) return { ok: false, why: m ? clashWords(m.clash) : "The list of devices could not be written.", ...(m ? { clash: m.clash } : {}) };
+  return { ok: true, me: m.entry, devices: readDevices(e.reg), sent: e.sent?.ok !== false };
+}
+/** Take a device that is no longer used off the list: its notes and versions stay. Not this one. */
+export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devices: Device[] } | { ok: false; why: string; trouble?: Trouble }> {
+  if (!DEVICE_FILE.test(deviceFile(id)) || id === deviceId()) return { ok: false, why: "Only another device can be removed from the list." };
+  const e = await ensureRepo(c, { register: () => ({ files: { [deviceFile(id)]: null }, message: "notes: devices" }) });
+  if (!e.ok) return { ok: false, why: e.why, trouble: notReached(e) };
+  if (e.sent?.ok === false) return { ok: false, why: e.sent.why, trouble: { kind: troubleKind(undefined, e.sent.why), text: e.sent.why } };
+  return { ok: true, devices: readDevices(e.reg) };
 }
 
 // ---------------- init ----------------
@@ -224,7 +259,7 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
       const wrote: string[] = [];
       writeIfMissing(join(M, ".gitattributes"), ATTRIBUTES, wrote, ".gitattributes"); writeIfMissing(join(M, ".gitignore"), IGNORE, wrote, ".gitignore");
       if (projectDir(c) === c.apad) writeIfMissing(join(M, "README.md"), README, wrote, "README.md"); // its words are for a development checkout
-      writeIfMissing(join(M, ".here"), deviceName(M) + "\n", wrote, ".here");
+      const mine = me(c); writeIfMissing(join(M, ".here"), (mine.named ? fileSafe(mine.name) : deviceName(M)) + "\n", wrote, ".here");
       if (wrote.length) say(`notes: written (they were missing): ${wrote.join(", ")}`);
     };
     // the ignore file first: nothing it leaves out may be looked at by a later step
@@ -233,7 +268,7 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
     const e = await ensureRepo(c, { register: (reg) => ({ files: { [`projects/${id}.json`]: projectEntry([...addressesOf(read(join(reg, "projects", `${id}.json`))), ...addresses]) }, message: `notes: register ${id}` }) });
     if (!e.ok && e.kind === "none") { say("notes: no GitHub sign-in on this computer (GitHub CLI) — the notes stay on this computer only for now"); defaults(); return done(true, { state: "waiting", trouble: { kind: "signin", text: e.why } }); }
     if (!e.ok && e.kind === "local") { say(`notes: ${e.why} The notes stay on this computer only for now.`); defaults(); return done(true, { state: "waiting", trouble: { kind: troubleKind(e.status), text: e.why } }); }
-    if (!e.ok && e.kind === "refused") { say(`notes: ${e.why}`); return done(false, { trouble: { kind: / is public/.test(e.why) ? "public" : "taken", text: e.why } }); }
+    if (!e.ok && e.kind === "refused") { say(`notes: ${e.why}`); return done(false, { trouble: notReached(e) }); }
     const { a, full, url } = e as Exclude<Ensured, { kind: "none" | "local" | "refused" }>;
     say(`notes: ${e.found === "created" ? "created the private repository" : e.found === "adopted" ? "using the empty private repository" : "found the notes repository"} ${full}`);
     g("config", "apad.notes-repo", full);
@@ -413,7 +448,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   for (const l of pl.left) say(`notes: left out — ${l.path}: ${l.why}`);
   if (pl.gone.length) runGit(m, M, ["rm", "-q", "--cached", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: pl.gone.join("\0") + "\0" });
   const tree = g("write-tree").out.trim();
-  const device = deviceName(M), env = author(device);
+  const dev = me(c), device = dev.name, env = author(device, dev.email);
   let C = headOld;
   if (headOld ? g("rev-parse", `${headOld}^{tree}`).out.trim() !== tree : pl.send.length > 0) {
     const ct = runGit(m, M, ["commit-tree", tree, ...(headOld ? ["-p", headOld] : []), "-m", `notes: ${device} ${new Date().toISOString().slice(0, 16)}Z`], { env }); C = ct.out.trim();

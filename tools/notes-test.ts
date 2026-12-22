@@ -7,7 +7,7 @@
 // keeps every byte and a second init changes nothing; sync both ways, union of log.md, a conflict stops with nothing
 // changed or sent, a file changed during the sync is not overwritten; the upload checks; CRLF bytes kept; the token in
 // no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request; the engine's guards
-// (engineChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
+// (engineChecks); the devices and their names (deviceChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
 // this one work in the same folders and the same repository (olderChecks). One line per check.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -171,6 +171,7 @@ try {
     check("a test run (APAD_NO_FETCH, no stand-in) asks GitHub nothing; the notes are recorded here only", y14.ok && gh.seen.length === n0 && /this computer only/.test(all(y14)) && remoteSha() === r2, all(y14)); }
 
   await engineChecks(A1.apad, own);
+  await deviceChecks();
   const older = process.argv.indexOf("--older"); if (older > 0) await olderChecks(await import(join(resolve(process.argv[older + 1]), "server", "notes.ts")));
 
   // ---- find or create: the other answers ----
@@ -316,6 +317,60 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     gh.seen.splice(n0); // judged above: the check of the token's places reads the rest
   }
 }
+/** The devices: names, renames, the same name twice, an older device. Two computers = two machine ids. */
+async function deviceChecks() {
+  const D = await import("../server/notes-devices"), MA = `raw-machine-${randomBytes(8).toString("hex")}`, MB = `raw-machine-${randomBytes(8).toString("hex")}`, MC = `raw-machine-${randomBytes(8).toString("hex")}`;
+  const on = async <T>(machine: string, f: () => Promise<T>): Promise<T> => { const was = process.env.APAD_TEST_MACHINE; process.env.APAD_TEST_MACHINE = machine; try { return await f(); } finally { if (was === undefined) delete process.env.APAD_TEST_MACHINE; else process.env.APAD_TEST_MACHINE = was; } };
+  const a = { ...dev("dev-desk"), store: join(base, "dev-store-a") }, b = { ...dev("dev-pocket"), store: join(base, "dev-store-b") }, A = mountOf(a), B = mountOf(b), id = "ann--devices", at = { id, addresses: ["ann/devices"] };
+  const [ia, ib, ic] = [MA, MB, MC].map((m) => D.deviceId(m)), files = () => G(NB, "ls-tree", "-r", "--name-only", "main", "devices").out.split("\n").filter(Boolean), entry = (i: string) => { try { return JSON.parse(G(NB, "show", `main:devices/${i}.json`).out); } catch { return null; } };
+  const w = (d: string, f: string, t: string) => writeFileSync(join(d, f), t), log = (d: string, rev: string) => { const [name, email] = G(d, "log", "-1", "--format=%an%x00%ae", rev).out.split("\0"); return { name, email }; };
+  const J = JSON.stringify, main = () => G(NB, "rev-parse", "main").out;
+
+  w(A, ".here", "desk-old\n"); w(A, "a.md", "a\n"); await on(MA, () => N.init(a, at)); G(A, "add", "a.md"); G(A, "-c", "user.name=desk-old", "commit", "-q", "-m", "x"); // as an older APAD records: only the name in .here
+  const old = { name: "desk-old", email: "apad-notes@invalid" };
+  const k1 = await on(MA, () => N.keepDevice(a, { name: "Desk", day: "2026-01-02" })), k2 = await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2026-01-03" }));
+  check("devices: a first name makes one entry with name, system, day and earlier names, nothing else; the `.here` name is among the earlier ones and the file stays as it is",
+    k1.ok && k2.ok && J(files()) === J([ia, ib].sort().map((i) => `devices/${i}.json`)) && J(entry(ia)) === J({ name: "Desk", system: D.thisSystem(), seen: "2026-01-02", was: ["desk-old"] }) && read(join(A, ".here")) === "desk-old\n", `${J(k1)} ${J(k2)} ${J(files())} ${J(entry(ia))}`);
+  w(A, "a.md", "a2\n"); const y1 = await on(MA, () => N.sync(a)), first = G(A, "rev-parse", "HEAD").out, m0 = main();
+  const k3 = await on(MA, () => N.keepDevice(a, { name: "Desk", day: "2026-01-02" })), same = main() === m0, k4 = await on(MA, () => N.keepDevice(a, { name: "Desk", day: "2026-01-04" })), k4b = await on(MA, () => N.keepDevice(a, { name: "Desk", day: "2026-01-01" }));
+  check("devices: the day is written once a day and never goes back", k3.ok && same && k4.ok && k4b.ok && entry(ia).seen === "2026-01-04" && G(NB, "rev-list", "--count", `${m0}..main`).out === "1", `${same} ${J(entry(ia))}`);
+  const k5 = await on(MA, () => N.keepDevice(a, { name: "Study", day: "2026-01-04" })), k6 = await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2026-01-04" })), there = k6.ok ? k6.devices : [];
+  check("devices: after a rename the other device shows the new name for a version recorded under the old one, and for one an older APAD recorded under its `.here` name",
+    y1.ok && k5.ok && log(A, first).name === "Desk" && log(A, first).email === `apad-${ia}@invalid` && D.deviceOf(there, log(A, first))?.name === "Study" && D.deviceOf(there, old)?.name === "Study" && D.deviceOf(there, { name: "nobody", email: "apad-notes@invalid" }) === null, `${J(log(A, first))} ${J(there)}`);
+  check("devices: a sentence names them by their names", there.length === 2 && D.onMachine(there, there.find((d) => d.id === ib)!, ib) === "on this machine (Pocket)" && D.onMachine(there, there.find((d) => d.id === ia)!, ib) === "on Study", J(there));
+
+  const c = { ...dev("dev-again"), store: join(base, "dev-store-c") }, m1 = main(), n1: any = await on(MC, () => N.keepDevice(c, { name: " sTUDY " })), untouched = main() === m1;
+  check("devices: a name another device has is refused in any letter case, with its system and day; nothing is written", !n1.ok && n1.clash?.id === ia && untouched && n1.why === `Study is already the name of another of your devices (${{ linux: "Linux", windows: "Windows", mac: "macOS", other: "another system" }[D.thisSystem()]}, last seen ${D.dayWords("2026-01-04")}).`, J(n1));
+  const n2 = await on(MC, () => N.keepDevice(c, { name: "Study", sameAs: ia, day: "2026-01-05" })), now = n2.ok ? n2.devices : [];
+  check("devices: \"the same machine, set up again\" replaces the old entry, and the versions of before still show its name", n2.ok && !files().includes(`devices/${ia}.json`) && J(entry(ic)?.was) === J([ia, "Desk", "desk-old"]) && D.deviceOf(now, log(A, first))?.id === ic && D.deviceOf(now, old)?.id === ic, `${J(n2)} ${files()}`);
+  const n3 = await on(MA, () => N.keepDevice(a, { name: "Desk" })); // the old one syncs again: it is a device of its own after all
+  const twin = { ...dev("dev-twin"), store: join(base, "dev-store-twin") }, n4 = await on(MA, () => N.keepDevice(twin, { name: "Desk" }));
+  check("devices: two APAD folders on one computer are one device", n3.ok && n4.ok && files().length === 3 && files().filter((f) => f.includes(ia)).length === 1, String(files()));
+
+  const r1 = await on(MB, () => N.removeDevice(b, ia)), left = files().length, r2 = await on(MB, () => N.removeDevice(b, ib)), r3 = await on(MB, () => N.removeDevice(b, "../../x")), n5 = await on(MA, () => N.keepDevice(a, { name: "Desk" }));
+  check("devices: one that is no longer used can be removed, this one cannot; it is listed again when it syncs again; its notes stay", r1.ok && left === 2 && !r2.ok && !r3.ok && n5.ok && files().length === 3 && !!G(NB, "rev-parse", "--verify", "--quiet", `p/${id}`).out, `${J(r1)} ${left} ${J(r2)}`);
+  { // GitHub cannot be written for a moment: the entry is recorded here and goes with the next contact
+    const stub = join(base, "git-nopush.ts"); writeFileSync(stub, `const a = process.argv.slice(2); if (a.includes("push")) { console.error("remote: refused"); process.exit(1); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });\nprocess.exit(r.exitCode ?? 1);\n`);
+    const p1 = await on(MA, () => N.keepDevice({ ...a, git: [process.execPath, stub] }, { name: "Loft" })), before = entry(ia)?.name; await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2026-02-01" })); await on(MA, () => N.init(a, at));
+    check("devices: a rename that could not be sent is sent with the next contact, on top of what others wrote since", p1.ok && !p1.sent && before === "Desk" && entry(ia)?.name === "Loft" && entry(ib)?.seen === "2026-02-01", `${J(p1)} ${before} ${J(entry(ia))}`);
+  }
+  { // what other computers may have written
+    const reg = join(base, "dev-hostile"), put = (f: string, t: string) => { mkdirSync(join(reg, "devices"), { recursive: true }); writeFileSync(join(reg, "devices", f), t); };
+    put("aaaaaaaaaaaa.json", J({ name: "Pocket", system: "windows", seen: "2026-01-01", was: ["x\u202ey", 5, "Pocket"] })); put("bbbbbbbbbbbb.json", J({ name: "pocket", system: "linux", seen: "soon", was: "no" }));
+    put("cccccccccccc.json", "{"); put("dddddddddddd.json", J({ name: "\u202e\u0007" })); put("name.json", J({ name: "Other" })); put("eeeeeeeeeeee.json", J({ name: `<b>${"n".repeat(60)}`, system: "toaster" }));
+    const l = D.readDevices(reg), by = (i: string) => l.find((d) => d.id === i.repeat(12))!;
+    check("devices: entries from other computers are cleaned or skipped; the same name chosen on two while apart is told apart by the system", l.length === 3 && J(by("a").was) === J(["xy"]) && by("b").seen === "" && by("e").name.length === 40 && by("e").system === "other"
+      && D.shownName(l, by("a")) === "Pocket (Windows)" && D.shownName(l, by("b")) === "pocket (Linux)" && D.deviceOf(l, { name: "Pocket", email: "" }) === null, J(l));
+  }
+  const m2 = main(), bad = await Promise.all(["", "  ", "n".repeat(41), "a\nb", "a\u202eb", "..."].map((name) => N.keepDevice(a, { name })));
+  check("devices: an empty or too long name, one with control characters and one without a letter or digit are refused with the reason", bad.every((x) => !x.ok && x.why.length > 10) && main() === m2 && D.nameIssue("Zoë's café 2") === null && D.nameIssue("n".repeat(40)) === null, J(bad));
+  const P = mountOf(b); const z = await on(MB, async () => { await N.keepDevice(b, { name: "Zoë's Pocket" }); return N.init(b, at); });
+  check("devices: a new notes folder gets the name in a form every system can use in a file name", z.ok && read(join(P, ".here")) === "Zoe-s-Pocket\n" && D.fileSafe("con") === "device-con" && D.fileSafe("日本") === "device" && D.suggestName(["", "a\u0000", "Desk"]) === "Desk", `${J(read(join(P, ".here")))} ${all(z)}`);
+  { // every object of the repository, and the messages and authors
+    const list = G(NB, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").out, dump = Bun.spawnSync(["git", "-C", NB, "cat-file", "--batch"], { stdin: Buffer.from(`${list}\n`), stdout: "pipe", windowsHide: true } as any).stdout!.toString("latin1");
+    check("devices: a computer's own id is nowhere in the repository, only its hash", dump.includes(ia) && ![MA, MB, MC].some((m) => dump.includes(m)) && ia === D.deviceId(MA) && /^[0-9a-f]{12}$/.test(ia), `${dump.length}`);
+  }
+}
 /** An older APAD `O` beside this one `N`: folders made by either are read and written by both, nothing converted. */
 async function olderChecks(O: typeof N) {
   const at = (id: string) => ({ id, addresses: [id.replace("--", "/")] }), there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out;
@@ -332,6 +387,9 @@ async function olderChecks(O: typeof N) {
   w(NM, "a.md", "old\n"); const r9 = await O.sync(n), r10 = await O.sync(o), r11 = await N.sync(o);
   check("older: a note this version recorded and left to choose stops the older version in the same folder too; after the choice both go on", r7.state === "choose" && !r8.ok && kept && r9.ok && r10.ok && r11.ok && G(OM, "rev-parse", "HEAD").out === G(NM, "rev-parse", "HEAD").out, `${all(r7)} || ${all(r8)} || ${all(r9)} || ${all(r10)}`);
   const r12 = await O.init(n, at(id)), r13 = await O.init({ ...dev("older-third"), store: olderStore }, at("ann--older-two")), r14 = await N.init(o, at(id));
+  const D = await import("../server/notes-devices"), names = () => G(NB, "ls-tree", "-r", "main", "devices").out;
+  await N.keepDevice({ ...n, mount: OM }, { name: "Desk" }); const listed = names(); await O.init(n, at(id)); await O.init({ ...n, mount: OM }, at(id));
+  check("older: it leaves the list of devices alone, and its versions are found by the name in `.here`", names() === listed && listed !== "" && D.deviceOf(D.readDevices(join(olderStore, "main")), { name: G(OM, "log", "-1", "--format=%an", h0).out, email: G(OM, "log", "-1", "--format=%ae", h0).out })?.name === "Desk", `${listed} ${names()}`);
   check("older: either version's clone of main serves the other, and init again changes nothing", r12.ok && r13.ok && r14.ok && !/could not be sent/.test(all(r12) + all(r13) + all(r14)) && G(NB, "cat-file", "-e", "main:projects/ann--older-two.json").code === 0, `${all(r12)} || ${all(r13)} || ${all(r14)}`);
 }
 function k(o: Record<string, string>, f: string) { return f in o; }

@@ -37,6 +37,10 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+/** A text of one line as shown and stored, when it may come from another computer: C0/C1 control characters and bidi
+ *  controls dropped, whitespace runs one space, trimmed. "" for anything that is no text. */
+export const plainText = (t: unknown): string => (typeof t !== "string" ? "" : t.replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim());
+
 /** Real path: links, junctions and 8.3 short names resolved; the \\?\ prefix removed. null = does not exist. */
 export function real(p: string): string | null {
   if (badPathReason(p)) return null;

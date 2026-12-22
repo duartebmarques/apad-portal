@@ -25,7 +25,7 @@ import { isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
 import { ensureRepo, remoteUrl } from "./notes";
 import { NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
-import { inside, key, nameProblem, real } from "./paths";
+import { inside, key, nameProblem, plainText, real } from "./paths";
 import { testSwitch } from "./testswitch";
 import { fromError, noteFault, plainFault } from "./faults";
 import { TOOL_MATCHER } from "./usage";
@@ -89,8 +89,7 @@ export function readHook(h: any): Pub | null {
  *  index.json is read, since that file may come from another computer. */
 export const TITLE_MAX = 200;
 export function cleanTitle(t: unknown): string {
-  if (typeof t !== "string") return "";
-  const s = t.replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  const s = plainText(t);
   const cp = [...s];
   return cp.length <= TITLE_MAX ? s : cp.slice(0, TITLE_MAX - 1).join("").trimEnd() + "\u2026";
 }
