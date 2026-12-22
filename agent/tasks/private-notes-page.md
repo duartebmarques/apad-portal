@@ -21,7 +21,7 @@ Done when:
 - Step 1 done (branch work/notes-engine). Differs from the design: the lock is a folder with its owner in it, not a file (a file can be seen before its owner is written, and not every file system has links); a sync fetches before it records (the other devices' ignore list must be known first); found besides: git replaces an ignored file with a received one without a word, now refused.
 - Step 2 done (same branch). For step 3: `keepDevice` with the same name is the once-a-day "seen"; the caller passes the `.here` names of the attached folders as `was`; `onMachine`, `clashWords` and `suggestName` hold the wording. Not in step 1: `apad.notes-off`, ids of other hosts than GitHub, the project's ignore line (all step 3).
 - Page contract (branch work/notes-page, `tools/ui-notes-states.ts` there and its Log): every POST answers the new state; 409 of `on` carries `sameAs`; times as ISO text; for "moved" the `id` changes whenever the address changes again.
-- Resume point: first the five review points, each with a check that fails before: (1) `writeMain` writes a kept device entry back before `register` can refuse its name; (2) `seen` must be a string; (3) the first clone of `main` is made outside the lock; (4) `takeLock` by the scheme of `tools/swap.ts` takeStageLock (the owner's file deleted by its own name) with a many-takers test like `tools/update-states-test.ts`; (5) git's `*.lock` files freed also after APAD ended a git call. Then step 3 on this branch, `available` false; hosted Windows checks of steps 1 and 2 were green.
+- Five review points of steps 1 and 2 fixed, each with a check that failed before. Resume point: step 3 on this branch, `available` false.
 
 ## Design: Private notes in the portal (D101, phase 2)
 

@@ -266,13 +266,41 @@ async function engineChecks(apadDir: string, ownSecret: string) {
   }
   { // the lock
     const { x, X, id } = two("lock"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); await N.sync(x);
-    const lock = join(X, ".git", "apad-notes.lock"), hold = (pid: number, born: string) => put(lock, { owner: JSON.stringify({ pid, born, token: "t" }) });
+    const lock = join(X, ".git", "apad-notes.lock"), hold = (pid: number, born: string) => { rmSync(lock, { recursive: true, force: true }); put(lock, { [`${pid}-00aa00aa00aa00aa`]: born }); };
     hold(process.pid, bornMark(process.pid)); put(X, { "a.md": "a2\n" }); const t0 = tip(id), h0 = G(X, "rev-parse", "HEAD").out, ix = readFileSync(join(X, ".git", "index")).toString("base64");
     const r: any = await N.sync(x), i: any = await N.init(x, at(id));
     check("while another APAD works in the folder, sync and init do nothing and say so", !r.ok && r.state === "busy" && i.state === "busy" && tip(id) === t0 && G(X, "rev-parse", "HEAD").out === h0 && readFileSync(join(X, ".git", "index")).toString("base64") === ix, `${s(r)} || ${s(i)}`);
     const dead = Bun.spawnSync([process.execPath, "-e", ""], { windowsHide: true } as any).pid; hold(dead, "ended"); put(X, { ".git/index.lock": "" });
     const r2: any = await N.sync(x);
-    check("a lock whose owner ended is taken over, with what its git left locked; afterwards no lock is left", r2.ok && there(id, "a.md") === "a2" && !readdirSync(join(X, ".git")).some((f) => /lock/.test(f)), `${s(r2)} ${readdirSync(join(X, ".git"))}`);
+    check("a lock whose owner ended is taken over, with what its git left locked; afterwards no lock is left", r2.ok && there(id, "a.md") === "a2" && !readdirSync(join(X, ".git")).some((f) => /lock|apad/.test(f)), `${s(r2)} ${readdirSync(join(X, ".git"))}`);
+    { // a git that APAD ended while it held git's own lock; and a git of someone else at work in the folder meanwhile
+      const hung = gitThat("hung", `if (a.includes("ls-remote")) { require("node:fs").writeFileSync(${JSON.stringify(join(X, ".git", "index.lock"))}, ""); await Bun.sleep(3600_000); }`);
+      const other = Bun.spawn(["git", "-C", X, "cat-file", "--batch"], { stdin: "pipe", stdout: "pipe", windowsHide: true } as any) as any; other.stdin.write("HEAD\n"); other.stdin.flush(); await other.stdout.getReader().read(); // it runs
+      process.env.APAD_TEST_NOTES_STALL_S = "15"; const h: any = await N.sync({ ...x, git: hung }); delete process.env.APAD_TEST_NOTES_STALL_S;
+      put(X, { "a.md": "a3\n" }); const w: any = await N.sync(x), stays = existsSync(join(X, ".git", "index.lock")); other.stdin.end(); await other.exited; const g: any = await N.sync(x);
+      check("what a git ended by APAD left locked is freed at the next sync, but never while another git works in the folder", !h.ok && !w.ok && stays && g.ok && there(id, "a.md") === "a3" && !existsSync(join(X, ".git", "index.lock")), `${s(h)} || ${s(w)} ${stays} || ${s(g)}`);
+    }
+    { // many takers at once, every other round over the lock of an owner that ended (as the staging lock's test)
+      const L = join(base, "many"), at = join(L, "apad-notes.lock"), K = 8, ROUNDS = 60, bad: string[] = []; mkdirSync(L);
+      const taker = join(base, "taker.ts"); writeFileSync(taker, `const { takeLock } = require(${JSON.stringify(join(import.meta.dir, "..", "server", "notegit.ts"))}); let l = null; console.log("ready");\nfor await (const line of console) { const [c, t] = line.split(" "); if (c === "take") { while (Date.now() < Number(t)); l = takeLock(${JSON.stringify(L)}); console.log(l === "busy" ? "busy" : l.release ? "won" : "error " + l.error); } else if (c === "release") { l?.release?.(); l = null; console.log("released"); } else process.exit(0); }`);
+      const ts = Array.from({ length: K }, () => { const p = Bun.spawn([process.execPath, taker], { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true } as any) as any, rd = p.stdout.getReader(), dec = new TextDecoder(); let buf = "";
+        return { p, say: (t: string) => { p.stdin.write(`${t}\n`); p.stdin.flush(); }, line: async () => { while (!buf.includes("\n")) { const r = await rd.read(); if (r.done) return "ended"; buf += dec.decode(r.value); } const i = buf.indexOf("\n"), l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); return l; } }; });
+      await Promise.all(ts.map((t) => t.line()));
+      for (let r = 0; r < ROUNDS; r++) {
+        if (r % 2) put(at, { [`${dead}-00bb00bb00bb00bb`]: "ended" });
+        const when = Date.now() + 15; for (const t of ts) t.say(`take ${when}`); const said = await Promise.all(ts.map((t) => t.line()));
+        if (said.filter((q) => q === "won").length !== 1 || said.some((q) => q !== "won" && q !== "busy")) bad.push(`round ${r}: ${said}`);
+        for (const [i, t] of ts.entries()) if (said[i] !== "won") { t.say("release"); await t.line(); } if (!existsSync(at)) bad.push(`round ${r}: gone while held`);
+        for (const t of ts) t.say("release"); await Promise.all(ts.map((t) => t.line())); if (existsSync(at)) bad.push(`round ${r}: left after its release`);
+      }
+      for (const t of ts) t.say("exit"); await Promise.all(ts.map((t) => t.p.exited));
+      check(`the lock: ${K} processes taking it at the same moment, ${ROUNDS} rounds, every other one over a dead owner's lock: exactly one has it each time, nothing is left`, !bad.length && !readdirSync(L).some((f) => /lock/.test(f)), `${bad.length} bad: ${bad.slice(0, 5).join(" || ")}; left ${readdirSync(L)}`);
+    }
+    { // two first contacts at once, one personal folder: a slow download by one must not fail the other, nor be used half made
+      const store = join(base, "first-store"), slow = gitThat("slowclone", `if (a.includes("clone")) { const r = Bun.spawnSync(["git", ...a], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true }); await Bun.sleep(600); process.exit(r.exitCode ?? 1); }`);
+      const [e1, e2]: any[] = await Promise.all([N.ensureRepo({ ...x, store, git: slow }), N.ensureRepo({ ...x, store, git: slow })]);
+      check("two first contacts at the same moment share one download", e1.ok && e2.ok && readdirSync(store).join() === "main", `${e1.kind} ${e1.why} || ${e2.kind} ${e2.why} ${readdirSync(store)}`);
+    }
   }
   { // all notes gone
     const { x, X, id } = two("gone"); put(X, { "a.md": "a\n", "b/c.md": "c\n" }); await N.init(x, at(id)); await N.sync(x); const t0 = tip(id);
@@ -354,13 +382,21 @@ async function deviceChecks() {
     const p1 = await on(MA, () => N.keepDevice({ ...a, git: [process.execPath, stub] }, { name: "Loft" })), before = entry(ia)?.name; await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2026-02-01" })); await on(MA, () => N.init(a, at));
     check("devices: a rename that could not be sent is sent with the next contact, on top of what others wrote since", p1.ok && !p1.sent && before === "Desk" && entry(ia)?.name === "Loft" && entry(ib)?.seen === "2026-02-01", `${J(p1)} ${before} ${J(entry(ia))}`);
   }
+  { // the name is taken by another device in the moment between looking and sending
+    const pocket = entry(ib), once = join(base, "name-once"), o = join(base, "name-other"); Bun.spawnSync(["git", "clone", "-q", "-b", "main", NB, o], { windowsHide: true } as any);
+    const race = join(base, "git-namerace.ts"); writeFileSync(race, `const a = process.argv.slice(2), fs = require("node:fs"); const o = ${J(o)}; const g = (...x) => Bun.spawnSync(["git", "-C", o, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...x], { windowsHide: true });
+if (a.includes("push") && !fs.existsSync(${J(once)})) { fs.writeFileSync(${J(once)}, ""); fs.writeFileSync(o + "/devices/${ib}.json", ${J(J({ ...pocket, name: "Attic" }))}); g("commit", "-qam", "faster"); g("push", "-q", "origin", "HEAD:main"); }
+const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
+    const n: any = await on(MA, () => N.keepDevice({ ...a, git: [process.execPath, race] }, { name: "Attic" })); await on(MA, () => N.init(a, at));
+    check("devices: a name another device was faster with is refused and never sent, also not later", existsSync(once) && !n.ok && n.clash?.id === ib && entry(ia)?.name === "Loft" && entry(ib)?.name === "Attic", `${J(n)} ${J(entry(ia))}`);
+  }
   { // what other computers may have written
     const reg = join(base, "dev-hostile"), put = (f: string, t: string) => { mkdirSync(join(reg, "devices"), { recursive: true }); writeFileSync(join(reg, "devices", f), t); };
-    put("aaaaaaaaaaaa.json", J({ name: "Pocket", system: "windows", seen: "2026-01-01", was: ["x\u202ey", 5, "Pocket"] })); put("bbbbbbbbbbbb.json", J({ name: "pocket", system: "linux", seen: "soon", was: "no" }));
+    put("aaaaaaaaaaaa.json", J({ name: "Pocket", system: "windows", seen: "2026-01-01", was: ["x\u202ey", 5, "Pocket"] })); put("bbbbbbbbbbbb.json", J({ name: "pocket", system: "linux", seen: ["2026-01-01"], was: "no" }));
     put("cccccccccccc.json", "{"); put("dddddddddddd.json", J({ name: "\u202e\u0007" })); put("name.json", J({ name: "Other" })); put("eeeeeeeeeeee.json", J({ name: `<b>${"n".repeat(60)}`, system: "toaster" }));
     const l = D.readDevices(reg), by = (i: string) => l.find((d) => d.id === i.repeat(12))!;
     check("devices: entries from other computers are cleaned or skipped; the same name chosen on two while apart is told apart by the system", l.length === 3 && J(by("a").was) === J(["xy"]) && by("b").seen === "" && by("e").name.length === 40 && by("e").system === "other"
-      && D.shownName(l, by("a")) === "Pocket (Windows)" && D.shownName(l, by("b")) === "pocket (Linux)" && D.deviceOf(l, { name: "Pocket", email: "" }) === null, J(l));
+      && D.shownName(l, by("a")) === "Pocket (Windows)" && D.shownName(l, by("b")) === "pocket (Linux)" && D.deviceOf(l, { name: "Pocket", email: "" }) === null && D.clashWords(by("b")).includes("(Linux)"), J(l));
   }
   const m2 = main(), bad = await Promise.all(["", "  ", "n".repeat(41), "a\nb", "a\u202eb", "..."].map((name) => N.keepDevice(a, { name })));
   check("devices: an empty or too long name, one with control characters and one without a letter or digit are refused with the reason", bad.every((x) => !x.ok && x.why.length > 10) && main() === m2 && D.nameIssue("Zoë's café 2") === null && D.nameIssue("n".repeat(40)) === null, J(bad));

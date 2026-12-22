@@ -20,8 +20,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
-import { runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
-import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, nameIssue, parseDevice, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
+import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
+import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
+import { renameRetry } from "./os";
 import { nameProblem } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
@@ -88,7 +89,7 @@ const projectDir = (c: Ctx) => c.project ?? c.apad;
 const mountOf = (c: Ctx) => c.mount ?? join(projectDir(c), "agent", "private");
 /** The git calls in a mount: always this very repository and folder (whatever its settings or the environment say), its
  *  own program-naming settings overridden (gitsafe), no link ever written, a renamed note never matched with another. */
-const inMount = (c: Ctx): GitCtx => { const M = mountOf(c); return { git: c.git, pre: [...repoGuardSync(M), `--git-dir=${join(M, ".git")}`, `--work-tree=${M}`, "-c", "core.symlinks=false", "-c", "core.bare=false", "-c", "merge.renames=false"] }; };
+const inMount = (c: Ctx): GitCtx => { const M = mountOf(c); return { git: c.git, ended: () => gitEnded(join(M, ".git")), pre: [...repoGuardSync(M), `--git-dir=${join(M, ".git")}`, `--work-tree=${M}`, "-c", "core.symlinks=false", "-c", "core.bare=false", "-c", "merge.renames=false"] }; };
 const refusedBy = (m: GitCtx) => !!m.pre?.includes(REFUSE);
 const storeOf = (c: Ctx) => c.store ?? join(c.apad, "PERSONAL", "notes");
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -138,24 +139,28 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
   const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
-  let fresh = false;
-  if (!existsSync(join(reg, ".git"))) {
-    const cl = await runGitNet(c, storeOf(c), ["clone", "-q", "--no-checkout", url, "main"], { token: a.token });
-    if (cl.code !== 0) return { ok: false, kind: "clone", why: cl.why, found, a, repo, full, url };
-    for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"]]) runGit(c, reg, ["config", k, v]);
-    fresh = true;
-  }
-  // another APAD of this computer may be writing the same clone: waited for (its calls have ends); then on as without a lock
-  let lock = takeLock(join(reg, ".git"), "main");
-  for (let i = 0; lock === "busy" && i < 100; i++) { await Bun.sleep(limit(100)); lock = takeLock(join(reg, ".git"), "main"); }
-  try { return { ok: true, found, a, repo, full, url, reg, sent: await writeMain(c, reg, a, repo, fresh, o) }; }
-  finally { if (typeof lock === "object" && "release" in lock) lock.release(); }
+  // one at a time, the first download included, so the lock stands beside the clone; another holder is waited for a while
+  const take = () => takeLock(join(reg, ".git"), "main", join(storeOf(c), "main.lock"));
+  let lock = take(); for (let i = 0; lock === "busy" && i < 100; i++) { await Bun.sleep(limit(100)); lock = take(); }
+  if (lock === "busy") return { ok: false, kind: "local", why: "Another APAD on this machine is working with the notes repository right now." };
+  if ("error" in lock) return { ok: false, kind: "local", why: `The personal folder cannot be written (${lock.error}).` };
+  try {
+    const m: Ctx & GitCtx = { ...c, ended: () => gitEnded(join(reg, ".git")) }; let fresh = false;
+    if (!existsSync(join(reg, ".git"))) { // downloaded aside: a download that was cut off never counts as the clone
+      const part = join(storeOf(c), "main.part"); rmSync(part, { recursive: true, force: true });
+      const cl = await runGitNet(c, storeOf(c), ["clone", "-q", "--no-checkout", url, "main.part"], { token: a.token });
+      let why = cl.code !== 0 ? cl.why : "";
+      if (!why) { for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"], ["core.symlinks", "false"]]) runGit(c, part, ["config", k, v]); try { renameRetry(part, reg); fresh = true; } catch (e) { why = (e as Error).message; } }
+      if (why) { rmSync(part, { recursive: true, force: true }); return { ok: false, kind: "clone", why, found, a, repo, full, url }; }
+    }
+    return { ok: true, found, a, repo, full, url, reg, sent: await writeMain(m, reg, a, repo, fresh, o) };
+  } finally { lock.release(); }
 }
 const MAIN = "refs/remotes/origin/main";
 const json = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
 const addressesOf = (s: string): string[] => { const x = json(s)?.addresses; return Array.isArray(x) ? x.filter((v) => typeof v === "string") : []; };
 export const projectEntry = (addresses: string[]) => JSON.stringify({ addresses: [...new Set(addresses)].sort() }, null, 1) + "\n";
-async function writeMain(c: Ctx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register }): Promise<{ ok: boolean; why: string } | null> {
+async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register }): Promise<{ ok: boolean; why: string } | null> {
   const g = (...x: string[]) => runGit(c, reg, x), rev = (r: string) => g("rev-parse", "--verify", "--quiet", r).out.trim();
   for (let round = 1; ; round++) {
     if (!fresh || round > 1) await runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token }); // no answer: on with what is known here; the sending then says why
@@ -177,7 +182,7 @@ async function writeMain(c: Ctx, reg: string, a: Auth, repo: Repo, fresh: boolea
       }
     };
     put(Object.fromEntries(Object.entries(kept).flatMap(([rel, t]): [string, string | null][] => { const now = read(join(reg, ...rel.split("/"))); 
-      const id = rel.match(DEVICE_FILE)?.[1]; if (id) { const d = parseDevice(id, t); return d ? [[rel, t], ...d.was.map((w) => deviceFile(w)).filter((f) => DEVICE_FILE.test(f)).map((f): [string, null] => [f, null])] : []; }
+      const id = rel.match(DEVICE_FILE)?.[1]; if (id) { const d = parseDevice(id, t); return d && !namedAs(readDevices(reg), d.name, [id, ...d.was]) ? /* another device took the name meanwhile: asked again, never sent */ [[rel, t], ...d.was.map((w) => deviceFile(w)).filter((f) => DEVICE_FILE.test(f)).map((f): [string, null] => [f, null])] : []; }
       return [[rel, addressesOf(t).every((x) => addressesOf(now).includes(x)) && now ? now : projectEntry([...addressesOf(now), ...addressesOf(t)])]]; })));
     const r = o.register?.(reg);
     put({ [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n", ...(r?.files ?? {}) });

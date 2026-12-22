@@ -45,7 +45,7 @@ export function parseDevice(id: string, text: string): Device | null {
   let j: any; try { j = JSON.parse(text); } catch { return null; }
   const name = cut(j?.name); if (!name || nameIssue(name)) return null;
   const was = (Array.isArray(j.was) ? j.was : []).map(cut).filter((w: string) => w && w !== name);
-  return { id, name, system: ["linux", "windows", "mac"].includes(j.system) ? j.system : "other", seen: /^\d{4}-\d{2}-\d{2}$/.test(j.seen) ? j.seen : "", was: [...new Set<string>(was)].slice(0, WAS_MAX) };
+  return { id, name, system: ["linux", "windows", "mac"].includes(j.system) ? j.system : "other", seen: typeof j.seen === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.seen) ? j.seen : "", was: [...new Set<string>(was)].slice(0, WAS_MAX) };
 }
 export const deviceText = (d: Device) => JSON.stringify({ name: d.name, system: d.system, seen: d.seen, was: d.was }) + "\n";
 /** The devices in a clone of `main` (its folder), by name. */
@@ -59,11 +59,13 @@ export function readDevices(reg: string): Device[] {
   return out.sort((a, b) => key(a.name).localeCompare(key(b.name)) || (a.id < b.id ? -1 : 1));
 }
 
+/** Another device that has this name (`except` = ids that are this very machine). */
+export const namedAs = (devices: Device[], name: string, except: string[]) => devices.find((d) => !except.includes(d.id) && key(d.name) === key(name));
 /** This device's entry as it should stand: named `name`, seen on `day`. `sameAs` = the id of an entry that is this very
  *  machine, set up again (that one goes, its names and id are kept here). A name another device has → that device. */
 export function entryFor(devices: Device[], me: { id: string; system: System; day: string }, o: { name: string; sameAs?: string; was?: string[] }): { entry: Device; gone: string[] } | { clash: Device } {
   const name = o.name.trim(), prev = devices.find((d) => d.id === me.id), old = o.sameAs && o.sameAs !== me.id ? devices.find((d) => d.id === o.sameAs) : undefined;
-  const clash = devices.find((d) => d.id !== me.id && d !== old && key(d.name) === key(name)); if (clash) return { clash };
+  const clash = namedAs(devices, name, [me.id, ...(old ? [old.id] : [])]); if (clash) return { clash };
   const was = [prev?.name, ...(prev?.was ?? []), old?.name, old?.id, ...(old?.was ?? []), ...(o.was ?? []).map(cut)].filter((w): w is string => !!w && w !== name && w !== me.id);
   return { entry: { id: me.id, name, system: me.system, seen: prev && prev.seen > me.day ? prev.seen : me.day, was: [...new Set(was)].slice(0, WAS_MAX) }, gone: old ? [old.id] : [] };
 }
