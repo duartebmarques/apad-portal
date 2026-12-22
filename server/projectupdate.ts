@@ -494,7 +494,7 @@ export class ProjectUpdates {
   private still(dir: string) { return this.o.listed?.(dir) ?? true; }
   /** One operation at a time per project; two projects run side by side. */
   private serial<T>(dir: string, f: () => Promise<T>): Promise<T> {
-    const g = () => f().finally(() => guards.delete(dir)), next = (this.queue.get(dir) ?? Promise.resolve()).then(g, g); // git's settings there: read anew by the next operation
+    const g = () => { guards.delete(dir); return f().finally(() => guards.delete(dir)); }, next = (this.queue.get(dir) ?? Promise.resolve()).then(g, g); // git's settings there are read anew by each operation: every git call goes through here
     this.queue.set(dir, next.catch(() => {}));
     return next;
   }
@@ -804,7 +804,7 @@ export class ProjectUpdates {
     const line = items.find((i) => i.id.endsWith("#playbook-defaults") && CHANGE.has(i.action))?.new, at = line ? pathIn(line) : pointerOf(p.path)?.value ?? (real(ch.pb) ?? ch.pb).split(sep).join("/");
     const names = (i: Item) => (i.new ?? "").includes(at) || (i.kind === "file" && i.action === "add" && !!readB(join(ch.pb!, "templates", "project", ...i.path.split("/")))?.includes("{{PLAYBOOK}}"));
     const will = [...new Set(items.filter((i) => CHANGE.has(i.action) && !i.dirty && names(i) && !readB(join(p.path, ...i.path.split("/")))?.includes(at)).map((i) => i.path))];
-    return { entry, pathNote: plan.git ? await this.pathNote(p.path, will, true, at) : null, groups: {
+    return { entry, pathNote: plan.git ? await this.serial(p.path, () => this.pathNote(p.path, will, true, at)) : null, groups: {
       change: items.filter((i) => CHANGE.has(i.action)),
       kept: items.filter((i) => (i.action === "keep" && !i.for_you) || (i.action === "choice" && i.kept)),
       choice: items.filter((i) => (i.action === "choice" && !i.kept) || (i.action === "keep" && i.for_you)),
