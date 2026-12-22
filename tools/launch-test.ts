@@ -246,7 +246,7 @@ try {
     const size0 = statSync(join(rt, BUN_NAME)).size, m0 = statSync(join(rt, BUN_NAME)).mtimeMs; writeFileSync(openLog, "");
     launch(C, { APAD_BUN_BASE_URL: mir.url, APAD_RUNTIME_DELAY_MS: "0" });
     const pidA = pidOf();
-    const staged = await until(() => jv("next").checked === BUN_NAME, 120000);
+    const staged = await until(() => jv("next").checked === BUN_NAME && jv()[otherName] === "9.9.9", 120000); // both are this one job, the other system's file its last step
     const h1 = await health(), vA = jv(), untouched = statSync(join(rt, BUN_NAME)).mtimeMs === m0 && alive(pidA) && pidOf() === pidA;
     check(`runtime upgrade (D79): a running APAD fetches the Bun its version names, proves it with the self-check (this APAD started on it) and only stages it — the server keeps running on the old one; the ${other} file is replaced with the one before kept; Health → Advanced data says so`,
       staged && untouched && vA[BUN_NAME] === Bun.version && jv("next")[BUN_NAME] === "9.9.9" && vA[otherName] === "9.9.9" && read(join(rt, otherName)).startsWith("other-9.9.9") && existsSync(join(rt, "previous", otherName)) && h1?.runtime?.next === "9.9.9" && h1?.runtime?.running === Bun.version && !vA.rejected,
