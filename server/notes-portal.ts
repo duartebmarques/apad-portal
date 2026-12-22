@@ -58,8 +58,10 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "repo" | "
   if (f.foreign) return out("cannot", "its folder agent/private is already a git repository of something else");
   if (f.tracked) return out("cannot", "these notes are part of the project itself");
   if (!f.address) return out("cannot", "has no address on GitHub or another git site, so APAD cannot recognise it on your other devices");
-  if (f.attached ? f.off || a?.answer === "no" : a?.answer === "no") return out("out");
-  if (f.attached && f.id !== f.attached && !(m.projects[f.attached] ?? []).includes(f.address) && !(a?.addresses ?? []).includes(f.address)) return out("moved", `${p.name} now has the address ${f.address}. Are these still the same notes?`, `${f.attached}>${f.id}`); // the id names both, so it changes with every further address
+  // the folder belongs to another address than the project has now: the id names both, so it changes with every further one
+  const moved = !!f.attached && f.id !== f.attached && !(m.projects[f.attached] ?? []).includes(f.address) && !(a?.addresses ?? []).includes(f.address), id = moved ? `${f.attached}>${f.id}` : as;
+  if (f.off || a?.answer === "no") return out("out", "", id);
+  if (moved) return out("moved", `${p.name} now has the address ${f.address}. Are these still the same notes?`, id);
   if (!f.attached || !a || !sameRepo(a.repo, s.repo)) return out("ask", "waiting for your answer");
   return { state: "synced", id: as, as, yes: true, text: "" };
 }
@@ -81,7 +83,7 @@ class Worker {
   async ask(j: Job): Promise<any> {
     if (this.dead) return { ended: true };
     if (!this.p) {
-      this.p = Bun.spawn([process.execPath, join(import.meta.dir, "notes-job.ts")], { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true } as any); this.rd = this.p.stdout.getReader();
+      this.p = Bun.spawn([process.execPath, join(import.meta.dir, "notes-job.ts")], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env }, windowsHide: true } as any); this.rd = this.p.stdout.getReader();
       this.p.stdin.write(JSON.stringify(this.setting()) + "\n");
     }
     const dec = new TextDecoder("utf-8", { fatal: false });
@@ -200,7 +202,7 @@ export class NotesPortal {
         if (t && t.kind !== "git") { this.trouble = t; if (t.kind !== "offline") return; local = true; }
       }
       if (!local) { this.s.last = new Date().toISOString(); this.save(); }
-    } finally { w.close(); if (this.worker === w) this.worker = null; await this.look(); }
+    } finally { w.close(); if (this.worker === w) this.worker = null; if (!this.stopping) await this.look(); }
   }
   private heres = () => [...new Set(Object.values(this.facts).filter((f) => f.attached).map((f) => f.here).filter(Boolean))];
   private result(path: string, id: string, r: Partial<Last>) {

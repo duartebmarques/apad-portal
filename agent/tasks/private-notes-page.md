@@ -21,7 +21,9 @@ Done when:
 - Step 1 done (branch work/notes-engine). Differs from the design: the lock is a folder with its owner in it, not a file (a file can be seen before its owner is written, and not every file system has links); a sync fetches before it records (the other devices' ignore list must be known first); found besides: git replaces an ignored file with a received one without a word, now refused.
 - Step 2 done (same branch). For step 3: `keepDevice` with the same name is the once-a-day "seen"; the caller passes the `.here` names of the attached folders as `was`; `onMachine`, `clashWords` and `suggestName` hold the wording. Not in step 1: `apad.notes-off`, ids of other hosts than GitHub, the project's ignore line (all step 3).
 - Page contract (branch work/notes-page, `tools/ui-notes-states.ts` there and its Log): every POST answers the new state; 409 of `on` carries `sameAs`; times as ISO text; for "moved" the `id` changes whenever the address changes again.
-- Five review points of steps 1 and 2 fixed, each with a check that failed before. Resume point: step 3 on this branch, `available` false.
+- Five review points of steps 1 and 2 fixed, each with a check that failed before.
+- Step 3 done (same branch), `available` false. Decided there: no skipping of unchanged projects (10,000 notes: about 5 s in the worker); a "moved" id is `<old>><new>`; an id of another host carries a hash of the address where joining could be read two ways; public, gone and taken wait for the user, a refused sign-in 1 hour or another token. For the page: `system` is `linux`, `windows`, `mac` or `other`.
+- Next: step 4 (versions, choose, undo; `Outcome.choose` holds the notes with both ids).
 
 ## Design: Private notes in the portal (D101, phase 2)
 
