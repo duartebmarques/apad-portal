@@ -70,6 +70,15 @@ export function entryFor(devices: Device[], me: { id: string; system: System; da
   return { entry: { id: me.id, name, system: me.system, seen: prev && prev.seen > me.day ? prev.seen : me.day, was: [...new Set(was)].slice(0, WAS_MAX) }, gone: old ? [old.id] : [] };
 }
 
+/** This device's entry recorded here and never sent (`mine`, made from `base`), put on GitHub's (`there`), which another
+ *  APAD folder of this computer may have written since: its name stands, unless only the unsent one is a rename. */
+export function unsentEntry(mine: Device, base: Device | null, there: Device | null): Device {
+  if (!there) return mine;
+  const renamed = !!base && mine.name !== base.name && there.name === base.name, name = renamed ? mine.name : there.name;
+  const was = [...(renamed ? [there.name] : []), ...there.was, ...(renamed ? [] : [mine.name]), ...mine.was].filter((w) => w !== name);
+  return { ...mine, name, seen: mine.seen > there.seen ? mine.seen : there.seen, was: [...new Set(was)].slice(0, WAS_MAX) };
+}
+
 /** A commit's author as APAD writes it: the name, and the device by its id. */
 export const deviceEmail = (id: string) => `apad-${id}@invalid`;
 /** The device that recorded a version: by the id in the author's address, else by a name it has or had (an older APAD

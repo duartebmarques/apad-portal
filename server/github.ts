@@ -2,8 +2,8 @@
 // Sign-in: the settings' GitHub token (APAD menu → Sign-in & secrets), else the GitHub CLI's own login (`gh auth token`),
 // the lookup of release.ts; the developer notes commands pass no settings token (the GitHub CLI only). The token
 // goes only into the Authorization header to the API origin — never into argv, a log, an answer or a session.
-// Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
-import { limit, testSwitch } from "./testswitch";
+// Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named, as in every test run) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
+import { inTestRun, limit, testSwitch } from "./testswitch";
 import { apiBase, auth, type Auth } from "./release";
 
 export const NOTES_REPO = "apad-private-notes";
@@ -19,7 +19,7 @@ const NO_ANSWER = "GitHub could not be reached (no internet connection?).";
 export function signIn(settingsToken = "", gh?: string[] | null): Auth | null { return gh === undefined ? auth(settingsToken) : auth(settingsToken, gh); }
 
 export async function api(method: string, path: string, a: Auth | null, body?: unknown): Promise<Answer> {
-  if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, why: OFF };
+  if ((process.env.APAD_NO_FETCH || inTestRun()) && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, why: OFF };
   const h: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "APAD-notes", "x-github-api-version": "2022-11-28" };
   if (a) h.authorization = `Bearer ${a.token}`;
   if (body !== undefined) h["content-type"] = "application/json";

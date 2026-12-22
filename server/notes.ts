@@ -22,7 +22,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
-import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
+import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { renameRetry } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
@@ -123,7 +123,9 @@ export function addressOf(origin: string): { id: string; address: string } | nul
   const web = /^http/i.test(m[1] ?? ""), port = web && m[3] && m[3] !== (m[1].toLowerCase() === "https" ? "443" : "80") ? `:${m[3]}` : "";
   let host = m[2].toLowerCase().replace(/^www\.(?=github\.com$)/, ""); if (host === "ssh.github.com") host = "github.com";
   const path = m[4].replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase().split("/").filter(Boolean);
-  const hash = (x: string) => createHash("sha256").update(x).digest("hex").slice(0, 12), named = (id: string, x: string) => (/\.\.|\.lock$|\.$/.test(id) ? `${id.replace(/\.{2,}/g, ".").replace(/\.$/, "")}--${hash(x)}` : id); // what git takes as a branch name
+  const hash = (x: string) => createHash("sha256").update(x).digest("hex").slice(0, 12), named = (id: string, x: string) => { // what git takes as a branch name, and ID_RE as an id
+    const fit = id.replace(/\.{2,}/g, ".").replace(/\.$/, ""), full = /\.\.|\.lock$|\.$/.test(id) ? `${fit}--${hash(x)}` : id;
+    return full.length <= 100 ? full : `${fit.slice(0, 80)}--${hash(x)}`; };
   if (host === "github.com") { const [o, n] = path; return path.length === 2 && REPO_RE.test(`${o}/${n}`) ? { id: named(`${o}--${n}`, `${o}/${n}`), address: `${o}/${n}` } : null; }
   if (!host.includes(".") || /^127\.|\.localhost$/.test(host) || path.length < 1 || path.some((x) => /^\.+$/.test(x))) return null;
   const address = [host + port, ...path.map((x) => x.replace(/%7e/g, "~"))].join("/"); if (!ADDRESS_RE.test(address)) return null;
@@ -191,9 +193,9 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
     if (!fresh || round > 1) await runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token }); // no answer: on with what is known here; the sending then says why
     const there = rev(MAIN), mine = rev("refs/heads/main");
     // registrations recorded here and never sent (a refused push, also an older APAD's): written again on GitHub's version
-    const kept: Record<string, string> = {};
+    const kept: Record<string, string> = {}; let base = "";
     if (there && mine && g("merge-base", "--is-ancestor", mine, there).code !== 0) {
-      const base = g("merge-base", mine, there).out.trim();
+      base = g("merge-base", mine, there).out.trim();
       for (const p of g(...(base ? ["diff", "--name-only", "-z", "--diff-filter=AM", base, mine] : ["ls-tree", "-r", "--name-only", "-z", mine])).out.split("\0")) if (/^projects\/[^/]+\.json$/.test(p) || p === deviceFile(deviceId())) kept[p] = g("show", `${mine}:${p}`).out;
     }
     g("symbolic-ref", "HEAD", "refs/heads/main");
@@ -207,7 +209,8 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
       }
     };
     put(Object.fromEntries(Object.entries(kept).flatMap(([rel, t]): [string, string | null][] => { const now = read(join(reg, ...rel.split("/"))); 
-      const id = rel.match(DEVICE_FILE)?.[1]; if (id) { const d = parseDevice(id, t); return d && !namedAs(readDevices(reg), d.name, [id, ...d.was]) ? /* another device took the name meanwhile: asked again, never sent */ [[rel, t], ...d.was.map((w) => deviceFile(w)).filter((f) => DEVICE_FILE.test(f)).map((f): [string, null] => [f, null])] : []; }
+      const id = rel.match(DEVICE_FILE)?.[1]; if (id) {
+        const m = parseDevice(id, t), d = m && unsentEntry(m, base ? parseDevice(id, g("show", `${base}:${rel}`).out) : null, parseDevice(id, now)); t = d ? deviceText(d) : t; return d && !namedAs(readDevices(reg), d.name, [id, ...d.was]) ? /* another device took the name meanwhile: asked again, never sent */ [[rel, t], ...d.was.map((w) => deviceFile(w)).filter((f) => DEVICE_FILE.test(f)).map((f): [string, null] => [f, null])] : []; }
       return [[rel, addressesOf(t).every((x) => addressesOf(now).includes(x)) && now ? now : projectEntry([...addressesOf(now), ...addressesOf(t)])]]; })));
     const r = o.register?.(reg);
     put({ [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n", ...(r?.files ?? {}) });
@@ -266,7 +269,7 @@ export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devi
 // ---------------- a project as it stands, and the user's yes and no ----------------
 export interface Facts {
   own: boolean; /** its git origin, as `address` and the id made from it */ address: string; id: string;
-  /** the folder is there, a real one */ folder: boolean; attached: string; off: boolean; foreign: boolean; tracked: boolean; here: string;
+  /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; foreign: boolean; tracked: boolean; here: string;
   has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the user's yes
@@ -282,13 +285,13 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
-  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", off: false, foreign: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
+  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
   if (!folder) return f;
   const repo = existsSync(join(M, ".git")), m = repo ? inMount(c) : null;
   if (m) {
-    f.attached = runGit(m, M, ["config", "apad.notes-id"]).out.trim(); f.off = isOff(m, M);
+    f.attached = runGit(m, M, ["config", "apad.notes-id"]).out.trim(); f.repo = runGit(m, M, ["config", "apad.notes-repo"]).out.trim(); f.off = isOff(m, M);
     f.foreign = !isDir(join(M, ".git")) || refusedBy(m) || (!f.attached && (runGit(m, M, ["rev-parse", "--verify", "--quiet", "HEAD"]).code === 0 || runGit(m, M, ["for-each-ref"]).out !== ""));
-    if (f.foreign) return f;
+    if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
   f.here = hereName(M); if (brief) return f; // not its files
   const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}`;
@@ -511,11 +514,11 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
   const m = inMount(c);
   if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
   const branch = runGit(m, M, ["symbolic-ref", "--short", "HEAD"]).out.trim();
-  if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false); }
+  if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder is not on the branch of its notes" } }); }
   return alone(c, branch, r, async () => {
     if (isOff(m, M)) { say(STOPPED); return done(false); }
     const full = runGit(m, M, ["config", "apad.notes-repo"]).out.trim();
-    if (o.repo !== undefined && o.repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${o.repo}; nothing was done`); return done(false); }
+    if (o.repo !== undefined && o.repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${o.repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "";
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };

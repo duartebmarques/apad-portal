@@ -390,6 +390,12 @@ async function deviceChecks() {
     const p1 = await on(MA, () => N.keepDevice({ ...a, git: [process.execPath, stub] }, { name: "Loft" })), before = entry(ia)?.name; await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2026-02-01" })); await on(MA, () => N.init(a, at));
     check("devices: a rename that could not be sent is sent with the next contact, on top of what others wrote since", p1.ok && !p1.sent && before === "Desk" && entry(ia)?.name === "Loft" && entry(ib)?.seen === "2026-02-01", `${J(p1)} ${before} ${J(entry(ia))}`);
   }
+  { // two APAD folders of one computer: one has an entry it could not send, the other renames meanwhile
+    const stub = [process.execPath, join(base, "git-nopush.ts")], c1 = await on(MA, () => N.keepDevice({ ...twin, git: stub }, { name: "Loft", day: "2099-03-01", was: ["from-twin"] })), c2 = await on(MA, () => N.keepDevice(a, { name: "Studio", day: "2098-02-02" })), c3 = await on(MA, () => N.openRound({ ...twin, token: "", gh: GH }, { name: "Loft", projects: [], day: "2098-02-02" })), e = entry(ia);
+    check("devices: a rename made in one APAD folder is not undone by an unsent entry of another folder on the same computer; what that entry knew is kept", c1.ok && !c1.sent && c2.ok && c3.ok && e?.name === "Studio" && e.was.includes("Loft") && e.was.includes("from-twin") && !e.was.includes("Studio") && e.seen === "2099-03-01", `${J(c1)} ${J(c3)} ${J(e)}`);
+    const c4 = await on(MA, () => N.keepDevice({ ...twin, git: stub }, { name: "Loft", day: "2099-03-01" })); await on(MB, () => N.keepDevice(b, { name: "Pocket", day: "2099-03-01" })); await on(MA, () => N.openRound({ ...twin, gh: GH }, { name: "Loft", projects: [], day: "2099-03-01" }));
+    check("devices: an unsent rename still goes when nobody renamed meanwhile", c4.ok && !c4.sent && entry(ia)?.name === "Loft", `${J(c4)} ${J(entry(ia))}`);
+  }
   { // the name is taken by another device in the moment between looking and sending
     const pocket = entry(ib), once = join(base, "name-once"), o = join(base, "name-other"); Bun.spawnSync(["git", "clone", "-q", "-b", "main", NB, o], { windowsHide: true } as any);
     const race = join(base, "git-namerace.ts"); writeFileSync(race, `const a = process.argv.slice(2), fs = require("node:fs"); const o = ${J(o)}; const g = (...x) => Bun.spawnSync(["git", "-C", o, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...x], { windowsHide: true });

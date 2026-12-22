@@ -62,7 +62,7 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "repo" | "
   const moved = !!f.attached && f.id !== f.attached && !(m.projects[f.attached] ?? []).includes(f.address) && !(a?.addresses ?? []).includes(f.address), id = moved ? `${f.attached}>${f.id}` : as;
   if (f.off || a?.answer === "no") return out("out", "", id);
   if (moved) return out("moved", `${p.name} now has the address ${f.address}. Are these still the same notes?`, id);
-  if (!f.attached || !a || !sameRepo(a.repo, s.repo)) return out("ask", "waiting for your answer");
+  if (!f.attached || !a || !sameRepo(a.repo, s.repo) || !sameRepo(f.repo, s.repo)) return out("ask", "waiting for your answer");
   return { state: "synced", id: as, as, yes: true, text: "" };
 }
 
@@ -143,6 +143,7 @@ export class NotesPortal {
         else if (r.state === "held") { state = "waiting"; text = "a note changed while it synced; the next sync goes on"; }
         else if (r.state === "busy") { state = "waiting"; text = "another APAD works in this folder right now"; }
         else if (r.why) { state = "waiting"; text = r.why; }
+        else if (r.state === "stopped") { state = "waiting"; text = "the last sync did nothing in its notes folder; the next one tries again"; }
         else if (r.unsent) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
