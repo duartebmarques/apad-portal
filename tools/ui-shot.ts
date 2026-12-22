@@ -59,11 +59,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
   // Windows: no process groups — close() ends the tree with taskkill /T
   const proc = Bun.spawn(process.platform === "win32" ? browserCmd(profile, port, o.read) : ["setsid", ...browserCmd(profile, port, o.read)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   const base = `http://127.0.0.1:${port}`;
-  const end = Date.now() + 20000;
-  while (Date.now() < end) {
-    try { if ((await fetch(`${base}/json/version`)).ok) break; } catch {}
-    await Bun.sleep(150);
-  }
+  if (!(await until(async () => (await fetch(`${base}/json/version`)).ok, 20000, 150, "the browser answers"))) throw new Error("the test browser did not start");
   const pages: Page[] = [];
   const browser = {
     async page(url: string, init?: string): Promise<Page> { // init: a script run in the page before its own scripts

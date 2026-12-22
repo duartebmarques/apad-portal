@@ -228,7 +228,7 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
     c.on("error", () => {}); c.unref(); pid = c.pid ?? 0;
   } finally { closeSync(fd); }
   const read = (f: string) => { try { return readFileSync(join(j.stateDir, f), "utf8").trim(); } catch { return ""; } };
-  const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 120_000);
+  const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 8 * ASK_MS);
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 200)); beat(apad);
     if (!alive(pid)) break;

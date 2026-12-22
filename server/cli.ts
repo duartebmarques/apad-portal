@@ -118,7 +118,7 @@ async function finishHandover(): Promise<void> {
   if (h && !h.finished) { try { if (await H.runHandover(APAD_DIR, 20000)) console.error("apad: the handover from the development folder is finished"); } catch (e) { console.error(`apad: the handover from the development folder stopped (${(e as Error).message}); it continues at the next start`); } where.fresh(APAD_DIR); }
 }
 /** The launcher lock (QE-15): taken, or waited for up to `ms` while another launcher holds it. */
-async function takeLock(ms = 30000): Promise<(() => void) | null> {
+async function takeLock(ms = limit(30000)): Promise<(() => void) | null> {
   const lock = join(W().launch, "open.lock");
   for (const t = Date.now(); ;) {
     const r = tryLock(lock); if (r) return r;

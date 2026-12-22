@@ -18,7 +18,7 @@ import { leavesFolder, inside, key, real } from "./paths";
 import { repoGuardSync } from "./gitsafe";
 import { fromError, noteFault, plainFault } from "./faults";
 import type { Journal } from "../tools/swap";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 // the swapper's journal helpers, loaded on use: a server copied without tools/ still starts
 const SW = () => require("../tools/swap") as typeof import("../tools/swap");
 const upd = (dir: string) => join(dir, "PERSONAL", "update");
@@ -77,7 +77,7 @@ function blocked(dir: string, j: Journal | null): "swapping" | "interrupted" | "
 }
 /** The swapper of a finished update still runs (it deletes the leftover staging): true once it has ended, waited for
  *  at most `ms`. The routes call this before stage(), apply() and undo(), which refuse while it runs. */
-export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_TEST_STAGE_WAIT_MS")) || 30_000): Promise<boolean> {
+export async function waitFinished(dir = APAD_DIR, ms = Number(testSwitch("APAD_TEST_STAGE_WAIT_MS")) || limit(30_000)): Promise<boolean> {
   for (const end = Date.now() + ms; ;) {
     await SW().settle(dir);
     if (blocked(dir, readJournal(dir)) !== "finishing") return true;

@@ -495,7 +495,7 @@ function tellUpdateResult() {
 }
 function configInfo() {
   const mig = migrationInfo();
-  return { devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
+  return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
     restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
@@ -539,7 +539,7 @@ function hudAuto() {
   if (h.state === "install") { if (hudAutoTried) return; hudAutoTried = true; try { hudTask("install", "Install Claude HUD"); console.log("claude hud: not installed, no status line — installing it (visible task)"); } catch (e) { console.error("claude hud install could not start:", (e as Error).message); } return; }
   const last = readChoice(STATE).lastUpdate;
   if (h.state === "ok" && (!last || Date.now() - Date.parse(last) > 24 * 3600e3)) { // the newest version, quietly, once a day
-    void runCapture(hudArgv("update"), 600000).then(() => { hudRefresh(); hudAuto(); broadcast({ type: "config", info: configInfo() }); }); // a newer version needing a prerequisite → fixed by itself
+    void runCapture(hudArgv("update"), limit(600000)).then(() => { hudRefresh(); hudAuto(); broadcast({ type: "config", info: configInfo() }); }); // a newer version needing a prerequisite → fixed by itself
   }
 }
 /** E2E-09: a computer without Claude Code gets it by itself — Anthropic's official installer as a visible task, once per
@@ -1135,7 +1135,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     try { return json({ session: (await sessions.resume(m[1], b.cols, b.rows)).info() }, 201); }
     catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
   }
-  if (p === "/api/info" && req.method === "GET") return json({ startedAt: SERVER_STARTED, name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", portQuestions: portFilter.applies, ...configInfo() });
+  if (p === "/api/info" && req.method === "GET") return json({ name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", portQuestions: portFilter.applies, ...configInfo() });
   if (p === "/api/helper" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const why = await safeguardsMissing("helper"); if (why) return json({ error: why, fallback: "settings-form" }, 409);
@@ -1573,6 +1573,7 @@ let server: ReturnType<typeof Bun.serve<ViewerData>>;
 const serveOptions = {
   hostname: cfg.bind,
   port: cfg.port,
+  idleTimeout: inTestRun() ? 0 : 130, // also before its first byte: Bun cuts a connection silent for 10 s, and a stalled browser needs longer (`srv.timeout` below comes only with a request)
   async fetch(req: Request, srv: any) {
     const url = new URL(req.url);
     if (!hostOk(req)) return new Response("misdirected request (unknown Host)", { status: 421 });
@@ -1611,6 +1612,7 @@ const serveOptions = {
       if (ws.data.kind === "events") {
         eventSockets.add(ws);
         ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown }));
+        ws.send(JSON.stringify({ type: "config", info: configInfo() })); // the page asked for it before it connected: what changed in between (the look at Claude Code ended) would never reach it
         return;
       }
       const s = sessions.sessions.get(ws.data.sessionId);
@@ -1726,7 +1728,7 @@ async function shutdown(sig: string, restart = false) {
     if (movedTo) argv[1] = join(movedTo, "server", "main.ts"); // QF-05: restart from where the folder is now
     // own session / no console window, output appended to the log; NO umask: children keep the user's (QC-10)
     spawnDetached(argv, log, env, movedTo || APAD_DIR);
-    for (let i = 0; i < (Number(process.env.APAD_RESTART_WAIT_MS) || 10000) / 100; i++) {
+    for (let i = 0; i < (Number(process.env.APAD_RESTART_WAIT_MS) || limit(10000)) / 100; i++) {
       await Bun.sleep(100);
       const st = stateNow();
       try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); if (pid && pid !== process.pid && existsSync(join(st, "url"))) process.exit(0); } catch {}

@@ -6,6 +6,8 @@ An update that cannot be undone completely now says why.
 
 ### Fixed
 - **"Undo last update" that stops half-way tells you what is in the way.** When another program held a file of APAD, or the drive was full, going back to the previous version could stop without a word. APAD now shows a notice and says on its Update page what stopped it and what to do; it finishes the undo at its next start.
+- **The "Get started" list shows up reliably.** When APAD finished looking at Claude Code just as the page opened, the list of what is still missing could stay away until something else changed.
+- On a very busy computer APAD no longer drops a page's connection before the page has sent its first request.
 
 ### After updating
 - Nothing to do.

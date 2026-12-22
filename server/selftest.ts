@@ -879,6 +879,10 @@ for await (const line of console) {
   // label edit (+ push)
   const pr = await req(`/api/sessions/${a.s.id}`, "PATCH", { label: "renamed" });
   check("label: PATCH edits + pushes", pr.status === 200 && (await until(() => ev.msgs.some((m) => m.type === "sessions" && m.sessions.some((x: any) => x.label === "renamed")), 2000)));
+  { // a page asks for the settings and what is known of Claude Code, then connects: what changed in between must reach it
+    let still = 0, n = -1; await until(() => { still = ev.msgs.length === n ? still + 1 : 0; n = ev.msgs.length; return still >= 20; }); // nothing else is being told
+    const late = new Viewer(`ws://${s3.host}/ws/events?token=${encodeURIComponent(tok)}`); await late.ready();
+    check("events ws: a page that connects is told the present settings, what is known of Claude Code and when this APAD started (else it asks for a restart already made), also when nothing changes afterwards", await until(() => late.msgs.length > 1) && late.msgs[1].type === "config" && "claude" in (late.msgs[1].info ?? {}) && typeof late.msgs[1].info.startedAt === "string", JSON.stringify(late.msgs.map((x) => x.type))); await late.close(); }
   check("label: PATCH validates", (await req(`/api/sessions/${a.s.id}`, "PATCH", { label: 3 })).status === 400);
 
   // past conversations (best effort from the transcript folder)

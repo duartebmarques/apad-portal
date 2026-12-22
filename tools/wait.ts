@@ -24,8 +24,9 @@ async function look(f: Cond, limit: number, step: number): Promise<boolean> {
 }
 /** true once `f` holds; false only after a hang. `expected` = the caller's usual time, a floor for the limit, never a deadline. */
 export async function until(f: Cond, expected = 0, step = 50, what = ""): Promise<boolean> {
-  const t = performance.now(), ok = await look(f, Math.max(expected, HANG_MS), step);
-  if (!ok) console.log(`wait: gave up after ${Math.round(performance.now() - t)} ms: ${(what || String(f)).replace(/\s+/g, " ").slice(0, 200)}`);
+  // an answer that did not come (a connection refused while the server is stalled) is "not yet"; the last one is named at the end
+  let last = ""; const t = performance.now(), ok = await look(async () => { try { return await f(); } catch (e) { last = String((e as Error)?.message ?? e).split("\n")[0]; return false; } }, Math.max(expected, HANG_MS), step);
+  if (!ok) console.log(`wait: gave up after ${Math.round(performance.now() - t)} ms: ${(what || String(f)).replace(/\s+/g, " ").slice(0, 200)}${last && ` (its last error: ${last.slice(0, 160)})`}`);
   return ok;
 }
 /** true when `f` stayed false for `ms` of this process's own running time */

@@ -172,7 +172,7 @@ async function run(argv: string[], o: { env: Record<string, string>; timeout?: n
   try {
     const p = Bun.spawn(argv, { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any);
     let late = false;
-    const t = setTimeout(() => { late = true; try { p.kill("SIGKILL"); } catch {} }, o.timeout ?? 60_000);
+    const t = setTimeout(() => { late = true; try { p.kill("SIGKILL"); } catch {} }, o.timeout ?? limit(60_000));
     const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
     clearTimeout(t);
     return { code: p.exitCode ?? -9, out, err: late ? `${err}\ntimed out` : err }; // no exit code: killed (the timeout, or from outside)
@@ -199,7 +199,7 @@ async function git(dir: string, args: string[], extra: Record<string, string> = 
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
 /** The playbook's tool on `dir`. It runs git there itself (`git status`), so it gets the overrides for every program the
  *  folder's own settings name too (R10-11); where those cannot all be read it is not started. */
-async function tool(pb: string, dir: string, args: string[], timeout = 60_000) {
+async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { code: -1, out: "", err: "", noPython: true };
   const guard = guardEnv(await guardOf(dir));
@@ -638,7 +638,7 @@ export class ProjectUpdates {
     const end = (note: string | null, f: (r: ProjRec) => void) => own((r) => { f(r); if (!note || !LATER.test(note)) delete r.pending; });
 
     if (q.kind === "undo") {
-      const u = await tool(pb, dir, ["--undo", q.backup], 120_000);
+      const u = await tool(pb, dir, ["--undo", q.backup], limit(120_000));
       if (u.noPython) return { state: "failed", sentence: noPython() };
       if (u.code === 3) return ran ? (clear(), { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND }) : stop("stopped", null);
       if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== -9) clear(); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
@@ -681,7 +681,7 @@ export class ProjectUpdates {
       const done = await inHead(ours().map((f) => f.path));
       man.files = man.files.filter((f) => !done.has(f.path)); saveManifest(q.backup, man);
       if (ours().length) {
-        const u = await tool(pb, dir, ["--undo", q.backup], 120_000), errs = toolErrors(u.out).filter((x) => ours().some((f) => f.path === x.path));
+        const u = await tool(pb, dir, ["--undo", q.backup], limit(120_000)), errs = toolErrors(u.out).filter((x) => ours().some((f) => f.path === x.path));
         if (u.noPython || u.code === 3) return stop("stopped", null);
         if ((u.code !== 0 && u.code !== 1) || errs.length) { // APAD's own half-made change: kept as such and tried again while that can work
           console.error(`rules update: put back in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ") || verdictOf(u.out) || u.err.trim().split("\n").pop()}`);
