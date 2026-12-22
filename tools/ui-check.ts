@@ -489,7 +489,7 @@ try {
     const linked = await p1.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`, 9000), conn = await chipNow();
     await shot(p1, "session-rc-chip");
     check("remote control chip: the session says it asked for Remote Control under its name; once Claude Code reports it connected, the chip links to the session's claude.ai page (D95)",
-      asked.shown && asked.text === "RC" && /asked for, as ".+ · demo · qa"/.test(asked.title) && linked && /open this session in the Claude app/.test(conn.title), JSON.stringify({ asked, conn }));
+      asked.shown && asked.text === "Remote Control" && /asked for, as ".+ · demo · qa"/.test(asked.title) && linked && /open this session in the Claude app/.test(conn.title), JSON.stringify({ asked, conn }));
     rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
   }
 
@@ -614,6 +614,46 @@ try {
 case "$1" in --help) printf 'Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt[-file]\\n  --allowedTools\\n  --disallowedTools\\nCommands:\\n  setup-token\\n  auth\\n'; exit 0;; auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0;; esac
 echo HELPER-STANDIN; exec cat > /dev/null
 `);
+  // ---- the home page without a project: one first action; the strip with the time into the window (D71, D72) ----
+  {
+    const none = join(tmp, "no projects yet"), cfgH = join(tmp, "cfg-first.md"); mkdirSync(none, { recursive: true });
+    const conf = (command: string) => writeFileSync(cfgH, `## Projects\n- root: ${none}\n## Claude\n- command: ${command}\n- config_dir: ${cfgDir}\n`);
+    conf(`bash ${join(tmp, "idle.sh")}`);
+    const at = Date.now(), into = (text: string) => ({ into: { text, at } });
+    const start = (name: string, w5: object, w7: object) => { const st = join(tmp, name); mkdirSync(st, { recursive: true });
+      writeFileSync(join(st, "usage-account.json"), JSON.stringify({ at, from: "native", fiveHour: { pct: 34, resetsAt: at + 3.25 * 3600e3, ...w5 }, sevenDay: { pct: 62, resetsAt: at + 5.4 * 86400e3, ...w7 }, models: [{ name: "Fable", pct: 81, resetsAt: at + 1.1 * 86400e3 }], modelsAt: at }));
+      return startTestServer({ config: cfgH, state: st, args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_NATIVE_USAGE: "off" } }); };
+    const strip = (pg: Page) => pg.ev(`JSON.stringify({into:[...document.querySelectorAll('#u-account .m-into')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),labels:[...document.querySelectorAll('#u-account .meter')].map((e)=>e.getAttribute('aria-label')||''),
+      wide:document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)})`).then((t: any) => JSON.parse(t));
+    const one = await start("state-first", into("1h 45m of 5h"), into("day 2 of 7"));
+    try {
+      const p = await b.page(one.url);
+      const up = await p.waitFor(`!document.getElementById('home-first').hidden && document.querySelectorAll('#u-account .meter').length === 3`, 10000);
+      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('projects').textContent})`)));
+      const wide = await strip(p); await shot(p, "home-first-desktop");
+      await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`, 5000);
+      const phone = await strip(p); await shot(p, "home-first-phone");
+      await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
+      await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
+      check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the sidebar says \"projects folder\"",
+        up && home.main.join() === "Create your first project" && home.title === "Start with your first project" && home.rail === "no projects yet in your projects folder" && opens && adds, JSON.stringify({ up, home, opens, adds }));
+      const ok = (x: any) => x.into.join("|") === "1h 45m of 5h|day 2 of 7" && /34% used, time into the window: 1h 45m of 5h, resets /.test(x.labels[0]) && /time into the window: day 2 of 7, resets /.test(x.labels[1]) && !/time into/.test(x.labels[2]) && !x.wide;
+      check("usage strip (D71): the time into the window as Claude Code said it, seen and in the meter's spoken name, nothing wider than the screen on desktop and at 390 px", ok(wide) && ok(phone), JSON.stringify({ wide, phone }));
+      await p.close();
+    } finally { one.proc.kill("SIGTERM"); await one.proc.exited; }
+    conf(`bash ${prog}`); // not a working Claude Code
+    const two = await start("state-first-old", {}, { into: { text: "day 2 of 7", at: at - 20 * 60e3 } });
+    try {
+      const p = await b.page(two.url);
+      const up = await p.waitFor(`document.querySelectorAll('#u-account .meter').length === 3`, 10000), s = await strip(p);
+      check("usage strip (D71): without that part (an older Claude Code), or once it is over 15 minutes old, the strip is as before", up && !s.into.length && /^5-hour window: 34% used, resets /.test(s.labels[0]) && /^This week, all models: 62% used, resets /.test(s.labels[1]), JSON.stringify(s));
+      const below = `document.getElementById('home-title').getBoundingClientRect().top >= document.getElementById('getstarted').getBoundingClientRect().bottom`;
+      const after = await p.waitFor(`!document.getElementById('getstarted').hidden && !document.getElementById('home-first').hidden && !document.querySelector('#home button.primary') && ${below}`, 10000);
+      await shot(p, "home-first-no-claude");
+      check("home without a project while Claude Code does not work: the Get started list comes first, the page starts below it and has no main button of its own", after, String(await p.ev(`document.getElementById('home').textContent`)));
+      await p.close();
+    } finally { two.proc.kill("SIGTERM"); await two.proc.exited; }
+  }
   const startFl = (command: string, state: string) => startTestServer({ config: join(tmp, "absent.md"), state: join(tmp, state), args: ["--port", "0", "--command", command], env: { ...process.env, ...homeEnv } });
   // R12: no Claude Code at all → the Get started checklist, not the helper
   const ncS = await startFl(join(tmp, "no-such-claude"), "state-nc"); const nc = ncS.proc;

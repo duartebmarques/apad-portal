@@ -92,7 +92,9 @@ export function statusLineSettings(cfg: Config, projectDir: string, usageFile: s
   return JSON.stringify({ statusLine: sl });
 }
 
-export interface Window { pct: number; resetsAt: number | null } // resetsAt: epoch ms
+/** resetsAt: epoch ms. into: the time into the window in Claude Code's own words ("1h 45m of 5h") and when it said so;
+ *  only `/usage` reports it (D71). */
+export interface Window { pct: number; resetsAt: number | null; into?: { text: string; at: number } }
 export interface SessionUsage {
   at: number; // capture time (file mtime, epoch ms)
   claudeSessionId: string | null;
@@ -163,10 +165,15 @@ export class UsageStore {
     return true;
   }
 
-  /** Keeps the per-model windows of `/usage` across newer status-line numbers; persisted atomically. */
+  /** Keeps what only `/usage` reports (the per-model windows, the time into a window that is still the same one: its
+   *  reset did not move) across newer status-line numbers; persisted atomically. */
   private setAccount(a: AccountUsage) {
     const prev = this.account;
     if (!a.models && prev?.models) { a.models = prev.models; a.modelsAt = prev.modelsAt; }
+    if (a.from !== "native") for (const k of ["fiveHour", "sevenDay"] as const) {
+      const w = a[k], p = prev?.[k];
+      if (w?.resetsAt && p?.into && p.resetsAt && Math.abs(w.resetsAt - p.resetsAt) < 10 * 60e3) w.into = p.into; // a new window's reset is hours later
+    }
     this.account = a;
     try { const t = this.accountFile + ".tmp"; writeFileSync(t, JSON.stringify(this.account)); renameSync(t, this.accountFile); } catch {}
   }

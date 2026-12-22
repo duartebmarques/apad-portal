@@ -661,9 +661,9 @@ async function newProject(b: any): Promise<Response> {
   if (!NAME_RE.test(name) || name.endsWith(".git") || name.endsWith(".")) return json({ error: "name: letters, digits, '.', '_' or '-', up to 64, starting with a letter or digit, not ending with '.' (no slashes or spaces)" }, 400);
   const np = nameProblem(name); if (np) return json({ error: `name: ${np}` }, 400); // the same rules on both systems (a copy opens on either)
   if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
-  if (!cfg.newProjectsRoots.length) return json({ error: "no new_projects_root configured that is also a project root (Settings helper)" }, 409);
+  if (!cfg.newProjectsRoots.length) return json({ error: "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." }, 409);
   const root = b.root ? cfg.newProjectsRoots.find((r) => samePath(r, resolve(b.root))) : cfg.newProjectsRoots[0]; // trailing slash / case (Windows) ignored
-  if (!root) return json({ error: "root must be one of the new_projects_root folders" }, 403);
+  if (!root) return json({ error: "Choose one of your folders for new projects (APAD menu → Settings → Where new projects go)." }, 403);
   const noRoot = ensureNewRoot(root); if (noRoot) return json({ error: noRoot }, 409);
   const dir = join(root, name);
   if (existsSync(dir)) return json({ error: `${name} already exists in ${root}` }, 409);
@@ -679,7 +679,7 @@ async function newProject(b: any): Promise<Response> {
     return json({ error: `Stamping the new project from the playbook failed: ${out.split("\n").slice(-2).join(" / ") || "no output"}${left ? ` — ${dir} was left as it is (it has files)` : " — nothing was created"}` }, 422);
   }
   const proj = projects.resolve(dir);
-  if (!proj) return json({ error: "project created but it is not inside a configured root", created: dir }, 500);
+  if (!proj) return json({ error: "The project was made, but it is not inside one of your projects folders (APAD menu → Settings).", created: dir }, 500);
   broadcast({ type: "projects" });
   try {
     const s = sessions.create({ path: proj.path, name: proj.name, cols: b.cols, rows: b.rows, mode: "new", extra: [] });
@@ -744,7 +744,7 @@ function addRoot(dir: string): string | null {
 function puProject(path: unknown): { name: string; path: string } | Response {
   if (typeof path !== "string" || !path) return json({ error: "path (string) is required" }, 400);
   const proj = projects.resolve(path);
-  if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+  if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
   if (holdsOwnPointers(proj.path)) return json({ error: `${proj.name} is an APAD folder or a playbook: it keeps its own playbook, so APAD does not update its rules files.` }, 409);
   return { name: proj.name, path: proj.path };
 }
@@ -822,9 +822,9 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
     if (b.source === "github") {
       const l = pih.parseRepoLink(b.link); if ("error" in l) return json({ error: l.error }, 400);
       if (b.root != null && typeof b.root !== "string") return json({ error: "root must be a string" }, 400);
-      if (!cfg.newProjectsRoots.length) return json({ error: "There is no folder for new projects in your settings (APAD menu → Settings → new_projects_root)." }, 409);
+      if (!cfg.newProjectsRoots.length) return json({ error: "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." }, 409);
       const root = b.root ? cfg.newProjectsRoots.find((r) => samePath(r, resolve(b.root))) : cfg.newProjectsRoots[0];
-      if (!root) return json({ error: "root must be one of the new_projects_root folders" }, 403);
+      if (!root) return json({ error: "Choose one of your folders for new projects (APAD menu → Settings → Where new projects go)." }, 403);
       const noRoot = ensureNewRoot(root); if (noRoot) return json({ error: noRoot }, 409);
       const dest = pih.freeDest(root, l.name); if (!dest) return json({ error: `There are already too many folders named ${l.name} in ${root}.` }, 409);
       const me = await githubLogin(), own = !!me && me.toLowerCase() === l.owner.toLowerCase();
@@ -989,7 +989,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/projects" && req.method === "GET") return json(projects.list(url.searchParams.get("fresh") === "1"));
   if (p === "/api/git" && req.method === "GET") { // D96: the launch dialog's line (a fresh answer at most a minute old)
     const proj = projects.resolve(url.searchParams.get("path"));
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     if (!cfg.gitCheck) return json({ git: null, off: true });
     // R10-05: never waits for the server (it may never answer): what is known now; a fresh answer arrives as a
     // `git` event when git is done (within its own time limit)
@@ -1000,7 +1000,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/git/update" && req.method === "POST") { // D96 "Get newer code": a fast-forward of a clean folder only
     const b = await body(req);
     const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const live = [...sessions.sessions.values()].filter((s) => s.running && s.meta.mode !== "task" && dirKey(s.meta.path) === dirKey(proj.path));
     if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `Claude is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
     const why = await gitc.fastForward(proj.path);
@@ -1023,7 +1023,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     return json({ conversations: projects.conversations(proj.path) });
   }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
@@ -1046,7 +1046,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
     for (const k of ["label", "resumeId", "mode"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
     const proj = projects.resolve(b.path);
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
     const mode = (b.mode ?? "new") as Mode;
     if (!MODES.has(mode)) return json({ error: "mode must be new|continue|resume|pick" }, 400);
@@ -1468,7 +1468,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     // QF-03: only when the saved value differs from what this server runs with (7719 → 7720 → 7719 = none)
     applyOverrides(test);
     const restartNeeded = ["port", "bind"].includes(spec[0]) && (test as any)[spec[0]] !== (running as any)[spec[0]];
-    return json({ ok: true, restartNeeded, warnings: test.warnings.filter((w) => w.includes(spec[0])) });
+    return json({ ok: true, restartNeeded, warnings: test.warnings.filter((w) => w.includes(spec[1] === "Projects" && spec[0].endsWith("root") ? "projects folder" : spec[0])) });
   }
   if (p === "/api/settings/reset" && req.method === "POST") {
     // defaults from the example (notes included), secrets carried over; the old file kept as a dated backup in
@@ -1542,7 +1542,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/projects/brain/preview" && req.method === "POST") {
     const b = await body(req);
     const proj = typeof b?.path === "string" ? projects.resolve(b.path) : null;
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const has = existsSync(join(proj.path, "CLAUDE.md"));
     return json({ hasClaudeMd: has, block: has ? claudeMdBlock() : null, git: existsSync(join(proj.path, ".git")) });
   }
@@ -1550,7 +1550,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (!b || typeof b.path !== "string") return json({ error: "path (string) is required" }, 400);
     const proj = projects.resolve(b.path);
-    if (!proj) return json({ error: "path must be a project listed under a configured root" }, 403);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     if (existsSync(join(proj.path, "agent", "STATUS.md"))) return json({ error: `${proj.name} already has a brain` }, 409);
     const isGit = existsSync(join(proj.path, ".git"));
     const r = await addBrain(proj.path, isGit ? true : b.git === true);

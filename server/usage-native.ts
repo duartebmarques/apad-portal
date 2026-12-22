@@ -7,7 +7,8 @@
 //   Current session: 10% used · resets Jan 5, 3pm (America/New_York)
 //   Current week (all models): 50% used · resets Jan 8, 9am (America/New_York)
 // Middle-part rule: at most one part between "used" and "resets", 1-40 characters of letters, digits, spaces, ":"
-// and "." (no "%", no separator, no bracket, not the word "resets"), and only when a reset follows; it is ignored.
+// and "." (no "%", no separator, no bracket, not the word "resets"), and only when a reset follows. It is kept, word for
+// word, only when it reads as a time or day "of" the window (INTO); any other text is read past.
 // The percentage and the reset are read exactly as before; any other line stays a refusal.
 // It is APAD's primary source of plan limits. Parsed defensively: an unknown shape → "unavailable", never a guess.
 import { mkdirSync } from "node:fs";
@@ -73,6 +74,8 @@ export const NO_PLAN = "this sign-in shows cost, not plan limits";
 /** D74b neither the token nor the config folder's own sign-in can see plan limits: not an error to retry (state "noplan"). */
 export const NO_PLAN_TOKEN = "this sign-in doesn't report plan usage (a portable sign-in token, and Claude Code on this computer is not signed in)";
 
+const INTO = /^(?:day \d{1,2}|\d{1,3} ?[dhm](?: ?\d{1,2} ?[hm]){0,2}) of \d{1,3} ?(?:[dhm]|days?|hours?)?$/i;
+
 export type Parsed = { ok: true; usage: NativeUsage } | { ok: false; why: string };
 
 /** The `/usage` text → windows. Every line that names a window must be fully understood, and the reset must fall
@@ -99,6 +102,7 @@ export function parseUsageText(text: unknown, now = Date.now()): Parsed {
       if (resetsAt > now + SPAN[kind] + 15 * 60e3 || resetsAt < now - H) return { ok: false, why: `reset time outside the ${kind} window: "${m[3].slice(0, 60)}"` };
     }
     const w: Window = { pct, resetsAt };
+    if (m[2] && INTO.test(m[2])) w.into = { text: m[2], at: now };
     if (kind === "session") { if (scope) return { ok: false, why: `unknown line "${line.slice(0, 80)}"` }; u.fiveHour = w; }
     else if (!scope || /^all models$/i.test(scope)) u.sevenDay = w;
     else {

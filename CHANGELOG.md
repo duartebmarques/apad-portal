@@ -2,7 +2,15 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-23
-An update that cannot be undone completely now says why.
+Clearer first steps, quicker updates of your projects' rules files, and an undo that says why it stopped.
+
+### Added
+- **The usage strip shows how far you are into the window**, for example "1h 45m of 5h", next to when it resets (with a Claude Code that tells it).
+- **A clear first step.** A portal without projects offers one button, "Create your first project", with a quiet link for a project you already have.
+
+### Changed
+- **Updating a project's rules files, and undoing that, is quicker**, above all on a slow or busy Windows computer.
+- Plain words: "projects folders" instead of "roots", "Remote Control" instead of "RC".
 
 ### Fixed
 - **"Undo last update" that stops half-way tells you what is in the way.** When another program held a file of APAD, or the drive was full, going back to the previous version could stop without a word. APAD now shows a notice and says on its Update page what stopped it and what to do; it finishes the undo at its next start.
