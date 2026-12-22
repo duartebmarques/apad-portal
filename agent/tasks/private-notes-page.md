@@ -18,6 +18,7 @@ Done when:
 
 ## Log
 - Design settled (below). Defaults taken: the yes is asked once per project on each device; projects without a git address stay left out with the reason; sessions are told to keep notes once private notes are on.
+- Step 5 built against staged answers (`tools/ui-notes-states.ts`). The page needs from the server, beyond section 4: the answer of every POST is the new state; 409 of `/api/notes/on` carries `sameAs` (the id of the device with that name); `/api/notes/versions` answers `{here, other, bothAs, only?}`, each side `{version, device, time, text (null: not text), deleted, bytes}`, `device` as a display name, `only:"both"` for a file against a folder; times as ISO text; while off, `repo` and `suggest` are filled and `projects` lists those that sync again; `trouble.text` and a project's `text` are whole sentences for the user.
 - Next: step 1 (branch work/notes-engine) beside step 5 (branch work/notes-page).
 
 ## Design: Private notes in the portal (D101, phase 2)

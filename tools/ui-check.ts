@@ -817,7 +817,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // a task's confirmation is a focused modal of its own; on a phone the list comes first, a page has Back
   await p1.click("#apad-menu");
   await p1.waitFor(`document.getElementById('menu').open && !/Checking/.test(document.getElementById('health-sum').textContent)`, process.platform === "win32" ? 45000 : 15000);
-  const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('#menu .m-go')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
+  const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('#menu .m-go:not([hidden])')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
   const leaky = Object.entries(menuPages).filter(([, v]: any) => /cli\.ts|runtime[\\/]bun|(^|[\s(])(\/(home|tmp|Users|root)\/|[A-Z]:\\)/m.test(v.text)).map(([k]) => k);
   const oneEach = Object.entries(menuPages).every(([k, v]: any) => v.shown.length === 1 && v.shown[0] === k);
   await p1.ev(`document.querySelector('#menu .m-go[data-page="playbook"]').click(); document.querySelector('#playbook-sec [data-task="playbook-status"]').click(); 0`);
@@ -1160,6 +1160,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
+  await (await import("./ui-check-notes")).notesPageChecks({ b, tmp, check, shot }); // D101
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   await (await import("./ui-check-update")).updatePageChecks({ b, tmp, check, shot });

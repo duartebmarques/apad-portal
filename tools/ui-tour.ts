@@ -13,6 +13,7 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
+import { LONG, stage, STATES, unstage, VERSIONS, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -258,6 +259,52 @@ async function reportsTour(p: Page) {
     await shoot(p, "confirm-reports-stop", "Problem reports → Stop reporting: the confirmation", at(base, "document.getElementById('rep-stop').click()"));
   } finally { await p.ev(unfake); await p.ev(closeAll); }
 }
+// D101 Private notes: each state of the page, staged from the answers the server gives (a tour never reaches GitHub)
+async function notesTour(p: Page) {
+  const byKey = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`;
+  const at = (st: NotesState, press: string[] = [], o: Parameters<typeof stage>[1] = {}) => async (pg: Page) => {
+    await pg.ev(closeAll); await pg.ev(stage(st, o)); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await menuAt("notes")(pg);
+    for (const k of press) { await pg.waitFor(`${byKey(k)}`); await pg.ev(`(()=>{${byKey(k)}.click();return 1})()`); await still(pg); }
+  };
+  const W = "/sample/website", cmp = `cmp:${W}:next-steps.md`, menu = "APAD menu → Private notes";
+  const shots: [string, string, (pg: Page) => Promise<void>][] = [
+    ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
+    ["nosignin", "off, with no GitHub sign-in on this machine: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
+    ["turnon", "turning on: what happens, the name of this machine (filled in), Turn on", at(STATES.off, ["on"])],
+    ["clash", "turning on with a name another device has: the reason, It is the same machine, or another name", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, body: { error: "Pocket is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["offagain", "turned off after use: which projects sync again when it is turned on", at(STATES.offagain)],
+    ["on", "on: two projects sync, one is left out", at(STATES.on)],
+    ["on-open", "a syncing project opened: when it was sent and received, Stop syncing", at(STATES.on, ["row:/sample/apad"])],
+    ["empty", "on, no project has notes yet", at(STATES.empty)],
+    ["ask", "a project waits for the user's answer", at(STATES.ask)],
+    ["consent", "Read and answer: what would be sent, from which machine, to where; Yes or Leave it out", at(STATES.ask, [`ask:${W}`])],
+    ["out-open", "a project left out, opened: Sync these notes", at(STATES.on, ["row:/sample/notes-app"])],
+    ["out-again", "Sync these notes of a project left out: the same question again, with Cancel", at(STATES.on, ["row:/sample/notes-app", "again:/sample/notes-app"])],
+    ["moved", "a project's address changed: are these still the same notes?", at(STATES.moved)],
+    ["choose", "the same note changed on two devices: the project needs a choice", at(STATES.choose)],
+    ["compare", "both versions of the note side by side (a phone: one below the other), the lines that differ marked; keep one or both", at(STATES.choose, [cmp])],
+    ["compare-deleted", "a note deleted on one device and changed on the other: Keep the note or Delete it", at(STATES.choose, [cmp], { versions: VERSIONS.deleted })],
+    ["compare-binary", "a note that is not text: size and date instead of the text", at(STATES.choose, [cmp], { versions: VERSIONS.binary })],
+    ["compare-error", "the two versions cannot be loaded: why, and Try again", at(STATES.choose, [cmp], { on: { versions: { status: 502, body: { error: "GitHub did not answer." } } } })],
+    ["undo", "after a choice, the project opened: the last choice and Undo", at(STATES.undo, [`row:${W}`])],
+    ["offline", "GitHub cannot be reached: the notes are safe, Try again", at(STATES.offline)],
+    ["public", "the repository is public: everything stopped, what to do", at(STATES.public)],
+    ["right", "the sign-in may not write to the repository", at(STATES.right)],
+    ["gone", "the repository was renamed or deleted", at(STATES.gone)],
+    ["git", "the git on this machine is too old", at(STATES.git)],
+    ["left", "a note not sent because a line looks like a password, and a project that cannot sync with its reason", at(STATES.left, [`row:${W}`])],
+    ["many", "14 projects, two with a very long name, with a search field", at(STATES.many)],
+    ["many-consent", "the question for the project with a very long name", at(STATES.many, [`ask:/sample/${LONG}`])],
+    ["devices", "Your devices opened: Rename on this machine, Remove on the others", at(STATES.on, ["devices"])],
+    ["rename", "Rename on this machine; two of the other devices share a name", at(STATES.twins, ["devices", "rename"])],
+    ["error", "APAD does not answer while the page loads", async (pg) => { await at(STATES.on)(pg); await pg.ev(`(()=>{window.__notes.fail=true;document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(`!document.getElementById('notes-err').hidden`); }],
+  ];
+  try {
+    for (const [name, what, prep] of shots) await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES);
+    await shoot(p, "confirm-notes-off", `${menu} → Turn off private notes: the confirmation`, at(STATES.on, ["off"]));
+    await shoot(p, "confirm-notes-remove", `${menu} → Your devices → Remove: the confirmation`, at(STATES.on, ["devices", "remove:bbbbbbbbbbbb"]));
+  } finally { await p.ev(closeAll); await p.ev(unstage); await p.ev(`document.getElementById('apad-menu').click(); 1`); await p.waitFor(`document.getElementById('nav-notes-go').hidden`); await p.ev(closeAll); }
+}
 async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) }); // a saved key, for its Remove confirmation
   await shoot(p, "menu-checking", "APAD menu in the first seconds after opening: the health check is still running", async (pg) => { await pg.ev(closeAll); await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?new Promise((r)=>setTimeout(()=>r(f(u,o)),6000)):f(u,o);document.getElementById('health-recheck').click();document.getElementById('apad-menu').click();setTimeout(()=>{window.fetch=f},500);return 1})()`); await still(pg); }); // the check held for 6 s, so its running state is what the shot shows
@@ -269,6 +316,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   }
   await artifactTour(p, s);
   await reportsTour(p);
+  await notesTour(p);
   await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
