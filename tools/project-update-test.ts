@@ -175,6 +175,26 @@ try {
       "ok" in u2 && u2.left.includes("CLAUDE.md") && txt(join(d2, "CLAUDE.md")).includes("My later line.") && u2.restored.length > 0 && !!lf, u2);
   }
 
+  // ---- how many programs an update and an Undo start (each start is slow on a busy Windows): a number, never a time ----
+  if (on(1)) {
+    const pu = mk(), d = fixture(AGES[0]);
+    /** git writes one file per process it runs as, the tool's own git calls too */
+    const starts = async (f: () => Promise<unknown>) => {
+      const t = join(base, `starts-${++n}`), s0 = stats.spawns; mkdirSync(t); process.env.GIT_TRACE2_EVENT = t;
+      try { await f(); } finally { delete process.env.GIT_TRACE2_EVENT; }
+      return { git: readdirSync(t).length, tool: stats.spawns - s0, argv: readdirSync(t).sort().map((x) => { // whole: a cut line loses what a check looks for where the folder's path is long
+        const a: string[] = txt(join(t, x)).split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.event === "start")?.argv ?? [];
+        return a.slice(1).filter((v, i, all) => !/^-[cC]$/.test(v) && !/^-[cC]$/.test(all[i - 1] ?? "")).join(" "); }) };
+    };
+    const up = await starts(() => pu.refresh(proj(d), { auto: true })), last = pu.record(d).last, un = await starts(() => pu.undo(proj(d)));
+    check(`an update starts at most 36 git programs and 3 of the tool, its Undo at most 26 and 2, whatever the number of files (${last?.files.length} files: ${up.git} and ${up.tool}, ${un.git} and ${un.tool})`,
+      !!last?.commit && !!pu.record(d).last?.undone?.commit && up.git > 5 && up.git <= 36 && up.tool <= 3 && un.git > 5 && un.git <= 26 && un.tool <= 2, { up, un });
+    const d2 = fixture(AGES[0]); await pu.refresh(proj(d2), { auto: false });
+    const asks = (x: { argv: string[] }) => x.argv.filter((a) => a.includes("--git-common-dir")).length;
+    const shown = await starts(() => pu.view(proj(d2))), next = await starts(() => pu.refresh(proj(d2), { force: true, auto: false }));
+    check("the next operation after the dialog was shown reads the project's git settings anew, once: no answer from before it is used", asks(shown) === 1 && asks(next) === 1, { shown, next });
+  }
+
   // ---- the waits: 6. uncommitted, 7. staged, 8. merge, identity, a turn, the lock ----
   if (on(1)) {
     const pu = mk();
@@ -423,8 +443,17 @@ try {
       const race = async (at: string, act: string) => { const d = fixture(AGES[0]); Object.assign(process.env, { PATH: `${bin}:${path0}`, RACE_AT: at, RACE_DIR: d, RACE_DO: act, RACE_DONE: join(base, `race-${n}`) }); const e = await mk().refresh(proj(d), { auto: true }); process.env.PATH = path0; return { d, e, ran: existsSync(process.env.RACE_DONE!) }; };
       const c = await race("apad: rules files update HEAD", `"${real}" commit -qm theirs`), st = g(c.d, "status", "--porcelain").out;
       check("a plain commit of the user's right before APAD's: it took the update in, and the index is not turned back to the old files (a staged revert)", c.ran && st === "" && g(c.d, "log", "-1", "--format=%s").out === "theirs" && !mk().record(c.d).pending && c.e.state === "up-to-date", { st, e: c.e });
-      const t = await race("update-index --add --remove -- CLAUDE.md", "echo typed >> CLAUDE.md");
+      const t = await race("update-index --add --remove -z --stdin", "echo typed >> CLAUDE.md");
       check("a file the user changes while APAD commits: their words are in no commit of APAD's", t.ran && txt(join(t.d, "CLAUDE.md")).endsWith("typed\n") && !g(t.d, "log", "-p").out.includes("typed"), t.e);
+      const sg = await race("commit-tree", `echo mine >> CLAUDE.md; "${real}" add CLAUDE.md`), sh = g(sg.d, "show", ":CLAUDE.md").out;
+      check("a file the user stages right before APAD writes the index: their staged text stays, no other file is staged and nothing is committed", sg.ran && sh.endsWith("mine") && g(sg.d, "diff", "--cached", "--name-only").out === "CLAUDE.md" && g(sg.d, "rev-list", "--count", "HEAD").out === "1", { staged: g(sg.d, "diff", "--cached", "--name-only").out, e: sg.e });
+      const mv = await race("apad: rules files update HEAD", `echo o > other; "${real}" add other; "${real}" commit -qm theirs --only other`), cached = g(mv.d, "diff", "--cached", "--name-only").out, end = await mk().refresh(proj(mv.d), { auto: true });
+      check("a commit of the user's of another file right before APAD's: every index entry is given back, and the next check makes APAD's commit on top", mv.ran && cached === "" && end.state === "up-to-date" && g(mv.d, "log", "--format=%s").out.split("\n").slice(0, 2).join("|") === "chore: update the playbook rules files|theirs" && g(mv.d, "status", "--porcelain").out === "", { cached, end, log: g(mv.d, "log", "--format=%s").out });
+      const mark = join(base, `late-filter-${n}`), inc = join(base, `late-include-${n}`);
+      writeFileSync(inc, `[filter "x"]\n\tclean = touch '${mark}'; cat\n`);
+      const late = await race("rev-parse -q --verify", `mkdir -p .git/info; echo '* filter=x' > .git/info/attributes; "${real}" config include.path '${inc}'`), quiet = !existsSync(mark);
+      utimesSync(join(late.d, "CLAUDE.md"), new Date(), new Date(Date.now() - 100_000)); g(late.d, "status", "--porcelain");
+      check("a program the project's git settings begin to name while an update runs is not started by the rest of it (a plain git status there runs it)", late.ran && quiet && existsSync(mark) && !!mk().record(late.d).last?.commit, { quiet, e: late.e });
     }
   }
 

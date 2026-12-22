@@ -17,7 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
-import { guardEnv, NO_HOOKS, repoGuard } from "./gitsafe";
+import { guardEnv, NO_HOOKS, parseZ, REFUSE, repoGuardBasis, sameBasis } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
@@ -168,9 +168,9 @@ export function setUpHint(dir: string): boolean {
 }
 
 // ---------------- processes ----------------
-async function run(argv: string[], o: { env: Record<string, string>; timeout?: number }) {
+async function run(argv: string[], o: { env: Record<string, string>; timeout?: number; input?: string }) {
   try {
-    const p = Bun.spawn(argv, { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any);
+    const p = Bun.spawn(argv, { cwd: tmpdir(), stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any);
     let late = false;
     const t = setTimeout(() => { late = true; try { p.kill("SIGKILL"); } catch {} }, o.timeout ?? limit(60_000));
     const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
@@ -187,15 +187,20 @@ function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
   return { ...env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
     GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: NO_HOOKS, ...extra };
 }
-/** The overrides for what a folder's own git settings name (R10-11), read once for the calls of one step: reading them
- *  starts git programs of its own, and one commit here is some twenty calls. */
-const guards = new Map<string, { at: number; args: Promise<string[]> }>();
-function guardOf(dir: string): Promise<string[]> {
-  const g = guards.get(dir); if (g && Date.now() - g.at < 2_000) return g.args;
-  for (const [k, v] of guards) if (Date.now() - v.at >= 2_000) guards.delete(k);
-  const args = repoGuard(dir); guards.set(dir, { at: Date.now(), args }); return args;
+/** The overrides for what a folder's own git settings name (R10-11). Reading them starts git programs of its own, so one
+ *  answer serves the calls of one operation, each time only while every settings file it was read from still holds the
+ *  same bytes (a new or changed one is read again at once); a refusal is never kept. */
+const guards = new Map<string, Promise<{ args: string[]; same: () => boolean }>>();
+async function guardOf(dir: string): Promise<string[]> {
+  const had = guards.get(dir);
+  if (had) { const g = await had; if (!g.args.includes(REFUSE) && g.same()) return g.args; }
+  if (guards.get(dir) !== had) return guardOf(dir); // another call asks already
+  const ask = repoGuardBasis(dir).then(({ args, basis }) => ({ args, same: () => sameBasis(basis) })); guards.set(dir, ask);
+  return (await ask).args;
 }
-async function git(dir: string, args: string[], extra: Record<string, string> = {}) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: limit(30_000) }); }
+async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv(extra), timeout: limit(30_000), input }); }
+/** Paths for git's standard input (`-z --stdin`), and its answer of that form. */
+const zIn = (paths: string[]) => paths.map((p) => `${p}\0`).join(""), zOut = (out: string) => out.split("\0").filter(Boolean);
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
 /** The playbook's tool on `dir`. It runs git there itself (`git status`), so it gets the overrides for every program the
  *  folder's own settings name too (R10-11); where those cannot all be read it is not started. */
@@ -225,10 +230,8 @@ function gitDir(dir: string): string | null {
 }
 export function gitOperation(dir: string): string | null { const g = gitDir(dir); return g ? GIT_OPS.find(([f]) => existsSync(join(g, f)))?.[1] ?? null : null; }
 async function hasIdentity(dir: string) {
-  const e = process.env;
-  const email = (await git(dir, ["config", "--get", "user.email"])).out.trim() || (e.GIT_AUTHOR_EMAIL && e.GIT_COMMITTER_EMAIL);
-  const name = (await git(dir, ["config", "--get", "user.name"])).out.trim() || (e.GIT_AUTHOR_NAME && e.GIT_COMMITTER_NAME);
-  return !!email && !!name;
+  const e = process.env, set = new Map(parseZ((await git(dir, ["config", "-z", "--get-regexp", "^user\\.(name|email)$"])).out).map((s) => [s.key.toLowerCase(), s.value.trim()])); // the last one counts, as for git
+  return !!(set.get("user.email") || (e.GIT_AUTHOR_EMAIL && e.GIT_COMMITTER_EMAIL)) && !!(set.get("user.name") || (e.GIT_AUTHOR_NAME && e.GIT_COMMITTER_NAME));
 }
 const NO_ID = "Git has no name and e-mail on this computer yet, so APAD cannot record the update in the project's history. Set them once in Health (Set name and e-mail…).";
 
@@ -245,11 +248,13 @@ const NO_ID = "Git has no name and e-mail on this computer yet, so APAD cannot r
  *  my change: the file as it is on disk, as `git commit <file>` takes it). `same`: HEAD holds these files already. */
 async function commitPaths(dir: string, paths: string[], msg: string, scratch: string, over = false, still: (path: string) => boolean = () => true): Promise<{ commit: string | null; note: string | null; same?: boolean }> {
   const NOT = over ? "Your change was not saved: " : "Not recorded in the project's history: ";
-  const top = (await git(dir, ["rev-parse", "--show-toplevel"])).out.trim(), prefix = (await git(dir, ["rev-parse", "--show-prefix"])).out.trim();
-  if (!top) return { commit: null, note: `${NOT}git could not find its repository.` };
-  const G = (args: string[], extra: Record<string, string> = {}) => git(top, args, extra);
-  const take: string[] = [], rel = new Map<string, string>();
-  for (const p of paths) { rel.set(prefix + p, p); const c = await G(["check-ignore", "-q", "--", prefix + p]); if (c.code === 1) take.push(prefix + p); else if (c.code !== 0) return { commit: null, note: `${NOT}git could not tell whether ${p} is ignored.` }; }
+  const at = (await git(dir, ["rev-parse", "--show-toplevel", "--show-prefix"])).out.split(/\r?\n/), top = at[0];
+  if (!top || at.length !== 3) return { commit: null, note: `${NOT}git could not find its repository.` }; // two lines: a folder name with a line break in it is not taken apart
+  const prefix = at[1], from = samePath(top, dir) ? dir : top; // the same folder: its overrides are read already
+  const G = (args: string[], extra: Record<string, string> = {}, input?: string) => git(from, args, extra, input);
+  const rel = new Map(paths.map((p) => [prefix + p, p])), ign = await G(["check-ignore", "-z", "--stdin"], {}, zIn([...rel.keys()]));
+  if (ign.code !== 0 && ign.code !== 1) return { commit: null, note: `${NOT}git could not tell whether ${listNames(paths)} ${paths.length === 1 ? "is" : "are"} ignored.` };
+  const ignored = new Set(zOut(ign.out)), take = [...rel.keys()].filter((p) => !ignored.has(p));
   if (!take.length) return { commit: null, note: null };
   const head = (await G(["rev-parse", "-q", "--verify", "HEAD^{commit}"])).out.trim();
   // the throwaway index lives in APAD's own state folder; one a stopped run left there is removed after 10 minutes
@@ -257,36 +262,45 @@ async function commitPaths(dir: string, paths: string[], msg: string, scratch: s
   try { for (const n of readdirSync(scratch)) { const f = join(scratch, n); if (/^rules-.*\.idx(\.lock)?$/.test(n) && Date.now() - statSync(f).mtimeMs > 600_000) rmSync(f, { force: true }); } } catch {}
   const idx = join(scratch, `rules-${process.pid}-${randomBytes(4).toString("hex")}.idx`), env = { GIT_INDEX_FILE: idx };
   type E = { path: string; mode: string; blob: string | null };
-  const entryOf = async (rev: string, path: string): Promise<E> => { const m = (await G(["ls-tree", rev, "--", path])).out.match(/^(\d+) blob ([0-9a-f]+)\t/); return { path, mode: m?.[1] ?? "", blob: m?.[2] ?? null }; };
-  const upd = (e: E) => (e.blob ? ["update-index", "--add", "--cacheinfo", `${e.mode},${e.blob},${e.path}`] : ["update-index", "--force-remove", "--", e.path]);
+  const none = (path: string): E => ({ path, mode: "", blob: null });
+  const pick = (ps: string[], r: Ran, re: RegExp): E[] | null => { if (r.code !== 0) return null; const m = new Map(zOut(r.out).map((l) => l.match(re)).filter((x) => !!x).map((x) => [x[3], { path: x[3], mode: x[1], blob: x[2] }])); return ps.map((p) => m.get(p) ?? none(p)); };
+  /** the entries of `ps` in a commit, and in an index (the real one, or the throwaway one): one git call for all; null = git did not answer */
+  const entriesOf = async (rev: string, ps: string[]) => pick(ps, await G(["ls-tree", "-z", rev, "--", ...ps]), /^(\d+) blob ([0-9a-f]+)\t([^]*)$/);
+  const entriesIn = async (ps: string[], e: Record<string, string> = {}) => pick(ps, await G(["ls-files", "-s", "-z", "--", ...ps], e), /^(\d+) ([0-9a-f]+) 0\t([^]*)$/);
+  /** one call that writes them all or, when it fails, none (git replaces the index in one step) */
+  const upd = (es: E[]) => { const gone = es.filter((e) => !e.blob).map((e) => e.path); return ["update-index", "--add", ...es.filter((e) => e.blob).flatMap((e) => ["--cacheinfo", `${e.mode},${e.blob},${e.path}`]), ...(gone.length ? ["--force-remove", "--", ...gone] : [])]; };
   /** the real index, waiting (bounded) while another git process holds its lock */
-  const realIndex = async (es: E[]) => { for (const e of es) { let r = await G(upd(e)); for (let i = 0; r.code !== 0 && /index\.lock/.test(r.err) && i < 25; i++) { await Bun.sleep(200); r = await G(upd(e)); } if (r.code !== 0) return false; } return true; };
+  const realIndex = async (es: E[]) => { let r = await G(upd(es)); for (let i = 0; r.code !== 0 && /index\.lock/.test(r.err) && i < 25; i++) { await Bun.sleep(200); r = await G(upd(es)); } return r.code === 0; };
+  const BUSY = `${NOT}its git index is in use by another git program.`, UNTOLD = `${NOT}git did not say what the project's history holds.`;
   try {
     if ((await G(head ? ["read-tree", head] : ["read-tree", "--empty"], env)).code !== 0) return { commit: null, note: `${NOT}git could not read its current commit.` };
-    const entries: E[] = [];
-    const entryIn = async (p: string, e: Record<string, string> = {}): Promise<E> => { const m = (await G(["ls-files", "-s", "--", p], e)).out.match(/^(\d+) ([0-9a-f]+) 0\t/); return { path: p, mode: m?.[1] ?? "", blob: m?.[2] ?? null }; };
-    for (const p of take) {
-      if ((await G(["update-index", "--add", "--remove", "--", p], env)).code !== 0) return { commit: null, note: `${NOT}git could not read ${p}.` };
-      entries.push(await entryIn(p, env));
-      if (!still(rel.get(p)!)) return { commit: null, note: `${NOT}${rel.get(p)} changed while APAD was saving it.` }; // what git read may be the user's
-    }
-    const before: E[] = await Promise.all(take.map((p) => entryIn(p))), was = head ? await Promise.all(take.map((p) => entryOf(head, p))) : take.map((path): E => ({ path, mode: "", blob: null }));
+    const ui = await G(["update-index", "--add", "--remove", "-z", "--stdin"], env, zIn(take));
+    if (ui.code !== 0) return { commit: null, note: `${NOT}git could not read ${rel.get(take.find((p) => ui.err.split(/\r?\n/).some((l) => l.endsWith(` ${p}`))) ?? "") ?? listNames(take.map((p) => rel.get(p)!))}.` };
+    const entries = await entriesIn(take, env); if (!entries) return { commit: null, note: UNTOLD };
+    for (const p of take) if (!still(rel.get(p)!)) return { commit: null, note: `${NOT}${rel.get(p)} changed while APAD was saving it.` }; // what git read may be the user's
+    const [before, was] = await Promise.all([entriesIn(take), head ? entriesOf(head, take) : take.map(none)]);
+    if (!before || !was) return { commit: null, note: UNTOLD };
     const stagedNote = (staged: string[]) => `${NOT}${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes.`;
     if (!over) {
       const staged = take.filter((_, i) => before[i].blob !== entries[i].blob && before[i].blob !== was[i].blob);
       if (staged.length) return { commit: null, note: stagedNote(staged) };
     }
-    /** the real index takes the entries, each only while it is still the one judged above */
-    const enter = async (): Promise<string | null> => { for (let i = 0; i < entries.length; i++) { if (!over && (await entryIn(take[i])).blob !== before[i].blob) return stagedNote([take[i]]); if (!(await realIndex([entries[i]]))) return BUSY; } return null; };
+    /** the real index takes the entries, only while each is still the one judged above: looked at right before the write */
+    const enter = async (): Promise<string | null> => {
+      if (!over) { const now = await entriesIn(take); if (!now) return UNTOLD; const i = now.findIndex((e, k) => e.blob !== before[k].blob); if (i >= 0) return stagedNote([take[i]]); }
+      return (await realIndex(entries)) ? null : BUSY;
+    };
     /** and gives them back: only those that are still APAD's and that HEAD does not hold; what was not staged is not staged after it */
-    const putBack = async () => { for (let i = 0; i < entries.length; i++) {
-      const e = entries[i]; if (before[i].blob === e.blob || (await entryIn(e.path)).blob !== e.blob) continue;
-      const h = await entryOf("HEAD", e.path); if (h.blob !== e.blob) await realIndex([before[i].blob === was[i].blob ? h : before[i]]);
-    } };
-    const inHead = async () => { for (const e of entries) if ((await entryOf("HEAD", e.path)).blob !== e.blob) return false; return true; };
+    const putBack = async (which = entries.map((_, i) => i)): Promise<void> => {
+      const mine = which.filter((i) => before[i].blob !== entries[i].blob); if (!mine.length) return;
+      const now = await entriesIn(mine.map((i) => take[i])), ours = mine.filter((i, k) => now?.[k].blob === entries[i].blob); if (!now || !ours.length) return;
+      const h = await entriesOf("HEAD", ours.map((i) => take[i])) ?? (head ? null : ours.map((i) => none(take[i]))); if (!h) return;
+      const back = ours.map((i, k) => ({ i, h: h[k] })).filter((x) => x.h.blob !== entries[x.i].blob); if (!back.length) return;
+      if (!(await realIndex(back.map((x) => (before[x.i].blob === was[x.i].blob ? x.h : before[x.i])))) && which.length > 1) for (const x of back) await putBack([x.i]); // one that git refuses does not keep the others
+    };
+    const inHead = async () => !!(await entriesOf("HEAD", take))?.every((e, i) => e.blob === entries[i].blob);
     const wt = await G(["write-tree"], env), tree = wt.out.trim();
     if (wt.code !== 0 || !tree) return { commit: null, note: `${NOT}git could not write the commit's files.` };
-    const BUSY = `${NOT}its git index is in use by another git program.`;
     if (head && tree === (await G(["rev-parse", `${head}^{tree}`])).out.trim()) return (await realIndex(entries)) ? { commit: null, note: null, same: true } : { commit: null, note: BUSY };
     const ct = await G(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", msg]);
     const commit = ct.out.trim();
@@ -299,21 +313,21 @@ async function commitPaths(dir: string, paths: string[], msg: string, scratch: s
       await putBack(); return { commit: null, note: `${NOT}its branch moved while APAD wrote the commit.` };
     }
     // an index that went back to the old entry would revert the commit: HEAD goes back too, unless it moved on from it
-    for (let i = 0; i < entries.length; i++) if (before[i].blob !== entries[i].blob && (await entryIn(take[i])).blob === before[i].blob) {
-      if ((await G(head ? ["update-ref", "-m", "apad: rules files update put back", "HEAD", head, commit] : ["update-ref", "-d", "HEAD", commit])).code !== 0) break;
+    const then = await entriesIn(take);
+    if (then?.some((e, i) => before[i].blob !== entries[i].blob && e.blob === before[i].blob) && (await G(head ? ["update-ref", "-m", "apad: rules files update put back", "HEAD", head, commit] : ["update-ref", "-d", "HEAD", commit])).code === 0) {
       await putBack(); return { commit: null, note: `${NOT}git's index did not take the update; nothing was recorded.` };
     }
     if (head && !over) { // D108's backup ref: the commit before, kept (the 20 newest)
       await G(["update-ref", `refs/apad/rules-backup/${stampNow()}-${randomBytes(3).toString("hex")}`, head]);
       const refs = (await G(["for-each-ref", "--format=%(refname)", "refs/apad/rules-backup/"])).out.split("\n").filter(Boolean).sort();
-      for (const r of refs.slice(0, Math.max(0, refs.length - 20))) await G(["update-ref", "-d", r]);
+      const old = refs.slice(0, Math.max(0, refs.length - 20)); if (old.length) await G(["update-ref", "--stdin"], {}, old.map((r) => `delete ${r}\n`).join(""));
     }
     return { commit, note: null };
-  } finally { rmSync(idx, { force: true }); rmSync(`${idx}.lock`, { force: true }); }
+  } finally { rmSync(idx, { force: true }); rmSync(`${idx}.lock`, { force: true }); if (from !== dir) guards.delete(from); }
 }
 
 /** A commit that can work later by itself: kept as pending and tried again. */
-const LATER = /in use by another git program|its branch moved|staged changes|name and e-mail|is in progress there|changed while APAD was saving/;
+const LATER = /in use by another git program|its branch moved|staged changes|name and e-mail|is in progress there|changed while APAD was saving|git did not say/;
 
 // ---------------- the user's own bytes ----------------
 /** A file's lines as [content, line end], byte for byte (latin1 carries every byte); split as the tool splits them. */
@@ -480,7 +494,7 @@ export class ProjectUpdates {
   private still(dir: string) { return this.o.listed?.(dir) ?? true; }
   /** One operation at a time per project; two projects run side by side. */
   private serial<T>(dir: string, f: () => Promise<T>): Promise<T> {
-    const next = (this.queue.get(dir) ?? Promise.resolve()).then(f, f);
+    const g = () => { guards.delete(dir); return f().finally(() => guards.delete(dir)); }, next = (this.queue.get(dir) ?? Promise.resolve()).then(g, g); // git's settings there are read anew by each operation: every git call goes through here
     this.queue.set(dir, next.catch(() => {}));
     return next;
   }
@@ -625,7 +639,9 @@ export class ProjectUpdates {
     const now = (rel: string) => { const b = readB(at(rel)); return b ? sha(b) : null; };
     const isGit = gitDir(dir) !== null;
     /** `rels` whose bytes the current commit holds */
-    const inHead = async (rels: string[]) => { const s = new Set<string>(); if (isGit) for (const f of rels) if ((await git(dir, ["ls-tree", "HEAD", "--", f])).out && (await git(dir, ["diff", "--quiet", "HEAD", "--", f])).code === 0) s.add(f); return s; };
+    const inHead = async (rels: string[]) => { if (!isGit || !rels.length) return new Set<string>();
+      const has = new Set(zOut((await git(dir, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...rels])).out)), d = await git(dir, ["diff", "--name-only", "-z", "--no-renames", "--relative", "HEAD", "--", ...rels]), other = new Set(zOut(d.out));
+      return new Set(d.code === 0 ? rels.filter((f) => has.has(f) && !other.has(f)) : []); };
     /** the commit of a run that was cut off after it and before its record */
     const found = async (msg: string) => { const want = msg.split("\n")[0]; for (const l of (await git(dir, ["log", "-20", "--format=%H %ct %s"])).out.split("\n")) { const m = l.match(/^(\S+) (\d+) (.*)$/); if (m && m[3] === want && Number(m[2]) >= Math.floor(Date.parse(q.at) / 1000)) return m[1]; } return null; };
     const record = async (paths: string[], msg: string, still: (f: string) => boolean) => {
@@ -788,7 +804,7 @@ export class ProjectUpdates {
     const line = items.find((i) => i.id.endsWith("#playbook-defaults") && CHANGE.has(i.action))?.new, at = line ? pathIn(line) : pointerOf(p.path)?.value ?? (real(ch.pb) ?? ch.pb).split(sep).join("/");
     const names = (i: Item) => (i.new ?? "").includes(at) || (i.kind === "file" && i.action === "add" && !!readB(join(ch.pb!, "templates", "project", ...i.path.split("/")))?.includes("{{PLAYBOOK}}"));
     const will = [...new Set(items.filter((i) => CHANGE.has(i.action) && !i.dirty && names(i) && !readB(join(p.path, ...i.path.split("/")))?.includes(at)).map((i) => i.path))];
-    return { entry, pathNote: plan.git ? await this.pathNote(p.path, will, true, at) : null, groups: {
+    return { entry, pathNote: plan.git ? await this.serial(p.path, () => this.pathNote(p.path, will, true, at)) : null, groups: {
       change: items.filter((i) => CHANGE.has(i.action)),
       kept: items.filter((i) => (i.action === "keep" && !i.for_you) || (i.action === "choice" && i.kept)),
       choice: items.filter((i) => (i.action === "choice" && !i.kept) || (i.action === "keep" && i.for_you)),
