@@ -6,7 +6,7 @@
 //   ### After updating                    (required; "Nothing to do." when so)
 // The checks (form and wording) give one plain sentence per problem, naming the file and the line.
 import { flags } from "./text-rules";
-import { PAGE_ONLY } from "../server/release";
+import { NOTES_MAX, PAGE_ONLY } from "../server/release";
 
 export const CHANGELOG = "CHANGELOG.md";
 export const SECTIONS = ["Added", "Changed", "Fixed", "After updating"];
@@ -22,13 +22,13 @@ const HEX_RE = /(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![\w-
 
 export interface Section { heading: string; body: string; line: number; bodyLine: number; text: string }
 /** The newest section (`## ` heading) of a changelog: its heading, body (trimmed), the file line of the heading and
- *  of the body's first line. */
+ *  of the body's first line (an empty section: of its heading). */
 export function newestSection(changelog: string): Section | null {
   const lines = changelog.replace(/\r\n?/g, "\n").split("\n");
   const start = lines.findIndex((l) => /^## /.test(l)); if (start < 0) return null;
   let end = lines.findIndex((l, i) => i > start && /^## /.test(l)); if (end < 0) end = lines.length;
   let b = start + 1; while (b < end && !lines[b].trim()) b++;
-  return { heading: lines[start], body: lines.slice(start + 1, end).join("\n").trim(), line: start + 1, bodyLine: b + 1, text: lines.slice(start, end).join("\n").trim() };
+  return { heading: lines[start], body: lines.slice(start + 1, end).join("\n").trim(), line: start + 1, bodyLine: (b < end ? b : start) + 1, text: lines.slice(start, end).join("\n").trim() };
 }
 /** A notes file given by hand: its own `## ` heading (if it starts with one) is left out, like a changelog section's. */
 export function notesOfFile(text: string): { body: string; bodyLine: number } {
@@ -43,6 +43,8 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
   const lines = body.replace(/\r\n?/g, "\n").split("\n");
   let i = lines.findIndex((l) => l.trim());
   if (i < 0) return [`${file} line ${first}: the notes are empty; write a summary sentence, the sections that apply (Added, Changed, Fixed) and After updating`];
+  const size = body.trim().length;
+  if (size > NOTES_MAX) out.push(`${at(i)}: the notes are ${size} characters long; What is new shows the first ${NOTES_MAX}, so shorten them`);
   const summary = lines[i].trim();
   if (/^(#|[-*+] |\d+\. )/.test(summary)) out.push(`${at(i)}: the notes start without a summary; their first line must be one sentence saying what this version brings`);
   else if (!/[.!]$/.test(summary) || /[.!?] +[A-Z]/.test(summary)) out.push(`${at(i)}: the summary must be one sentence ending with a full stop`);

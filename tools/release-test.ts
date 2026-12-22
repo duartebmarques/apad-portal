@@ -343,9 +343,9 @@ try {
   { // D122 notes for users: the newest CHANGELOG.md section, judged; the download hint for the Releases page only
     const N = await import("./release-notes");
     const nf = read(dr.j.notes ?? ""), sec = N.newestSection(read(join(T, "CHANGELOG.md")));
-    check("release tool (D122) --dry-run: prints the notes it would publish (the newest CHANGELOG.md section, then the download hint below the page-only marker) and gives them to gh as --notes-file",
+    check("release tool (D122) --dry-run: prints the notes it would publish (the newest CHANGELOG.md section, then the download hint below the page-only marker), says that What is new hides the hint, and gives them to gh as --notes-file",
       dr.code === 0 && !!sec && dr.j.notesFrom === `CHANGELOG.md line ${sec.line}` && nf === N.compose({ tag: dr.j.tag, notes: sec.body }) && nf.indexOf(sec.body) < nf.indexOf(R.PAGE_ONLY) && nf.includes(`APAD-${dr.j.tag}.zip`)
-        && dr.err.includes("the notes it would publish") && dr.err.includes(sec.body.split("\n")[0]) && dr.j.gh.includes("--notes-file") && dr.j.gh[dr.j.gh.indexOf("--notes-file") + 1] === dr.j.notes,
+        && dr.err.includes("the notes it would publish") && dr.err.includes(`What is new in the portal hides the line ${R.PAGE_ONLY} and everything below it`) && dr.err.includes(sec.body.split("\n")[0]) && dr.j.gh.includes("--notes-file") && dr.j.gh[dr.j.gh.indexOf("--notes-file") + 1] === dr.j.notes,
       JSON.stringify({ j: dr.j, err: dr.err.slice(-600) }));
     const bad: [string, string, RegExp][] = [
       ["Fixes things.\n### Fixed\n- Run `./apad update` once.\n### After updating\n- Nothing to do.\n", "line 3", /run a command/],
@@ -353,14 +353,20 @@ try {
       ["Fixes things.\n\n### Fixed\n- The selftest is faster.\n### After updating\n- Nothing to do.\n", "line 4", /word of the team's work/],
       ["### Fixed\n- A fix.\n### After updating\n- Nothing to do.\n", "line 1", /without a summary/],
       ["## APAD 2026-01-01\nFixes things.\n### Fixed\n- A fix.\n", "line 4", /no "### After updating"/],
+      [`Fixes things.\n### Fixed\n- ${"A fix. ".repeat(600)}\n### After updating\n- Nothing to do.\n`, "line 1", /characters long; What is new shows the first 4000/],
+      ["## APAD 2026-01-01\n\n", "line 1", /the notes are empty/],
     ];
     const got = bad.map(([text, line, why], i) => { const f = join(base, `bad-notes-${i}.md`), o2 = join(base, `bad-out-${i}`); writeFileSync(f, text); const r = rel("--dry-run", "--notes", f, "--out", o2);
       return { ok: r.code === 1 && (r.j.error ?? "").includes(`${f} ${line}:`) && why.test(r.j.error ?? "") && !existsSync(o2), e: r.j.error }; });
-    check("release tool (D122): notes that tell the user to run a command, hold a commit hash or a word of the team's work, lack the summary or After updating are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
+    check("release tool (D122): notes that tell the user to run a command, hold a commit hash or a word of the team's work, lack the summary or After updating, are empty or longer than What is new shows are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
     { const one = (l: string) => N.notesProblems(`${l}\n### After updating\n- Nothing to do.`, "f.md", 1).filter((x) => !/After updating/.test(x));
       const honest = ["Works on M1 and M2 Macs.", "Press D1 or R2 to choose.", "A bunny walks in a circle."], dev = ["The submodules follow.", "Two PTYs are open.", "A hook-based copy.", "As D122 says.", "R10 holds.", "QJ-12 is fixed."];
       const hp = honest.map(one), dp = dev.map(one);
       check("release notes wording (D122): plurals and hyphen-joined team words and the spec's own ids are refused; ordinary words and short forms (M1, D1, R2, bunny) pass", hp.every((x) => x.length === 0) && dp.every((x) => x.length === 1), JSON.stringify({ hp, dp })); }
+    { const long = (n: number) => { const head = "Fixes things.\n### Fixed\n- ", tail = "\n### After updating\n- Nothing to do."; return head + "a".repeat(n - head.length - tail.length) + tail; };
+      const e = N.changelogProblems("# Changelog\n\n## APAD 2026-01-02\n\n## APAD 2026-01-01\nOld.\n"), at = N.notesProblems(long(R.NOTES_MAX), "f.md"), over = N.notesProblems(long(R.NOTES_MAX + 1), "f.md");
+      check("release notes (D122): an empty section is refused with the line of its own heading, not the next section's; notes as long as What is new shows pass, one character more is refused",
+        e.length === 1 && e[0].startsWith("CHANGELOG.md line 3: the notes are empty") && at.length === 0 && over.length === 1 && over[0].includes(`${R.NOTES_MAX + 1} characters`), JSON.stringify([e, at, over])); }
     // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
     const cl0 = read(join(T, "CHANGELOG.md"));
     const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); writeFileSync(join(gd, "apad-green"), g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0] + "\n"); };
@@ -381,11 +387,14 @@ try {
     const prevApi = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // GitHub cannot be asked
     const e4 = await relA("--dry-run", "--out", join(base, "notes-e4")), e5 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e5")), e5n = read(e5.j.notes ?? ""); env.APAD_TEST_GITHUB_API = prevApi;
     gh.setMode("none"); const e6 = await relA("--dry-run", "--out", join(base, "notes-e6")); gh.setMode("ok");
-    check("release tool (D122): a section whose only change is its heading's date is not new; when GitHub cannot be asked, or shows no regular release, the output says the notes were not compared (a pre-release then keeps its one line)",
+    check("release tool (D122): a section whose only change is its heading's date is not new; when GitHub cannot be asked, or shows no regular release, the output says the notes were not compared (a pre-release then keeps its one line when a release tag here has the section)",
       e1d.code === 1 && (e1d.j.error ?? "").includes(`already published with ${oldTag}`) && e4.code === 0 && /could not be compared/.test(e4.err) && e5.code === 0 && e5n.startsWith(`APAD ${e5.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`)
         && e6.code === 0 && /shows no regular release/.test(e6.err), JSON.stringify([e1d.j.error, e4.err.slice(0, 300), e5n.slice(0, 120), e6.err.slice(0, 300)]));
     writeFileSync(join(T, "CHANGELOG.md"), cl0.replace("\n## ", "\n## APAD 2026-02-02\nA newer version with one fix.\n\n### Fixed\n- A window no longer flickers.\n\n### After updating\n- Nothing to do.\n\n## ")); push("new section");
     const e3 = await relA("--dry-run", "--out", join(base, "notes-e3")), e3n = read(e3.j.notes ?? "");
+    env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; const e7 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e7")), e7n = read(e7.j.notes ?? "");
+    check("release tool (D122): a pre-release that cannot ask GitHub still takes a section no release tag here has, under its first line, and says so",
+      e7.code === 0 && /could not be compared/.test(e7.err) && /the pre-release takes it/.test(e7.err) && e7.j.notesFrom === "CHANGELOG.md line 4" && e7n.startsWith(`APAD ${e7.j.version} — pre-release: checked on Linux only, not yet on Windows\n\nA newer version with one fix.`), JSON.stringify([e7.j.error, e7n.slice(0, 200), e7.err.slice(0, 500)]));
     for (const [k, v] of [["APAD_TEST_GITHUB_API", prevE.api], ["GH_TOKEN", prevE.tok]] as const) if (v === undefined) delete env[k]; else env[k] = v;
     check("release tool (D122): a section byte-equal to the newest one at the last regular release's tag is refused for a regular release (naming the tag) and left out of a pre-release; a new section at the top is taken",
       e1.code === 1 && (e1.j.error ?? "").includes(`already published with ${oldTag}`) && e2.code === 0 && !e2n.includes(sec?.body.split("\n")[0] ?? "-")
