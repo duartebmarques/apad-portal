@@ -373,6 +373,16 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     put(X, { ".lfsconfig": "[lfs]\n\tfetchexclude = x\n" }); const o: any = await N.sync(x); is("a harmless one", o.state === "synced" && there(id, "c.md") === "c", o); G(X, "pack-refs", "--all"); rmSync(join(X, ".lfsconfig")); put(X, { "c.md": "c2\n" }); const q: any = await N.sync(x); is("packed branches", q.state === "synced" && there(id, "c.md") === "c2" && q.sent === 2, q);
     check("a notes folder without a commit, on another branch or on none, with packed branches, with files and folders that took each other's place, or with an .lfsconfig, risky or not: each is recorded, sent or refused as what it is", !wrong.length, wrong.join(" || "));
   }
+  { // a name that was a folder is a note now, or the reverse, and in the same sync another note is gone
+    const wrong: string[] = [], tree = (id: string) => G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n").filter((f) => /^[a-z]/.test(f)).join();
+    for (const [n, from, to, want] of [["placef", { "d/in.md": "in\n", "d/two.md": "two\n" }, { "d": "a note now\n" }, "a.md,d"], ["placed", { "d": "a note\n" }, { "d/in.md": "a folder now\n" }, "a.md,d/in.md"]] as [string, Record<string, string>, Record<string, string>, string][]) {
+      const { x, X, id } = two(n); put(X, { "a.md": "a\n", "b.md": "b\n", ...from }); await N.init(x, at(id)); await N.sync(x); rmSync(join(X, "d"), { recursive: true }); rmSync(join(X, "b.md")); put(X, to);
+      const r: any = await N.sync(x); if (r.state !== "synced" || r.unsent || tree(id) !== want || G(X, "rev-parse", "HEAD").out !== tip(id)) wrong.push(`${n}: ${tree(id)} ${s(r)}`);
+    }
+    { const { x, X, id } = two("placeg"); put(X, { "a.md": "a\n", "b.md": "b\n" }); await N.init(x, at(id)); await N.sync(x); const t0 = tip(id); rmSync(join(X, "b.md"));
+      const r: any = await N.sync({ ...x, git: gitThat("noremove", `if (a.includes("--force-remove")) { console.error("fatal: no"); process.exit(128); }`) }), r2: any = await N.sync(x); if (r.ok || r.state !== "waiting" || r.trouble?.kind !== "git" || r2.state !== "synced" || tree(id) !== "a.md" || G(NB, "rev-parse", `p/${id}~1`).out !== t0) wrong.push(`a git that cannot take it out: ${tree(id)} ${s(r)} || ${s(r2)}`); }
+    check("a folder that became a note of the same name, or a note that became a folder, while another note is deleted: after that one sync GitHub has exactly what is here; a git that cannot record a deletion stops the sync", !wrong.length, wrong.join(" || "));
+  }
   { // an ordinary project beside APAD, signed in with the settings' token
     const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");
     mkdirSync(project); G(project, "init", "-q"); G(project, "remote", "add", "origin", "https://github.com/ann/website.git"); put(M, { "plan.md": "plan\n", "keys.md": `x\n\n${ownSecret}\n` });

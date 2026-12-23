@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-26
+A deleted private note is now always deleted on GitHub in the same sync.
+
+### Fixed
+- **A deleted private note could stay on GitHub for one more sync.** When a folder in a project's notes had become a note of the same name and another note was deleted before the next sync, that deletion was not sent, while the project showed as in sync. The next sync sent it. Both now go in one sync.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-25
 Private notes need one yes, and then they work by themselves for every project; if you already had them on, this update also sends the notes of projects you had not said yes to, so to keep one out, stop it or turn private notes off before you update.
 

@@ -660,7 +660,9 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   }
   Object.assign(out, { notes: pl.notes, bytes: pl.bytes, left: pl.left });
   for (const l of pl.left) say(`notes: left out — ${l.path}: ${l.why}`);
-  if (pl.gone.length) runGit(m, M, ["rm", "-q", "--cached", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: pl.gone.join("\0") + "\0" });
+  // by exact name: one the step above already dropped (its folder is a note of that name now) is no error, where `git rm`
+  // would then drop none of them
+  if (pl.gone.length) { const rm = runGit(m, M, ["update-index", "--force-remove", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" }); if (rm.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${rm.why}); nothing was sent`, rm.why); } }
   const tree = g("write-tree").out.trim();
   const dev = me(c), device = dev.name, env = author(device, dev.email);
   let C = headOld;
