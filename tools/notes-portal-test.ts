@@ -24,7 +24,7 @@ const check = (name: string, ok: boolean, detail = "") => { results.push(ok); co
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-notes-portal-"))), J = JSON.stringify;
 const { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, answers, device, project, notesOf, row, show, synced, answer, close } = notesFixture(base);
 process.env.APAD_TEST_GITHUB_API = gh.url; process.env.APAD_TEST_GITHUB_BASE = GB; delete process.env.APAD_NO_FETCH;
-const { NotesPortal, due, judge } = await import("../server/notes-portal");
+const { NotesPortal, due, judge, leftGroups } = await import("../server/notes-portal");
 const N = await import("../server/notes"), D = await import("../server/notes-devices");
 
 
@@ -177,7 +177,8 @@ try {
     await third.stop(); }
   // ---- the states the page is tested with are what this server gives ----
   { const S = await import("./ui-notes-states"), DESK = "aaaaaaaaaaaa", me = D.deviceId(), sorted = (x: any): any => (Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x);
-    const LEFT: Record<string, any> = { "line 4 looks like a password or key. Remove it and the note is sent.": { kind: "secret", line: 4 } }, RAW: Record<string, string> = { signin: "HTTP 401", git: "old", account: "bea" }, wrong: string[] = [];
+    /** the engine's list behind the groups of a row: the names shown, and as many more as counted */
+    const behind = (g: any) => Array.from({ length: g.count }, (_, i) => { const m = (g.names[i] ?? `more-${i}`).match(/^(.*?)(?:, line (\d+))?$/)!; return { path: m[1] + (g.kind === "repository" ? "/" : ""), why: "", kind: g.kind, ...(m[2] ? { line: Number(m[2]) } : {}) }; }), RAW: Record<string, string> = { signin: "HTTP 401", git: "old", account: "bea" }, wrong: string[] = [];
     /** the server with what lies behind a staged state: its folders, stops, last results; never the texts */
     const serverOf = (st: any) => {
       const projects: any[] = st.projects, q: any = new NotesPortal({ apad: base, store: join(base, "staged"), token: () => TOKEN, gh: null, projects: () => projects.map((p) => ({ path: p.project, name: p.name })), resolve: (x) => projects.map((p) => ({ path: p.project, name: p.name })).find((p) => p.path === x) ?? null, deviceName: () => st.suggest, exclusive: (f) => f(), push: () => {}, available: st.available });
@@ -185,7 +186,7 @@ try {
       if (!st.on && projects.length) q.s.repo = repo;
       q.main = { devices: st.devices.map((d: any) => ({ id: d.id === DESK ? me : d.id, name: d.name, system: d.system, seen: d.seen, was: [] })), projects: {}, others: {} };
       for (const p of projects) {
-        const as = p.id, yes = p.group === "in", left = p.left.map((l: any) => ({ path: l.note, why: "", ...LEFT[l.why] }));
+        const as = p.id, yes = p.group === "in", left = p.left.flatMap(behind);
         q.facts[p.project] = { own: true, address: as.replace("--", "/"), id: as, folder: true, attached: yes ? as : "", repo: yes ? repo : "", off: false, foreign: false, tracked: false, here: "", has: true, notes: p.notes, bytes: p.bytes, left, sig: "" };
         if (p.state === "out") q.s.projects[as] = { answer: "no", at: "", repo, addresses: [] };
         q.main.others[as] = p.others;
@@ -195,6 +196,15 @@ try {
     };
     for (const [n, st] of Object.entries(S.STATES) as [string, any][]) { const got = JSON.parse(J(serverOf(st).state()).replaceAll(me, DESK)); got.me.system = st.me.system; if (J(sorted(got)) !== J(sorted(st))) wrong.push(`${n}: ${Object.keys({ ...got, ...st }).filter((k) => J(sorted(got[k])) !== J(sorted(st[k]))).map((k) => `${k} ${J(got[k])} staged ${J(st[k])}`).join("; ").slice(0, 700)}`); }
     check(`the ${Object.keys(S.STATES).length} states the page is tested with are, field by field and word for word, what this server gives`, !wrong.length, wrong.join(" || ")); }
+  // ---- files that are not sent ----
+  { const KINDS = ["secret", "name", "case", "big", "unreadable", "repository", "link"] as const, of = (kind: any, n: number) => Array.from({ length: n }, (_, i) => ({ kind, path: `${kind}-${i}${kind === "repository" ? "/" : ""}`, why: "never shown", ...(kind === "secret" ? { line: i + 4 } : {}) }));
+    const two = leftGroups([...of("repository", 544), ...of("secret", 2)]), one = leftGroups(KINDS.toReversed().flatMap((k) => of(k, 1))), three = leftGroups(KINDS.flatMap((k) => of(k, 3)));
+    check("files that are not sent are one entry per reason, those to put right first, with the count and at most three names", J(two) === J([{ kind: "secret", count: 2, fix: true, text: "2 files look like they hold a password or key. Remove it and they are sent.", names: ["secret-0, line 4", "secret-1, line 5"] }, { kind: "repository", count: 544, fix: false, text: "544 folders are git repositories of their own and are not part of the notes.", names: ["repository-0", "repository-1", "repository-2"] }]) && leftGroups([]).length === 0
+      && [one, three].every((g) => J(g.map((x) => x.kind)) === J(KINDS) && J(g.filter((x) => !x.fix).map((x) => x.kind)) === '["repository","link"]') && three.every((g) => g.count === 3 && g.names.length === 3), `${J(two)} ${J(one)}`);
+    check("each reason in its words, for one and for several", J(one.map((g) => g.text)) === J(["1 file looks like it holds a password or key. Remove it and the file is sent.", "1 file has a name that does not work on Windows. Rename it and it is sent.", "1 file's name differs from another's only in capital letters. Rename one of them.", "1 file is larger than 1 MB.", "1 file could not be read.", "1 folder is a git repository of its own and is not part of the notes.", "1 link to another place is not part of the notes."])
+      && J(three.map((g) => g.text)) === J(["3 files look like they hold a password or key. Remove it and they are sent.", "3 files have names that do not work on Windows. Rename them and they are sent.", "3 files have names that differ from others only in capital letters. Rename them.", "3 files are larger than 1 MB.", "3 files could not be read.", "3 folders are git repositories of their own and are not part of the notes.", "3 links to other places are not part of the notes."]), J([one, three].map((x) => x.map((g) => g.text))));
+    const key = ["sk", "ant", "oat01", "K9".repeat(24)].join("-"), repos = ["r1", "r2", "r3", "r4"]; put(notesOf(web), { "keys.md": `x\n${key}\n` }); for (const r of repos) { put(join(notesOf(web), "tools", r), { "a.txt": "a\n" }); G(join(notesOf(web), "tools", r), "init", "-q"); G(join(notesOf(web), "tools", r), "add", "-A"); G(join(notesOf(web), "tools", r), "commit", "-q", "-m", "a"); }
+    const st = await synced(desk), g = row(st, "website")?.left; check("a project's real files that are not sent reach the page as groups, never the secret itself", J(g?.map((x: any) => [x.kind, x.count, x.names])) === J([["secret", 1, ["keys.md, line 2"]], ["repository", 4, ["tools/r1", "tools/r2", "tools/r3"]]]) && !J(st.j).includes(key) && !there("ann--website", "keys.md"), J(g)); }
   // ---- addresses and ids ----
   const id = (u: string) => N.addressOf(u)?.id ?? null;
   check("an address gives the same id on every device, never one another project has, and never a sign-in; a folder or a name only this computer knows gives none",

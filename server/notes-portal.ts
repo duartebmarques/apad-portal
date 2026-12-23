@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { hasEnded, killTree, replaceFile } from "./os";
 import { NOTES_REPO } from "./github";
-import type { Facts, Left, Outcome, Trouble } from "./notes";
+import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
 import { clashWords, deviceId, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
@@ -34,24 +34,28 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 }));
 const EMPTY = (): Store => ({ v: 1, on: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
-  sent: string | null; received: string | null; left: { note: string; why: string }[]; others: string[] };
+  sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
 export interface NotesState { available: boolean; on: boolean; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
 const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-/** A file that is left out, in the user's words (never the secret itself). */
-export function leftWords(l: Left): string {
-  switch (l.kind) {
-    case "secret": return `line ${l.line} looks like a password or key. Remove it and the note is sent.`;
-    case "big": return "larger than 1 MB.";
-    case "link": return "a link to another file.";
-    case "repository": return "a folder that is a git repository of its own.";
-    case "name": return "its name does not work on Windows. Rename it and it is sent.";
-    case "case": return "another note's name differs only in capital letters. Rename one of them.";
-    default: return "it could not be read.";
-  }
-}
+/** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes the user can
+ *  put right; a repository or a link is no note. `names` = the first three (of a secret with its line, never the value). */
+export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
+const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
+  ["secret", "1 file looks like it holds a password or key. Remove it and the file is sent.", "# files look like they hold a password or key. Remove it and they are sent."],
+  ["name", "1 file has a name that does not work on Windows. Rename it and it is sent.", "# files have names that do not work on Windows. Rename them and they are sent."],
+  ["case", "1 file's name differs from another's only in capital letters. Rename one of them.", "# files have names that differ from others only in capital letters. Rename them."],
+  ["big", "1 file is larger than 1 MB.", "# files are larger than 1 MB."],
+  ["unreadable", "1 file could not be read.", "# files could not be read."],
+  ["repository", "1 folder is a git repository of its own and is not part of the notes.", "# folders are git repositories of their own and are not part of the notes."],
+  ["link", "1 link to another place is not part of the notes.", "# links to other places are not part of the notes."],
+];
+export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
+  const of = left.filter((l) => l.kind === kind); if (!of.length) return [];
+  return [{ kind, count: of.length, fix: kind !== "repository" && kind !== "link", text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
+});
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text} now, but private notes are on for ${o.repo}. Nothing is sent or received until you turn them on for ${t.text}, or sign in with the earlier account again.`,
     offline: "GitHub cannot be reached.", public: `Syncing is stopped: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
@@ -162,7 +166,7 @@ export class NotesPortal {
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: f.left.map((l) => ({ note: l.path, why: leftWords(l) })), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
     return { available: this.available, on: this.available && this.s.on, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: !!this.round_, last: this.s.last,
