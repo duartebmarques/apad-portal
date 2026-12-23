@@ -73,9 +73,10 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
   if (!f.has && !f.attached && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
-  if (f.foreign) return out("cannot", "its folder agent/private is already a git repository of something else");
-  if (f.tracked) return out("cannot", "these notes are part of the project itself");
-  if (!f.address) return out("cannot", "has no address on GitHub or another git site, so APAD cannot recognise it on your other devices");
+  if (f.link) return out("cannot", "only on this machine: its notes folder is a link or a file, not a folder of its own");
+  if (f.foreign) return out("cannot", "not sent: its notes folder already belongs to something else, which APAD leaves alone");
+  if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
+  if (!f.address) return out("cannot", "only on this machine: the project has no online repository");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
 }
@@ -137,10 +138,7 @@ export class NotesPortal {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
     const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15 };
-    // an earlier version took over another account's repository by itself and asked each project again: yeses that all
-    // name another repository are the ones private notes were turned on for
-    const yes = Object.values(s.projects).filter((a) => a?.answer === "yes" && a.repo); if (yes.length && !yes.some((a) => sameRepo(a.repo, s.repo))) { s.repo = yes[0].repo; s.account = ownerOf(s.repo); }
-    return { ...s, on: j.on === true && !!s.repo }; // on is for one repository
+    return { ...s, on: j.on === true && !!s.repo }; // on is for one repository, the one kept: no answer an earlier version kept names another
   }
   private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); const t = `${this.file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; writeFileSync(t, JSON.stringify(this.s, null, 1) + "\n", { mode: 0o600 }); replaceFile(t, this.file); }
 
@@ -341,7 +339,7 @@ export class NotesPortal {
     }
     void this.round(); return this.ok();
   }
-  private cannot(p: Listed, j: ReturnType<typeof judge>): Reply { this.changed(); return no(409, j ? `${p.name} cannot sync: ${j.text}.` : "This project has no private notes any more."); }
+  private cannot(p: Listed, j: ReturnType<typeof judge>): Reply { this.changed(); return no(409, j ? `${p.name} cannot sync (${j.text}).` : "This project has no private notes any more."); }
   private keep(id: string, answer: Answer["answer"], address = "") {
     const was = this.s.projects[id]; this.s.projects[id] = { answer, at: new Date().toISOString(), repo: this.s.repo!, addresses: [...new Set([...(was?.addresses ?? []), address].filter(Boolean))] }; this.save();
   }

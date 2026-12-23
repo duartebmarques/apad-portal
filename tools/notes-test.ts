@@ -449,14 +449,23 @@ async function bothChecks(ended: boolean) {
   const FROM = { "plan/next.md": "one\n", "rest.md": "r\n" }, HERE = { "plan/next.md": "cellar's\n", "mine.md": "m\n" }, THERE = { "plan/next.md": "attic's\n", "rest.md": "r2\n" }, SECOND = "plan/next (from Cellar).md";
   if (ended) { // ended after each step, as if killed; then an ordinary sync
     const got: string[] = [];
-    for (const step of ["recorded", "merged", "written", "moved", "sent"]) {
+    for (const step of ["recorded", "merged", "second", "written", "moved", "sent"]) {
       const k = await apart(FROM, HERE, THERE); put(k.Y, { "late.md": "late\n" }); G(k.y.apad, "init", "-q"); G(k.y.apad, "remote", "add", "origin", `https://github.com/ann/${k.id.slice(5)}.git`);
       const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: sy, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
       const [said, err] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]), cut = said === "", has = (w: string) => Object.values(notes(k.Y)).some((t) => t.includes(w)) || G(k.Y, "log", "-m", "-p", "--format=", "HEAD", `refs/remotes/origin/p/${k.id}`).out.includes(w), lost = ["cellar's", "attic's", "late"].filter((w) => !has(w));
       const r = await once(k), again = await once(k), want = { "late.md": "late\n", "mine.md": "m\n", [SECOND]: "cellar's\n", "plan/next.md": "attic's\n", "rest.md": "r2\n" };
       if (!(cut && !lost.length && r.ok && again.ok && same(r.f, want) && same(again.f, want) && ["cellar's", "attic's"].every((w) => k.history().includes(w)) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) got.push(`${step}: ended ${cut} ${said} ${err} lost ${lost} ${r.show} || again ${again.show} ${readdirSync(join(k.Y, ".git"))}`);
     }
-    check("both kept: ended after each step (recorded, merged, written, moved, sent), no text is lost, and the next sync gives both devices the same two files, once", !got.length, got.join(" || "));
+    check("both kept: ended after each step (recorded, merged, the second file written, all written, moved, sent), no text is lost, and the next sync gives both devices the same two files, once", !got.length, got.join(" || "));
+    { // git ended between two files: "todo" is written before "todo (from Cellar)" (the order of git's list)
+      const cut = join(base, "git-cut.ts"); writeFileSync(cut, `const a = process.argv.slice(2), fs = require("node:fs"), i = a.indexOf("read-tree"), git = (...x) => Bun.spawnSync(["git", ...a.slice(0, i), ...x], { stdout: "pipe", stderr: "inherit", windowsHide: true }).stdout;
+if (i > 0 && a.includes("-u") && !a.includes("-n")) { const M = a.find((x) => x.startsWith("--work-tree=")).slice(12);
+  for (const f of git("diff-tree", "-r", "-z", "--name-only", a.at(-2), a.at(-1)).toString().split("\\0").filter(Boolean)) { const t = git("cat-file", "blob", a.at(-1) + ":" + f), p = M + "/" + f; if (fs.existsSync(p) && Buffer.from(t).equals(fs.readFileSync(p))) continue; fs.writeFileSync(p, t); process.exit(1); } }
+const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
+      const k = await apart({ "todo": "one\n" }, { "todo": "cellar's\n" }, { "todo": "attic's\n" }), h = await on(MY, () => N.sync({ ...k.y, git: [process.execPath, cut] })), half = notes(k.Y), r = await once(k), want = { "todo": "attic's\n", "todo (from Cellar)": "cellar's\n" };
+      check("both kept: git ended after the first of the two files, the next sync gives both devices the same two files", !h.ok && half["todo"] === "attic's\n" && r.ok && same(r.f, want), `${h.state} ${J(half)} || ${r.show}`);
+      const m = await apart({ "todo": "one\n" }, { "todo": "cellar's\n" }, { "todo": "attic's\n" }); process.env.APAD_TEST_NOTES_BEFORE_APPLY = "todo\tmeanwhile\n"; const w = await m.cellar(); delete process.env.APAD_TEST_NOTES_BEFORE_APPLY;
+      check("both kept: a note another program changes before the two files are written: neither is written", w.state === "held" && same(notes(m.Y), { "todo": "meanwhile\n" }), `${w.state} ${J(notes(m.Y))}`); }
     return;
   }
   { // the two texts; then the first device goes on with its note before it has heard of the second one
@@ -493,6 +502,12 @@ async function bothChecks(ended: boolean) {
       && J(f) === J([".gitattributes", ".gitignore", "README.md", "a.md"]) && read(join(k.Y, "own", "y.md")) === "only here\n" && read(join(k.Y, "z.bak")) === "only here\n", `${r.show} || ${all(r3)} || ${f} || ${J(read(join(k.Y, ".gitignore")))} || ${J(read(join(k.Y, ".gitattributes")))}`);
     const j = (a: string, b: string) => B.joinLines(Buffer.from(a, "latin1"), Buffer.from(b, "latin1")).toString("latin1");
     check("joining the lists: Windows line ends, a byte-order mark and signs of any encoding do not matter, nothing is there twice", J([j("a\r\nb\r\n", "b\nc\n"), j("", "\xef\xbb\xbfa\n\n"), j("a", "a\r\n"), j("a\n", "\xe9\n!a\n\xe9\n")]) === J(["a\r\nb\r\nc\n", "a\n", "a", "a\n\xe9\n"]), J([j("a\r\nb\r\n", "b\nc\n"), j("", "\xef\xbb\xbfa\n\n"), j("a", "a\r\n"), j("a\n", "\xe9\n!a\n\xe9\n")]));
+  }
+  { // a list that leaves everything out but some files
+    const from = "*\n!*.md\n!.gitignore\n", k = await apart({ ".gitignore": from, "a.md": "a\n" }, { ".gitignore": `${from}drafts/\n`, "drafts/d.md": "only here\n" }, { ".gitignore": `${from}old/\n` }), r = await once(k); put(k.Y, { "new.md": "new\n", "x.txt": "only here\n" }); const r2 = await once(k), f = k.sent();
+    check("a list that takes in only some files, changed on both: a new note of that kind still syncs, and what either device leaves out does not", [r.c, r.a, r2.c, r2.a].every((o) => o.state === "synced") && read(join(k.X, "new.md")) === "new\n" && f.includes("new.md") && !f.some((x) => /drafts|x\.txt/.test(x)) && read(join(k.X, ".gitignore")) === `${from}old/\ndrafts/\n`, `${r2.show} || ${f} || ${J(read(join(k.Y, ".gitignore")))}`);
+    const j = (a: string, b: string) => B.joinLines(Buffer.from(a), Buffer.from(b)).toString(), got = [j("*.png\n", "*\n!*.md\n"), j("*\n!*.md\n!*.txt\n", "*\n!*.md\n"), j("*\n!*.md\na*\n!*.txt\n", "*\n!*.md\n"), j("*.bak\n!z.bak\n", "*.bak\n")];
+    check("joining such lists: only here, or with an exception only there, what each leaves out stays out and what both take in stays in", J(got) === J(["*.png\n*\n!*.md\n*.png\n", "*\n!*.md\n!*.txt\n*\n!*.md\n", "*\n!*.md\na*\n!*.txt\n*\n!*.md\na*\n", "*.bak\n!z.bak\n*.bak\n"]), J(got));
   }
   { // a device name with signs a file name cannot hold; what a session is told
     const k = await pair({ "p.md": "p\n" }); await on(MY, () => N.keepDevice(k.y, { name: "A(b): c?" })); put(k.X, { "p.md": "pa\n" }); await k.attic(); put(k.Y, { "p.md": "pc\n" }); const r = await once(k), id = "1".repeat(40), name = (note: string, device: string, f = new Map<string, string>()) => B.secondName(base, f, note, device, id);

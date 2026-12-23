@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
-import { authorName, endAfter, lastBy, treeWith, type Author, type Clash } from "./notes-both";
+import { authorName, endAfter, indexLines, lastBy, treeWith, type Author, type Clash } from "./notes-both";
 import { renameRetry } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
@@ -277,7 +277,7 @@ export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devi
 // ---------------- a project as it stands, setting its folder up, and stopping it ----------------
 export interface Facts {
   own: boolean; /** its git origin, as `address` and the id made from it */ address: string; id: string;
-  /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; foreign: boolean; tracked: boolean; here: string;
+  /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; /** a repository APAD did not make */ foreign: boolean; /** `agent/private` is a link or a file */ link: boolean; tracked: boolean; here: string;
   has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
@@ -293,12 +293,12 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
-  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
-  if (!folder) return f;
-  const repo = existsSync(join(M, ".git")), m = repo ? inMount(c) : null;
+  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
+  if (!folder) { f.link = notAFolder(P); f.has = f.link && isThere(M); return f; }
+  const repo = existsSync(join(M, ".git")) && !begun(M), m = repo ? inMount(c) : null;
   if (m) {
     f.attached = runGit(m, M, ["config", "apad.notes-id"]).out.trim(); f.repo = runGit(m, M, ["config", "apad.notes-repo"]).out.trim(); f.off = isOff(m, M);
-    f.foreign = !isDir(join(M, ".git")) || refusedBy(m) || (!f.attached && (runGit(m, M, ["rev-parse", "--verify", "--quiet", "HEAD"]).code === 0 || runGit(m, M, ["for-each-ref"]).out !== ""));
+    f.foreign = !isDir(join(M, ".git")) || refusedBy(m) || (!f.attached && (!ours(m, M) || runGit(m, M, ["rev-parse", "--verify", "--quiet", "HEAD"]).code === 0 || runGit(m, M, ["for-each-ref"]).out !== ""));
     if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
   f.here = hereName(M); if (brief) return f; // not its files
@@ -313,15 +313,29 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   }
   return { ...f, notes: pl.notes, bytes: pl.bytes, left: pl.left };
 }
+// ---- whose repository the notes folder is: APAD's own say so in their settings, from before they are a repository ----
+const NOT_OURS = "Its notes folder already belongs to something else, which APAD leaves alone.";
+const MADE_KEY = "apad.notes-made", MADE = "[apad]\n\tnotes-made = 1\n";
+const isThere = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
+/** APAD made this repository, or worked in it before it kept that mark: a set up folder, a stopped one. */
+const ours = (m: GitCtx, M: string) => [MADE_KEY, "apad.notes-id", OFF_KEY].some((k) => runGit(m, M, ["config", "--get", k]).out.trim() !== "");
+/** APAD was ended while it made the repository: git does not know it as one yet, and nobody's settings are in it. */
+const begun = (M: string) => { const at = join(M, ".git"); try { return lstatSync(at).isDirectory() && !(isThere(join(at, "HEAD")) && isThere(join(at, "objects"))) && (read(join(at, "config")) === "" || read(join(at, "config")).startsWith(MADE)); } catch { return false; } };
+/** Make the notes folder a repository of APAD's, marked as that first; one that is there already is left as it is. null = done. */
+function makeRepo(c: Ctx, M: string): string | null {
+  const at = join(M, ".git"); if (isThere(at) && !begun(M)) return null;
+  try { mkdirSync(at, { recursive: true }); if (!read(join(at, "config"))) writeFileSync(join(at, "config"), MADE); } catch (e) { return (e as Error).message; }
+  const g = runGit(c, M, ["init", "-q"]); return g.code === 0 ? null : g.why;
+}
 /** `agent` or `agent/private` is there and is no folder (a link, a file): nothing is written through it. */
 const notAFolder = (P: string) => [join(P, "agent"), join(P, "agent", "private")].some((d) => { try { return !lstatSync(d).isDirectory(); } catch { return false; } });
-/** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already.
- *  "" = they are ignored now; `rules`: the project's own rules undo that line. */
+/** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already
+ *  and it is not there yet. "" = they are ignored now; `rules`: the project's own rules undo that line. */
 function keepOut(c: Ctx): { why: string; rules?: true } {
   const P = projectDir(c), pg = inProject(c), ignored = () => runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 0;
   if (ignored()) return { why: "" };
   const f = resolve(P, runGit(pg, P, ["rev-parse", "--git-path", "info/exclude"]).out.trim() || ".git/info/exclude");
-  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}/agent/private/\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
+  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!t.split(/\r?\n/).includes("/agent/private/")) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}/agent/private/\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
   return ignored() ? { why: "" } : { why: "The project's own rules would take the notes into the project, so they cannot sync.", rules: true };
 }
 /** Set a project's notes folder up for a repository, the part on this computer: kept out of the project's git first, then
@@ -334,16 +348,17 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
   if (notAFolder(P)) return no("Its folder agent/private is a link or a file, not a folder, so its notes cannot sync.");
   const off = () => !o.start && existsSync(join(M, ".git")) && isOff(inMount(c), M), STOP = "The notes of this project were stopped.";
   if (off()) return no(STOP, true);
+  if (existsSync(join(M, ".git")) && !begun(M) && !ours(inMount(c), M)) return no(NOT_OURS);
   mkdirSync(M, { recursive: true });
   const out = keepOut(c); if (out.why) return no(out.why);
-  if (!existsSync(join(M, ".git"))) { const g = runGit(c, M, ["init", "-q"]); if (g.code !== 0) return no(`Git could not make the notes folder a repository (${g.why}).`); }
+  { const bad = makeRepo(c, M); if (bad !== null) return no(`Git could not make the notes folder a repository (${bad}).`); }
   const r = await alone({ ...c, out: undefined }, `p/${o.id}`, starting({ ...c, out: undefined }), async () => {
     const s = starting({ ...c, out: undefined }), m = inMount(c), g = (...x: string[]) => runGit(m, M, x), stop = (text: string) => s.done(false, { trouble: { kind: "git", text } });
     if (refusedBy(m)) return stop("The notes folder's own git settings cannot be read in full.");
     if (off()) return stop(STOP);
     const was = g("config", "apad.notes-id").out.trim(), had = g("config", "apad.notes-repo").out.trim();
     if (was && was !== o.id) return stop("The notes folder already belongs to another project.");
-    if (!was) { if (g("rev-parse", "--verify", "--quiet", "HEAD").code === 0) return stop("The notes folder is already a git repository of something else."); g("symbolic-ref", "HEAD", `refs/heads/p/${o.id}`); }
+    if (!was) { if (!ours(m, M) || g("rev-parse", "--verify", "--quiet", "HEAD").code === 0) return stop(NOT_OURS); g("symbolic-ref", "HEAD", `refs/heads/p/${o.id}`); }
     const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`Git could not set up the notes folder (${x.why}).`); };
     for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
     if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
@@ -360,12 +375,12 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
  *  that was never set up becomes a repository for that mark, kept out of the project's git like any other. */
 export function stopFolder(c: Ctx): { ok: boolean; why: string } {
   const P = projectDir(c), M = mountOf(c), fine = { ok: true, why: "" };
-  if (!existsSync(join(M, ".git"))) {
+  if (!existsSync(join(M, ".git")) || begun(M)) {
     if (notAFolder(P)) return fine; // no APAD sets such a folder up
     const out = keepOut(c); if (out.why) return out.rules ? fine : { ok: false, why: out.why }; // nor one the project's rules would take in
     try { mkdirSync(M, { recursive: true }); } catch (e) { return { ok: false, why: (e as Error).message }; }
-    const g = runGit(c, M, ["init", "-q"]); if (g.code !== 0) return { ok: false, why: g.why };
-  }
+    const bad = makeRepo(c, M); if (bad !== null) return { ok: false, why: bad };
+  } else if (!ours(inMount(c), M)) return fine; // nor one it did not make
   const r = runGit(inMount(c), M, ["config", OFF_KEY, "1"]); return { ok: r.code === 0, why: r.why };
 }
 
@@ -391,14 +406,14 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
   if (addresses.some((x) => !ADDRESS_RE.test(x))) { say("notes: an --address must be owner/name"); return done(false); }
   mkdirSync(M, { recursive: true });
   // the mount, in place: a repository of its own on p/<id>; existing files are never touched
-  const branch = `p/${id}`, made = !existsSync(join(M, ".git"));
-  if (made) { const g = runGit(c, M, ["init", "-q"]); if (g.code !== 0) { say(`notes: git could not make the notes folder a repository (${g.why})`); return done(false, { trouble: { kind: "git", text: g.why } }); } }
+  const branch = `p/${id}`, made = !existsSync(join(M, ".git")) || begun(M);
+  { const bad = makeRepo(c, M); if (bad !== null) { say(`notes: git could not make the notes folder a repository (${bad})`); return done(false, { trouble: { kind: "git", text: bad } }); } }
   return alone(c, branch, r, async () => {
     const m = inMount(c), g = (...x: string[]) => runGit(m, M, x);
     if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
     const cur = g("symbolic-ref", "--short", "HEAD").out.trim();
     // just made here, or by a run that ended before it could name the branch
-    if (made || (cur !== branch && !g("config", "apad.notes-id").out.trim() && g("rev-parse", "--verify", "--quiet", "HEAD").code !== 0 && !g("for-each-ref").out.trim())) {
+    if (made || (cur !== branch && ours(m, M) && !g("config", "apad.notes-id").out.trim() && g("rev-parse", "--verify", "--quiet", "HEAD").code !== 0 && !g("for-each-ref").out.trim())) {
       g("symbolic-ref", "HEAD", `refs/heads/${branch}`);
       say(`notes: the notes folder is now a git repository of its own (branch ${branch}); its files were not changed`);
     } else if (cur !== branch) { say(`notes: the notes folder is already attached as ${cur || "a detached state"}, not ${branch}; nothing was changed`); return done(false); }
@@ -624,14 +639,14 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   if (n.why) { say(`notes: ${C !== headOld ? "changes recorded" : "nothing new"} on this computer only — not sent (${n.why})`); return done(true, { state: "waiting" }); }
   // 3. merge, decided before any file here changes
   const anc = (x: string, y: string) => g("merge-base", "--is-ancestor", x, y).code === 0;
-  let Mg = C, both: string[] = [];
+  let Mg = C, both: string[] = [], second: [string, string][] = [];
   if (R && (!C || (R !== C && anc(C, R)))) Mg = R;
   else if (R && C && R !== C && !anc(R, C)) {
     const mb = g("merge-base", C, R), mt = mb.code > 1 ? mb : g("merge-tree", "--write-tree", "-z", "--no-messages", ...(mb.out.trim() ? [] : ["--allow-unrelated-histories"]), C, R);
     const parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
     let tree = parts[0];
     // only 1 with its list is notes changed on both sides; anything else is git failing (128, 129: a git too old for this)
-    if (clash.length) { const t = treeWith(m, M, tree, clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, R, note)) }); if ("why" in t) return fail(`notes: git could not combine the notes here with those on GitHub (${t.why}); your changes are recorded here and nothing was sent`, t.why); tree = t.tree; both = t.both; }
+    if (clash.length) { const t = treeWith(m, M, tree, clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, R, note)) }); if ("why" in t) return fail(`notes: git could not combine the notes here with those on GitHub (${t.why}); your changes are recorded here and nothing was sent`, t.why); tree = t.tree; both = t.both; second = t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))); }
     else if (mt.code !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return fail(`notes: git could not combine the notes here with those on GitHub (${mt.why}); your changes are recorded here and nothing was sent`, mt.why);
     const ct = runGit(m, M, ["commit-tree", tree, "-p", C, "-p", R, "-m", `notes: ${device} merge`], { env }); Mg = ct.out.trim();
     if (!Mg) return fail(`notes: git could not combine the notes here with those on GitHub (${ct.why}); your changes are recorded here and nothing was sent`, ct.why);
@@ -646,7 +661,11 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const held = [...new Set([...own, ...inTheWay(m, M, ch.filter((x) => x.how === "A").map((x) => x.path), Mg, known)])];
     if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return done(false, { state: "held", held }); }
     const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
-    const rt = C ? g("read-tree", "-m", "-u", C, Mg) : g("read-tree", "-m", "-u", Mg);
+    const to = C ? [C, Mg] : [Mg]; let rt = second.length ? g("read-tree", "-n", "-m", "-u", ...to) : null;
+    // the second files first, once git says it can write all: ended between two files, the next sync still finds this
+    // device's text beside the note, and comes to the same two files
+    if (rt?.code === 0) { rt = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexLines(second) }); if (rt.code === 0) rt = runGit(m, M, ["checkout-index", "-q", "-u", "-z", "--stdin"], { input: second.map(([p]) => `${p}\0`).join("") }); if (rt.code === 0) endAfter("second"); }
+    if (!rt || rt.code === 0) rt = g("read-tree", "-m", "-u", ...to);
     if (rt.code !== 0) { say(`notes: a note changed while syncing (or a file here is in the way of one from the other device), so nothing was overwritten and nothing was sent. Your changes are recorded here; sync again. (${rt.why})`); return done(false, { state: "held" }); }
     endAfter("written"); const up = g("update-ref", "HEAD", Mg); if (up.code !== 0) return fail(`notes: git could not record the received notes (${up.why}); nothing was sent`, up.why);
     out.here = Mg; out.received = ch.filter((x) => isNote(x.path)).length; endAfter("moved");

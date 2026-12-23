@@ -32,7 +32,7 @@ export const STATES = {
   taken: trouble("taken", "ann/apad-private-notes holds something else than your notes."),
   git: trouble("git", "The git on this machine (Desk) is too old for private notes."),
   left: { ...base, projects: [project("website", { left: [{ kind: "secret", count: 2, fix: true, text: "2 files look like they hold a password or key. Remove it and they are sent.", names: ["keys.md, line 4", "setup/router.md, line 12"] },
-    { kind: "repository", count: 544, fix: false, text: "544 folders are git repositories of their own and are not part of the notes.", names: ["tools/a", "tools/b", "tools/c"] }] }), ...SYNCED, project("old-tools", { id: "", sent: null, received: null, group: "out", state: "cannot", text: "has no address on GitHub or another git site, so APAD cannot recognise it on your other devices" })] },
+    { kind: "repository", count: 544, fix: false, text: "544 folders are git repositories of their own and are not part of the notes.", names: ["tools/a", "tools/b", "tools/c"] }] }), ...SYNCED, project("old-tools", { id: "", sent: null, received: null, group: "out", state: "cannot", text: "only on this machine: the project has no online repository" })] },
   many: { ...base, projects: [project(LONG, { notes: 4 }), project("mobile-client", { notes: 5 }), ...SYNCED, ...["billing-service", "design-system", "infra-scripts", "docs-site", "chat-bot", "photo-sorter", "home-dashboard"].map((n, i) => project(n, { notes: i + 1, sent: iso((i + 1) * D) })), project(`${LONG}-2`, { notes: 4 }), ...OUT, project("old-experiments", { group: "out", state: "out", notes: 1 })] },
   twins: { ...base, devices: [DESK, POCKET, { ...TOWER, name: "Pocket" }] },
 } satisfies Record<string, NotesState>;

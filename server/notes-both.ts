@@ -57,19 +57,30 @@ export function secondName(M: string, files: Map<string, string>, note: string, 
 
 /** git's own files among the notes: two of them would be no use, so they become one. */
 const JOINED = /(^|\/)\.git(ignore|attributes)$/;
-/** GitHub's lines, then those of this device that it lacks. What this device leaves out stays left out: its lines that
- *  take a file in again (`!`) are not added, and a line counts as there only behind GitHub's last one of that kind. */
+/** GitHub's lines, then what of this device's it takes that a file left out by a plain line on either side stays left out,
+ *  and a file both take in (`*`, then `!*.md`) stays in: the last line that fits a file decides. So a plain line of this
+ *  device is added when GitHub lacks it, or has a `!` line behind it that this device does not have there; behind an added
+ *  line come this device's `!` lines that GitHub has too (behind one for everything, `*`: all of them), and behind each of
+ *  those the plain lines, of both, that it would overrule. */
 export function joinLines(other: Uint8Array, here: Uint8Array): Buffer {
-  const text = (b: Uint8Array) => Buffer.from(b).toString("latin1"), lines = (s: string) => s.replace(/^\xEF\xBB\xBF/, "").split(/\r?\n/); // byte for byte, whatever the encoding
-  const o = text(other), had = lines(o), last = had.findLastIndex((l) => l.startsWith("!")), has = new Set(had.slice(last + 1)), add: string[] = [];
-  for (const l of lines(text(here))) if (l.trim() && !l.startsWith("!") && !has.has(l)) { has.add(l); add.push(`${l}\n`); }
-  return Buffer.from(o + (add.length && o && !o.endsWith("\n") ? "\n" : "") + add.join(""), "latin1");
+  const text = (b: Uint8Array) => Buffer.from(b).toString("latin1"), lines = (s: string) => s.replace(/^\xEF\xBB\xBF/, "").split(/\r?\n/).filter((l) => l.trim()); // byte for byte, whatever the encoding
+  const o = text(other), had = lines(o), mine = lines(text(here)), add: string[] = [], takesIn = (l: string) => l.startsWith("!"), behind = (l: string) => had.slice(had.lastIndexOf(l) + 1); // all, where GitHub lacks the line
+  const put = (l: string) => { if (!add.slice(add.findLastIndex(takesIn) + 1).includes(l)) add.push(l); };
+  for (const [i, l] of mine.entries()) {
+    const later = new Set(mine.slice(i + 1));
+    if (!takesIn(l)) { if (!had.includes(l) || add.some(takesIn) || behind(l).some((x) => takesIn(x) && !later.has(x))) put(l); }
+    else if (add.length && (had.includes(l) || add.some((x) => /^\/?\*+(\/\*+)?$/.test(x)))) { add.push(l); for (const x of behind(l)) if (!takesIn(x) && !later.has(x)) put(x); }
+  }
+  return Buffer.from(o + (add.length && o && !o.endsWith("\n") ? "\n" : "") + add.map((l) => `${l}\n`).join(""), "latin1");
 }
 
+/** Files as `git update-index --index-info -z` takes them. */
+export const indexLines = (of: [string, string][]) => of.map(([p, id]) => `100644 ${id}\t${p}\0`).join("");
+
 /** The merged notes (`tree`, as git left them, with the notes it could not merge) with every clash settled. `both` = the
- *  second notes made. One side deleted the note: the changed one stays. A file against a folder: the file gets its
- *  device's name (`mine`, or `theirs` of that note). */
-export function treeWith(m: GitCtx, M: string, tree: string, clashes: Clash[], o: { C: string; R: string; mine: string; theirs: (note: string) => string }): { tree: string; both: string[] } | { why: string } {
+ *  second notes made, `second` = their paths and git's ids. One side deleted the note: the changed
+ *  one stays. A file against a folder: the file gets its device's name (`mine`, or `theirs` of that note). */
+export function treeWith(m: GitCtx, M: string, tree: string, clashes: Clash[], o: { C: string; R: string; mine: string; theirs: (note: string) => string }): { tree: string; both: string[]; second: [string, string][] } | { why: string } {
   const idx = join(M, ".git", "apad-notes.index"), g = (args: string[], input?: string | Buffer) => runGit(m, M, args, { env: { GIT_INDEX_FILE: idx }, ...(input === undefined ? {} : { input }) });
   const clean = () => { for (const f of [idx, `${idx}.lock`]) rmSync(f, { force: true }); };
   clean();
@@ -93,7 +104,7 @@ export function treeWith(m: GitCtx, M: string, tree: string, clashes: Clash[], o
       const as = secondName(M, files, x.note, x.here ? o.mine : o.theirs(x.note), id); if (!files.has(as)) both.push(as); keep(as, id);
     }
     if (drop.length) { const r = g(["update-index", "--force-remove", "-z", "--stdin"], drop.join("\0") + "\0"); if (r.code !== 0) return { why: r.why }; }
-    if (put.length) { const r = g(["update-index", "-z", "--index-info"], put.map(([p, id]) => `100644 ${id}\t${p}\0`).join("")); if (r.code !== 0) return { why: r.why }; }
-    const w = g(["write-tree"]); return w.code === 0 ? { tree: w.out.trim(), both } : { why: w.why };
+    if (put.length) { const r = g(["update-index", "-z", "--index-info"], indexLines(put)); if (r.code !== 0) return { why: r.why }; }
+    const w = g(["write-tree"]); return w.code === 0 ? { tree: w.out.trim(), both, second: put.filter(([p]) => both.includes(p)) } : { why: w.why };
   } finally { clean(); }
 }
