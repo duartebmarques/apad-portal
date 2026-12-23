@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { programFiles, programList } from "../server/layout";
 import { canary, compare, show, snapshot } from "./tree-check";
-import { quietNetSelf } from "../server/os";
+import { alive as anyRuns, quietNetSelf } from "../server/os";
 import { freshVocab } from "./report-fixture";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
@@ -204,9 +204,9 @@ for await (const _ of console) {}
       r = await api("/api/health"); step("health", r.status === 200 && Array.isArray(r.j.results), JSON.stringify(r.j).slice(0, 200));
       r = await api("/api/log"); step("show log", r.status === 200, "");
       const pidA = pidNow();
-      r = await api("/api/restart", "POST", {}); const back = await until(() => pidNow() > 0 && pidNow() !== pidA && alive(pidNow()) && !!urlNow(), 15000); started();
+      r = await api("/api/restart", "POST", {}); const back = await until(() => pidNow() > 0 && pidNow() !== pidA && anyRuns(pidNow()) && !!urlNow(), 15000); started(); // anyRuns: the new server may have the number of one this test saw end
       // a restart that did not come back says what the server knows of it: the process now, and the reason the old server kept
-      const why = back ? "" : ` | process before ${pidA}, now ${pidNow()}, alive ${alive(pidNow())} | the server says: ${await api("/api/info").then((x) => JSON.stringify(x.j?.restartFailed ?? "nothing").slice(0, 500), (e) => `no answer (${String(e?.message ?? e).slice(0, 120)})`)}`;
+      const why = back ? "" : ` | process before ${pidA}, now ${pidNow()}, runs ${anyRuns(pidNow())}, address written ${!!urlNow()} | the server says: ${await api("/api/info").then((x) => JSON.stringify(x.j?.restartFailed ?? "nothing").slice(0, 500), (e) => `no answer (${String(e?.message ?? e).slice(0, 120)})`)}`;
       step("restart", r.status === 200 && back && (await api("/api/info")).status === 200, JSON.stringify(r.j) + why);
       await stop(); step("stop", !alive(pidNow()));
       for (const a of [["check-config"], ["doctor"], ["config", "show"], ["config", "set", "scrollback_bytes", "400000"], ["status"]]) { const x = run(...a); step(a.join(" "), a[0] === "doctor" || a[0] === "status" ? x.code !== null : x.code === 0, x.out.slice(-200)); }

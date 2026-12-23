@@ -36,7 +36,8 @@ export const never = async (f: Cond, ms: number, step = 50): Promise<boolean> =>
 /** The processes a test started or awaits the end of, each with its mark: a number alone may be another program's soon
  *  after (Windows gives it out again after about a hundred starts), another test's above all. */
 const marks = new Map<number, string>();
-/** Does it run? A number an OwnPids holds: that very process. */
+/** Does it run? A number an OwnPids holds: that very process, for good. So a number read just now (a pid file) is no
+ *  question for it: an ended process may have had that number before. `add` it first, or ask `alive` of server/os.ts. */
 export const alive = (pid: number): boolean => marks.has(pid) ? sameProcess(pid, marks.get(pid)!) : running(pid);
 export class OwnPids {
   private own = new Set<number>();

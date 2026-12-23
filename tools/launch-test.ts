@@ -102,7 +102,7 @@ if (hc > 0) {
       up && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail) && /this folder's own/.test(bun?.detail ?? "") && !/download failed|not in this folder yet/.test(log), JSON.stringify({ code: l.code, out: l.out.slice(-200), up, sys, bun, gui: guiLines(), log: log.slice(-300) }));
     if (!WIN) console.log(`  runtime/bun permission bits as copied: ${modeBefore ? "runnable" : "not runnable"} (${(modeBefore).toString(8)}); after the start: ${(statSync(join(H, "runtime", "bun")).mode & 0o111).toString(8)}`);
     cli(H, "stop"); await until(() => !alive(pidOf(H)), 10000);
-  } finally { const q = pidOf(H); if (q && alive(q) && commandLine(q)?.includes("main.ts")) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+  } finally { const q = pidOf(H); if (q && anyRuns(q) && commandLine(q)?.includes("main.ts")) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
   const f = results.filter((r) => !r[0]);
   console.log(`apad launch-test --hand-copy (${WIN ? "Windows" : "Linux"}): ${f.length ? "FAIL" : "PASS"} — ${results.length - f.length}/${results.length}`);
   process.exit(f.length ? 1 : 0);
@@ -359,7 +359,7 @@ try {
     // D130: the first start on a new runtime is not up at the guard: the previous one takes over within that one wait, and the new one is not refused for it
     mkdirSync(join(rt, "next"), { recursive: true }); cpSync(join(rt, BUN_NAME), join(rt, "next", BUN_NAME)); writeFileSync(join(rt, "next", "versions.json"), JSON.stringify({ [BUN_NAME]: "9.9.8", checked: BUN_NAME }));
     writeFileSync(guiLog, ""); writeFileSync(openLog, ""); writeFileSync(holdFile, "");
-    const gl = launch(C, { APAD_RUNTIME_KEEP: "off", ...hold, APAD_TEST_START_GUARD_MS: "5000" }), notes = startNotes().length, vG = jv(), going = Number(read(join(C, "PERSONAL", "launch", "starting")).split(" ")[0]) || 0, lives = alive(going), told5 = guiLines(); bgPids.add(going);
+    const gl = launch(C, { APAD_RUNTIME_KEEP: "off", ...hold, APAD_TEST_START_GUARD_MS: "5000" }), notes = startNotes().length, vG = jv(), going = Number(read(join(C, "PERSONAL", "launch", "starting")).split(" ")[0]) || 0; bgPids.add(going); const lives = alive(going), told5 = guiLines();
     const nx = launchAside(C, { APAD_RUNTIME_KEEP: "off" }); await until(() => startNotes().length > notes || nx.ended()); rmSync(holdFile); const nc = await nx.p.exited;
     check("runtime upgrade (D79, D130): a first start on a new runtime that is still not up at the limit: one notice, one wait, the start goes on on the one before, and the new version is not refused; the next double-click opens it",
       gl.code === 1 && notes === 1 && told5.length === 1 && /still trying/.test(told5[0]) && vG[BUN_NAME] === "9.9.9" && !vG.rejected && going > 0 && lives && nc === 0 && opened().length === 1 && pidOf() === going && !existsSync(join(C, "PERSONAL", "launch", "starting")), JSON.stringify({ gl, notes, told5, vG, going, lives, nc, pid: pidOf(), opened: opened().length }));
@@ -545,13 +545,13 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
       gone1 && opened().length === 3 && starts().length === 1 && starts()[0].kind === "running" && /double-click APAD again|Open portal opens/.test(starts()[0].text), JSON.stringify({ gone1, opened: opened().length, starts: starts() }));
     // a window that only stays: nothing is opened by itself
     const p2 = startW("hold");
-    await until(() => starts().length === 1, 10000); await Bun.sleep(2500);
+    await until(() => starts().length === 1, 10000); bgPids.add(starts()[0]?.pid); await Bun.sleep(2500);
     const quiet = opened().length === 0 && starts().length === 1;
     // restart: the old window goes, exactly one new one (for the new server)
     const url2 = read(join(CW, "url")).trim(); if (!url2) throw new Error(`the status window server (pid ${p2.pid}, ${alive(p2.pid) ? "running" : "ended"}) has given no address`);
     const tk2 = decodeURIComponent(url2.split("token=")[1] ?? ""), b2 = url2.replace(/\/\?.*$/, "");
     const rr = await fetch(`${b2}/api/restart`, { method: "POST", headers: { "x-apad-token": tk2, "content-type": "application/json" }, body: "{}" }).then((r) => r.status).catch(() => 0);
-    const two = await until(() => starts().length === 2, 20000);
+    const two = await until(() => starts().length === 2, 20000); bgPids.add(starts()[1]?.pid);
     await until(() => !alive(starts()[0].pid), 5000);
     const newPid = Number(read(join(CW, "apad.pid")).trim()) || 0; if (newPid) bgPids.add(newPid);
     check("status window: shows nothing by itself; a restart leaves exactly one window, the new server's (D74)",
@@ -589,7 +589,7 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
   } catch (e) { check(`long path (${CL.length} characters): APAD starts`, false, (e as Error).message); }
   lap("long path");
 } finally {
-  for (const d of [C, join(parent, "APAD copy 2"), join(parent, "APAD old"), join(parent, "APAD old running"), join(parent, "APAD from elsewhere")]) { const p = pidOf(d); if (p && alive(p) && commandLine(p)?.includes("main.ts")) { try { process.kill(p); } catch {} } }
+  for (const d of [C, join(parent, "APAD copy 2"), join(parent, "APAD old"), join(parent, "APAD old running"), join(parent, "APAD from elsewhere")]) { const p = pidOf(d); if (p && anyRuns(p) && commandLine(p)?.includes("main.ts")) { try { process.kill(p); } catch {} } }
   bgPids.end("SIGTERM");
   await Bun.sleep(300);
   try { rmSync(base, { recursive: true, force: true }); } catch {}
