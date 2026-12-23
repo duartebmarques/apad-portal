@@ -1,7 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
-import { CAP_MS, HANG_MS, never, until } from "../tools/wait";
+import { alive, CAP_MS, HANG_MS, never, OwnPids, until } from "../tools/wait";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -91,8 +91,8 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string; phase?: string }[] = [];
 /** the phase a check runs in (phases run side by side): a failed run names its phases, for a rerun of only those */
 const inPhase = new (require("node:async_hooks").AsyncLocalStorage)();
-const spawnedPids: number[] = []; // every session pid we caused; all must be dead at the end
-const serverPids: number[] = []; // every server we started
+const spawnedPids = new OwnPids(); // every session pid we caused; all must be dead at the end
+const serverPids = new OwnPids(); // every server we started
 const OUTPUT = join(RUN_TMP, OUTPUT_NAME);
 const toFile = (s: string) => { try { appendFileSync(OUTPUT, s + "\n"); } catch {} };
 const log = (s: string) => { toFile(s); if (verbose) console.error(s); };
@@ -152,7 +152,6 @@ function check(name: string, ok: boolean, detail = "") {
   results.push({ name, ok, detail, phase: inPhase.getStore() });
   log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
 }
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until2 = until;
 
 // ---- fixture ----
@@ -237,7 +236,7 @@ async function startServer(cfg: string, state: string, extraEnv: Record<string, 
       if (Object.keys(extraEnv).some((k) => /^path$/i.test(k))) for (const k of Object.keys(e)) if (/^path$/i.test(k)) delete e[k];
       return { ...e, ...extraEnv };
     })() });
-  serverPids.push(proc.pid); // killed at the end even when a phase throws
+  serverPids.add(proc.pid); // killed at the end even when a phase throws
   void proc.exited.then(async (code) => { // evidence for a phase that fails on a refused connection: which test server had ended, how
     if (stopping.has(proc.pid)) return;
     let err = ""; try { err = await Promise.race([new Response(proc.stderr).text(), Bun.sleep(1000).then(() => "")]); } catch {} // read already by a failed start
@@ -344,7 +343,7 @@ async function phase1() {
   check("validation: hidden folder + nested subfolder not launchable", (await post({ path: join(root, ".hidden") })).status === 403 && (await post({ path: join(proj, "sub") })).status === 403);
   const al = await post({ path: join(root, "alias"), cols: -5, rows: 99999999 });
   const alS = (await al.json() as any).session;
-  if (alS?.pid) spawnedPids.push(alS.pid);
+  if (alS?.pid) spawnedPids.add(alS.pid);
   const plist = (await (await fetch(`${s1.base}/api/projects`, { headers: A })).json() as any).projects;
   check("symlinked project: one name (link) in list + session, real path", al.status === 201 && alS.name === "alias" && alS.path === proj
     && plist.some((p: any) => p.name === "alias" && p.path === proj), JSON.stringify({ n: alS?.name, p: alS?.path }));
@@ -355,7 +354,7 @@ async function phase1() {
   const sess = (await cr.json() as any).session;
   check("session: created", cr.status === 201 && !!sess?.id, String(cr.status));
   if (!sess?.id) throw new Error("no session");
-  spawnedPids.push(sess.pid);
+  spawnedPids.add(sess.pid);
 
   const bad1 = new Viewer(`ws://${s1.host}/ws/${sess.id}`);
   const bad2 = new Viewer(wsUrl(sess.id, "wrong"));
@@ -415,14 +414,14 @@ async function phase1() {
 
   // kill via API
   const k = (await (await post({ path: proj })).json() as any).session;
-  spawnedPids.push(k.pid);
+  spawnedPids.add(k.pid);
   const kv = new Viewer(wsUrl(k.id)); await kv.ready(); await kv.wait("READY");
   const del = await fetch(`${s1.base}/api/sessions/${k.id}`, { method: "DELETE", headers: A });
   check("kill: DELETE kills the PTY child", del.status === 200 && (await until(() => !alive(k.pid), 4000)));
 
   // server shutdown must take running sessions down with it
   const orphan = (await (await post({ path: proj })).json() as any).session;
-  spawnedPids.push(orphan.pid);
+  spawnedPids.add(orphan.pid);
   await Bun.sleep(150);
   const stopped = await stopServer(s1);
   check("shutdown: server exits and kills its sessions", stopped && (await until(() => !alive(orphan.pid), 4000)));
@@ -458,7 +457,7 @@ async function run() {
     const cs = (await r.json() as any).session;
     check("claude: session started", r.status === 201 && !!cs?.pid, String(r.status));
     if (cs?.pid) {
-      spawnedPids.push(cs.pid);
+      spawnedPids.add(cs.pid);
       const cv = new Viewer(`ws://${s2.host}/ws/${cs.id}?token=${encodeURIComponent(s2.token)}`);
       await cv.ready();
       // TUI = escape sequences plus some visible text (trust dialog / welcome box)
@@ -517,7 +516,7 @@ async function nudgePhase() {
   try {
     const A = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
     const sess = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: A, body: JSON.stringify({ path: proj, cols: 100, rows: 30 }) })).json() as any).session;
-    if (sess?.pid) spawnedPids.push(sess.pid);
+    if (sess?.pid) spawnedPids.add(sess.pid);
     const url = `ws://${s.host}/ws/${sess?.id}?token=${encodeURIComponent(s.token)}`;
     const v0 = new Viewer(url); await v0.ready(); const up = await v0.see("BUSY READY", 15000); await v0.close();
     const got: string[] = [];
@@ -655,7 +654,7 @@ for await (const line of console) {
   const launch = async (body: unknown) => {
     const r = await req("/api/sessions", "POST", body);
     const j = await r.json() as any;
-    if (j.session?.pid) spawnedPids.push(j.session.pid);
+    if (j.session?.pid) spawnedPids.add(j.session.pid);
     return { status: r.status, s: j.session, error: j.error };
   };
   const term = (id: string) => new Viewer(`ws://${s3.host}/ws/${id}?token=${encodeURIComponent(tok)}`);
@@ -949,7 +948,7 @@ for await (const line of console) {
   check("restart: account usage persisted (the newest: the machine heartbeat, D70)", (await get("/api/usage")).account?.fiveHour?.pct === 3);
   const rr = await req(`/api/sessions/${a.s.id}/resume`, "POST", { cols: 90, rows: 25 });
   const rs = (await rr.json() as any).session;
-  if (rs?.pid) spawnedPids.push(rs.pid);
+  if (rs?.pid) spawnedPids.add(rs.pid);
   const vn = term(rs?.id ?? "x"); await vn.ready(); await vn.wait("ARGV:");
   const nv = argvOf(vn);
   const ls2 = (await get("/api/sessions")).sessions as any[];
@@ -1022,7 +1021,7 @@ async function configChecks() {
     && scr.some((n) => n.startsWith("orphaned-")) && !scr.some((n) => n.endsWith(".bin")), JSON.stringify(iv.stateWarnings));
   require("node:fs").chmodSync(sb, 0o500);
   const us = (await (await fetch(`${sv.base}/api/sessions`, { method: "POST", headers: HV, body: JSON.stringify({ path: proj }) })).json() as any).session;
-  if (us?.pid) spawnedPids.push(us.pid);
+  if (us?.pid) spawnedPids.add(us.pid);
   const iw = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json() as any;
   require("node:fs").chmodSync(sb, 0o700);
   let ix: any = {}; // QC-18: clears by itself within a few seconds (periodic probe), no user action
@@ -1036,7 +1035,7 @@ async function configChecks() {
   let sk = await startServer(cfgFile("cfg1.md", `bash ${script}`), sc, { APAD_SNAPSHOT_MS: "150" });
   const HK = () => ({ authorization: `Bearer ${sk.token}`, "content-type": "application/json" });
   const ks = (await (await fetch(`${sk.base}/api/sessions`, { method: "POST", headers: HK(), body: JSON.stringify({ path: proj }) })).json() as any).session;
-  spawnedPids.push(ks.pid);
+  spawnedPids.add(ks.pid);
   const kv = new Viewer(`ws://${sk.host}/ws/${ks.id}?token=${encodeURIComponent(sk.token)}`); await kv.ready(); await kv.wait("READY");
   kv.send("crashmark\r"); await kv.wait("echo:crashmark"); await Bun.sleep(400); await kv.close();
   sk.proc.kill("SIGKILL"); await sk.proc.exited;
@@ -1060,7 +1059,7 @@ async function m4m5() {
   let s = await startServer(cfgPath, st, env);
   const H = () => ({ authorization: `Bearer ${s.token}`, "content-type": "application/json" });
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H() })).json() as any;
-  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H(), body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H(), body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.add(j.session.pid); return { status: r.status, j }; };
   const view = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.see("ARGV:", 20_000); await v.close(); return v; };
 
   // helper: argv, cwd, single instance
@@ -1146,7 +1145,7 @@ async function m4m5() {
   const exited = await Promise.race([s.proc.exited.then(() => true), Bun.sleep(HANG_MS).then(() => false)]);
   let newPid = 0;
   await until(() => { try { newPid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return newPid > 0 && newPid !== oldPid && existsSync(join(st, "url")); } catch { return false; } }, 8000);
-  if (newPid) spawnedPids.push(newPid);
+  if (newPid) spawnedPids.add(newPid);
   let ls: any = null; await until(async () => !!(ls = await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: H() }).catch(() => null))?.json().catch(() => null)));
   check("restart: old server exits, new one serves the same port + state, sessions interrupted", rr.status === 200 && exited && alive(newPid)
     && ls?.sessions?.find((x: any) => x.id === live.j.session.id)?.state === "interrupted", JSON.stringify({ exited, newPid, st: ls?.sessions?.map((x: any) => x.state) }));
@@ -1317,7 +1316,7 @@ async function m6() {
   const s = await startServer(cfgPath, st6, { APAD_PLAYBOOK_DIR: pb, APAD_CONFIG_POLL_MS: "150" });
   const Hd = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: Hd })).json() as any;
-  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: Hd, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.add(j.session.pid); return { status: r.status, j }; };
   const argvOf = async (id: string) => { const v = new Viewer(`ws://${s.host}/ws/${id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const seen = await v.see("ARGV:", 20000); await v.close(); return { argv: argvFromText(v.text), inFolder: (p: string) => shows(v.text, `CWD:${p}`), seen: seen.seen }; }; // ConPTY may end the line with ESC[K; a stand-in on a loaded computer may answer after 4 s (the deadline moves out by this process's stalls)
   await Bun.sleep(50);
   let info: any = {};
@@ -1373,7 +1372,7 @@ async function m6() {
   writeCfg("## Playbook\n- playbook_sync: auto\n- playbook_sync_min_hours: 12\n");
   let autoOpen: any[] = [];
   await until(async () => (autoOpen = ((await get("/api/sessions")).sessions as any[]).filter((x) => x.mode === "sync" && x.running)).length > 0);
-  for (const x of autoOpen as any[]) if (x.pid) spawnedPids.push(x.pid);
+  for (const x of autoOpen as any[]) if (x.pid) spawnedPids.add(x.pid);
   for (const x of autoOpen as any[]) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: Hd });
   w(join(pA, "agent", "LEARNINGS.md"), "# L\n- even more\n");
   await fetch(`${s.base}/api/playbook/rescan`, { method: "POST", headers: Hd });
@@ -1439,7 +1438,7 @@ async function qc() {
   const { s: a, f: fa } = await startAt(`## Portal\n- port: ${p1}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st1, { APAD_CONFIG_POLL_MS: "100" });
   const HA = { authorization: `Bearer ${a.token}`, "content-type": "application/json" };
   const ss = (await (await fetch(`${a.base}/api/sessions`, { method: "POST", headers: HA, body: JSON.stringify({ path: proj }) })).json() as any).session;
-  spawnedPids.push(ss.pid);
+  spawnedPids.add(ss.pid);
   writeFileSync(fa, `## Portal\n- port: ${p1}\n- bind: 0.0.0.0\n- access_token: short\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`);
   await Bun.sleep(250);
   const rr = await fetch(`${a.base}/api/restart`, { method: "POST", headers: HA });
@@ -1478,7 +1477,7 @@ async function qc() {
   const HC = { authorization: `Bearer ${c.token}`, "content-type": "application/json" };
   // QC-10: sessions keep the user's umask
   const us = (await (await fetch(`${c.base}/api/sessions`, { method: "POST", headers: HC, body: JSON.stringify({ path: proj }) })).json() as any).session;
-  spawnedPids.push(us.pid);
+  spawnedPids.add(us.pid);
   const uv = new Viewer(`ws://${c.host}/ws/${us.id}?token=${encodeURIComponent(c.token)}`); await uv.ready(); await uv.wait("READY");
   uv.send("umask\r"); await uv.wait("UMASK:");
   const mine = (process.umask() & 0o777).toString(8).padStart(4, "0");
@@ -1549,7 +1548,7 @@ async function qd() {
   // non-022 umask: a server started under umask 027 gives sessions 027
   const { s: um } = await (async () => { const f = join(base, "um.md"); writeFileSync(f, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`); return { s: await startServer(f, join(base, "stum"), {}, [], "027") }; })();
   const us2 = (await (await fetch(`${um.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${um.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj }) })).json() as any).session;
-  spawnedPids.push(us2.pid);
+  spawnedPids.add(us2.pid);
   const uv2 = new Viewer(`ws://${um.host}/ws/${us2.id}?token=${encodeURIComponent(um.token)}`); await uv2.ready(); await uv2.wait("READY");
   uv2.send("umask\r"); await uv2.wait("UMASK:");
   if (!WINS) check("server under umask 027 → session umask 027 (QC-10 variant)", uv2.text.includes("UMASK:0027"), uv2.text.match(/UMASK:\S+/)?.[0] ?? "");
@@ -1712,7 +1711,7 @@ async function r10() {
   const s = await startServer(cf, join(base, "srvstate"), { APAD_PLAYBOOK_DIR: pbr, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), PATH: `${shims}${WINS ? ";" : ":"}${process.env.PATH}`, GIT_CONFIG_GLOBAL: join(base, "empty.gitconfig") });
   const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
-  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.add(j.session.pid); return { status: r.status, j }; };
   // an answer that takes longer than Bun's own 10 s: here the server waits for the second half of a request. Runs beside the checks below
   const slowLog: string[] = [], slowT = performance.now(), slowAt = (what: string) => slowLog.push(`${what} ${Math.round(performance.now() - slowT)} ms (stalled ${Math.round(stallMs)}, server ${s.proc.exitCode ?? "up"})`);
   const slow = new Promise<string>((done) => {
@@ -1875,7 +1874,7 @@ async function tok() {
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
   const post = async (p: string, b: unknown) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); return { status: r.status, j: await r.json() as any }; };
   const se = (await post("/api/sessions", { path: proj })).j.session;
-  spawnedPids.push(se.pid);
+  spawnedPids.add(se.pid);
   const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); const up = await v.see("READY", 20000);
   v.send("creds\r"); const cr = await v.see(/CREDS:\S+\|\S+\|\S+\s/, 15000); // the whole line: under load it can arrive in pieces
   const cmdline = WINS ? "" : readFileSync(`/proc/${se.pid}/cmdline`, "utf8"); // Windows: the token is never an argument either (same code path)
@@ -1931,7 +1930,7 @@ async function tok() {
   mkdirSync(lgDir, { recursive: true });
   const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
   const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NO_STATUS_WINDOW: "1", ...PB_ENV }, APAD_DIR);
-  serverPids.push(lpid);
+  serverPids.add(lpid);
   await until(() => existsSync(join(lgDir, "url")) && readFileSync(join(lgDir, "url"), "utf8").includes("token="), 10000); // written, not only made
   const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
   const lH = { authorization: `Bearer ${ltok}` };
@@ -2719,6 +2718,13 @@ console.log("stand-in installer: claude placed");`);
     try { process.kill(orphan, "SIGKILL"); } catch {} try { process.kill(-lead.pid, "SIGKILL"); } catch {}
     check("ending a session leaves a program it only launched (a browser) running, and ends its own processes", kept && leaderGone, JSON.stringify({ kept, leaderGone, orphan }));
   }
+  { // a process number is given out again (on Windows after about a hundred starts): whoever has it by now is never ended
+    const OS = await import(join(APAD_DIR, "server", "os.ts")), idle = () => Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3600000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+    const a = idle(), b = idle(), mine = new OwnPids(); mine.add(a.pid); mine.add(b.pid); const mark = OS.bornMark(a.pid), other = `${mark}0`;
+    OS.killTree(a.pid, true, other); const spared = await never(() => a.exitCode !== null || a.signalCode !== null, 500) && alive(a.pid) && !OS.sameProcess(a.pid, other) && !OS.sameProcess(a.pid, "");
+    OS.killTree(a.pid, true, mark); const ended = await until(() => !alive(a.pid)); mine.end(); const last = await until(() => !alive(b.pid));
+    check("ending a process by its number: only while it is still the same one; a later program with that number is left alone", !!mark && spared && ended && last, JSON.stringify({ mark, spared, ended, last }));
+  }
   { // E2E-11: Claude Code installed while APAD runs lands in <home>/.local/bin, which the server's PATH lacks — sessions and the probe reach it anyway
     const SS = await import(join(APAD_DIR, "server", "sessions.ts"));
     // process.env is shared with the phases running in parallel: changed and put back with no await in between
@@ -2744,7 +2750,7 @@ console.log("stand-in installer: claude placed");`);
   const s = await startServer(cf, join(base, "st"), { APAD_PROBE_CAPS: "on", APAD_TEST_QUICK_FILE: (writeFileSync(join(base, "quick-ms"), "3600000"), join(base, "quick-ms")) });
   const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   const get = async (p: string) => (await fetch(`${s.base}${p}`, { headers: H })).json() as any;
-  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.push(j.session.pid); return { status: r.status, j }; };
+  const post = async (p: string, b: unknown = {}) => { const r = await fetch(`${s.base}${p}`, { method: "POST", headers: H, body: JSON.stringify(b) }); const j = await r.json() as any; if (j.session?.pid) spawnedPids.add(j.session.pid); return { status: r.status, j }; };
   const cs = await get("/api/claude?fresh=1");
   const se = (await post("/api/sessions", { path: proj })).j.session;
   const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("FAKEARGV:"); await v.close();
@@ -2854,7 +2860,7 @@ console.log("stand-in installer: claude placed");`);
     const s2 = await startServer(cf2, join(base, "st2"));
     const H2 = { authorization: `Bearer ${s2.token}`, "content-type": "application/json" };
     const se2 = (await (await fetch(`${s2.base}/api/sessions`, { method: "POST", headers: H2, body: JSON.stringify({ path: proj, cols: 120, rows: 36 }) })).json() as any).session;
-    spawnedPids.push(se2.pid);
+    spawnedPids.add(se2.pid);
     const v2 = new Viewer(`ws://${s2.host}/ws/${se2.id}?token=${encodeURIComponent(s2.token)}`); await v2.ready();
     // Claude Code asks the terminal who it is (DA1, ESC[c) before its first-run screen and waits for the reply; xterm.js in
     // the portal answers, this raw viewer answers each query the same way
@@ -3034,7 +3040,7 @@ console.log(JSON.stringify(r));`;
     const envR = { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" } as Record<string, string>;
     delete envR.APAD_PLAYBOOK_DIR; // the m6 phase alongside sets it for its test playbook: this copy's server would give that playbook its own hooks path
     const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { stdout: "pipe", stderr: "pipe", env: { ...envR, ...PB_ENV } });
-    serverPids.push(p.pid);
+    serverPids.add(p.pid);
     let s: any = null, info = "";
     try {
       await until(() => existsSync(join(P, "state", "url")) && readFileSync(join(P, "state", "url"), "utf8").includes("token="), 8000); // written, not only made
@@ -3199,7 +3205,7 @@ console.log(JSON.stringify(r));`;
         (er.match(/APAD_TEST_NO_OPEN — would open/g) ?? []).length === 3 && !er.includes(tk) && r.stdout.toString().trim() === "false" && !existsSync(calls)
         && (!sh || (/q=1/.test(sh.stdout.toString()) && /e=0/.test(sh.stdout.toString()) && (sh.stderr.toString().match(/would open/g) ?? []).length === 2)), er + " | " + (sh ? sh.stdout.toString() + sh.stderr.toString() : "") + " | " + read(calls));
     }
-    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { cwd: base, env, stdout: "pipe", stderr: "pipe" }); serverPids.push(p.pid);
+    const p = Bun.spawn([process.execPath, join(X, "server", "main.ts")], { cwd: base, env, stdout: "pipe", stderr: "pipe" }); serverPids.add(p.pid);
     const U = `http://127.0.0.1:${port}`, Hd = { "x-apad-token": acc, "content-type": "application/json" };
     try {
       let upX = false; for (let i = 0; i < 900 && !upX; i++) { try { upX = (await fetch(`${U}/api/info`, { headers: Hd })).ok; } catch { await Bun.sleep(100); } }
@@ -3375,7 +3381,7 @@ async function migration() {
     if (WINS) {
       const d = fresh({ "state/token": "t", "state/server.log": "log" });
       const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep 60"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: join(d, "state", "server.log") } });
-      spawnedPids.push(h.pid);
+      spawnedPids.add(h.pid);
       const rd = h.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(HANG_MS)]);
       const r = await mig(d); h.kill(); await h.exited; await Bun.sleep(500); const r2 = await mig(d);
       if (JSON.stringify(r.r?.pending) !== '["state"]' || JSON.stringify(r2.r?.moved) !== '["state"]' || readFileSync(join(d, "PERSONAL", "state", "server.log"), "utf8") !== "log") bad.push(`held file: ${JSON.stringify([r.r, r2.r])}`);
@@ -3393,14 +3399,12 @@ async function migration() {
 let fatal = "";
 try { await run(); } catch (e) { fatal = (e as Error).message; log(String((e as Error).stack)); }
 // leave nothing behind
-for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGTERM"); } catch {} }
-if (serverPids.some(alive)) await Bun.sleep(1500);
-for (const pid of serverPids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
-for (const pid of spawnedPids) if (alive(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} try { process.kill(pid, "SIGKILL"); } catch {} }
+serverPids.end("SIGTERM"); if (serverPids.running().length) await Bun.sleep(1500);
+serverPids.end(); spawnedPids.end("SIGKILL", true);
 await fakeBuilt.catch(() => {}); // its compiler writes a temporary file into this folder until it is done (a short `--only` run)
 const wrote = TC.compare(SNAP0, TC.snapshot(APAD_DIR, notTested));
 check("selftest-leaves-folder-intact: nothing in this APAD folder was added, removed or changed by the run (D60)", wrote.length === 0, TC.show(wrote));
-check("cleanup: no spawned process left", spawnedPids.every((p) => !alive(p)) && serverPids.every((p) => !alive(p)));
+check("cleanup: no spawned process left", !spawnedPids.running().length && !serverPids.running().length);
 try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
 rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: true, force: true });
 { // only APAD's own names count: other programs a test starts (the real Claude Code) keep theirs; all go with the folder
@@ -3421,8 +3425,10 @@ const tree1 = GATE && !ONLY ? treeNow() : "", tree = /^[0-9a-f]{40,64}$/.test(TR
 if (GATE && !ONLY && !tree) says(`apad selftest: no record of this run: ${/^[0-9a-f]+$/.test(TREE0 + tree1) ? "the files changed while it ran; run it again on the files as they are now" : `git could not name the files under test: ${[TREE0, tree1].find((t) => !/^[0-9a-f]+$/.test(t))}`}`);
 if (fatal || failed.length) {
   says(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
-  // one line for a rerun: `--only` these (a failed check outside every phase = the whole run)
-  says(`apad selftest: rerun with ${failed.some((f) => !f.phase) || fatal ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase))].join(",")}`}`);
+  // one line for a rerun: `--only` these; the whole run only when nothing but checks outside every phase failed (what a
+  // failed phase left behind fails the clean-up check too)
+  says(`apad selftest: rerun with ${fatal || !failed.some((f) => f.phase) ? "the whole selftest" : `--only ${[...new Set(failed.map((f) => f.phase).filter(Boolean))].join(",")}`}`);
+  if (!fatal && failed.some((f) => f.phase) && failed.some((f) => !f.phase)) says("apad selftest: a check outside these phases failed too: only a whole run shows whether they were its cause");
   // the failed checks' names, machine-readable (names may hold " — ", details "; "): tools/ci-ledger.ts reads this line
   says(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
   if (GATE) try {
@@ -3688,7 +3694,7 @@ async function gitSafetyPhase() {
     const H = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
     let t = Date.now(), s0 = stallMs; const g1 = await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any; let tGit = Date.now() - t; tGit -= await settled(s0);
     t = Date.now(); s0 = stallMs; const cr = await fetch(`${s.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: p }) }); let tStart = Date.now() - t; tStart -= await settled(s0);
-    const sess = (await cr.json() as any).session; if (sess?.pid) spawnedPids.push(sess.pid);
+    const sess = (await cr.json() as any).session; if (sess?.pid) spawnedPids.add(sess.pid);
     let g2: any = null; await until(async () => !(!(g2 = (await (await fetch(`${s.base}/api/git?path=${encodeURIComponent(p)}`, { headers: H })).json() as any).git)));
     check("git check with a server that never answers: the dialog's request answers at once (\"checking\"), a session starts at once, the answer (offline?) comes after git's own time limit (R10-05)",
       g1.checking === true && tGit < 1500 && cr.status === 201 && tStart < 2000 && g2?.reach?.kind === "offline" && /could not reach origin/.test(g2.text), JSON.stringify({ tGit, tStart, g1, g2: g2 && { reach: g2.reach, text: g2.text } }));

@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { programFiles } from "../server/layout";
-import { quietNetSelf } from "../server/os";
+import { alive as anyRuns, quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
@@ -20,7 +20,7 @@ const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 600)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { commandLine } from "./swap";
-import { CAP_MS, until } from "./wait";
+import { alive, CAP_MS, OwnPids, until } from "./wait";
 const T0 = performance.now();
 
 const base = mkdtempSync(join(WIN ? (process.env.APAD_TEST_OTHER_DRIVE ?? tmpdir()) : tmpdir(), "apad-launch-"));
@@ -49,10 +49,9 @@ const BUN_NAME = WIN ? "bun.exe" : "bun";
 const launch = (dir = C, e: Record<string, string> = {}) => WIN ? run(["wscript.exe", "//nologo", "//B", join(dir, "Start APAD (Windows).vbs"), "/wait"], e) : run(["bash", join(dir, "apad"), "open"], e);
 const cli = (dir: string, ...a: string[]) => WIN ? run(["cmd.exe", "/d", "/c", join(dir, "apad.cmd"), ...a]) : run(["bash", join(dir, "apad"), ...a]);
 const pidOf = (dir = C) => Number(read(join(stateOf(dir), "apad.pid")).trim().split(/\s/)[0]) || 0;
-const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 const guiLines = () => read(guiLog).split("\n").filter(Boolean);
 const opened = () => read(openLog).split("\n").filter(Boolean);
-const bgPids: number[] = []; // servers this test started outside the copies' own pid files (killed at the end)
+const bgPids = new OwnPids(); // servers this test started outside the copies' own pid files (killed at the end)
 const lap = (n: string) => console.log(`  ${n}: ${((performance.now() - T0) / 1000).toFixed(1)}s`);
 
 // D77 proof: `--hand-copy DIR` — a folder prepared on the other system (both runtimes in it), copied by hand (a plain
@@ -94,7 +93,7 @@ if (hc > 0) {
       up && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail) && /this folder's own/.test(bun?.detail ?? "") && !/download failed|not in this folder yet/.test(log), JSON.stringify({ code: l.code, out: l.out.slice(-200), up, sys, bun, gui: guiLines(), log: log.slice(-300) }));
     if (!WIN) console.log(`  runtime/bun permission bits as copied: ${modeBefore ? "runnable" : "not runnable"} (${(modeBefore).toString(8)}); after the start: ${(statSync(join(H, "runtime", "bun")).mode & 0o111).toString(8)}`);
     cli(H, "stop"); await until(() => !alive(pidOf(H)), 10000);
-  } finally { const q = pidOf(H); if (q && alive(q)) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+  } finally { const q = pidOf(H); if (q && alive(q) && commandLine(q)?.includes("main.ts")) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
   const f = results.filter((r) => !r[0]);
   console.log(`apad launch-test --hand-copy (${WIN ? "Windows" : "Linux"}): ${f.length ? "FAIL" : "PASS"} — ${results.length - f.length}/${results.length}`);
   process.exit(f.length ? 1 : 0);
@@ -135,7 +134,7 @@ try {
   writeFileSync(guiLog, ""); writeFileSync(openLog, "");
   const l1 = launch();
   const up = await until(() => opened().length >= 1, 15000);
-  const pid1 = pidOf();
+  const pid1 = pidOf(); bgPids.add(pid1);
   check("double-click: server started from the copy, browser opened on the login URL, no dialog", up && pid1 > 0 && alive(pid1) && new RegExp(`^http://127\\.0\\.0\\.1:${PORT}/\\?token=`).test(opened()[0] ?? "") && guiLines().length === 0, `${l1.code} ${l1.out} ${opened()} ${guiLines()} ${read(join(stateOf(C), "server.log")).slice(-800)}`);
   const l2 = launch();
   await until(() => opened().length >= 2, 10000);
@@ -151,7 +150,7 @@ try {
   writeFileSync(openLog, "");
   launch(C2);
   await until(() => opened().length >= 1, 15000);
-  const pid2 = pidOf(C2);
+  const pid2 = pidOf(C2); bgPids.add(pid2);
   check("folder copied while running: the copy starts its own server, the original keeps running", pid2 > 0 && pid2 !== pid1 && alive(pid1) && alive(pid2) && opened().length === 1, `${pid1} ${pid2} ${read(join(stateOf(C2), "server.log")).slice(-600)}`);
   const s2 = cli(C2, "stop");
   check("stop of the copy stops only the copy", (await until(() => !alive(pid2), 8000)) && alive(pid1), s2.out);
@@ -245,7 +244,7 @@ try {
     const mir = bunMirror(fakeBin("other-9.9.9"), { real: { asset: bunAsset(WIN ? "windows" : "linux")!, name: BUN_NAME, bytes: new Uint8Array(readFileSync(join(rt, BUN_NAME))) } });
     const size0 = statSync(join(rt, BUN_NAME)).size, m0 = statSync(join(rt, BUN_NAME)).mtimeMs; writeFileSync(openLog, "");
     launch(C, { APAD_BUN_BASE_URL: mir.url, APAD_RUNTIME_DELAY_MS: "0" });
-    const pidA = pidOf();
+    const pidA = pidOf(); bgPids.add(pidA);
     const staged = await until(() => jv("next").checked === BUN_NAME && jv()[otherName] === "9.9.9", 120000); // both are this one job, the other system's file its last step
     const h1 = await health(), vA = jv(), untouched = statSync(join(rt, BUN_NAME)).mtimeMs === m0 && alive(pidA) && pidOf() === pidA;
     check(`runtime upgrade (D79): a running APAD fetches the Bun its version names, proves it with the self-check (this APAD started on it) and only stages it — the server keeps running on the old one; the ${other} file is replaced with the one before kept; Health → Advanced data says so`,
@@ -253,7 +252,7 @@ try {
       JSON.stringify({ staged, untouched, vA, next: jv("next"), rt: h1?.runtime, hits: mir.stats.hits }));
     cli(C, "stop"); await until(() => !alive(pidA), 8000); mir.stop();
     launch(C, { APAD_RUNTIME_KEEP: "off" });
-    const up2 = await until(() => !!pidOf() && alive(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 20000), h2 = await health(), vB = jv();
+    const up2 = await until(() => anyRuns(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 20000), h2 = await health(), vB = jv();
     check("runtime upgrade (D79): the next double-click start runs on the new runtime; the one before is kept in runtime/previous; nothing waits any more",
       up2 && vB[BUN_NAME] === "9.9.9" && statSync(join(rt, "previous", BUN_NAME)).size === size0 && jv("previous")[BUN_NAME] === Bun.version && !existsSync(join(rt, "next", BUN_NAME)) && /this folder's own/.test(h2?.results?.find((x: any) => x.name === "bun")?.detail ?? "") && h2?.runtime?.previous?.includes(Bun.version),
       JSON.stringify({ up2, vB, prev: jv("previous"), rt: h2?.runtime }));
@@ -262,7 +261,7 @@ try {
     mkdirSync(join(rt, "next"), { recursive: true }); writeFileSync(join(rt, "next", BUN_NAME), fakeBin("broken")); if (!WIN) require("node:fs").chmodSync(join(rt, "next", BUN_NAME), 0o755);
     writeFileSync(join(rt, "next", "versions.json"), JSON.stringify({ [BUN_NAME]: "9.9.7", checked: BUN_NAME }));
     launch(C, { APAD_RUNTIME_KEEP: "off" });
-    const up3 = await until(() => !!pidOf() && alive(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 20000), vC = jv(), h3 = await health();
+    const up3 = await until(() => anyRuns(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 20000), vC = jv(), h3 = await health();
     check("runtime upgrade (D79): a staged runtime that does not start is put back at the start — APAD starts on the one before, the bad version is remembered and not tried again",
       up3 && vC[BUN_NAME] === "9.9.9" && vC.rejected === "9.9.7" && statSync(join(rt, BUN_NAME)).size === size0 && !existsSync(join(rt, "next", BUN_NAME)) && h3?.runtime?.rejected === "9.9.7",
       JSON.stringify({ up3, vC, rt: h3?.runtime, gui: guiLines().slice(-2) }));
@@ -273,7 +272,7 @@ try {
       writeFileSync(join(rt, "next", "versions.json"), JSON.stringify({ [BUN_NAME]: "9.9.6", checked: BUN_NAME }));
       // (9.9.7 is the remembered one; a new version may be tried)
       launch(C, { APAD_RUNTIME_KEEP: "off" });
-      const up4 = await until(() => !!pidOf() && alive(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 30000), vD = jv();
+      const up4 = await until(() => anyRuns(pidOf()) && !!read(join(stateOf(C), "url")).trim(), 30000), vD = jv();
       check("runtime upgrade (D79): a new runtime on which the server does not come up → the same double-click starts APAD on the one before, and that version is refused from then on",
         up4 && vD[BUN_NAME] === "9.9.9" && vD.rejected === "9.9.6" && statSync(join(rt, BUN_NAME)).size === size0 && guiLines().every((l) => !/could not start/i.test(l)), JSON.stringify({ up4, vD, gui: guiLines().slice(-2) }));
       cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
@@ -341,7 +340,7 @@ try {
     // started the way a launcher starts it (detached, the starter exits): never a child of this test (no zombie to mistake for alive)
     run([join(o2.d, "runtime", BUN_NAME), "-e", `const os = await import(${JSON.stringify(join(o2.d, "server", "os.ts"))}); os.spawnDetached([process.execPath, ${JSON.stringify(join(o2.d, "server", "main.ts"))}, "--daemon"], ${JSON.stringify(join(o2.d, "state", "server.log"))}, process.env, ${JSON.stringify(o2.d)});`]);
     await until(() => !!read(join(o2.d, "state", "url")), 10000);
-    const old = { pid: Number(read(join(o2.d, "state", "apad.pid")).trim()) || 0 }; bgPids.push(old.pid);
+    const old = { pid: Number(read(join(o2.d, "state", "apad.pid")).trim()) || 0 }; bgPids.add(old.pid);
     const oldUrl = read(join(o2.d, "state", "url")).trim(), legacyWarn = ((await infoOf(oldUrl))?.info?.warnings ?? []).join(" ");
     writeFileSync(openLog, ""); writeFileSync(guiLog, "");
     launch(o2.d);
@@ -422,7 +421,7 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
     const bunW = existsSync(join(C, "runtime", BUN_NAME)) ? join(C, "runtime", BUN_NAME) : process.execPath;
     const startW = (p: string) => { writeFileSync(plan, p); writeFileSync(wlog, ""); writeFileSync(openLog, ""); rmSync(CW, { recursive: true, force: true }); mkdirSync(CW, { recursive: true });
       const e = withPath({ ...env, APAD_TEST_WINDOW: sw, APAD_RESTART_WAIT_MS: "15000" }, process.env.PATH ?? ""); delete (e as any).APAD_GUI_LOG;
-      const pr = Bun.spawn([bunW, join(C, "server", "main.ts"), "--config", cfgW, "--state", CW, "--daemon"], { env: e, stdout: "ignore", stderr: "ignore", stdin: "ignore" }); bgPids.push(pr.pid); return pr; };
+      const pr = Bun.spawn([bunW, join(C, "server", "main.ts"), "--config", cfgW, "--state", CW, "--daemon"], { env: e, stdout: "ignore", stderr: "ignore", stdin: "ignore" }); bgPids.add(pr.pid); return pr; };
     // Open portal three times, then Stop: three tabs (no more), one window shown once, the server stopped
     const p1 = startW("open,open,open,stop");
     const gone1 = await until(() => !alive(p1.pid), 15000);
@@ -439,7 +438,7 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
     const rr = await fetch(`${b2}/api/restart`, { method: "POST", headers: { "x-apad-token": tk2, "content-type": "application/json" }, body: "{}" }).then((r) => r.status).catch(() => 0);
     const two = await until(() => starts().length === 2, 20000);
     await until(() => !alive(starts()[0].pid), 5000);
-    const newPid = Number(read(join(CW, "apad.pid")).trim()) || 0; if (newPid) bgPids.push(newPid);
+    const newPid = Number(read(join(CW, "apad.pid")).trim()) || 0; if (newPid) bgPids.add(newPid);
     check("status window: shows nothing by itself; a restart leaves exactly one window, the new server's (D74)",
       quiet && rr === 200 && two && !alive(starts()[0].pid) && alive(starts()[1]?.pid) && alive(newPid) && newPid !== p2.pid && opened().length === 0, JSON.stringify({ quiet, rr, two, starts: starts(), newPid, opened: opened().length }));
     // the server killed outright (no clean stop): its window does not outlive it (Linux: the wrapper; Windows: the form's timer)
@@ -447,7 +446,7 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
       try { process.kill(newPid, "SIGKILL"); } catch {}
       const wgone = await until(() => !alive(starts()[1]?.pid), 6000);
       check("status window: a server killed outright leaves no window behind (D74)", wgone, JSON.stringify(starts()));
-    } else { cli(C, "stop"); try { process.kill(newPid); } catch {} }
+    } else { cli(C, "stop"); if (alive(newPid)) try { process.kill(newPid); } catch {} }
     // the argv behind the real windows: one Stop button on Linux; on Windows Open portal is a click handler (the form stays)
     const { runningWindowArgv } = await import("../server/os");
     const wa = runningWindowArgv("APAD is running", "t", "Stop APAD", true)?.join(" ") ?? "";
@@ -475,8 +474,8 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
   } catch (e) { check(`long path (${CL.length} characters): APAD starts`, false, (e as Error).message); }
   lap("long path");
 } finally {
-  for (const d of [C, join(parent, "APAD copy 2"), join(parent, "APAD old"), join(parent, "APAD old running"), join(parent, "APAD from elsewhere")]) { const p = pidOf(d); if (p && alive(p)) { try { process.kill(p); } catch {} } }
-  for (const p of bgPids) if (alive(p)) { try { process.kill(p); } catch {} }
+  for (const d of [C, join(parent, "APAD copy 2"), join(parent, "APAD old"), join(parent, "APAD old running"), join(parent, "APAD from elsewhere")]) { const p = pidOf(d); if (p && alive(p) && commandLine(p)?.includes("main.ts")) { try { process.kill(p); } catch {} } }
+  bgPids.end("SIGTERM");
   await Bun.sleep(300);
   try { rmSync(base, { recursive: true, force: true }); } catch {}
 }

@@ -27,7 +27,7 @@ const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-import { CAP_MS, until } from "./wait";
+import { CAP_MS, OwnPids, until } from "./wait";
 const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
 /** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
 const whoIs = (pid: number) => !pid ? "no pid" : alive(pid) ? `pid ${pid} alive: ${JSON.stringify(SWP.commandLine(pid)?.slice(0, 200) ?? "command line not readable")}` : `pid ${pid} gone`;
@@ -42,7 +42,7 @@ const { makeCopy } = await import("../server/copy");
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-update-")));
 const A = join(base, "daily APAD"), home = join(base, "home"), projects = join(base, "projects"), lockFile = join(base, "held.txt");
 const STATE = join(A, "PERSONAL", "state"), U = join(A, "PERSONAL", "update");
-const pids = new Set<number>();
+const pids = new OwnPids();
 const gh = githubStandIn(), GH_TOKEN = `fake-update-gh-token-${randomBytes(12).toString("hex")}`; // D68: GitHub, local
 let holder: Bun.Subprocess | null = null;
 
@@ -462,7 +462,7 @@ finally {
   try { gh.stop(); } catch {}
   try { holder?.kill(); } catch {}
   try { cli("stop"); } catch {}
-  for (const p of [...pids, pidNow()]) if (alive(p)) try { process.kill(p, "SIGKILL"); } catch {}
+  { const p = pidNow(); if (p && SWP.commandLine(p)?.includes("main.ts")) pids.add(p); } pids.end(); // the pid file may be an ended server's
   await Bun.sleep(300);
   // APAD_TEST_KEEP_DIR (tools/repeat-run.ts): a failed run keeps its server logs, journal and records, bounded
   if (results.some((x) => !x)) try { (await import("./keep-tree")).keepForFailure(base, "update-test"); } catch {}

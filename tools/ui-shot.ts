@@ -11,7 +11,7 @@
 import { until } from "./wait";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { killChild, quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const which = (c: string) => Bun.which(c) ?? "";
@@ -97,12 +97,12 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
     async close() {
       for (const p of pages) await p.close().catch(() => {});
       for (const s of ["SIGTERM", "SIGKILL"] as const) {
-        if (process.platform === "win32") Bun.spawnSync(["taskkill", "/PID", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+        if (process.platform === "win32") killChild(proc);
         else try { process.kill(-proc.pid, s); } catch {}
         if (await Promise.race([proc.exited.then(() => true), Bun.sleep(3000).then(() => false)])) break;
       }
       await Bun.sleep(300);
-      if (process.platform === "win32") Bun.spawnSync(["taskkill", "/PID", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+      if (process.platform === "win32") killChild(proc);
       else try { process.kill(-proc.pid, "SIGKILL"); } catch {}
       for (let i = 0; i < 10; i++) { try { rmSync(profile, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } } // Windows: files stay locked briefly
     },

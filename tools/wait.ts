@@ -2,6 +2,7 @@
 // makes a check slower, never red: the limit is at least HANG_MS whatever the caller expects, and time in which this very
 // process was blocked (another phase's synchronous call, a starved machine) does not count.
 // A wait for something that must NOT happen says so: `never(f, ms)` looks for `ms` and is true when it stayed away.
+import { alive as running, bornMark, sameProcess } from "../server/os";
 export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
 /** For a program or an answer a test waits for as a whole: only a hang takes this long. */
 export const CAP_MS = 4 * HANG_MS;
@@ -31,3 +32,17 @@ export async function until(f: Cond, expected = 0, step = 50, what = ""): Promis
 }
 /** true when `f` stayed false for `ms` of this process's own running time */
 export const never = async (f: Cond, ms: number, step = 50): Promise<boolean> => !(await look(f, ms, step));
+
+/** The processes a test started or awaits the end of, each with its mark: a number alone may be another program's soon
+ *  after (Windows gives it out again after about a hundred starts), another test's above all. */
+const marks = new Map<number, string>();
+/** Does it run? A number an OwnPids holds: that very process. */
+export const alive = (pid: number): boolean => marks.has(pid) ? sameProcess(pid, marks.get(pid)!) : running(pid);
+export class OwnPids {
+  private own = new Set<number>();
+  /** while it runs: right after its start, or when it is known to wait */
+  add(pid: number | undefined): void { if (!pid) return; this.own.add(pid); if (marks.has(pid) && alive(pid)) return; const m = bornMark(pid); if (m || !running(pid)) marks.set(pid, m); else marks.delete(pid); } // runs, no mark to be had: by its number
+  running(): number[] { return [...this.own].filter(alive); }
+  /** `group`: its process group too (Linux) */
+  end(signal: NodeJS.Signals = "SIGKILL", group = false): void { for (const p of this.running()) for (const x of group ? [-p, p] : [p]) try { process.kill(x, signal); } catch {} }
+}
