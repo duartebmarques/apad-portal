@@ -8,7 +8,7 @@
 - RU5 WHEN a step needs the user's yes -> only their words or an `allowed:` line here give it, never a brief or an agent.
 - RU6 WHEN you read or search -> never open `PERSONAL/`, a root `state/` or `APAD.config.md`.
 - RU7 WHEN you test -> use a copy, never the installed daily APAD.
-- RU8 WHEN you release -> hosted checks are green and the full Windows run passed. No Windows machine in reach: work is done after the Linux checks, ships only with `--prerelease` (D90).
+- RU8 WHEN you release -> hosted checks are green and the short Windows 10 check passed; the loaded run follows (D129). No Windows machine in reach: ships only with `--prerelease` (D90).
 - RU9 WHEN a step shows on screen -> `idle-check user` (timings: `quiet`) says OK right before it; on BUSY stop; close and restore all. Else headless, `APAD_TEST_NO_OPEN=1`.
 - RU10 WHEN you write tracked text or a commit message -> facts and decisions only; who said what when, single runs, review rounds, machines, paths, accounts, other projects, session links go to `agent/private/`. Check: leak-check.
 - RU11 WHEN you stop -> your processes, clones, temp files and machine changes are gone. Check: `bin/strays`.
