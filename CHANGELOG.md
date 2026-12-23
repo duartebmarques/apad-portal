@@ -13,7 +13,8 @@ Private notes need one yes, and then they work by themselves for every project; 
 
 ### After updating
 - Nothing to do for projects that already sync. To stop one, use Stop syncing in its row on the Private notes page.
-- A note that was still waiting for your choice becomes two files.
+- A note that was still waiting for your choice is kept as two files at the next sync. If it was deleted on one device and changed on the other, the changed note stays.
+- If the GitHub sign-in changed since you said yes to your projects, private notes are off after the update: turn them on again, once.
 
 ## APAD 2026-12-24
 Your projects' private notes can be the same on all your devices, session names can be read in full on a phone, and Esc works again in Git Bash programs on Windows 11.
