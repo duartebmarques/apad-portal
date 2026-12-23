@@ -235,6 +235,9 @@ try {
       check("stop while a start is under way and a double-click waits for its turn: APAD is stopped, no browser opens and nothing is started again", waited && asked && codes[1] === 0 && codes[2] === 0 && await until(() => !alive(dp)) && !(now && alive(now)) && opened().length === 0 && left().length === 0, JSON.stringify({ waited, asked, codes, dp, now, opened: opened(), gui: read(guiLog), left: left() }));
       fresh(); const n = launch(), opens = opened().length === 1; bgPids.add(pidOf()); await stop();
       check("a double-click after that stop starts and opens APAD as ever", n.code === 0 && opens && !existsSync(join(stateOf(C), "stop-asked")), JSON.stringify({ n, opens })); }
+    { // the mark of a stop is read by what changed, never as a time: one left by a clock that was ahead stops nothing
+      fresh(); writeFileSync(join(stateOf(C), "stop-asked"), `${Date.now() + 3_600_000}\n`); const n = launch(), opens = opened().length === 1; bgPids.add(pidOf()); await stop();
+      check("a double-click beside the mark of an earlier stop, also one from a clock that was ahead, starts and opens APAD", n.code === 0 && opens, JSON.stringify({ n, opens })); }
     // a double-click while a restart still closes the sessions
     { const closing = join(base, "closing"); fresh(); launch(C, { APAD_TEST_CLOSE_HOLD: closing }); const old = pidOf(); bgPids.add(old);
       const url = read(join(stateOf(C), "url")).trim(), b1 = url.replace(/\/\?.*$/, ""), H1 = { "x-apad-token": decodeURIComponent(url.split("token=")[1] ?? "") }; writeFileSync(closing, "");

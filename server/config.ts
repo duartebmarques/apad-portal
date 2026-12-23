@@ -136,6 +136,13 @@ export function parseConfigText(text: string, notes: string[] = [], name = "conf
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 export const isLoopback = (bind: string) => LOOPBACK.has(bind) || /^127\./.test(bind);
 
+/** The secrets an APAD with this state folder and settings file holds: hidden by their value in text shown from its log. */
+export function knownSecrets(state: string, config: string): string[] {
+  const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } }, v = [read(join(state, "token"))];
+  try { const c = loadConfig(config); v.push(c.accessToken, c.apiKey, c.oauthToken, ...(parseConfigText(read(config)).get("github.token") ?? []).map((e) => e.v)); } catch {}
+  return v;
+}
+
 /** Load + validate. Problems the user must fix go to `errors` (server refuses to start, one line
  *  each); doubtful-but-usable values go to `warnings` (printed at start + shown in the portal).
  *  Blank values mean "default" (documented); written values never silently fall back. */

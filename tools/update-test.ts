@@ -43,6 +43,7 @@ const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-update-")));
 const A = join(base, "daily APAD"), home = join(base, "home"), projects = join(base, "projects"), lockFile = join(base, "held.txt");
 const STATE = join(A, "PERSONAL", "state"), U = join(A, "PERSONAL", "update");
 const pids = new OwnPids();
+const ACCESS = `fake-update-test-token-${Date.now()}`; // the install's access_token: a secret APAD knows by its value only
 const gh = githubStandIn(), GH_TOKEN = `fake-update-gh-token-${randomBytes(12).toString("hex")}`; // D68: GitHub, local
 let holder: Bun.Subprocess | null = null;
 
@@ -123,7 +124,7 @@ try {
   const fake = join(base, "fake-claude.ts");
   writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);
   const port = testPort();
-  writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: fake-update-test-token-${Date.now()}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
+  writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: ${ACCESS}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
   writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
   const st = cli("start", "-d"); pids.add(pidNow());
   // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
@@ -139,7 +140,7 @@ try {
     rmSync(join(d, "README.md"));
     if (WIN) for (const f of ["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"]) writeFileSync(join(d, ...f.split("/")) + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
   });
-  const C = newer("broken C", "test-C", (d) => writeFileSync(join(d, "server", "main.ts"), 'console.log("reading the settings");console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 with password=fake-2 cannot be used");process.exit(3);\n'));
+  const C = newer("broken C", "test-C", (d) => writeFileSync(join(d, "server", "main.ts"), 'console.log("reading the settings");console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 with password=fake-2 cannot be used; refused " + ' + JSON.stringify([ACCESS.slice(0, 10), ACCESS.slice(10)]) + '.join(""));process.exit(3);\n')); // in two halves: a file that held it whole would be refused at the stage
   if (WIN) check("windows: the source files carry the mark of the web (the case is real)", hasMark(join(B, "server", "main.ts")));
 
   // ---- refusals ----
@@ -235,7 +236,7 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start. It left this message:\ntest: the fake address http://…@127.0.0.1/?token=… with password=… cannot be used.\n", "Restart the computer").replace("\n ", "\n") && !/fakepw|fake-\d/.test(read(join(U, "journal.json"))) && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start. It left this message:\ntest: the fake address http://…@127.0.0.1/?token=… with password=… cannot be used; refused …\n", "Restart the computer").replace("\n ", "\n") && !/fakepw|fake-\d/.test(read(join(U, "journal.json"))) && !read(join(U, "journal.json")).includes(ACCESS) && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
   check("a new version that said nothing, and one that ran into the limit: the text claims no more than that (D130)", SWP.didNotStart("1", { slow: false, said: "" }) === "The new version did not start. Restart the computer, then choose Retry. Version 1 still runs; nothing of yours was changed." && SWP.didNotStart("1", { slow: true, said: "" }).startsWith("The new version was still not ready after 2 minutes, so it was stopped. Wait until the computer is less busy, then choose Retry. Version 1 still runs"), SWP.didNotStart("1", { slow: true, said: "" }));
   check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
 

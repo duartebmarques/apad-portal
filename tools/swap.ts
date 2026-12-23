@@ -223,8 +223,8 @@ function killTree(apad: string, pid: number) {
 let startedEnded = () => false; // has the server startServer() last started ended?
 let started = 0; // the pid of the server startServer() last saw answer
 let notUp = { slow: false, said: "" }; // why the server startServer() last started is not up
-// startReason() of server/redact.ts, which picks the reason out of a log and masks secrets: from the staged copy, the
-// version this file comes from. Without it nothing of a log is quoted.
+// startReason() of server/redact.ts, which picks the reason out of a log and masks secrets, given the secrets this APAD
+// holds (server/config.ts): both from the staged copy, the version this file comes from. Without them nothing is quoted.
 let reasonIn: (log: string) => string = () => "";
 export async function startServer(apad: string, j: Journal): Promise<boolean> {
   mkdirSync(j.stateDir, { recursive: true });
@@ -435,7 +435,12 @@ export async function run(apad: string): Promise<number> {
     const l = takeStageLock(apad); if ("release" in l) l.release(); // a lock left by a cut-off stage goes: the version now in place may not know it
     await startServer(apad, j); return 0;
   }
-  try { const m = await import(join(U, "staging", "server", "redact.ts")); if (typeof m.startReason === "function") reasonIn = m.startReason; } catch {}
+  try {
+    const [r, c, l] = await Promise.all(["redact.ts", "config.ts", "layout.ts"].map((f) => import(join(U, "staging", "server", f))));
+    const own = j.argv.indexOf("--config"), config = own >= 0 ? resolve(apad, j.argv[own + 1]) : l.where(apad).config;
+    const values: string[] = c.knownSecrets(j.stateDir, config);
+    reasonIn = (log) => r.startReason(log, values);
+  } catch {}
   try { place(apad, j); }
   catch (e) {
     return fail(whyNot(j.fromVersion, e), { ...causeOf(e), file: e instanceof Locked || e instanceof Unwritable ? e.rel : undefined, detail: `The update could not be put in place (${said(e)}); the previous version is back.` });

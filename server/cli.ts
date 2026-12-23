@@ -2,7 +2,7 @@
 // and run this file; everything else happens here. Run without arguments for the list of commands.
 import { limit } from "./testswitch";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
@@ -76,9 +76,9 @@ function runtimeVerdict(sw: { from: string; to: string } | null, startedOnPrevio
 }
 
 interface Start { pid: number; mark: string }
-/** `stop` during a start writes down when it was asked; a double-click made before that then opens nothing and starts
- *  nothing more. Beside the server's own files, not the launcher's: it stays until the next start, as several may be waiting. */
-const clickedAt = Date.now(), stopAsked = () => join(W().state, "stop-asked"), stoppedSince = () => Number(read(stopAsked())) >= clickedAt;
+/** `stop` during a start leaves a new mark; a double-click already under way then opens nothing and starts
+ *  nothing more. Never a time: a clock set back must not stop later double-clicks. Beside the server's own files, not the launcher's: it stays until the next start, as several may be waiting. */
+const stopAsked = () => join(W().state, "stop-asked"), askedBefore = read(stopAsked()), stoppedSince = () => { const now = read(stopAsked()); return !!now && now !== askedBefore; };
 function startDetached(extra: string[]): Start {
   const st = W().state; try { mkdirSync(st, { recursive: true, mode: 0o700 }); } catch {}
   for (const f of [join(st, "url"), stopAsked()]) try { rmSync(f, { force: true }); } catch {}
@@ -115,11 +115,7 @@ async function startOnce(extra: () => string[], sw: { from: string; to: string }
   return again;
 }
 /** The secrets this computer's APAD holds: hidden in whatever is shown from its log, by their value too. */
-function secretValues(): string[] {
-  const { loadConfig, parseConfigText } = require("./config") as typeof import("./config"), v = [read(join(W().state, "token"))];
-  try { const c = loadConfig(W().config); v.push(c.accessToken, c.apiKey, c.oauthToken, ...(parseConfigText(read(W().config)).get("github.token") ?? []).map((e) => e.v)); } catch {}
-  return v;
-}
+const secretValues = () => (require("./config") as typeof import("./config")).knownSecrets(W().state, W().config);
 const reason = () => startReason(read(W().log), secretValues());
 const inUse = () => { const l = read(W().log); return l.includes("FAIL —") && /already in use/.test(startReason(l)); };
 
@@ -194,7 +190,7 @@ async function cmdStart(a: string[]): Promise<number> {
 async function cmdStop(): Promise<number> {
   // a start or a restart under way is waited for, then stopped as any other (its sessions end cleanly)
   const late = startUnderWay(W().launch, APAD_DIR);
-  if (late) try { writeFileSync(stopAsked(), `${Date.now()}\n`, { mode: 0o600 }); } catch {}
+  if (late) try { writeFileSync(stopAsked(), `${randomUUID()}\n`, { mode: 0o600 }); } catch {}
   if (late && (await started(late, () => console.error("apad: still starting; it is stopped as soon as it has started"))) === "slow") { say(`apad: FAIL — APAD is still starting (pid ${late.pid}); stop it when it has started`); return 1; }
   const r = await running();
   if (!r) { say("apad: not running"); return 0; }

@@ -38,10 +38,10 @@ export const maskUrls = (t: string) => String(t).replace(/(:\/\/)[^\s/]+@/g, "$1
 //    (after "://", or where no character of the run stands before it), so no text is walked again from every position;
 //  - values and `user:pw@` are found by code that only moves forward.
 const MAX_LINE = 2000;
-const STRONG = "password|passwd|passphrase|secret|token|credentials?|(?:api|access|private|signing|secret)[ _-]?key", MORE = "(?:[_-]\\w{0,40}|\\d{1,4})?";
+const STRONG = "password|passwd|passphrase|secret|token|credentials?|(?:api|access|private|signing|secret)[ _-]?key", ANY = `(?:${STRONG})s?`, MORE = "(?:[_-]\\w{0,40}|\\d{1,4})?";
 /** A name and its separator, also after a closing quote ("token": "x", {\"token\":\"x\"}). m[1]: a header, whose whole value goes (a scheme and what follows, several cookies). */
-const NAMED = new RegExp(`(?:\\b((?:proxy-)?authorization|(?:set-)?cookie)|(?:${STRONG})${MORE}|(?<![a-z0-9])(?:pwd|pass|key)\\d{0,4}|(?<=_)auth)\\\\{0,4}["'\`]?[ \\t]{0,20}(?:=>|:=|={1,3}|:|%3D)`, "gi");
-const FLAG = new RegExp(`(?<![\\w-])--?[\\w.-]{0,40}?(?:${STRONG})${MORE}(?=[ \\t])()`, "gi"); // --api-token x
+const NAMED = new RegExp(`(?:\\b((?:proxy-)?authorization|(?:set-)?cookie)|${ANY}${MORE}|(?<![a-z0-9])(?:pwd|pass|key)\\d{0,4}|(?<=_)auth)\\\\{0,4}["'\`]?[ \\t]{0,20}(?:=>|:=|={1,3}|:|%3D)`, "gi");
+const FLAG = new RegExp(`(?<![\\w-])--?[\\w.-]{0,40}?${ANY}${MORE}(?=[ \\t])()`, "gi"); // --api-token x
 const QUERY = /([?&#](?:code|state|key|sig|signature|auth|session|ticket|otp|pwd|pass)=)[^\s&"']+/gi;
 const TOKENS = [
   /sk-ant-[\w-]+/g,
@@ -68,14 +68,16 @@ function inQuery(line: string, i: number): boolean {
   let j = i; while (j > 0 && i - j < 64 && /[\w.-]/.test(line[j - 1])) j--;
   return /[?&#]/.test(line[j - 1] ?? "") || (line[j - 1] === "%" && /^(?:3F|26)/i.test(line.slice(j, j + 2)));
 }
-interface Next { value: "" | "word" | "line" } // the line before ended with a name and its colon: the value stands on this one
+interface Next { value: "" | "word" | "line" } // the line before ended with a name and its separator: the value stands on this one
+/** `tokens: 1,234` counts them, it names none */
+const COUNT = /^\d[\d.,]{0,15}[;)\]}]{0,3}$/;
 function hideValues(line: string, names: RegExp, next: Next): string {
   let out = "", at = 0; names.lastIndex = 0;
   for (let m: RegExpExecArray | null; (m = names.exec(line));) {
     let s = m.index + m[0].length; while (line[s] === " " || line[s] === "\t") s++;
-    if (/[:>]$/.test(m[0]) && (s >= line.length || /^[|>][+-]?$/.test(line.slice(s, s + 3)))) { next.value = m[1] ? "line" : "word"; break; }
+    if (/[:>=]$/.test(m[0]) && (s >= line.length || /^[|>][+-]?$/.test(line.slice(s, s + 3)))) { next.value = m[1] ? "line" : "word"; break; }
     const v = valueAt(line, s, !!m[1], inQuery(line, m.index));
-    if (v) { out += `${line.slice(at, v.from)}…`; at = v.to; }
+    if (v && !(/tokens/i.test(m[0]) && COUNT.test(line.slice(v.from, v.to)))) { out += `${line.slice(at, v.from)}…`; at = v.to; }
     names.lastIndex = v ? v.to : s;
   }
   return out + line.slice(at);
@@ -134,7 +136,9 @@ function hideBlocks(lines: string[]): string[] {
 const linesOf = (text: string) => String(text).replace(/\x1b\[[0-9;]{0,20}m/g, "").split(/\r\n|\n|\r/);
 function maskLines(lines: string[], values: (string | null | undefined)[]): string[] { const next: Next = { value: "" }; return hideBlocks(lines).map((l) => maskLine(l, values, next)); }
 /** The one way text of a log reaches a person (a dialog, a notification, a note in the portal, Show log): the known
- *  secret `values`, the shapes of known tokens and keys, random runs, and whatever a name beside it marks as a secret. */
+ *  secret `values`, the shapes of known tokens and keys, random runs, and whatever a name beside it marks as a secret.
+ *  The limit: a bare token with no name is hidden only as a run of 32+ base64url characters with a small letter, a capital
+ *  and a digit, so that a path, a commit id and a checksum stay readable (the text is the person's own log, on their computer). */
 export const maskShown = (text: string, values: (string | null | undefined)[] = []): string => maskLines(linesOf(text), values).join("\n");
 /** The last `n` lines of a log, masked with the lines before them in view (a key may begin there). */
 export const shownTail = (log: string, n: number, values: (string | null | undefined)[] = []): string => maskLines(linesOf(log).slice(-(n + 200)), values).slice(-n).join("\n");
