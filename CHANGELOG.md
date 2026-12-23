@@ -2,17 +2,18 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-25
-Private notes need one yes, and then they work by themselves for every project.
+Private notes need one yes, and then they work by themselves for every project; if you already had them on, this update also sends the notes of projects you had not said yes to, so to keep one out, stop it or turn private notes off before you update.
 
 ### Changed
-- **Private notes: one yes covers every project.** Turning private notes on is the only yes. Every project with notes syncs by itself, now and later, and a project whose address changes keeps its notes and keeps syncing, with no question.
-- **Private notes that were already on keep working.** After the update, every project with notes syncs by itself, without a further question. The only choice left per project is to stop it: open the project's row in APAD menu → Private notes and choose Stop syncing. A project you had already stopped stays stopped.
-- **A note changed on two devices is kept as two files.** The note keeps its name with the version already on GitHub, and this device's version is saved beside it under the device's name, for example "next-steps (from Desk).md". Both versions stay in the history, nothing waits for a choice, and the sync goes on. A Claude session in the project can join the two into one.
-- **The Private notes page shows a state, not things to answer.** One line says how things stand. The projects sit in a folded list, and the summary counts those that sync and those that do not. Files that are not sent are given by reason, with a count and at most three names.
+- **Private notes: one yes covers every project.** Turning private notes on, once on each device, is the only yes. Every project with notes syncs by itself, now and later, and a project you rename or move on GitHub keeps its notes and keeps syncing, with no question.
+- **If private notes were already on, more is sent after this update.** The notes of projects you had not said yes to are sent too: to keep one out, stop it or turn private notes off before you update. Every project with notes then syncs by itself, without a further question. You can stop a project (Stop syncing) and start it again (Sync again), in its row in APAD menu → Private notes. A project you had already stopped stays stopped.
+- **A note changed on two devices is kept as two files.** The note keeps its name with the version already on GitHub, and this device's version is saved beside it under the device's name, for example "next-steps (from Desk).md". Both versions stay in the history, nothing waits for a choice, and the sync goes on. Nothing on the page tells you this happened: a Claude session working in that project is told to join the two; you can also look for "(from" in the names.
+- **The Private notes page shows a state, not things to answer.** One line says how things stand. The projects sit in a folded list. Files that are not sent are given by reason, with a count and at most three names.
 - **Removed:** the question per project when private notes start for it, the question when a project's address changes, and the view that compared two versions of a note and let you choose one, the other or both, with Undo.
 
 ### After updating
 - Nothing to do for projects that already sync. To stop one, use Stop syncing in its row on the Private notes page.
+- A note that was still waiting for your choice becomes two files.
 
 ## APAD 2026-12-24
 Your projects' private notes can be the same on all your devices, session names can be read in full on a phone, and Esc works again in Git Bash programs on Windows 11.

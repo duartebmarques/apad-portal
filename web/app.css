@@ -826,7 +826,6 @@ dialog#rules::backdrop { background: #0008; }
 .art-note.notes-good { border-left-color: var(--accent); background: #a3e6350d; } .art-note p + p { margin-top: 4px; }
 #menu .notes-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
 .notes-top p { margin: 0; font-size: 13.5px; flex: 1 1 16em; } .notes-top small { display: block; font-size: 12px; } #menu .notes-small { font-size: 12px; padding: 4px 9px; }
-#menu .notes-link { border: 0; padding: 6px 0; text-decoration: underline; }
 .notes-every { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } #menu .notes-every label { margin: 0; color: var(--fg); font-size: 13px; }
 #notes-every { font: inherit; width: auto; max-width: 100%; margin: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--field); border-radius: 4px; padding: 5px 8px; min-height: 32px; }
 #notes-find { font: inherit; width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--field); border-radius: 4px; padding: 7px 9px; margin-top: 12px; } #notes-find::placeholder { color: var(--dim); opacity: 1; }

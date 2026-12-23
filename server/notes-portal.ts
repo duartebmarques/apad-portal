@@ -58,7 +58,7 @@ export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, on
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
-    offline: "GitHub cannot be reached.", public: `Syncing is stopped for now: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
+    offline: "GitHub cannot be reached.", public: `Syncing is stopped for now: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in is not allowed to save to ${o.repo}.`,
     signin: /^no GitHub sign-in/i.test(t.text) ? `APAD has no GitHub sign-in on ${o.machine}.` : "GitHub did not accept the sign-in.", gone: `The repository ${o.repo} was renamed or deleted.`, taken: `${o.repo} holds something else than your notes.`,
     git: t.text === "missing" ? `A program that private notes need is missing on ${o.machine}.` : t.text === "old" ? `A program that private notes need is too old on ${o.machine}.` : `Syncing did not work on ${o.machine} (${t.text}).` }[t.kind];
   return { kind: t.kind, text, ...(t.kind === "account" ? { account: t.text } : {}) };
@@ -73,10 +73,10 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
   if (!f.has && !f.attached && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
-  if (f.link) return out("cannot", "only on this machine: its notes folder is a link or a file, not a folder of its own");
+  if (f.link) return out("cannot", "only on this machine: its notes folder is not an ordinary folder");
   if (f.foreign) return out("cannot", "not sent: its notes folder already belongs to something else, which APAD leaves alone");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
-  if (f.taken) return out("cannot", "not sent: the project's own rules would take these notes into the project");
+  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself");
   if (!f.address) return out("cannot", "only on this machine: the project has no online repository");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
@@ -139,7 +139,10 @@ export class NotesPortal {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
     const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15 };
-    return { ...s, on: j.on === true && !!s.repo }; // on is for one repository, the one kept: no answer an earlier version kept names another
+    // on is for one repository, the one kept. An earlier version moved `repo` along with the GitHub sign-in: when it kept
+    // yeses and none names `repo`, nobody turned private notes on for that account, so they are off until the user does
+    const yes = Object.values(s.projects).filter((a) => a?.answer === "yes");
+    return { ...s, on: j.on === true && !!s.repo && (!yes.length || yes.some((a) => sameRepo(a.repo, s.repo))) };
   }
   private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); const t = `${this.file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; writeFileSync(t, JSON.stringify(this.s, null, 1) + "\n", { mode: 0o600 }); replaceFile(t, this.file); }
 
@@ -180,11 +183,11 @@ export class NotesPortal {
   }
   private changed() { if (!this.available) return; const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
 
-  /** Is a session in this folder told where to keep notes? Only while on, and not where `agent/private` is something else:
-   *  notes the project's own git keeps, or a repository of the user's. */
+  /** Is a session in this folder told where to keep notes? Only while on, and not where `agent/private` is something else
+   *  (notes the project's own git keeps, a repository of the user's) or the project's own rules would take it in. */
   told(path: string): boolean { // looked at now: the last look may be old, or none was made since the start
     if (!this.available || !this.s.on) return false;
-    try { const f = lookAt({ apad: this.o.apad, store: this.o.store, project: path, git: this.o.git }, join(this.o.store, "look.git"), undefined, true); return !f.tracked && !f.foreign; } catch { return false; }
+    try { const f = lookAt({ apad: this.o.apad, store: this.o.store, project: path, git: this.o.git }, join(this.o.store, "look.git"), undefined, true); return !f.tracked && !f.foreign && !f.taken; } catch { return false; }
   }
 
   // ---------------- the work ----------------
@@ -291,7 +294,8 @@ export class NotesPortal {
     const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
     if (!r.ok) return this.failed(r);
-    if (!sameRepo(this.s.repo, r.repo)) { this.s.results = {}; for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes") delete this.s.projects[id]; } // another account: what was sent, and an earlier version's yeses, were for the other one; what the user stopped stays stopped
+    if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
+    for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes" && !sameRepo(a.repo, r.repo)) delete this.s.projects[id]; // a yes for another repository counts no more; what the user stopped stays stopped
     Object.assign(this.s, { on: true, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.seenRepo = r.repo; this.trouble = null; this.save();
     void this.round(); return this.ok();
   }
