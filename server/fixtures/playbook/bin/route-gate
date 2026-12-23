@@ -126,6 +126,7 @@ FILES = [
 ]
 TEXT_TOOLS = r"(echo|printf|cat|head|tail|less|grep|egrep|fgrep|rg|sed|awk|ls|wc|diff)\b"  # they run nothing they name
 HELPERS = ("delegation-and-advisers", "starting a helper")
+LOOKUPS = {"web-fetch"}  # agent types that only fetch a page: tool use, no job is handed over
 OWN = ("CONTRIBUTING", "changing the playbook")
 COORD = "coordinator"  # pseudo route: the first code edit of the session the user talks to
 COORD_LINE = ("This session is the coordinator (CORE.md CO20): settle the design and hand the building to a role "
@@ -1201,7 +1202,7 @@ def routes_for(tool, inp, lines):
                 if re.search(rx, rel):
                     want.append(stem)
                     break
-    if tool in ("Agent", "Task"):
+    if tool in ("Agent", "Task") and str(inp.get("subagent_type") or "").strip().lower() not in LOOKUPS:
         want.append(HELPERS[0])
     return want
 

@@ -2,6 +2,7 @@
 // injected with `claude --settings`. The wrapper saves Claude Code's status JSON to
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
+import { readTurn, turnFile, type Turn } from "./turnmark";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -80,6 +81,12 @@ export function artifactHookCommand(usageFile: string): string | null {
 export const CUTOFF_HOOK = join(APAD_DIR, "server", "cutoffhook.ts");
 export function cutoffHookCommand(usageFile: string, event: "PostToolUse" | "UserPromptSubmit"): string | null {
   return bunCommand(CUTOFF_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
+}
+
+/** D131: the hook that says a session waits for an answer or was stopped → server/turnhook.ts marks <usage dir>/<id>.turn. */
+export const TURN_HOOK = join(APAD_DIR, "server", "turnhook.ts");
+export function turnHookCommand(usageFile: string, event: string): string | null {
+  return bunCommand(TURN_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
 }
 
 /** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
@@ -207,7 +214,7 @@ export class UsageStore {
 
   forget(id: string) {
     this.sessions.delete(id); this.mtimes.delete(id); this.doneSeen.delete(id);
-    rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true });
+    rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true }); rmSync(turnFile(this.dir, id), { force: true });
     rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
     rmSync(join(this.dir, `${id}.cutoff`), { recursive: true, force: true }); // D121: the cutoff notes given
     rmSync(join(this.dir, `${id}.faults`), { recursive: true, force: true }); // D123 S8: the session's fault folder
@@ -229,6 +236,9 @@ export class UsageStore {
     this.doneSeen.set(id, at);
     return at;
   }
+
+  /** D131: what the session's hooks said last. */
+  turn(id: string): Turn | null { return readTurn(turnFile(this.dir, id)); }
 
   snapshot() {
     return { billing: this.billingOf(), now: Date.now(), account: this.account, native: this.native,

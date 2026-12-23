@@ -105,6 +105,14 @@ li.sess .item { line-height: 1.25; }
 .tag { border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
 .live { color: var(--ok); }
 .dot.interrupted { background: var(--warn2); }
+/* D131: what a session is doing; the word says it, the colour only helps */
+.turn-ask { color: var(--warn); font-weight: 600; } .turn-done { color: var(--ok); font-weight: 600; }
+.dot.turn-ask { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 30%, transparent); }
+.dot.turn-done { box-shadow: 0 0 0 3px var(--glow); }
+.dot.turn-work { animation: turn-work 1.6s ease-in-out infinite; }
+@keyframes turn-work { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dot.turn-work { animation: none; } }
+#tell-me[hidden] { display: none; } #rail h2 > span #tell-me[hidden] + #clear-ended { border-left: 0; }
 .st-interrupted { color: var(--warn2); }
 #banner { display: flex; gap: 10px; align-items: center; }
 .banner-act { background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: 2px 10px; font-weight: 600; }

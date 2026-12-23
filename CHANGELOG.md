@@ -2,7 +2,11 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-26
-APAD waits for a slow start and says why a failed one failed, and syncing private notes takes much less work and no longer trips over linked, deleted and left-out notes.
+You now see at a glance which session is working and which one waits for you, APAD waits for a slow start instead of giving up, and private notes sync with much less work.
+
+### Added
+- **See which session needs you.** The list of sessions now says what each one is doing: working, needs your permission, has a question for you, has a plan for you to approve, finished. The browser tab shows how many wait for you, for example "(2) APAD", and the short sound also plays when a session you are not looking at needs an answer.
+- **Notifications, if you want them.** Choose "notify me" beside Sessions, or Settings, and this browser tells you when a session finishes or needs an answer while you are elsewhere; a click opens it. This needs Claude Code 2.1.335 or newer.
 
 ### Changed
 - **Syncing private notes does much less work.** When nothing has changed, a sync starts at most a third of the programs it started before; this counts most with many projects on a slow computer.
@@ -16,6 +20,7 @@ APAD waits for a slow start and says why a failed one failed, and syncing privat
 - **Leaving out a folder of notes that were already sent stopped the project's sync.** Now the rest syncs; what was sent stays on GitHub, and your files here are not touched.
 - **Two rare slips with deleted notes:** one could stay on GitHub for one more sync, and on Linux deleting a note with an unreadable name could delete a note whose name looked the same.
 - **Projects from someone else can no longer start their own programs through git.** APAD switches off the programs that a project names in its git settings before it looks into the project. It missed some that were written in unusual ways or stood in a repository inside the project; this took a project prepared that way. Such a program is now switched off, or APAD does not use git for that step and names the setting.
+- **A session could be stopped with a long error message when it only looked up a web page.** The playbook's reminder to read its rules before starting a helper no longer counts that as one.
 - **Your own git sign-in could be missed** in a project with sign-in settings of its own. APAD now takes yours exactly as git does.
 
 ### After updating
