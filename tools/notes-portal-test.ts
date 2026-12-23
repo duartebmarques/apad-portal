@@ -7,7 +7,7 @@
 // Waits end on events (D128). Invented names only. The parts are phases of their own in the selftest; none = all, one after
 // the other. Each has its own servers, folders and stand-in, and every part but the first and `starts` begins with
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -288,7 +288,7 @@ try {
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {
     /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
-    const MOST = { same: 17, changed: 25, received: 30, round: 14 };
+    const MOST = { same: 14, changed: 24, received: 30, round: 14 };
     let n = 0, kids = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
     const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
     /** the page's figures as they are after a round, and as a portal that knows nothing yet reads them */
@@ -321,8 +321,14 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       const s = other("starts", [process.execPath, stub], true, () => existsSync(DO), of), once = (d: object) => { rmSync(DID, { force: true }); writeFileSync(DO, J(d)); }, one = () => s.state().projects.find((x) => x.name === "p1")!, did = () => read(DID) !== "";
       await s.round(); put(M, { "a.md": "before its turn\n" }); once({ word: "write-tree", at: M, write: [join(M, "a.md"), "while its turn ran\n"] }); await s.round(); const first = there("ann--p1", "a.md"), was = did(); await s.round(); const then = there("ann--p1", "a.md"), at1 = one();
       check("a note edited while its project's turn runs is sent by the next round", was && first === "before its turn" && then === "while its turn ran" && at1.state === "synced", J([was, first, then, at1]));
+      { // between the round's look and the turn's reading, and after it; the same size and the old time each time
+        const then = new Date("2001-01-01"), f = join(M, "a.md"), text = (t: string) => { writeFileSync(f, t); utimesSync(f, then, then); }, script = (t: string) => { const p = join(base, "write-old.ts"); writeFileSync(p, `const fs = require("node:fs"); fs.writeFileSync(${J(f)}, ${J(t)}); fs.utimesSync(${J(f)}, new Date("2001-01-01"), new Date("2001-01-01"));`); return [process.execPath, p]; }, now = () => there("ann--p1", "a.md"), saw: any[] = [];
+        text("0000\n"); await s.round(); await s.round(); text("1111\n"); await s.round(); saw.push(now());
+        once({ word: "for-each-ref", at: M, run: script("2222\n") }); await s.round(); saw.push(did(), now()); once({ word: "check-attr", at: M, run: script("3333\n") }); await s.round(); saw.push(did(), now(), one().state); await s.round(); saw.push(now(), one().state); put(M, { "a.md": "while its turn ran\n" }); await s.round();
+        check("an edit of the same size with its old time is sent by the round that finds it: made before the round, or between the round's look and the turn's reading; one made after that reading goes with the next round", J(saw) === J(["1111", true, "2222", true, "2222", "synced", "3333", "synced"]), J(saw));
+      }
       // stopped in the notes folder by another APAD, after the turn looked at the project
-      const mark = ["git", "-C", M, "config", "apad.notes-off", "1"]; once({ word: "write-tree", at: M, run: mark }); await s.round(); const o1 = one().state, was1 = did(); G(M, "config", "--unset", "apad.notes-off"); await s.round();
+      const mark = ["git", "-C", M, "config", "apad.notes-off", "1"]; once({ word: "check-attr", at: M, run: mark }); await s.round(); const o1 = one().state, was1 = did(); G(M, "config", "--unset", "apad.notes-off"); await s.round();
       put(M, { "a.md": "not after the stop\n" }); once({ word: "commit-tree", at: M, run: mark }); await s.round(); const o2 = one().state, was2 = did(), sent = there("ann--p1", "a.md"); G(M, "config", "--unset", "apad.notes-off"); await s.round(); const back = there("ann--p1", "a.md");
       check("a stop another APAD marks in the folder while the turn runs: nothing more is sent, and the round ends with the project shown as stopped, also when there was nothing to send", was1 && was2 && o1 === "out" && o2 === "out" && sent === "while its turn ran" && back === "not after the stop", J([was1, was2, o1, o2, sent, back]));
       { // what GitHub has changes after the round asked it which commit each branch is at

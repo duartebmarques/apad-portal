@@ -477,12 +477,21 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
 }
 
 // ---------------- upload checks ----------------
-export interface Plan { send: string[]; gone: string[]; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number }
+export interface Plan { send: string[]; gone: string[]; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send, from their bytes as they are here */ ids: Map<string, string> }
+type Entry = { mode: string; id: string };
+type Hash = "sha1" | "sha256";
 /** What a sync would send: every file git sees (not ignored), each one judged; tracked files that are gone. */
-export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standard"]): Plan {
-  const M = mountOf(c), out: Plan = { send: [], gone: [], left: [], notes: 0, bytes: 0 };
+export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standard"], hash?: Hash): Plan {
+  const M = mountOf(c), out: Plan = { send: [], gone: [], left: [], notes: 0, bytes: 0, index: null, ids: new Map() }, index = new Map<string, Entry>(); let plain = true;
   const all: string[] = [], deleted = new Set<string>(); // each with git's letter before it: R = it knows the file, and it is gone (listed as known too)
-  for (const e of runGit(m, M, ["ls-files", "-z", "-t", "--cached", "--others", "--deleted", ...ignore]).out.split("\0")) if (e) { all.push(e.slice(2)); if (e.startsWith("R ")) deleted.add(e.slice(2)); }
+  const ls = runGit(m, M, ["ls-files", "-z", "-t", "--stage", "--cached", "--others", "--deleted", ...ignore]);
+  for (const e of ls.out.split("\0")) if (e) {
+    if (e.startsWith("? ")) { all.push(e.slice(2)); continue; }
+    const x = e.match(/^(\S) (\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/); if (!x) { plain = false; continue; }
+    all.push(x[5]); if (x[1] === "R") deleted.add(x[5]);
+    if (!/^[HR]$/.test(x[1]) || !/^100(644|755)$/.test(x[2]) || x[4] !== "0") plain = false; else index.set(x[5], { mode: x[2], id: x[3] });
+  }
+  if (ls.code === 0 && plain) out.index = index;
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
   const seenCase = new Map<string, string>();
   for (const rel of [...new Set(all)].sort()) {
@@ -501,11 +510,32 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (!st.isFile()) { left("unreadable", "not a regular file"); continue; }
     if (st.size > MAX_NOTE) { left("big", `over 1 MB (${(st.size / 1048576).toFixed(1)} MB)`); continue; }
     const before = sc.findings.length;
-    try { readFileSync(p).toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
+    let bytes: Buffer; try { bytes = readFileSync(p); bytes.toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
     if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
-    out.send.push(rel); if (isNote(rel)) { out.notes++; out.bytes += st.size; }
+    out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel)) { out.notes++; out.bytes += st.size; }
   }
   return out;
+}
+/** The id git gives an object with this content. */
+const objectId = (kind: string, bytes: Uint8Array, hash: Hash) => createHash(hash).update(`${kind} ${bytes.length}\0`).update(bytes).digest("hex");
+/** The id of the tree git makes of these files. Compared only with an id git gave: a mistake here would never match. */
+export function treeId(files: Map<string, Entry>, hash: Hash): string {
+  const here: [name: string, mode: string, id: string][] = [], down = new Map<string, Map<string, Entry>>();
+  for (const [path, e] of files) { const i = path.indexOf("/"); if (i < 0) { here.push([path, e.mode, e.id]); continue; } const d = path.slice(0, i); if (!down.has(d)) down.set(d, new Map()); down.get(d)!.set(path.slice(i + 1), e); }
+  for (const [d, of] of down) here.push([d, "40000", treeId(of, hash)]);
+  const key = ([name, mode]: (typeof here)[number]) => Buffer.from(mode === "40000" ? `${name}/` : name); // git's order: a folder as if its name ended in a slash
+  return objectId("tree", Buffer.concat(here.map((e) => ({ e, k: key(e) })).sort((a, b) => Buffer.compare(a.k, b.k)).flatMap(({ e: [name, mode, id] }) => [Buffer.from(`${mode} ${name}\0`), Buffer.from(id, "hex")])), hash);
+}
+/** Would recording the folder give the commit's own tree again? Only where `pl` was listed from an index that holds
+ *  exactly that tree: every file in it is here, is sent, and has the bytes it has there, and git would record those bytes as
+ *  they are (no conversion, filter or executable bit, asked of git for each file). No file time is used. Any doubt = false. */
+function unchanged(c: Ctx, m: GitCtx, M: string, pl: Plan): boolean {
+  if (!pl.index || pl.send.length !== pl.index.size || pl.send.some((f) => pl.index!.get(f)?.id !== pl.ids.get(f))) return false;
+  const modes = guardOf(c, M).settings.filter((s) => /^core\.filemode$/i.test(s.key)); if (!modes.length || modes.some((s) => s.value !== "false")) return false;
+  if (!pl.send.length) return true;
+  const FINE: Record<string, string[]> = { text: ["unset"], filter: ["unspecified", "unset"], ident: ["unspecified", "unset"], "working-tree-encoding": ["unspecified"] }, asked = Object.keys(FINE);
+  const r = runGit(m, M, ["check-attr", "-z", "--stdin", ...asked], { input: pl.send.join("\0") + "\0" }), v = r.out.split("\0");
+  return r.code === 0 && v.length === pl.send.length * asked.length * 3 + 1 && pl.send.every((f, i) => asked.every((a, k) => { const at = (i * asked.length + k) * 3; return v[at] === f && v[at + 1] === a && FINE[a].includes(v[at + 2]); }));
 }
 
 // ---------------- status ----------------
@@ -648,41 +678,49 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   const { say, done, out } = r, { R } = n, g = (...x: string[]) => runGit(m, M, x), split = (s: string) => s.split("\0").filter(Boolean);
   const fail = (text: string, why: string, more: Partial<Outcome> = {}) => { say(text); return done(false, { state: "waiting", trouble: { kind: "git", text: why }, ...more }); };
   const refs = n.at ?? refsOf(m, M, branch), headOld = refs.head; out.here = headOld; out.other = R;
+  // GitHub has the last commit, or is not asked: the files are read first. Where git's index holds that commit's tree, and
+  // that is told by the tree's id, the list is the one the steps below would come to, and with every file as it is
+  // there nothing is left to record
+  const hash: Hash = refs.tree.length === 64 ? "sha256" : "sha1", near = headOld && (n.why || R === headOld) ? plan(c, m, undefined, hash) : null, listed = near?.index && treeId(near.index, hash) === refs.tree ? near : null;
   // the index starts from the last commit without any file times: `git add` then reads every note's content, so an
   // edit git's quick check would call unchanged (same size, the old time stamp kept or a coarse clock) is still sent
   const resetIndex = () => (headOld ? g("read-tree", headOld) : g("read-tree", "--empty"));
-  const ri = resetIndex(); if (ri.code !== 0) return fail(`notes: git could not record the notes (${ri.why}); nothing was sent`, ri.why);
-  // histories that began apart (recorded here before the first contact, or never): APAD's own unchanged template gives
-  // way to the other devices' version of that file; nothing a person wrote is replaced
-  if (R && R !== headOld && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
-    const p = join(M, f), theirs = g("cat-file", "blob", `${R}:${f}`);
-    if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
-  }
-  // 1. upload checks, 2. commit as this device
-  let pl = plan(c, m);
-  const add = () => pl.send.length ? runGit(m, M, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: pl.send.join("\0") + "\0" }) : null;
-  let ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
-  { // every note gone (a cleanup of the project's folder): they come back, no deletion is sent. Notes that only moved
-    // (their content is still here under other names) and one note deleted by itself are the user's own change
-    const had = headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : [], gone = new Set(pl.gone);
-    const notes = had.filter((h) => isNote(h.path)), all = notes.length > 0 && notes.every((h) => gone.has(h.path));
-    if (all && (notes.length > 1 || gone.has(".gitignore"))) {
-      const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
-      if (notes.some((h) => !here.has(h.blob))) {
-        out.wrote = true; resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" });
-        pl = plan(c, m); out.back = notes.filter((h) => existsSync(join(M, ...h.path.split("/")))).length;
-        if (co.code !== 0 && out.back < notes.length) return fail(`notes: all notes were gone from this folder and could not all be put back (${co.why}); nothing was sent`, co.why);
-        say(`notes: all notes were gone from this folder; ${out.back} came back from the last recorded version, and no deletion was sent`);
-        ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
+  const still = !!listed && unchanged(c, m, M, listed);
+  let pl: Plan = listed!, tree = refs.tree;
+  if (!still) {
+    const ri = resetIndex(); if (ri.code !== 0) return fail(`notes: git could not record the notes (${ri.why}); nothing was sent`, ri.why);
+    // histories that began apart (recorded here before the first contact, or never): APAD's own unchanged template gives
+    // way to the other devices' version of that file; nothing a person wrote is replaced
+    if (R && R !== headOld && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
+      const p = join(M, f), theirs = g("cat-file", "blob", `${R}:${f}`);
+      if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
+    }
+    // 1. upload checks, 2. commit as this device
+    if (!listed) pl = plan(c, m);
+    const add = () => pl.send.length ? runGit(m, M, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: pl.send.join("\0") + "\0" }) : null;
+    let ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
+    { // every note gone (a cleanup of the project's folder): they come back, no deletion is sent. Notes that only moved
+      // (their content is still here under other names) and one note deleted by itself are the user's own change
+      const had = listed ? [...listed.index!].map(([path, e]) => ({ path, blob: e.id })) : headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : [], gone = new Set(pl.gone);
+      const notes = had.filter((h) => isNote(h.path)), all = notes.length > 0 && notes.every((h) => gone.has(h.path));
+      if (all && (notes.length > 1 || gone.has(".gitignore"))) {
+        const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
+        if (notes.some((h) => !here.has(h.blob))) {
+          out.wrote = true; resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" });
+          pl = plan(c, m); out.back = notes.filter((h) => existsSync(join(M, ...h.path.split("/")))).length;
+          if (co.code !== 0 && out.back < notes.length) return fail(`notes: all notes were gone from this folder and could not all be put back (${co.why}); nothing was sent`, co.why);
+          say(`notes: all notes were gone from this folder; ${out.back} came back from the last recorded version, and no deletion was sent`);
+          ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
+        }
       }
     }
+    // by exact name: one the step above already dropped (its folder is a note of that name now) is no error, where `git rm`
+    // would then drop none of them
+    if (pl.gone.length) { const rm = runGit(m, M, ["update-index", "--force-remove", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" }); if (rm.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${rm.why}); nothing was sent`, rm.why); } }
+    tree = g("write-tree").out.trim();
   }
   Object.assign(out, { notes: pl.notes, bytes: pl.bytes, left: pl.left });
   for (const l of pl.left) say(`notes: left out — ${l.path}: ${l.why}`);
-  // by exact name: one the step above already dropped (its folder is a note of that name now) is no error, where `git rm`
-  // would then drop none of them
-  if (pl.gone.length) { const rm = runGit(m, M, ["update-index", "--force-remove", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" }); if (rm.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${rm.why}); nothing was sent`, rm.why); } }
-  const tree = g("write-tree").out.trim();
   const dev = me(c), device = dev.name, env = author(device, dev.email);
   let C = headOld;
   if (headOld ? refs.tree !== tree : pl.send.length > 0) {
