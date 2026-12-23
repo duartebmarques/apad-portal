@@ -1462,6 +1462,15 @@ async function qc() {
   let back: any = null;
   for (let i = 0; i < 900 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
   check("restart whose new server ends at once: old server back on the old address without waiting for the guard, portal says so with the server's own reason (QC-01, D130)", r2.status === 200 && alive(b.proc.pid) && /^The restart failed: the new server did not start\. The last thing it said: test: forced start failure \(APAD_FAIL_START\)\. APAD is running again/.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
+  { // D130 the guard of a restart: a new server that never gets ready is ended, and the old one says that it was slow, not that it stopped
+    const hold = join(base, "hold"), { s: g } = await startAt(`## Portal\n- port: ${port()}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, join(base, "st2g"), { APAD_TEST_START_HOLD: hold, APAD_TEST_START_GUARD_MS: "1" });
+    const HG = { authorization: `Bearer ${g.token}` }; writeFileSync(hold, "");
+    await fetch(`${g.base}/api/restart`, { method: "POST", headers: HG }); let said = "";
+    await until(async () => { said = (await (await fetch(`${g.base}/api/info`, { headers: HG })).json() as any).restartFailed; return !!said; });
+    rmSync(hold); const one = await never(() => /already in use/.test(readFileSync(join(base, "st2g", "server.log"), "utf8")), 3000); // a new server left behind would now ask for the address
+    check("restart whose new server is not ready at the guard: it is ended, the old server is back and says that it had not finished starting (D130)", one && /^The restart failed: the new server had not finished starting after 2 minutes, so it was stopped\. APAD is running again/.test(said), JSON.stringify({ one, said }));
+    await stopServer(g);
+  }
   { // D130 the one wait of every start, on a clock of its own
     const { awaitStart } = await import("./startwait");
     const go = async (upAt: number, endAt: number, step = 100) => { let t = 0, notes = 0, first = 0; const r = await awaitStart({ up: () => t >= upAt, runs: () => t < endAt, guard: 120_000, now: () => t, sleep: async () => { t += step; }, notice: () => { notes++; first ||= t; } }); return [r, t, notes, first].join(); };
