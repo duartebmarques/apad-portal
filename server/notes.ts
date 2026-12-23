@@ -23,8 +23,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
-import { authorName, endAfter, indexLines, lastBy, treeWith, type Author, type Clash } from "./notes-both";
-import { alive, renameRetry } from "./os";
+import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
+import { alive, renameRetry, replaceFile } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
@@ -63,7 +63,7 @@ export interface Ctx {
 }
 export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
-export interface Left { path: string; why: string; kind: LeftKind; line?: number }
+export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
 export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `account`, in the page's words: the one signed in now */ account?: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
@@ -296,7 +296,7 @@ export interface Facts {
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
 export const walkSig = (M: string): { sig: string; has: boolean } => {
-  const h = createHash("sha256"); let has = false;
+  const h = createHash("sha256"), past = read(passedAt(M)); let has = false; if (past) h.update(past); // what a look says of left-out names depends on it
   const w = (d: string, rel: string) => { let ns: string[] = []; try { ns = readdirSync(d).sort(); } catch {} for (const n of ns) { if (n === ".git") continue; const p = join(d, n), r = rel ? `${rel}/${n}` : n; try { const s = lstatSync(p); if (s.isDirectory()) w(p, r); else { h.update(`${r}\0${s.size}\0${s.mtimeMs}\0`); has ||= isNote(r); } } catch {} } };
   w(M, ""); return { sig: h.digest("hex"), has };
 };
@@ -478,13 +478,13 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
 }
 
 // ---------------- upload checks ----------------
-export interface Plan { send: string[]; gone: string[]; /** the names in `gone` as git gave them, each ended by a NUL: one need not be UTF-8 */ goneBytes: Buffer; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send and of those `listed`, from their bytes as they are here */ ids: Map<string, string>; /** files of the last commit in a folder the notes' own .gitignore lists, here or not: they stay there as they are */ listed: Set<string>; /** why git could not tell which those are ("" = it did) */ bad: string }
+export interface Plan { send: string[]; gone: string[]; /** the names in `gone` as git gave them, each ended by a NUL: one need not be UTF-8 */ goneBytes: Buffer; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send, from their bytes as they are here */ ids: Map<string, string>; /** files of the last commit in a folder the notes' own .gitignore lists, here or not: they stay there as they are */ listed: Set<string>; /** the names of `passedOf` that are still left out here */ past: Set<string>; /** why git could not tell which those are ("" = it did) */ bad: string }
 type Entry = { mode: string; id: string };
 type Hash = "sha1" | "sha256";
 /** What a sync would send: every file git sees (not ignored), each one judged; tracked files that are gone. A link is no
  *  part of the notes, whatever it leads to: nothing behind it is read, and what was sent under its name before stays. */
 export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standard"], hash?: Hash): Plan {
-  const M = mountOf(c), out: Plan = { send: [], gone: [], goneBytes: Buffer.alloc(0), left: [], notes: 0, bytes: 0, index: null, ids: new Map(), listed: new Set(), bad: "" }, index = new Map<string, Entry>(); let plain = true;
+  const M = mountOf(c), out: Plan = { send: [], gone: [], goneBytes: Buffer.alloc(0), left: [], notes: 0, bytes: 0, index: null, ids: new Map(), listed: new Set(), past: new Set(), bad: "" }, index = new Map<string, Entry>(); let plain = true;
   const all: string[] = [], others = new Set<string>(), deleted = new Set<string>(), // each with git's letter before it: R = it knows the file, and it is gone (listed as known too)
     odd = new Map<string, { rel: string; bytes: Buffer; gone: boolean }>(); // names that are not UTF-8, by their bytes: `rel` is only how they are shown
   const ls = runGit(m, M, ["ls-files", "-z", "-t", "--stage", "--cached", "--others", "--deleted", ...ignore]);
@@ -500,16 +500,15 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (!/^[HR]$/.test(x[1]) || !/^100(644|755)$/.test(x[2]) || x[4] !== "0") plain = false; else index.set(x[5], { mode: x[2], id: x[3] });
   }
   if (ls.code === 0 && plain) out.index = index;
-  const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)].filter((f) => f.includes("/")), off = listedDirs(m, M, known); if (typeof off === "string") out.bad = off; else if (off.size) for (const f of known) if (dirsOf(f).some((d) => off.has(d))) out.listed.add(f);
+  const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)], past = [...passedOf(M).keys()], off = leftOutOf(m, M, [...known, ...past]);
+  if (typeof off === "string") out.bad = off; else { for (const f of known) if (off.get(f)?.kind === "listed") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
   const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
   for (const { rel, o } of [...[...new Set(all)].map((rel) => ({ rel, o: undefined })), ...[...odd.values()].map((o) => ({ rel: o.rel, o }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
     const left = (kind: LeftKind, why: string, line?: number, path = rel) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}) }); };
-    const link = above(rel); if (link) { out.listed.delete(rel); if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
+    const link = above(rel); if (link) { if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
     if (out.listed.has(rel)) {
-      left("listed", "in a folder the notes' .gitignore lists; the version sent before stays on GitHub");
-      if (hash && !deleted.has(rel)) try { const p = join(M, ...rel.split("/")), st = lstatSync(p); if (st.isFile() && st.size <= MAX_NOTE) out.ids.set(rel, objectId("blob", readFileSync(p), hash)); } catch {}
-      continue;
+      left("listed", LISTED_WHY); continue;
     }
     if (o ? o.gone : deleted.has(rel)) { out.gone.push(rel); gone.push(o?.bytes ?? Buffer.from(rel), Buffer.of(0)); continue; }
     if (o) { left("name", "a name Windows cannot hold (not valid UTF-8 text)"); continue; }
@@ -530,13 +529,39 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
     out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel)) { out.notes++; out.bytes += st.size; }
   }
+  if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
+    const o = off.get(f)!; let l = out.left.find((x) => x.kind === o.kind && x.path === o.path); if (!l) out.left.push(l = { path: o.path, why: o.kind === "link" ? "a link" : LISTED_WHY, kind: o.kind });
+    if (!l.elsewhere) { l.elsewhere = true; l.why += "; another device changed it, which is on GitHub and not taken over here"; }
+  }
   out.goneBytes = Buffer.concat(gone); return out;
 }
+const LISTED_WHY = "in a folder the notes' .gitignore lists; the version sent before stays on GitHub";
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */
 const linkAbove = (M: string) => { const is = new Map<string, boolean>(), at = (d: string) => { if (!is.has(d)) { let l = false; try { l = lstatSync(join(M, ...d.split("/"))).isSymbolicLink(); } catch {} is.set(d, l); } return is.get(d)!; }; return (rel: string) => dirsOf(rel).find(at) ?? ""; };
 /** The folders a file is in, the outermost first. */
 const dirsOf = (rel: string) => rel.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
+/** Which of these names this device leaves out both ways, and what it is that is left out (`path`): a link, or what is under
+ *  one, is named by the link; a file in a folder the notes' own lists name by itself, also a file's name where that folder
+ *  is here. Read from the disk now. A string = git could not tell which folders are listed. */
+function leftOutOf(m: GitCtx, M: string, names: string[]): Map<string, { kind: "link" | "listed"; path: string }> | string {
+  const out = new Map<string, { kind: "link" | "listed"; path: string }>(), above = linkAbove(M), at = new Map(names.map((f) => [f, stat(join(M, ...f.split("/")))])), rest: string[] = [];
+  for (const f of at.keys()) { const link = above(f) || (at.get(f)?.isSymbolicLink() ? f : ""); if (link) out.set(f, { kind: "link", path: link }); else rest.push(f); }
+  const own = (f: string) => (at.get(f)?.isDirectory() ? `${f}/x` : f), off = listedDirs(m, M, rest.map(own).filter((f) => f.includes("/"))); if (typeof off === "string") return off;
+  if (off.size) for (const f of rest) if (dirsOf(own(f)).some((d) => off.has(d))) out.set(f, { kind: "listed", path: f });
+  return out;
+}
+const stat = (p: string) => { try { return lstatSync(p); } catch { return null; } };
+/** What other devices changed under names this device leaves out, and it did not take over: path → git's id of the version
+ *  its own file there goes back to ("" = there was none), kept in the notes folder's `.git` from the first such change
+ *  until the name is no longer left out. Only then does it count: without it, this device's older file, or its missing one,
+ *  would look like a change made here on top of the other device's. Written before the commit that needs it. */
+const passedAt = (M: string) => join(M, ".git", "apad-notes.passed");
+function passedOf(M: string): Map<string, string> { const j = json(read(passedAt(M))); return new Map(j && typeof j === "object" && !Array.isArray(j) ? Object.entries(j).filter((e): e is [string, string] => typeof e[1] === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})?$/.test(e[1])) : []); }
+function keepPassed(M: string, of: Map<string, string>): void {
+  const f = passedAt(M), t = of.size ? JSON.stringify(Object.fromEntries([...of].sort(([a], [b]) => (a < b ? -1 : 1)))) + "\n" : ""; if (read(f) === t) return;
+  if (!t) return rmSync(f, { force: true }); writeFileSync(`${f}.new`, t); replaceFile(`${f}.new`, f);
+}
 const PLAIN_RULES = new Set(IGNORE.split("\n")), PLAIN_DIR = /\.(bundle|png|jpe?g|webp|gif|zip|pyc)$|^__pycache__$/i; // what IGNORE could list of a folder
 /** Which folders of `files` (known to git) the notes' own .gitignore files list; a string = why git could not tell. A folder
  *  is listed when git says so of the folder itself: `sub/*` and `!sub/keep.md` list files, not `sub`. Git judges a name as a
@@ -663,6 +688,16 @@ function inTheWay(m: GitCtx, M: string, added: string[], tree: string, known: Se
   }
   return [...out];
 }
+interface Change { how: string; path: string; /** the name as git gave it, and git's ids and mode ("" = not there) */ bytes: Uint8Array; was: string; id: string; mode: string }
+/** What differs from one version of the notes (commit or tree; "" = none) to another; a string = why git could not say. */
+function changesOf(m: GitCtx, M: string, from: string, to: string): Change[] | string {
+  const r = runGit(m, M, from ? ["diff-tree", "-r", "-z", "--no-renames", "--raw", from, to] : ["ls-tree", "-r", "-z", to]); if (r.code !== 0) return r.why;
+  const parts = splitBytes(r.raw ?? new Uint8Array()).slice(0, -1), text = (b: Uint8Array) => Buffer.from(b).toString(), some = (id: string) => (/^0*$/.test(id) ? "" : id);
+  if (!from) return parts.map((b) => { const i = b.indexOf(9), [mode, , id] = text(b.subarray(0, i)).split(" "), bytes = b.subarray(i + 1); return { how: "A", path: text(bytes), bytes, was: "", id, mode }; });
+  return parts.flatMap((b, i) => { if (i % 2 || !parts[i + 1]) return []; const [, mode, was, id, how] = text(b).split(" "); return [{ how, path: text(parts[i + 1]), bytes: parts[i + 1], was: some(was), id: some(id), mode }]; });
+}
+/** Changes as `git update-index --index-info -z` takes them, what goes first. */
+const indexInput = (of: Change[], none: string) => Buffer.concat([...of.filter((x) => !x.id), ...of.filter((x) => x.id)].flatMap((x) => [Buffer.from(x.id ? `${x.mode} ${x.id}\t` : `0 ${none}\t`), Buffer.from(x.bytes), Buffer.of(0)]));
 /** The user stopped this folder in a portal of this computer (any APAD folder's): nothing works in it until the user starts it again. */
 const OFF_KEY = "apad.notes-off", STOPPED = "notes: syncing of this folder was stopped in the portal (APAD menu → Private notes); nothing was done";
 const isOff = (m: GitCtx, M: string) => runGit(m, M, ["config", "--get", OFF_KEY]).out.trim() !== "";
@@ -734,7 +769,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   // edit git's quick check would call unchanged (same size, the old time stamp kept or a coarse clock) is still sent
   const resetIndex = () => (headOld ? g("read-tree", headOld) : g("read-tree", "--empty"));
   const still = !!listed && unchanged(c, m, M, listed);
-  let pl: Plan = listed!, tree = refs.tree;
+  let pl: Plan = listed!, tree = refs.tree, had: { path: string; blob: string }[] = [];
   if (!still) {
     const ri = resetIndex(); if (ri.code !== 0) return fail(`notes: git could not record the notes (${ri.why}); nothing was sent`, ri.why);
     // histories that began apart (recorded here before the first contact, or never): APAD's own unchanged template gives
@@ -751,7 +786,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     let ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
     { // every note gone (a cleanup of the project's folder): they come back, no deletion is sent. Notes that only moved
       // (their content is still here under other names) and one note deleted by itself are the user's own change
-      const had = listed ? [...listed.index!].map(([path, e]) => ({ path, blob: e.id })) : headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : [], gone = new Set(pl.gone);
+      had = listed ? [...listed.index!].map(([path, e]) => ({ path, blob: e.id })) : headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : []; const gone = new Set(pl.gone);
       const notes = had.filter((h) => isNote(h.path) && !pl.listed.has(h.path)), all = notes.length > 0 && notes.every((h) => gone.has(h.path));
       if (all && (notes.length > 1 || gone.has(".gitignore"))) {
         const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
@@ -768,10 +803,64 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     // would then drop none of them
     if (pl.gone.length) { const rm = runGit(m, M, ["update-index", "--force-remove", "-z", "--stdin"], { input: pl.goneBytes }); if (rm.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${rm.why}); nothing was sent`, rm.why); } }
     tree = g("write-tree").out.trim();
-  }
+  } else had = [...pl.index!].map(([path, e]) => ({ path, blob: e.id }));
   Object.assign(out, { notes: pl.notes, bytes: pl.bytes, left: pl.left });
   for (const l of pl.left) say(`notes: left out — ${l.path}: ${l.why}`);
   const dev = me(c), device = dev.name, env = author(device, dev.email);
+  /** two versions put together, of a note changed in both both kept; `of`: a commit that tells who wrote the notes of R */
+  const joined = (C: string, R: string, apart: boolean, of: string): { tree: string; both: string[]; second: [string, string][] } | { why: string } => {
+    const mt = g("merge-tree", "--write-tree", "-z", "--no-messages", ...(apart ? ["--allow-unrelated-histories"] : []), C, R), parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
+    // only 1 with its list is notes changed on both sides; anything else is git failing (128, 129: a git too old for this)
+    if (!clash.length) return mt.code === 0 && /^[0-9a-f]{40,64}$/.test(parts[0]) ? { tree: parts[0], both: [], second: [] } : { why: mt.why };
+    const t = treeWith(m, M, parts[0], clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, of, note)) }); return "why" in t ? t : { ...t, second: t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))) };
+  };
+  /** Write into the folder what differs from version `x` (the index holds it) to `y`: git refuses to overwrite a file that
+   *  changed since it was read (another program writing a note just now), and nothing is written then. What this device
+   *  leaves out stays as it is here; only the index takes it, and what its file goes back to is kept. */
+  const bring = (x: string, y: string, second: [string, string][]): { end: Result } | { got: number; /** what this device leaves out */ passed: Change[] } => {
+    const no = (why: string) => { resetIndex(); return { end: fail(`notes: the received notes could not be written (${why}); nothing was overwritten and nothing was sent`, why) }; };
+    const ch = changesOf(m, M, x, y); if (typeof ch === "string") return no(ch);
+    const off = leftOutOf(m, M, ch.map((e) => e.path)); if (typeof off === "string") return no(off);
+    const mine = ch.filter((e) => off.has(e.path)), take = ch.filter((e) => !off.has(e.path)), names = new Set(take.map((e) => e.path)), added = take.filter((e) => e.how === "A").map((e) => e.path), known = new Set(x ? split(g("ls-tree", "-r", "-z", "--name-only", x).out) : []);
+    { // a note received where a folder is: what this device leaves out in that folder is in the way
+      const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of inside.keys()) known.delete(f); }
+    const own = pl.left.filter((l) => l.kind !== "listed" && l.kind !== "link" && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
+    const held = [...new Set([...own, ...inTheWay(m, M, added, y, known)])];
+    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held }) }; }
+    let from = x; if (mine.length) {
+      const kept = passedOf(M); for (const e of mine) if (!kept.has(e.path) && !e.path.includes("\ufffd")) kept.set(e.path, e.was); try { keepPassed(M, kept); } catch (e) { return no((e as Error).message); }
+      const r = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexInput(mine, "0".repeat(y.length)) }); if (r.code !== 0) return no(r.why);
+      const w = g("write-tree"); if (w.code !== 0) return no(w.why); from = w.out.trim(); // `x` with these as `y` has them: nothing of them is left to write
+    }
+    if (take.length || !mine.length) out.wrote = true; const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
+    second = second.filter(([p]) => !off.has(p)); const to = from ? [from, y] : [y]; let rt = second.length ? g("read-tree", "-n", "-m", "-u", ...to) : null;
+    // the second files first, once git says it can write all: ended between two files, the next sync still finds this
+    // device's text beside the note, and comes to the same two files
+    if (rt?.code === 0) { rt = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexLines(second) }); if (rt.code === 0) rt = runGit(m, M, ["checkout-index", "-q", "-u", "-z", "--stdin"], { input: second.map(([p]) => `${p}\0`).join("") }); if (rt.code === 0) endAfter("second"); }
+    if (!rt || rt.code === 0) rt = g("read-tree", "-m", "-u", ...to);
+    if (rt.code !== 0) { say(`notes: a note changed while syncing (or a file here is in the way of one from the other device), so nothing was overwritten and nothing was sent. Your changes are recorded here; sync again. (${rt.why})`); return { end: done(false, { state: "held" }) }; }
+    return { got: take.filter((e) => isNote(e.path)).length, passed: mine };
+  };
+  const BOTH = "notes: changed here and on another device, so both versions are kept, the second one as ";
+  // names other devices changed while this one left them out, and that it leaves out no more: the ordinary merge, from the
+  // version the file here goes back to, between it and the last commit's
+  const passed = passedOf(M), then = new Map(passed);
+  if (passed.size) {
+    const inHead = new Map(had.map((h) => [h.path, h.blob])), sending = new Set(pl.send), loose = new Map<string, string>();
+    for (const [p, was] of passed) {
+      const head = inHead.get(p) ?? "", at = stat(join(M, ...p.split("/"))); if (was === head) { then.delete(p); continue; } // as it was before: nothing passed by
+      if (pl.past.has(p) || (!sending.has(p) && at && !(at.isDirectory() && pl.send.some((f) => f.startsWith(`${p}/`))))) continue; // still left out, for whatever reason
+      then.delete(p); if ((sending.has(p) ? pl.ids.get(p) : "") !== head) loose.set(p, was);
+    }
+    if (loose.size && !still) {
+      const no = (why: string) => { resetIndex(); return fail(`notes: git could not combine the notes here with those on GitHub (${why}); nothing was sent`, why); };
+      const base = treeFrom(m, M, headOld, [...loose]); if ("why" in base) return no(base.why);
+      const made: string[] = []; for (const [t, on] of [[base.tree, false], [tree, true], [refs.tree, true]] as const) { const ct = runGit(m, M, ["commit-tree", t, ...(on ? ["-p", made[0]] : []), "-m", "notes: left out before"], { env }); if (ct.code !== 0) return no(ct.why); made.push(ct.out.trim()); }
+      const j = joined(made[1], made[2], false, headOld); if ("why" in j) return no(j.why);
+      if (j.tree !== tree) { const b = bring(tree, j.tree, j.second); if ("end" in b) return b.end; tree = j.tree; out.received += b.got; endAfter("taken"); }
+      out.both = [...out.both, ...j.both]; if (j.both.length) say(BOTH + j.both.join(", "));
+    }
+  }
   let C = headOld;
   if (headOld ? refs.tree !== tree : pl.send.length > 0) {
     const ct = runGit(m, M, ["commit-tree", tree, ...(headOld ? ["-p", headOld] : []), "-m", `notes: ${device} ${new Date().toISOString().slice(0, 16)}Z`], { env }); C = ct.out.trim();
@@ -779,6 +868,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const up = g("update-ref", "HEAD", C, ...(headOld ? [headOld] : [])); if (up.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${up.why}); nothing was sent`, up.why); }
     endAfter("recorded");
   }
+  if (passed.size) try { keepPassed(M, then); } catch (e) { return fail(`notes: the notes folder cannot be written (${(e as Error).message}); nothing was sent`, (e as Error).message); }
   out.here = C; out.unsent = !!C && C !== refs.remote;
   if (n.why) { say(`notes: ${C !== headOld ? "changes recorded" : "nothing new"} on this computer only — not sent (${n.why})`); return done(true, { state: "waiting" }); }
   // 3. merge, decided before any file here changes
@@ -786,36 +876,23 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   let Mg = C, both: string[] = [], second: [string, string][] = [];
   if (R && (!C || (R !== C && anc(C, R)))) Mg = R;
   else if (R && C && R !== C && !anc(R, C)) {
-    const mb = g("merge-base", C, R), mt = mb.code > 1 ? mb : g("merge-tree", "--write-tree", "-z", "--no-messages", ...(mb.out.trim() ? [] : ["--allow-unrelated-histories"]), C, R);
-    const parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
-    let tree = parts[0];
-    // only 1 with its list is notes changed on both sides; anything else is git failing (128, 129: a git too old for this)
-    if (clash.length) { const t = treeWith(m, M, tree, clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, R, note)) }); if ("why" in t) return fail(`notes: git could not combine the notes here with those on GitHub (${t.why}); your changes are recorded here and nothing was sent`, t.why); tree = t.tree; both = t.both; second = t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))); }
-    else if (mt.code !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return fail(`notes: git could not combine the notes here with those on GitHub (${mt.why}); your changes are recorded here and nothing was sent`, mt.why);
+    const mb = g("merge-base", C, R), t = mb.code > 1 ? { why: mb.why } : joined(C, R, !mb.out.trim(), R);
+    if ("why" in t) return fail(`notes: git could not combine the notes here with those on GitHub (${t.why}); your changes are recorded here and nothing was sent`, t.why); const tree = t.tree; both = t.both; second = t.second;
     const ct = runGit(m, M, ["commit-tree", tree, "-p", C, "-p", R, "-m", `notes: ${device} merge`], { env }); Mg = ct.out.trim();
     if (!Mg) return fail(`notes: git could not combine the notes here with those on GitHub (${ct.why}); your changes are recorded here and nothing was sent`, ct.why);
   }
   if (Mg !== C) endAfter("merged");
-  // 4. the received notes are written — git refuses to overwrite a file that changed since it was read (another program
-  //    writing a note just now): the sync stops, nothing is sent
-  const changed = (x: string, y: string) => { const o = split(x ? g("diff-tree", "-r", "-z", "--no-renames", "--name-status", x, y).out : g("ls-tree", "-r", "-z", "--name-only", y).out); return x ? o.flatMap((v, i) => (i % 2 ? [] : [{ how: v, path: o[i + 1] }])) : o.map((path) => ({ how: "A", path })); };
+  // 4. the received notes are written; a file in the way stops the sync, nothing is sent
   if (Mg !== C) {
-    const ch = changed(C, Mg), names = new Set(ch.map((x) => x.path)), known = new Set(C ? split(g("ls-tree", "-r", "-z", "--name-only", C).out) : []);
-    // in a listed folder: only a file that is not as it was sent is in the way; git is told that the others are (their times are not in the index)
-    const mine = [...pl.listed].filter((p) => names.has(p)), asSent = new Set(mine.filter((p) => !isThere(join(M, ...p.split("/"))) || (pl.ids.has(p) && pl.index?.get(p)?.id === pl.ids.get(p)))); if (asSent.size) g("update-index", "-q", "--refresh");
-    const own = pl.left.filter((l) => (names.has(l.path) && !asSent.has(l.path)) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`))).map((l) => l.path);
-    const held = [...new Set([...own, ...inTheWay(m, M, ch.filter((x) => x.how === "A").map((x) => x.path), Mg, known)])];
-    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return done(false, { state: "held", held }); }
-    out.wrote = true; const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
-    const to = C ? [C, Mg] : [Mg]; let rt = second.length ? g("read-tree", "-n", "-m", "-u", ...to) : null;
-    // the second files first, once git says it can write all: ended between two files, the next sync still finds this
-    // device's text beside the note, and comes to the same two files
-    if (rt?.code === 0) { rt = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexLines(second) }); if (rt.code === 0) rt = runGit(m, M, ["checkout-index", "-q", "-u", "-z", "--stdin"], { input: second.map(([p]) => `${p}\0`).join("") }); if (rt.code === 0) endAfter("second"); }
-    if (!rt || rt.code === 0) rt = g("read-tree", "-m", "-u", ...to);
-    if (rt.code !== 0) { say(`notes: a note changed while syncing (or a file here is in the way of one from the other device), so nothing was overwritten and nothing was sent. Your changes are recorded here; sync again. (${rt.why})`); return done(false, { state: "held" }); }
+    const b = bring(C, Mg, second); if ("end" in b) return b.end;
     endAfter("written"); const up = g("update-ref", "HEAD", Mg); if (up.code !== 0) return fail(`notes: git could not record the received notes (${up.why}); nothing was sent`, up.why);
-    out.here = Mg; out.received = ch.filter((x) => isNote(x.path)).length; endAfter("moved");
-    out.both = both; if (both.length) say(`notes: changed here and on another device, so both versions are kept, the second one as ${both.join(", ")}`);
+    out.here = Mg; out.received += b.got; endAfter("moved");
+    out.both = [...out.both, ...both]; if (both.length) say(BOTH + both.join(", "));
+    if (b.passed.length) {
+      const kept = passedOf(M); for (const e of b.passed) if (kept.get(e.path) === e.id) kept.delete(e.path); try { keepPassed(M, kept); } catch {} // the version the file here goes back to again; not written: the next sync does it
+      const p = plan(c, m); if (!p.bad && [...passedOf(M).keys()].some((f) => !p.past.has(f))) return round(c, m, M, branch, { ...n, at: undefined }, r); /* the received list leaves them out no more: taken over now, with everything here recorded */
+      if (!p.bad) out.left = p.left; for (const l of out.left) if (l.elsewhere) say(`notes: left out — ${l.path}: ${l.why}`); // named as a look right after names them
+    }
   }
   if (!n.send) return done(true, { state: "waiting" });
   // 5. push
@@ -828,7 +905,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
       say(`notes: the notes could not be sent (${pu.why}); they are recorded here — sync again`); return done(false, { state: "waiting", trouble: race ? null : { kind: /remote rejected/i.test(pu.err) ? "right" : troubleKind(undefined, pu.err + pu.why), text: pu.why } });
     }
     endAfter("sent"); g("update-ref", `refs/remotes/origin/${branch}`, Mg);
-    out.sent = changed(R, Mg).filter((x) => isNote(x.path)).length;
+    { const ch = changesOf(m, M, R, Mg); out.sent = typeof ch === "string" ? 0 : ch.filter((x) => isNote(x.path)).length; }
   }
   out.unsent = false;
   say(`notes: in sync with ${n.full} — ${sending ? "sent" : "nothing to send"}${Mg !== C ? ", received the other device's notes" : ""} (${pl.send.length} file(s) kept in sync, ${pl.left.length} left out)`);

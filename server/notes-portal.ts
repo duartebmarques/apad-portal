@@ -53,9 +53,11 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["repository", "1 folder is a project of its own and is not part of the notes.", "# folders are projects of their own and are not part of the notes."],
   ["link", "1 link to another place is not part of the notes. Notes sent before under its name stay on GitHub.", "# links to other places are not part of the notes. Notes sent before under their names stay on GitHub."],
 ];
+/** Said once per reason: names this machine leaves out that another device changed. */
+const elsewhere = (of: Left[]) => (!of.length ? "" : of.length === 1 ? ` Another device changed "${of[0].path}". That change is on GitHub and is not taken over here.` : ` Another device changed "${of[0].path}" and ${of.length - 1} more. Those changes are on GitHub and are not taken over here.`);
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
   const of = left.filter((l) => l.kind === kind); if (!of.length) return [];
-  return [{ kind, count: of.length, fix: !["listed", "repository", "link"].includes(kind), text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
+  return [{ kind, count: of.length, fix: !["listed", "repository", "link"].includes(kind), text: (of.length === 1 ? one : several.replace("#", String(of.length))) + elsewhere(of.filter((l) => l.elsewhere)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
