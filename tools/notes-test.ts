@@ -16,6 +16,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readF
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gitTrace } from "./git-trace";
 import { githubStandIn } from "./github-standin";
 import { bornMark, quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -38,11 +39,6 @@ delete process.env.APAD_NO_FETCH;
 const TOKEN = `${"gh" + "o_"}fake${randomBytes(16).toString("hex")}`;
 writeFileSync(join(base, "fake-gh.ts"), `console.log(${JSON.stringify(TOKEN)});`);
 const GH = [process.execPath, join(base, "fake-gh.ts")];
-const REC = join(base, "git-argv.jsonl");
-writeFileSync(join(base, "git-rec.ts"), `require("node:fs").appendFileSync(${JSON.stringify(REC)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-const r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
-process.exit(r.exitCode ?? 1);`);
-const GITREC = [process.execPath, join(base, "git-rec.ts")];
 process.env.APAD_TEST_LEAK_LOCAL = "1"; // the upload checks search this folder's own secrets on CI too (rule R7)
 const N = await import("../server/notes");
 const GHM = await import("../server/github");
@@ -69,7 +65,7 @@ gh.contents((o, n, p) => {
   const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
 });
 const outputs: string[] = [];
-const dev = (name: string, rec = false) => { const apad = join(base, name); mkdirSync(join(apad, "agent", "private"), { recursive: true }); return { apad, gh: GH, git: rec ? GITREC : undefined, out: (s: string) => outputs.push(s) }; };
+const dev = (name: string) => { const apad = join(base, name); mkdirSync(join(apad, "agent", "private"), { recursive: true }); return { apad, gh: GH, out: (s: string) => outputs.push(s) }; };
 const mountOf = (c: { apad: string }) => join(c.apad, "agent", "private");
 const ID = "test-owner--apad", BR = `p/${ID}`, NB = join(GB, "test-owner", "apad-private-notes.git");
 const snap = (d: string) => { const o: Record<string, string> = {}; const w = (x: string, r: string) => { for (const n of readdirSync(x)) { if (n === ".git") continue; const p = join(x, n), rel = r ? `${r}/${n}` : n; const st = lstatSync(p); if (st.isDirectory()) w(p, rel); else o[rel] = readFileSync(p).toString("base64"); } }; w(d, ""); return o; };
@@ -85,7 +81,8 @@ try {
   if (PART === "ended") await bothChecks(true);
   if (PART === "sync") {
   // ---- init on a folder that already holds notes ----
-  const A1 = dev("A1", true), M1 = mountOf(A1);
+  const trace = gitTrace(join(base, "git-trace")); // the arguments of every git from here on
+  const A1 = dev("A1"), M1 = mountOf(A1);
   mkdirSync(join(M1, "handoff"), { recursive: true });
   writeFileSync(join(M1, "log.md"), "one\n"); writeFileSync(join(M1, "handoff", "dev.md"), "in flight\n"); writeFileSync(join(M1, "crlf.md"), "a\r\nb\r\n"); writeFileSync(join(M1, "README.md"), "my own readme\n");
   const before = snap(M1);
@@ -209,10 +206,10 @@ try {
   check("401, 403, no answer → the notes stay on this computer, said in one plain line", /^true 1 .*did not accept/.test(one["401"]) && /^true 1 .*refused/.test(one["403"]) && /^true 1 .*could not be reached/.test(one.offline) && Object.values(one).every((x) => /this computer only/.test(x)), JSON.stringify(one));
 
   // ---- the token ----
-  const argvs = read(REC), configs = [join(M1, ".git", "config"), join(M2, ".git", "config"), join(A1.apad, "PERSONAL", "notes", "main", ".git", "config"), join(A2.apad, "PERSONAL", "notes", "main", ".git", "config")].map(read).join("\n");
+  const argvs = trace.end(), configs = [join(M1, ".git", "config"), join(M2, ".git", "config"), join(A1.apad, "PERSONAL", "notes", "main", ".git", "config"), join(A2.apad, "PERSONAL", "notes", "main", ".git", "config")].map(read).join("\n");
   const apiAuth = gh.seen.filter((s) => s.host === "api" && s.auth);
-  check("token: in no git argv, no repository config, no output; GitHub's API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !configs.includes(TOKEN) && configs.includes("apad-private-notes") && !outputs.join("\n").includes(TOKEN)
-    && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.length} ${apiAuth.length}`);
+  check("token: in no git argv, no repository config, no output; GitHub's API got it only as the Authorization header", argvs.seen && ["fetch", "push", "ls-remote", "clone"].every((w) => argvs.of(w) > 0) && !argvs.has(TOKEN) && !configs.includes(TOKEN) && configs.includes("apad-private-notes") && !outputs.join("\n").includes(TOKEN)
+    && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.seen} ${argvs.starts} ${apiAuth.length}`);
   // ---- the shared repository layer: the settings' token is the sign-in when given (no GitHub CLI needed) ----
   {
     gh.setLogin("test-owner");

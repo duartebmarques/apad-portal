@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gitTrace } from "./git-trace";
 import { notesFixture } from "./notes-fixture";
 import { alive, OwnPids, until } from "./wait";
 import { quietNetSelf } from "../server/os";
@@ -241,22 +242,23 @@ try {
       === J(["synced ann--x true", "synced ann--old true", "out ann--x false", "out ann--no false", "cannot ann--no false", "cannot  false", null, "synced ann--x true", "synced ann--first true"]); })());
   }
   if (PART === "work" || PART === "ends") {
+  const trace = PART === "work" ? gitTrace(join(base, "git-trace")) : null; // the arguments of every git: of both servers, and of the portals here
   await ready();
   await desk.stop(); await pocket.stop();
   // ---- a round at work: the server goes on, and a stop ends it at once ----
-  { const gits = new OwnPids(), held = join(base, "held"), HOLD = join(base, "hold.json"), HELD = join(base, "hold.pid"), REC = join(base, "argv.jsonl"), stub = join(base, "git-held.ts"), web3 = project(desk.root, "second-site", "https://github.com/ann/second.git"); put(notesOf(web3), { "s.md": "s\n" }); list.push({ path: web3, name: "second-site" });
-    writeFileSync(stub, `const a = process.argv.slice(2), fs = require("node:fs"); fs.appendFileSync(${J(REC)}, JSON.stringify(a) + "\\n");\ntry { const h = JSON.parse(fs.readFileSync(${J(HOLD)}, "utf8")); if (a.includes(h.word) && a[1].includes(h.at || "website")) { fs.writeFileSync(${J(HELD)}, String(process.pid)); await Bun.sleep(3600_000); } } catch {}\nif (a.includes("push") && String(a.at(-1)).endsWith("p/ann--website") && !fs.existsSync(${J(held + ".open")})) { fs.writeFileSync(${J(held)}, String(process.pid)); await Bun.sleep(3600_000); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
-    const q = other("third", [process.execPath, stub], true, () => PART === "work" || existsSync(HOLD)); // "ends" uses the stand-in git only where it holds one (a program more per call)
+  { const gits = new OwnPids(), held = join(base, "held"), HOLD = join(base, "hold.json"), HELD = join(base, "hold.pid"), stub = join(base, "git-held.ts"), web3 = project(desk.root, "second-site", "https://github.com/ann/second.git"); put(notesOf(web3), { "s.md": "s\n" }); list.push({ path: web3, name: "second-site" });
+    writeFileSync(stub, `const a = process.argv.slice(2), fs = require("node:fs"); \ntry { const h = JSON.parse(fs.readFileSync(${J(HOLD)}, "utf8")); if (a.includes(h.word) && a[1].includes(h.at || "website")) { fs.writeFileSync(${J(HELD)}, String(process.pid)); await Bun.sleep(3600_000); } } catch {}\nif (a.includes("push") && String(a.at(-1)).endsWith("p/ann--website") && !fs.existsSync(${J(held + ".open")})) { fs.writeFileSync(${J(held)}, String(process.pid)); await Bun.sleep(3600_000); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
+    let holding = false; const q = other("third", [process.execPath, stub], true, () => (PART === "work" ? holding : existsSync(HOLD))); // the stand-in git only where it holds one (a program more per call)
     const q0 = await q.call("on", { on: true, name: "Desk" }); await q.round(); const one = (n: string) => q.state().projects.find((x) => x.name === n)!;
     if (PART === "work") {
-    put(notesOf(web), { "next.md": "never sent\n" }); put(web3, { "agent/private/s.md": "s2\n" }); const t5 = tip("ann--website"), q1 = await q.call("project", { project: web, sync: true });
+    put(notesOf(web), { "next.md": "never sent\n" }); put(web3, { "agent/private/s.md": "s2\n" }); const t5 = tip("ann--website"); holding = true; const q1 = await q.call("project", { project: web, sync: true });
     const at = await until(() => existsSync(held)); let ticks = 0; const tick = setInterval(() => ticks++, 1); await Bun.sleep(50); clearInterval(tick); const pid = Number(read(held)); gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false }); await until(() => !q.state().running);
     const gone = pid > 0 && await until(() => !alive(pid));
     check("while git holds a round the server answers; a stop ends that project's work at once, with its git, and the other projects go on", q0.status === 200 && q1.status === 200 && at && ticks > 3 && during.running && q2.status === 200 && gone && one("website").state === "out" && tip("ann--website") === t5 && await until(() => there("ann--second", "s.md") === "s2"), `on ${q0.status} yes ${q1.status} stop ${q2.status} held ${at} ticks ${ticks} running-during ${during.running} git-ended ${gone} state ${one("website").state} tip-unchanged ${tip("ann--website") === t5} second ${there("ann--second", "s.md")} ${show({ j: q2.body })}`);
-    writeFileSync(held + ".open", ""); const q3 = await q.call("project", { project: web, sync: true }); const on = await until(() => there("ann--website", "next.md") === "never sent"); await q.round();
+    writeFileSync(held + ".open", ""); holding = false; const q3 = await q.call("project", { project: web, sync: true }); const on = await until(() => there("ann--website", "next.md") === "never sent"); await q.round();
     check("what an ended round left is taken up once it is started again", q3.status === 200 && on && one("website").state === "synced", J(one("website")));
-    await q.stop(); const all = [read(REC), ...answers, read(join(desk.store, "portal.json")), read(join(base, "third", "portal.json")), J(q.state()), desk.s.log(), pocket.s.log(), ...[web, web2, web3].map((p) => read(join(notesOf(p), ".git", "config"))), ...["Desk", "Pocket"].map((n) => read(join(base, n, "personal", "notes", "main", ".git", "config")))];
-    check("the token is in no program's arguments, no answer, no kept answer, no log and no repository's settings", read(REC).includes("push") && all.every((t) => !t.includes(TOKEN) && !t.includes(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"))), String(all.findIndex((t) => t.includes(TOKEN))));
+    await q.stop(); const argvs = trace!.end(), all = [...answers, read(join(desk.store, "portal.json")), read(join(base, "third", "portal.json")), J(q.state()), desk.s.log(), pocket.s.log(), ...[web, web2, web3].map((p) => read(join(notesOf(p), ".git", "config"))), ...["Desk", "Pocket"].map((n) => read(join(base, n, "personal", "notes", "main", ".git", "config")))];
+    check("the token is in no program's arguments, no answer, no kept answer, no log and no repository's settings", argvs.seen && argvs.of("push") > 0 && argvs.of("fetch") > 0 && [TOKEN, Buffer.from(`x-access-token:${TOKEN}`).toString("base64")].every((x) => !argvs.has(x) && all.every((t) => !t.includes(x))), `${argvs.seen} ${argvs.starts} ${argvs.of("push")} ${argvs.has(TOKEN)} ${all.findIndex((t) => t.includes(TOKEN))}`);
     } else {
     await q.call("project", { project: web, sync: true }); await q.round(); writeFileSync(held + ".open", "");
     // ---- a stop, off and the server's end stop the work on a note changed on both ----
