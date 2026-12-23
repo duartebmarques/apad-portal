@@ -2,17 +2,22 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-26
-A deleted private note is now always deleted on GitHub in the same sync.
+Syncing private notes asks much less of your computer, and several problems with deleted, linked and left-out notes are fixed.
+
+### Changed
+- **Syncing private notes does much less work.** When nothing has changed, a sync starts at most a third of the programs it started before; this counts most with many projects on a slow computer.
+- **The Private notes page says more exactly how things stand.** Its first line speaks of the last sync and tells you when files or folders are left out. Each project names what is left out, why, and what you can do. When a whole project waits because another device has a file of the same name as one that is left out here, its row says so and how to go on.
 
 ### Fixed
-- **A deleted private note could stay on GitHub for one more sync.** When a folder in a project's notes had become a note of the same name and another note was deleted before the next sync, that deletion was not sent, while the project showed as in sync. The next sync sent it. Both now go in one sync.
-- **Leaving out a folder of notes that were already sent stopped the project's sync.** Listing such a folder in the `.gitignore` of a project's notes ended every later sync of that project with a message from git. The project now goes on syncing: nothing more is sent from that folder, also not when you delete a file in it, and what was sent before stays on GitHub. The project's row on the Private notes page says how many files this concerns. To delete them everywhere, take the folder off the list, delete them and sync.
-- **A link in place of a folder of notes stopped the project's sync, or sent deletions.** When you moved such a folder elsewhere and left a link to it, the project stopped syncing, or, when nothing was behind the link any more, its notes were deleted on GitHub. A link is now left out: nothing behind it is read or sent, the project goes on syncing, and what was sent before stays on GitHub.
-- **A project's own git settings could still start a program in rare cases.** APAD switches off every program that a project's git settings name before it uses git there. It missed settings kept in a second file when the path to that file named a user (`~name/…`), went through a link and back, or had a doubled slash after `~`. These are now found, or APAD does not use git in that project.
-- **A change on another device to notes that this device leaves out stopped the project's sync.** When you had listed a folder in the `.gitignore` of a project's notes, or put a link in its place, and another device changed a note in it, nothing of that project synced any more. That change now stays on GitHub, your files here are not touched, and the rest syncs.
+- The first four below were in both releases with the Private notes page, v2026.12.23-55a1282 and v2026.12.23-b4fc102.
+- **A link in place of a folder could delete its notes on GitHub.** This happened if you had moved a folder of notes elsewhere, left a link to it, and the place the link led to was then gone. Your other devices deleted the notes too at their next sync. If the place was still there, the project stopped syncing and its row showed an error. Now nothing behind a link is read, sent or deleted, and the rest of the project syncs. Earlier versions of deleted notes stay in the history of your notes repository on GitHub.
+- **Deleting a note with an unreadable name could delete another note.** On Linux, a file name can hold characters that are not readable text. If such a note was deleted, it stayed on GitHub, and a note whose name looked the same was deleted there and on your other devices. APAD never sends such a file by itself, so this concerns you only if someone put one into the notes repository without APAD. If the other note is still on the device where you deleted the first, the next sync sends it again; earlier versions stay in the history on GitHub.
+- **Leaving out a folder of notes that were already sent stopped the project's sync.** If a folder was put on the list of what to leave out (the notes' `.gitignore` file) after its notes had been sent, the project's row showed an error and nothing of it synced. Now the rest syncs. Nothing you change or delete in that folder is sent, what another device changes there stays on GitHub, and your files here are not touched. A single file on that list that was already sent is still sent.
+- **A deleted note could stay on GitHub for one more sync.** This happened when a folder of notes had become a note of the same name before the same sync. The next sync deleted it, so there is nothing to repair.
+- **A project could, in rare cases, start a program of its own when APAD looked into it.** APAD switches off the programs that a project names in the settings of its version history. It missed them when they stood in a second file whose place was written in one of three unusual ways. This was in every release from v2026.11.28-6e79fc5 on. It takes a project set up that way, for example one you got from someone else; APAD cannot tell you afterwards whether it happened.
 
 ### After updating
-- Nothing to do.
+- Nothing to do, unless you had put a link in place of a folder of notes: then check that its notes are still there.
 
 ## APAD 2026-12-25
 Private notes need one yes, and then they work by themselves for every project; if you already had them on, this update also sends the notes of projects you had not said yes to, so to keep one out, stop it or turn private notes off before you update.

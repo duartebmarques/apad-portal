@@ -358,7 +358,7 @@ const LINE = "/agent/private/", hasLine = (f: string) => read(f).split(/\r?\n/).
 function keepOut(c: Ctx): { why: string; rules?: true } {
   const P = projectDir(c), pg = inProject(c); if (keptOut(pg, P)) return { why: "" };
   const f = excludeOf(pg, P);
-  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!hasLine(f)) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}${LINE}\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
+  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!hasLine(f)) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}${LINE}\n`); } catch (e) { return { why: `The setting that keeps the notes out of the project itself could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
   return keptOut(pg, P) ? { why: "" } : { why: "The project's own rules would take the notes into the project, so they cannot sync.", rules: true };
 }
 /** Set a project's notes folder up for a repository, the part on this computer: kept out of the project's git first, then
@@ -374,7 +374,7 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
   if (existsSync(join(M, ".git")) && !begun(M) && !ours(inMount(c), M)) return no(NOT_OURS);
   mkdirSync(M, { recursive: true });
   const out = keepOut(c); if (out.why) return no(out.why);
-  { const bad = makeRepo(c, M); if (bad !== null) return no(`Git could not make the notes folder a repository (${bad}).`); }
+  { const bad = makeRepo(c, M); if (bad !== null) return no(`The notes folder could not be set up (${bad}).`); }
   const r = await alone({ ...c, out: undefined }, `p/${o.id}`, starting({ ...c, out: undefined }), async () => {
     const s = starting({ ...c, out: undefined }), m = inMount(c), g = (...x: string[]) => runGit(m, M, x), stop = (text: string) => s.done(false, { trouble: { kind: "git", text } });
     if (refusedBy(m)) return stop("The notes folder's own git settings cannot be read in full.");
@@ -382,7 +382,7 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
     const was = g("config", "apad.notes-id").out.trim(), had = g("config", "apad.notes-repo").out.trim();
     if (was && was !== o.id) return stop("The notes folder already belongs to another project.");
     if (!was) { if (!ours(m, M) || g("rev-parse", "--verify", "--quiet", "HEAD").code === 0) return stop(NOT_OURS); g("symbolic-ref", "HEAD", `refs/heads/p/${o.id}`); }
-    const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`Git could not set up the notes folder (${x.why}).`); };
+    const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`The notes folder could not be set up (${x.why}).`); };
     for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
     if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
     if (g("remote", "get-url", "origin").code === 0) g("remote", "set-url", "origin", url); else g("remote", "add", "origin", url);
@@ -531,11 +531,11 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
     const o = off.get(f)!; let l = out.left.find((x) => x.kind === o.kind && x.path === o.path); if (!l) out.left.push(l = { path: o.path, why: o.kind === "link" ? "a link" : LISTED_WHY, kind: o.kind });
-    if (!l.elsewhere) { l.elsewhere = true; l.why += "; another device changed it, which is on GitHub and not taken over here"; }
+    if (!l.elsewhere) { l.elsewhere = true; l.why = `${l.why.replace(SENT_STAYS, "")}; another device added, changed or deleted it, which is on GitHub and not taken over here`; }
   }
   out.goneBytes = Buffer.concat(gone); return out;
 }
-const LISTED_WHY = "in a folder the notes' .gitignore lists; the version sent before stays on GitHub";
+const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `in a folder the notes' .gitignore lists${SENT_STAYS}`;
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */
 const linkAbove = (M: string) => { const is = new Map<string, boolean>(), at = (d: string) => { if (!is.has(d)) { let l = false; try { l = lstatSync(join(M, ...d.split("/"))).isSymbolicLink(); } catch {} is.set(d, l); } return is.get(d)!; }; return (rel: string) => dirsOf(rel).find(at) ?? ""; };

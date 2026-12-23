@@ -2449,13 +2449,14 @@
     const a = document.createElement("a"); a.href = notes.repo.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; a.className = `notes-a ${cls || ""}`.trim(); return nKey(a, "github");
   }
   const nIs = (n) => (n === 1 ? "is" : "are");
-  /** How the notes stand, in one line that is true for every project. */
+  /** How the notes stood at the last sync, in one line that is true for every project: another device may have sent more since. */
   function nLine() {
-    const all = notes.projects, inn = all.filter((p) => p.group === "in"), waits = inn.filter((p) => p.state === "waiting").length, same = inn.length - waits, out = all.length - inn.length, left = inn.reduce((n, p) => n + nLeftOut(p), 0);
+    const all = notes.projects, inn = all.filter((p) => p.group === "in"), waits = inn.filter((p) => p.state === "waiting").length, same = inn.length - waits, out = all.length - inn.length, fix = inn.reduce((n, p) => n + nLeftOut(p), 0), other = inn.some((p) => p.left.some((g) => !g.fix));
     if (!all.length) return ""; // the box below says it
-    if (!waits && !out && !left) return "All notes are the same here and on GitHub.";
+    const left = [fix ? `${nCount(fix, "file")} ${nIs(fix)} not sent.` : "", other ? `Some ${fix ? "other " : ""}files or folders are left out.` : "", waits || fix || other ? "The list of projects says why." : ""];
+    if (!waits && !out) return [`At the last sync, all notes ${fix || other ? "that sync " : ""}were the same here and on GitHub.`, ...left].filter(Boolean).join(" ");
     let named = false; const some = (n) => { const t = named ? `${n}` : nCount(n, "project"); named = true; return t; }; // "project" is said once
-    return [same ? `${some(same)} ${nIs(same)} in sync.` : "", waits ? `${some(waits)} ${waits === 1 ? "has" : "have"} changes waiting to be sent.` : "", out ? `${nCount(out, "project")} ${nIs(out)} not syncing on this machine.` : "", left ? `${nCount(left, "file")} ${nIs(left)} not sent; the list of projects says why.` : ""].filter(Boolean).join(" ");
+    return [same ? `At the last sync, ${some(same)} ${same === 1 ? "was" : "were"} in sync.` : "", waits ? `${some(waits)} ${nIs(waits)} still waiting to sync.` : "", out ? `${nCount(out, "project")} ${nIs(out)} not syncing on this machine.` : "", ...left].filter(Boolean).join(" ");
   }
   function nHead() {
     const t = notes.trouble, runs = notes.running || nUi.busy === "sync", line = nHalted() ? "" : runs ? "Syncing…" : t ? "" : nLine();
@@ -2473,9 +2474,10 @@
     const s = nEveryRow.lastChild, v = String(nUi.every ?? notes.every); if (s.value !== v) s.value = v;
     return nEveryRow;
   }
-  // files not sent: one folded line per reason, the names in it. A closed row counts only what the user can put right
+  // files not sent: one folded line per reason, the names in it. A closed row counts them by kind; only what the user can put right stands out
   const nLeftOut = (p) => p.left.reduce((n, g) => n + (g.fix ? g.count : 0), 0);
-  const nLeftLine = (p) => { const n = nLeftOut(p); return n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null; };
+  const N_LEFT = { listed: (n) => (n === 1 ? "1 file is in a left-out folder" : `${n} files are in left-out folders`), repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
+  const nLeftLine = (p) => { const n = nLeftOut(p); return [n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null, ...p.left.map((g) => (!g.fix && N_LEFT[g.kind] ? N_LEFT[g.kind](g.count) : null))]; };
   const nLeft = (p) => (p.left.length ? nEl("div", "notes-left", ...p.left.map((g) => { const k = `left:${p.project}:${g.kind}`;
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
   /** A folded part that a redraw leaves as the user has it. */
@@ -2486,7 +2488,7 @@
   function nProject(p) {
     const k = p.project, open = nUi.open === k, out = p.group === "out", l = nEl("li", "");
     const when = p.sent ? `sent ${artWhen(p.sent)}` : p.received ? `received ${artWhen(p.received)}` : "";
-    const meta = nMeta(nCount(p.notes, "note"), p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, out ? null : nLeftLine(p));
+    const meta = nMeta(nCount(p.notes, "note"), p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
     if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
     const chev = nEl("span", "notes-chev", open ? "▾" : "▸"); chev.setAttribute("aria-hidden", "true");
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
