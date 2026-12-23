@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSy
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { alive, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, tryLock, WIN } from "./os";
+import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
 import { maskUrls, redact } from "./redact";
@@ -159,13 +159,13 @@ async function cmdStart(a: string[]): Promise<number> {
 async function cmdStop(): Promise<number> {
   const r = await running();
   if (!r) { say("apad: not running"); return 0; }
-  const pid = r.pid;
+  const pid = r.pid, mark = bornMark(pid); // its number may be another program's once it has ended
   if (WIN) { // no SIGTERM on Windows: ask the server to stop itself (it ends its sessions cleanly)
     const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
     try { await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(limit(3000)) }); } catch {}
   } else try { process.kill(pid, "SIGTERM"); } catch {}
-  for (let i = 0; i < 70; i++) { if (!alive(pid)) { say(`apad: stopped (pid ${pid})`); return 0; } await Bun.sleep(100); }
-  killTree(pid, true); say(`apad: killed (pid ${pid} did not stop in 7s)`); return 1;
+  for (let i = 0; i < 70; i++) { if (!stillRuns(pid, mark)) { say(`apad: stopped (pid ${pid})`); return 0; } await Bun.sleep(100); }
+  killTree(pid, true, mark || undefined); say(`apad: killed (pid ${pid} did not stop in 7s)`); return 1;
 }
 
 async function cmdStatus(): Promise<number> {

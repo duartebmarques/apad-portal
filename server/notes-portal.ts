@@ -10,7 +10,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { killTree, replaceFile } from "./os";
+import { hasEnded, killTree, replaceFile } from "./os";
 import { NOTES_REPO } from "./github";
 import type { Facts, Left, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
@@ -109,7 +109,7 @@ class Worker {
   /** Nothing more to do: it ends by itself. */
   close() { this.dead = true; try { this.p?.stdin.end(); } catch {} }
   /** End it now, with every git it started. */
-  async kill() { this.dead = true; if (!this.p) return; if (this.p.exitCode === null) { try { killTree(this.p.pid, true); } catch {} try { this.p.kill("SIGKILL"); } catch {} } await this.p.exited; }
+  async kill() { this.dead = true; if (!this.p) return; if (!hasEnded(this.p)) { try { killTree(this.p.pid, true); } catch {} try { this.p.kill("SIGKILL"); } catch {} } await this.p.exited; }
 }
 
 export interface PortalOpts {

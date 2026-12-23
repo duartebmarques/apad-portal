@@ -56,6 +56,8 @@ export function bornMark(pid: number): string {
 /** Does the process `pid` with this mark still run? Numbers are handed out again, on Windows at once. Without a mark
  *  (written by an older version), or where none can be read now: any process with that number. */
 export const stillRuns = (pid: number, mark?: string): boolean => alive(pid) && (!mark || (bornMark(pid) || mark) === mark);
+/** For ending one: is it certainly that very process? Without a mark to compare, no: a stranger is never ended. */
+export const sameProcess = (pid: number, mark: string): boolean => !!mark && alive(pid) && bornMark(pid) === mark;
 
 /** Linux: the process runs server/main.ts and its working folder is `dir` (the server chdirs into its APAD
  *  folder, and /proc/<pid>/cwd follows a rename — QF-05). Windows: answered over HTTP by the caller. */
@@ -75,11 +77,15 @@ export function killAll(pid: number) {
   for (const p of all) { try { process.kill(p, "SIGKILL"); } catch {} }
 }
 
-/** End a process and everything it started. Windows has no process groups: taskkill /T walks the tree. */
-export function killTree(pid: number, force = false): void {
+/** End a process and everything it started. Windows has no process groups: taskkill /T walks the tree (by start times
+ *  too: it leaves a program alone whose dead starter had the number). Windows gives a number out again after about a
+ *  hundred starts, so what taskkill left is ended only while it is still the process `mark` (bornMark) names; a pid
+ *  read from a file or kept for a while comes with the mark taken then. */
+export function killTree(pid: number, force = false, mark = WIN ? bornMark(pid) : ""): void {
+  if (mark ? !sameProcess(pid, mark) : WIN && !alive(pid)) return;
   if (WIN) {
     try { Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", ...(force ? ["/F"] : [])], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any); } catch {}
-    if (force) try { process.kill(pid); } catch {}
+    if (force && sameProcess(pid, mark)) try { process.kill(pid); } catch {}
     return;
   }
   const s = force ? "SIGKILL" : "SIGTERM";
@@ -88,6 +94,9 @@ export function killTree(pid: number, force = false): void {
   // exits, and a signal would end the user's own browser (it then reports a crash and restores stale pages)
   for (const p of [pid, ...descendants(pid)]) { try { process.kill(p, s); } catch {} }
 }
+/** killTree for a program this process started, unless it has ended: its number may be another program's then. */
+export const hasEnded = (p: { exitCode: number | null; signalCode: unknown }): boolean => p.exitCode !== null || p.signalCode != null;
+export function killChild(p: { pid: number; exitCode: number | null; signalCode: unknown }): void { if (!hasEnded(p)) killTree(p.pid, true); }
 /** Linux: every live descendant of `pid` (from /proc parent links), deepest last. Windows: none (no /proc; killTree
  *  ends a tree with taskkill /T there). */
 export function descendants(pid: number): number[] {
@@ -119,8 +128,9 @@ export async function waitExit(pid: number, ms: number): Promise<boolean> {
  *  takes a noticeable moment each; a Stop with many sessions ran them one after another, synchronously). */
 export async function killTreeAsync(pid: number): Promise<void> {
   if (!WIN) { killTree(pid, true); return; }
+  const mark = bornMark(pid); if (!mark && !alive(pid)) return;
   try { await Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exited; } catch {}
-  try { process.kill(pid); } catch {}
+  if (sameProcess(pid, mark)) try { process.kill(pid); } catch {}
 }
 
 /** Atomic replace (write-temp-then-rename). Windows refuses the rename while another program (a reader,
@@ -345,7 +355,7 @@ export function askWindow(title: string, text: string, yes: string, no: string):
     if (WIN && !out.trim()) return "none" as const;
     return (WIN ? /^Yes/.test(out.trim()) : code === 0) ? "yes" as const : "no" as const;
   })();
-  return { answer, close: () => { try { if (WIN) killTree(p.pid, true); else p.kill(); } catch {} } };
+  return { answer, close: () => { try { if (WIN) killChild(p); else p.kill(); } catch {} } };
 }
 /** Linux: the window process ends with this one — a server killed outright (or crashed) never leaves a window for a
  *  dead server behind (D74). `close()` (TERM to the wrapper) ends the window too. Windows: the form watches itself. */
@@ -374,7 +384,7 @@ function spawnWindow(argv: string[], env: Record<string, string | undefined>, on
     if (buf.trim()) { last = buf.trim(); if (!closed) onLine(last); }
     return { last, code: await p.exited, ms: Date.now() - t0, err: await errText };
   })();
-  return { done, close: () => { closed = true; try { if (WIN) killTree(p.pid, true); else p.kill(); } catch {} } };
+  return { done, close: () => { closed = true; try { if (WIN) killChild(p); else p.kill(); } catch {} } };
 }
 
 /** D74 (D69 redesigned) The "APAD is running" window: ONE window for the server's whole life, which never opens

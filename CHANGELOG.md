@@ -11,6 +11,7 @@ Your projects' private notes can be the same on all your devices, session names 
 
 ### Fixed
 - **Names on a phone's start page.** The name of a closed session was cut off beside its two buttons; it now stands on its own line, with the buttons below.
+- **On Windows, stopping something in APAD could end another program.** On a busy computer, Windows can give the number of a program that has just ended to a new one; when APAD closed a session or ended a program that hung, it could then end that new one. It now makes sure it is still the same program.
 - On Windows 11 (24H2), Esc works again in a session whose command is a Git Bash program after the terminal changed its size.
 - **Private notes:** a note with square brackets in its name could take another note along when it was sent, also one that is held back because it looks like it holds a password. Names are now taken exactly as they are.
 

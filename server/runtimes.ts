@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
-import { BUN_NAME, bunAsset, killTree, runQuiet, samePath, tryLock, WIN } from "./os";
+import { BUN_NAME, bunAsset, killChild, runQuiet, samePath, tryLock, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
 export type Sys = "linux" | "windows";
@@ -193,7 +193,7 @@ export async function selfCheck(bin: string, dir = APAD_DIR): Promise<string | n
   let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try { p = Bun.spawn([bin, join(dir, "server", "runtimes.ts"), "selfcheck"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: dir, windowsHide: true } as any) as any; }
   catch (e) { return `it does not start on this computer (${(e as Error).message.split("\n")[0]})`; }
-  const t = setTimeout(() => killTree(p.pid, true), Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? 120000));
+  const t = setTimeout(() => killChild(p), Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? 120000));
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
   if (code === 0 && /apad-selfcheck: ok/.test(out)) return null;
   const last = (out + "\n" + err).split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
@@ -225,7 +225,7 @@ async function selfCheckMain(): Promise<number> {
     await Promise.race([srv.exited, Bun.sleep(8000)]);
     console.log(`apad-selfcheck: ok (Bun ${Bun.version})`); return 0;
   } catch (e) { return fail(`the check itself failed (${(e as Error).message.split("\n")[0]})`); }
-  finally { if (srv) killTree(srv.pid, true); await Bun.sleep(100); try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
+  finally { if (srv) killChild(srv); await Bun.sleep(100); try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
 }
 
 /** D79: `want` for this system into runtime/next/, self-checked. A failed check is remembered (that version is not tried again). */

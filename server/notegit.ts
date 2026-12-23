@@ -6,7 +6,7 @@ import { literalPaths } from "./gitsafe";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
-import { alive, bornMark, killTree, runQuiet, stillRuns, WIN } from "./os";
+import { alive, bornMark, killChild, runQuiet, stillRuns, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
@@ -52,7 +52,7 @@ export async function runGitNet(c: GitCtx, cwd: string, args: string[], o: { tok
     const now = Date.now();
     if (now - last >= stall) ended = `git ${args[0]} showed no progress for ${Math.round(stall / 1000)} s and was ended`;
     else if (now - t0 >= NET_MAX_MS) ended = `git ${args[0]} did not finish within ${NET_MAX_MS / 60000} minutes and was ended`;
-    if (ended) { clearInterval(tick); try { killTree(p.pid, true); } catch {} }
+    if (ended) { clearInterval(tick); try { killChild(p); } catch {} }
   }, Math.min(1000, stall / 4));
   await p.exited; clearInterval(tick);
   if (ended || p.signalCode) c.ended?.();

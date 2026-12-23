@@ -28,8 +28,8 @@ const T0 = performance.now();
 const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-import { CAP_MS, until } from "./wait";
-const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
+import { commandLine } from "./swap";
+import { alive, CAP_MS, OwnPids, until } from "./wait";
 const rnd = (n: number) => { const a = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; let s = ""; for (const b of crypto.getRandomValues(new Uint8Array(n))) s += a[b % a.length]; return s; };
 
 /** Writes outside PERSONAL/ that today's program still makes. Each one must still happen (else remove it here);
@@ -52,7 +52,7 @@ const fold = (s: string) => (WIN ? s.toLowerCase() : s);
 const notHomeExc = (rel: string) => HOME_EXC.some((p) => { const r = fold(rel), q = fold(p); return r === q || r.startsWith(q + "/") || (q === ".claude.json" && r.startsWith(q)); });
 const onTheWay = (rel: string) => HOME_EXC.some((p) => fold(p).startsWith(fold(rel) + "/"));
 
-const startedPids = new Set<number>();
+const startedPids = new OwnPids();
 const bases: string[] = [];
 const PLANT_LINE = /^installCheck\(\);$/m; // server/main.ts: right after the folder check, before anything else runs
 
@@ -246,9 +246,9 @@ for await (const _ of console) {}
       rt.every((n) => /^(bun|claude)(\.exe)?$|^versions\.json$/.test(n)) && lc.exitCode === 0 && !pbStatus && strays.length === 0, `runtime ${rt} | leak ${lc.stdout.toString().slice(-200)} | playbook status ${pbStatus.slice(0, 200)} | strays ${strays}`);
   } finally {
     unlock();
-    const p = pidNow(); if (p) startedPids.add(p);
-    const po = Number(read(join(C, "state", "apad.pid")).trim().split(/\s/)[0]) || 0; if (po) startedPids.add(po); // a server left on the old layout
-    for (const pid of startedPids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    const ours = (p: number) => { if (p && commandLine(p)?.includes("main.ts")) startedPids.add(p); }; ours(pidNow()); // a pid file may be an ended server's
+    const po = Number(read(join(C, "state", "apad.pid")).trim().split(/\s/)[0]) || 0; ours(po); // a server left on the old layout
+    startedPids.end();
     await Bun.sleep(300);
   }
 }

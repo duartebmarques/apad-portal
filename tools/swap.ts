@@ -209,14 +209,16 @@ export function reverse(apad: string, j: Journal) {
   }
 }
 
-function killTree(pid: number) {
-  if (!alive(pid)) return;
+/** End the server this swapper started, unless its number is another program's by now (Windows gives them out again at once). */
+function killTree(apad: string, pid: number) {
+  if (!pid || startedEnded() || !is({ pid, roles: ["server"], apad, of: `end ${Date.now()}`, since: Date.now() }, true)) return;
   if (WIN) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   else try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
 }
 /** Start the server as the restart does; true when it answers. A server that ends is a failure at once; one that
  *  is still starting is waited for up to 120 s, a hang guard: a slow computer or drive takes 30-45 s to load APAD
  *  (D83), and a shorter window rolled back an update that was fine. */
+let startedEnded = () => false; // has the server startServer() last started ended?
 let started = 0; // the pid of the server startServer() last saw answer
 export async function startServer(apad: string, j: Journal): Promise<boolean> {
   mkdirSync(j.stateDir, { recursive: true });
@@ -225,7 +227,7 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
   let pid = 0;
   try {
     const c = spawn(j.bun, [join(apad, "server", "main.ts"), ...j.argv, "--daemon"], { detached: true, stdio: ["ignore", fd, fd], windowsHide: true, cwd: apad, env: process.env });
-    c.on("error", () => {}); c.unref(); pid = c.pid ?? 0;
+    c.on("error", () => {}); c.unref(); startedEnded = () => c.exitCode !== null || c.signalCode !== null; pid = c.pid ?? 0;
   } finally { closeSync(fd); }
   const read = (f: string) => { try { return readFileSync(join(j.stateDir, f), "utf8").trim(); } catch { return ""; } };
   const until = Date.now() + (Number(process.env.APAD_TEST_SWAP_START_MS) || 8 * ASK_MS);
@@ -236,7 +238,7 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
     if (p !== pid || !u) continue;
     try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2000) }); if (r.ok && (await r.json() as any).pid === pid) { started = pid; return true; } } catch {}
   }
-  killTree(pid);
+  killTree(apad, pid);
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
   return false;
 }
@@ -511,7 +513,7 @@ async function finish(apad: string, j: Journal, fail: Fail): Promise<number> {
     catch (e) {
       if (step !== "done") { log(`${step}: ${(e as Error).message} (left for the next stage)`); testCut(step); continue; }
       j.state = "placed"; // not recorded as done: the new server goes, the previous version comes back
-      killTree(started); for (const f of ["apad.pid", "url"]) try { rmSync(join(j.stateDir, f), { force: true }); } catch {}
+      killTree(apad, started); for (const f of ["apad.pid", "url"]) try { rmSync(join(j.stateDir, f), { force: true }); } catch {}
       return fail(whyNot(j.fromVersion, e), { ...causeOf(e), detail: `The update could not be recorded as done (${said(e)}); the previous version is back.` });
     }
     testCut(step);
@@ -526,7 +528,7 @@ async function crashed(apad: string, e: unknown): Promise<number> {
   log(`stopped by an error: ${(e as Error)?.stack ?? e}`);
   try {
     const j = readJournal(apad); if (!j || !["swapping", "placed", "undoing"].includes(j.state)) return 1;
-    killTree(started); putBack(apad, j); // this process is its swapper: a start meanwhile waits for it
+    killTree(apad, started); putBack(apad, j); // this process is its swapper: a start meanwhile waits for it
     const k = readJournal(apad); if (!k) return 1;
     const c = causeOf(e); if (k.state === "rolledback") { k.error = whyNot(k.fromVersion, e); k.detail = `The update stopped with an error (${said(e)}); the previous version is back.`; } k.cause = c.cause; if (c.errno) k.errno = c.errno; saveJournal(apad, k);
     await startServer(apad, k);

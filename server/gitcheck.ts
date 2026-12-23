@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { gitEnv } from "./integrate";
 import { netRisk, repoGuard } from "./gitsafe";
 import { maskUrls, redact } from "./redact";
-import { killTreeAsync } from "./os";
+import { hasEnded, killTreeAsync } from "./os";
 import { key } from "./paths";
 
 export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy" | "unknown";
@@ -39,7 +39,7 @@ async function run(argv: string[], cwd: string, env: Record<string, string>, tim
     // R10-05: on the time limit the whole tree goes (git's transport helper keeps the pipes open otherwise, and
     // waiting for them would never end), and the answer does not wait for the pipes
     let t: Timer | undefined;
-    const late = new Promise<null>((res) => { t = setTimeout(() => { void killTreeAsync(p.pid); try { p.kill("SIGKILL"); } catch {} res(null); }, timeout); });
+    const late = new Promise<null>((res) => { t = setTimeout(() => { if (!hasEnded(p)) void killTreeAsync(p.pid); try { p.kill("SIGKILL"); } catch {} res(null); }, timeout); });
     const r = await Promise.race([Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]), late]);
     clearTimeout(t);
     if (r === null) return { code: 124, out: "", err: "", killed: true };

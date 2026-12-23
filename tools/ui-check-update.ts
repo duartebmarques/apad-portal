@@ -4,7 +4,8 @@
 //           restart, above any other notice and the Get started list, also in a page opened later, until OK.
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
-import { until } from "./wait";
+import { killTree } from "../server/os";
+import { OwnPids, until } from "./wait";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -38,7 +39,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     APAD_TEST_SWAP_LOCKFILE: lock, APAD_TEST_SWAP_RETRY_MS: "1500", APAD_CONFIG_POLL_MS: "300", GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh") };
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
   const pidNow = () => { try { return Number(readFileSync(join(state, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
-  const pages: Page[] = [], started = new Set<number>();
+  const pages: Page[] = [], started = new OwnPids();
   // the new version's server answers a moment before the swapper records the update as done: this one starts in that moment
   const swapping = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(upd(A), "swap.ts"), A], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
   const placed: Journal = { state: "placed", kind: "update", version: "2026-01-10 aaaaaaa", fromVersion: "2026-01-08 9999999", pid: 0, swapPid: swapping.pid, argv: [], bun: process.execPath, stateDir: state, steps: [], at: new Date().toISOString() };
@@ -148,7 +149,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     started.add(pidNow()); const sw = readJournal(A)?.swapPid ?? 0;
     await until(async () => !(sw && alive(sw))); // a finished swapper ends by itself
     started.add(pidNow());
-    for (const pid of started) if (pid) { if (process.platform === "win32") Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" }); else try { process.kill(pid, "SIGTERM"); } catch {} }
-    await until(async () => !([...started].some(alive)));
+    if (process.platform === "win32") for (const pid of started.running()) killTree(pid, true); else started.end("SIGTERM");
+    await until(async () => !started.running().length);
   }
 }

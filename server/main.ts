@@ -18,7 +18,7 @@ import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { parsePort, PortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
-import { addUserBin, askWindow, dirKey, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
+import { addUserBin, askWindow, dirKey, killChild, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
 import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
@@ -982,7 +982,7 @@ async function runCapture(argv: string[], timeout = limit(30000)) {
   // at the limit the whole tree ends (a child left holding the pipes would keep the reads open); timedOut says so on
   // every system (Windows reports a killed program as exit 1, not as a signal)
   let timedOut = false;
-  const t = setTimeout(() => { timedOut = true; try { killTree(p.pid, true); } catch { p.kill("SIGKILL"); } }, timeout);
+  const t = setTimeout(() => { timedOut = true; try { killChild(p); } catch { p.kill("SIGKILL"); } }, timeout);
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   clearTimeout(t);
   return { code, out, err, timedOut };

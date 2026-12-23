@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { notesFixture } from "./notes-fixture";
-import { until } from "./wait";
+import { alive, OwnPids, until } from "./wait";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
@@ -221,15 +221,15 @@ try {
   await ready();
   await desk.stop(); await pocket.stop();
   // ---- a round at work: the server goes on, and a no ends it at once ----
-  { const held = join(base, "held"), HOLD = join(base, "hold.json"), HELD = join(base, "hold.pid"), REC = join(base, "argv.jsonl"), stub = join(base, "git-held.ts"), web3 = project(desk.root, "second-site", "https://github.com/ann/second.git"); put(notesOf(web3), { "s.md": "s\n" }); list.push({ path: web3, name: "second-site" });
+  { const gits = new OwnPids(), held = join(base, "held"), HOLD = join(base, "hold.json"), HELD = join(base, "hold.pid"), REC = join(base, "argv.jsonl"), stub = join(base, "git-held.ts"), web3 = project(desk.root, "second-site", "https://github.com/ann/second.git"); put(notesOf(web3), { "s.md": "s\n" }); list.push({ path: web3, name: "second-site" });
     writeFileSync(stub, `const a = process.argv.slice(2), fs = require("node:fs"); fs.appendFileSync(${J(REC)}, JSON.stringify(a) + "\\n");\ntry { const h = JSON.parse(fs.readFileSync(${J(HOLD)}, "utf8")); if (a.includes(h.word) && a[1].includes("website")) { fs.writeFileSync(${J(HELD)}, String(process.pid)); await Bun.sleep(3600_000); } } catch {}\nif (a.includes("push") && String(a.at(-1)).endsWith("p/ann--website") && !fs.existsSync(${J(held + ".open")})) { fs.writeFileSync(${J(held)}, String(process.pid)); await Bun.sleep(3600_000); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
     const q = other("third", [process.execPath, stub], true, () => PART === "work" || existsSync(HOLD)); // "ends" uses the stand-in git only where it holds one (a program more per call)
     const q0 = await q.call("on", { on: true, name: "Desk" }); await q.round(); const one = (n: string) => q.state().projects.find((x) => x.name === n)!;
     for (const n of ["second-site"]) await q.call("project", { project: one(n).project, sync: true, id: one(n).id, repo: REPO }); await q.round();
     if (PART === "work") {
     put(notesOf(web), { "next.md": "never sent\n" }); put(web3, { "agent/private/s.md": "s2\n" }); const t5 = tip("ann--website"), q1 = await q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO });
-    const at = await until(() => existsSync(held)); let ticks = 0; const tick = setInterval(() => ticks++, 1); await Bun.sleep(50); clearInterval(tick); const during = q.state(), q2 = await q.call("project", { project: web, sync: false, id: one("website").id, repo: REPO }); await until(() => !q.state().running);
-    const pid = Number(read(held)), gone = await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+    const at = await until(() => existsSync(held)); let ticks = 0; const tick = setInterval(() => ticks++, 1); await Bun.sleep(50); clearInterval(tick); const pid = Number(read(held)); gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false, id: one("website").id, repo: REPO }); await until(() => !q.state().running);
+    const gone = pid > 0 && await until(() => !alive(pid));
     check("while git holds a round the server answers; a no ends that project's work at once, with its git, and the other projects go on", q0.status === 200 && q1.status === 200 && at && ticks > 3 && during.running && q2.status === 200 && gone && one("website").state === "out" && tip("ann--website") === t5 && await until(() => there("ann--second", "s.md") === "s2"), `${show({ j: q0.body })} ${show({ j: q1.body })} at ${at} ticks ${ticks} ${J(q2.body).slice(0, 300)} ${there("ann--second", "s.md")}`);
     writeFileSync(held + ".open", ""); const q3 = await q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO }); const on = await until(() => there("ann--website", "next.md") === "never sent"); await q.round();
     check("what an ended round left is taken up by the next yes", q3.status === 200 && on && one("website").state === "synced", J(one("website")));
@@ -240,20 +240,20 @@ try {
     // ---- a no, off and the server's stop hold for a choice too, waiting for its turn or at work ----
     await q.call("every", { minutes: 0 }); await pocket.start(); await synced(pocket); put(notesOf(web2), { "next.md": "tablet's\n" }); await synced(pocket); put(notesOf(web), { "next.md": "mine\n" }); await q.round();
     const V = () => q.versions(web, "next.md"), pick = (v: any): Promise<any> => !v.body.here ? Promise.resolve({ status: 0, body: v.body }) : q.call("choose", { project: web, note: "next.md", keep: "other", here: v.body.here.version, other: v.body.other.version }), yes = () => q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO }), noTo = () => q.call("project", { project: web, sync: false, id: one("website").id, repo: REPO });
-    const now = () => J([G(notesOf(web), "rev-parse", "HEAD").out, read(join(notesOf(web), "next.md")), read(join(notesOf(web), "later.md"))]), ended = (pid: number) => until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
-    const holdAt = (word: string) => { rmSync(HELD, { force: true }); writeFileSync(HOLD, J({ word })); }, isHeld = async () => { const ok = await until(() => read(HELD) !== ""); rmSync(HOLD, { force: true }); return ok; };
+    const now = () => J([G(notesOf(web), "rev-parse", "HEAD").out, read(join(notesOf(web), "next.md")), read(join(notesOf(web), "later.md"))]), ended = async (pid: number) => { const ok = pid > 0 && await until(() => !alive(pid)); gits.end(); return ok; };
+    const holdAt = (word: string) => { rmSync(HELD, { force: true }); writeFileSync(HOLD, J({ word })); }, isHeld = async () => { const ok = await until(() => read(HELD) !== ""); rmSync(HOLD, { force: true }); gits.add(Number(read(HELD))); return ok; };
     const acts: [string, () => Promise<unknown>, () => Promise<unknown>][] = [["no", noTo, yes], ["off", () => q.call("on", { on: false }), () => q.call("on", { on: true, name: "Desk" })], ["stop", async () => { const s = q.stop(); await q.end(); await s; }, async () => { q.resume(); }]];
     const queued: string[] = [], running: string[] = [];
     for (const [name, act, back] of acts) {
       await q.round(); const v: any = await V(); put(notesOf(web), { "later.md": `${name}\n` }); const s0 = now(); holdAt("fetch"); void q.round(); const at1 = await isHeld(), c1 = pick(v), v1 = V(); await act(); const [c2, v2]: any[] = await Promise.all([c1, v1]);
       if (!(v.status === 200 && at1 && c2.status !== 200 && v2.status !== 200 && now() === s0)) queued.push(`${name}: ${at1} ${J(v).slice(0, 200)} ${J(c2.body).slice(0, 200)} ${J(v2.body).slice(0, 200)} ${s0} ${now()}`);
-      await back(); await q.round(); const w: any = await V(), s1 = now(); holdAt("read-tree"); const c3 = pick(w); const at2 = await isHeld(), pid2 = Number(read(HELD)); await act(); const gone2 = await ended(pid2); if (!gone2 && pid2) process.kill(pid2, "SIGKILL"); const c4: any = await c3;
+      await back(); await q.round(); const w: any = await V(), s1 = now(); holdAt("read-tree"); const c3 = pick(w); const at2 = await isHeld(), pid2 = Number(read(HELD)); await act(); const gone2 = await ended(pid2); const c4: any = await c3;
       if (!(w.status === 200 && at2 && gone2 && c4.status !== 200 && now() === s1)) running.push(`${name}: ${at2} ${gone2} ${J(c4.body).slice(0, 200)} ${s1} ${now()}`);
       await back(); await q.round();
     }
     check("a choice, or a look at both versions, that waited for a sync does nothing in the notes folder after a no, after turning off or while the server stops", !queued.length, queued.join(" || "));
     check("a choice at work is ended at once by a no, by turning off and by the server's stop, with its git; the folder stays as it was", !running.length, running.join(" || "));
-    await noTo(); holdAt("--unset-all"); const y1 = yes(), at3 = await isHeld(), pid3 = Number(read(HELD)); await noTo(); const gone3 = await ended(pid3); if (!gone3 && pid3) process.kill(pid3, "SIGKILL"); const y2 = await y1;
+    await noTo(); holdAt("--unset-all"); const y1 = yes(), at3 = await isHeld(), pid3 = Number(read(HELD)); await noTo(); const gone3 = await ended(pid3); const y2 = await y1;
     check("a no while the yes before it still sets the folder up ends that too, and stands", at3 && gone3 && y2.status === 409 && one("website").state === "out" && G(notesOf(web), "config", "apad.notes-off").out === "1", `${at3} ${gone3} ${J(y2.body).slice(0, 200)} ${J(one("website"))}`);
     await yes(); await q.round(); await q.round(); { const f = join(base, "third", "portal.json"), k = JSON.parse(read(f)), l = k.results[web]; for (const x of ["choices", "undo", "open"]) delete l[x]; mkdirSync(join(base, "fourth")); writeFileSync(join(base, "fourth", "portal.json"), J(k)); }
     const old = other("fourth"); let g = ""; try { const s = await old.get(); g = s.projects.find((x) => x.name === "website")!.state; } catch (e) { g = String(e); }
