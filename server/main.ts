@@ -18,14 +18,15 @@ import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { parsePort, PortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
-import { addUserBin, askWindow, dirKey, killChild, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, WIN } from "./os";
+import { addUserBin, askWindow, bornMark, dirKey, killChild, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, stillRuns, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
 import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
-import { redact, tail4 } from "./redact";
+import { redact, startReason, tail4 } from "./redact";
 import { startKeeper } from "./runtimes";
+import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
 import * as updateCore from "./update-core";
 import { probeHud, readChoice, readHudJournal, hudDir, type HudProbe } from "./hud";
@@ -1649,6 +1650,7 @@ const serveOptions = {
 function wsFault(e: unknown, id: string) { const rec = fromError(e, "exception"); noteFault(rec, sessions.sessions.has(id) ? id : undefined); logFault("websocket handler failed", rec); }
 try {
   if (process.env.APAD_FAIL_START) fail("test: forced start failure (APAD_FAIL_START)");
+  for (const hold = testSwitch("APAD_TEST_START_HOLD"); hold && existsSync(hold);) Bun.sleepSync(50); // tests: a slow start, for as long as that file is there
   server = Bun.serve<ViewerData>(serveOptions);
 } catch (e) {
   const code = (e as any)?.code ?? "", msg = (e as Error).message ?? "";
@@ -1724,32 +1726,37 @@ async function shutdown(sig: string, restart = false) {
     // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
     // D60: the moved folder's state folder by the same rule as at start (where.fresh: PERSONAL/state, or an old root state/)
     const stateNow = () => (movedTo && movedTo !== "?" && !opt("--state") ? where.fresh(movedTo).state : STATE);
-    const log = join(stateNow(), "server.log");
+    const log = join(stateNow(), "server.log"), launchDir = opt("--state") ? "" : where.fresh(movedTo && movedTo !== "?" ? movedTo : APAD_DIR).launch;
+    if (launchDir) noteStart(launchDir, process.pid); // a double-click meanwhile waits for this restart (D130)
     try { writeFileSync(log, "", { flag: "a", mode: 0o600 }); chmodSync(log, 0o600); } catch {}
     // D79: a checked newer runtime waiting in runtime/next/ is taken at this restart (this server is on its way out);
     // one that does not even start is put back at once
     const RT = await import("./runtimes");
     let switched = movedTo ? null : RT.applyStaged();
-    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
+    if (switched) { let ok = false; try { ok = Bun.spawnSync([RT.RUNNING_BUN, "--version"], { stdout: "ignore", stderr: "ignore", timeout: startGuard(), windowsHide: true } as any).exitCode === 0; } catch {} if (!ok) { RT.rollback(APAD_DIR, "it does not start on this computer"); switched = null; } }
     const argv = [RT.RUNNING_BUN, join(APAD_DIR, "server", "main.ts"), ...args.filter((a) => a !== "--daemon" && a !== "--safe"), "--daemon"];
     const env = { ...process.env, ...(process.env.APAD_TEST_FAIL_NEXT ? { APAD_FAIL_START: "1" } : {}) };
     delete (env as any).APAD_TEST_FAIL_NEXT;
     if (movedTo) argv[1] = join(movedTo, "server", "main.ts"); // QF-05: restart from where the folder is now
     // own session / no console window, output appended to the log; NO umask: children keep the user's (QC-10)
-    spawnDetached(argv, log, env, movedTo || APAD_DIR);
-    for (let i = 0; i < (Number(process.env.APAD_RESTART_WAIT_MS) || limit(10000)) / 100; i++) {
-      await Bun.sleep(100);
-      const st = stateNow();
-      try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); if (pid && pid !== process.pid && existsSync(join(st, "url"))) process.exit(0); } catch {}
-    }
-    // the new server never came up: back on the old settings (sessions stay interrupted — resumable)
+    const logged = (() => { try { return statSync(log).size; } catch { return 0; } })();
+    const child = spawnDetached(argv, log, env, movedTo || APAD_DIR), mark = bornMark(child);
+    const up = () => { const st = stateNow(); try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return !!pid && pid !== process.pid && existsSync(join(st, "url")); } catch { return false; } };
+    const got = await awaitStart({ up, runs: () => stillRuns(child, mark) });
+    if (got === "up") { if (launchDir) endStart(launchDir); process.exit(0); }
+    if (got === "slow") { killTree(child, true, mark || undefined); for (let i = 0; i < 200 && stillRuns(child, mark); i++) await Bun.sleep(50); } // never two servers
+    let said = ""; if (got === "ended") try { said = startReason(readFileSync(log).subarray(logged).toString("utf8"), true); } catch {} // this server writes there too
+    // the new server did not come up: back on the old settings (sessions stay interrupted — resumable)
     // (D79: was it the runtime just switched to? Its self-check decides: failing → the previous one is back for good)
-    if (switched) { const c = await RT.selfCheck(join(RT.runtimeDir(), RT.fileOf(RT.THIS))); if (c && RT.rollback(APAD_DIR, c)) console.error(`apad: Bun ${switched.to} does not run APAD here (${c}); back on Bun ${switched.from || "the previous version"}`); }
+    // (one that only took too long says nothing about the runtime: the previous one is back, this one is not refused)
+    if (switched && got === "slow") RT.rollback(APAD_DIR, "", false);
+    else if (switched) { const c = await RT.selfCheck(join(RT.runtimeDir(), RT.fileOf(RT.THIS))); if (c && RT.rollback(APAD_DIR, c)) console.error(`apad: Bun ${switched.to} does not run APAD here (${c}); back on Bun ${switched.from || "the previous version"}`); }
     try {
       server = Bun.serve<ViewerData>({ ...serveOptions, port: BOUND_PORT });
       stopping = false; sessions.stopping = false; notes.resume(); runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
-      restartFailed = `The restart failed: the new server did not start (APAD menu → Show log has the details). APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
+      if (launchDir) endStart(launchDir);
+      restartFailed = `The restart failed: ${got === "slow" ? "the new server had not finished starting after 2 minutes, so it was stopped" : "the new server did not start"}.${said ? ` The last thing it said: ${said.replace(/\.$/, "")}.` : ""} APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
       console.error("apad: " + restartFailed);
       if (args.includes("--daemon")) statusWindow(); // D69: the window comes back with the server
       return;

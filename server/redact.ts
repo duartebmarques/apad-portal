@@ -23,5 +23,15 @@ export function redact(text: string, values: (string | null | undefined)[] = [])
 
 /** A user name and password inside an address (`https://user:pass@host`) never reach a log or a page. */
 export const maskUrls = (t: string) => String(t).replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/]+@/gi, "$1…@"); // up to the last `@` before the path: a password may hold one
+/** What a start that failed says about itself in its log: the server's own reason (its last FAIL line), else the error a
+ *  crash printed, else the last line (not when `others` write to that log too). One line, secrets masked; "" = it said nothing. */
+export function startReason(log: string, others = false): string {
+  const lines = String(log).replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const last = (re: RegExp) => lines.filter((l) => re.test(l)).pop();
+  const own = last(/FAIL —/)?.replace(/^.*?FAIL — /, "").replace(/ — fix the file, or run .*$/, "");
+  const line = own ?? last(/^(?:error|panic|[A-Z]\w*Error)\b[^:]*:/) ?? (others ? [] : lines).filter((l) => !/^(?:at |\d+ \||\^|Bun v\d)/.test(l)).pop() ?? "";
+  const safe = maskUrls(redact(line)).replace(/\btoken=[^\s&"']+/g, "token=…");
+  return safe.length > 300 ? `${safe.slice(0, 299)}…` : safe;
+}
 /** The last 4 characters of a secret, shown only when it has 12 or more (a shorter one would be shown nearly whole); else "". */
 export const tail4 = (v: string | null | undefined) => (v && v.length >= 12 ? v.slice(-4) : "");

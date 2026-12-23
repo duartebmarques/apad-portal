@@ -442,16 +442,24 @@ export function runningWindowArgv(title: string, text: string, stop: string, win
   if (Bun.which("zenity")) return ["zenity", "--info", `--title=${title}`, `--text=${text}`, `--ok-label=${stop}`];
   return null;
 }
+/** Windows: a tray balloon that disappears by itself; `stay` = what it waits for before its icon goes. */
+const balloon = (stay: string) => ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+  `Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, $env:APAD_MSG_TITLE, $env:APAD_MSG_TEXT, 'Info'); ${stay}; $n.Dispose()`];
+/** A notification the caller does not wait for (it goes on with its work at once). On Windows its icon goes after 8 s, or
+ *  as soon as `whileFile` is gone. Where no notification can be shown, nothing happens. */
+export function notifyAside(title: string, text: string, whileFile: string): void {
+  if (process.env.APAD_GUI_LOG || noOpen()) { notify(title, text); return; }
+  const argv = WIN ? balloon("for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $env:APAD_MSG_WHILE); $i++) { Start-Sleep -Milliseconds 200 }")
+    : Bun.which("notify-send") ? ["notify-send", "-a", "APAD", title, text]
+    : !hasDisplay() ? null : Bun.which("kdialog") ? ["kdialog", "--title", title, "--passivepopup", text, "8"] : Bun.which("zenity") ? ["zenity", "--notification", `--text=${title}: ${text}`] : null;
+  if (!argv) return;
+  try { Bun.spawn(argv, { env: { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title, APAD_MSG_WHILE: whileFile }, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any).unref(); } catch {}
+}
 /** A passive notification (no answer needed). */
 export function notify(title: string, text: string): boolean {
   if (process.env.APAD_GUI_LOG) { try { writeFileSync(process.env.APAD_GUI_LOG, JSON.stringify({ kind: "notify", title, text }) + "\n", { flag: "a" }); } catch {} return true; }
   if (noOpen()) { wouldOpen(`a notification: ${title} — ${text}`); return true; } // QJ-14
-  if (WIN) {
-    // a tray balloon that disappears by itself
-    return runQuiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-      "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, $env:APAD_MSG_TITLE, $env:APAD_MSG_TEXT, 'Info'); Start-Sleep 8; $n.Dispose()"],
-      15000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title }).ok;
-  }
+  if (WIN) return runQuiet(balloon("Start-Sleep 8"), 15000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title }).ok;
   if (!Bun.which("notify-send")) return false;
   return Bun.spawnSync(["notify-send", "-a", "APAD", title, text], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0;
 }

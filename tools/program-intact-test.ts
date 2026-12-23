@@ -65,6 +65,7 @@ async function runPass(mode: "unlocked" | "locked" | "plant") {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-intact-"))); bases.push(base);
   const C = join(base, "Tëst ü 日本", "APAD intact");
   const home = join(base, "home ü"), projects = join(base, "projects"), shims = join(base, "shims"), guiLog = join(base, "gui.log"), openLog = join(base, "open.log");
+  const dialogs = () => read(guiLog).split("\n").filter((l) => l && !/"kind":"notify","title":"APAD is starting"/.test(l)).join("\n"); // that note comes by itself when a start takes a few seconds (D130)
   const STATE = join(C, "PERSONAL", "state"), trace = join(base, "write-trace.tsv");
   const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
   let unlock = () => {};
@@ -146,7 +147,7 @@ for await (const _ of console) {}
     writeFileSync(guiLog, ""); writeFileSync(openLog, "");
     const l1 = run("open");
     const up = await until(() => read(openLog).includes("token="), 15000); started();
-    if (!plant) check(`${P}double-click: the portal starts and the browser opens on the login link, no dialog`, l1.code === 0 && up && !read(guiLog).trim(), `${l1.out.slice(-300)} ${read(guiLog)}`);
+    if (!plant) check(`${P}double-click: the portal starts and the browser opens on the login link, no dialog`, l1.code === 0 && up && !dialogs(), `${l1.out.slice(-300)} ${read(guiLog)}`);
     const same = (a: Buffer | null, b: Buffer) => !!a && a.equals(b);
     const backupsNow = existsSync(join(C, "PERSONAL", "backups")) ? readdirSync(join(C, "PERSONAL", "backups")) : [];
     if (!plant) check(`${P}migration: the old settings, saved screen and transcript are in PERSONAL/ byte for byte; the root holds no state/ and no settings; the loose settings copy is in PERSONAL/backups`,
@@ -166,7 +167,7 @@ for await (const _ of console) {}
         (WIN ? !tryA(join(C, "server", "main.ts")) && !tryA(join(C, "README.md")) : !tryW(join(C, "server", ".lock-probe")) && !tryW(join(C, ".lock-probe"))) && tryW(join(C, "PERSONAL", ".lock-probe"))); writeFileSync(openLog, ""); writeFileSync(guiLog, "");
       const l2 = run("open"), up2 = await until(() => read(openLog).includes("token="), 20000); started();
       // the start in the locked folder must work; when it does not, say why (launcher output, dialogs, the server log, refused writes)
-      check(`${P}double-click in the locked folder: the portal starts and the browser opens on the login link, no dialog`, l2.code === 0 && up2 && !read(guiLog).trim(),
+      check(`${P}double-click in the locked folder: the portal starts and the browser opens on the login link, no dialog`, l2.code === 0 && up2 && !dialogs(),
         `code ${l2.code} out ${l2.out.slice(-500)} | gui ${read(guiLog).slice(-400)} | log ${read(join(STATE, "server.log")).slice(-1500)} | trace ${read(trace).slice(-400)}`);
       if (!up2) throw new Error("the locked double-click did not start the portal (details in the check above)"); }
     const steps: [string, boolean, string][] = [];

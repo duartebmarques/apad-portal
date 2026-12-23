@@ -5,7 +5,7 @@
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
 import { killTree } from "../server/os";
-import { OwnPids, until } from "./wait";
+import { never, OwnPids, until } from "./wait";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -21,7 +21,7 @@ type Check = (name: string, ok: boolean, detail?: string) => void;
 const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
 
 export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
-  const { b, check, shot } = o, S = join(o.tmp, "update page"), A = join(S, "APAD"), B = join(S, "newer APAD"), home = join(S, "home"), claudecfg = join(S, "claudecfg"), root = join(S, "projects"), lock = join(S, "held.txt");
+  const { b, check, shot } = o, S = join(o.tmp, "update page"), A = join(S, "APAD"), B = join(S, "newer APAD"), home = join(S, "home"), claudecfg = join(S, "claudecfg"), root = join(S, "projects"), lock = join(S, "held.txt"), hold = join(S, "hold");
   for (const d of [home, root, join(S, "claudecfg"), join(root, "demo")]) mkdirSync(d, { recursive: true });
   for (const d of [A, B]) { const r = makeCopy(d, {}); if (!r.ok) { check("update page: the test's two APAD folders are made", false, r.error); return; } }
   const list = (d: string) => JSON.parse(readFileSync(join(d, MF), "utf8")), save = (d: string, m: unknown) => writeFileSync(join(d, MF), JSON.stringify(m, null, 1) + "\n");
@@ -36,7 +36,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const settings = `## Portal\n- port: ${testPort()}\n- access_token: ${["fake", "update", "page", "token", "0123456789abcdef"].join("-")}\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${join(S, "claudecfg")}\n`;
   writeFileSync(cfg, settings);
   const env: Record<string, string> = { ...process.env as any, APAD_TEST: "1", HOME: home, USERPROFILE: home, APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off",
-    APAD_TEST_SWAP_LOCKFILE: lock, APAD_TEST_SWAP_RETRY_MS: "1500", APAD_CONFIG_POLL_MS: "300", GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh") };
+    APAD_TEST_SWAP_LOCKFILE: lock, APAD_TEST_SWAP_RETRY_MS: "1500", APAD_CONFIG_POLL_MS: "300", APAD_TEST_START_HOLD: hold, GH_TELEMETRY: "false", GH_CONFIG_DIR: join(home, "gh") };
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
   const pidNow = () => { try { return Number(readFileSync(join(state, "apad.pid"), "utf8").trim().split(/\s/)[0]) || 0; } catch { return 0; } };
   const pages: Page[] = [], started = new OwnPids();
@@ -142,6 +142,13 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await h.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await h.waitFor(`document.getElementById('upd-failed').getClientRects().length`, 8000);
     const menuSays = await text(h, "upd-failed"), nav = await text(h, "nav-update"); await shot(h, "undo-half-way-menu"); saveJournal(A, ended);
     check("update page: an undo stopped half-way says so with what is in the way and what helps; after OK the update page still says it, without Retry", half && hn.text.includes(HALF) && hn.buttons?.join() === "OK" && hn.free === true && hid && menuSays === HALF, JSON.stringify({ half, hn, hid, menuSays, nav }));
+    // ---- Restart APAD on a slow computer: the page stays, and is loaded again only when a server answers (D130) ----
+    { const r = await open(), before = pidNow(); await r.ev(`window.__before=1`); writeFileSync(hold, "");
+    await r.ev(`document.getElementById('menu-restart').click()`); await r.waitFor(`document.getElementById('ask').open`, 8000); await r.click("#ask-yes");
+    const gone = await until(async () => !(await fetch(s.base + "/api/alive").then((x) => x.ok, () => false)));
+    const kept = await never(async () => (await r.ev(`window.__before===1`).catch(() => false)) !== true, 5000); // longer than the 2.5 s after which it was once loaded in any case
+    rmSync(hold); const again = await r.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!document.getElementById('apad-menu')`, 15000);
+    check("restart page: while the new server is slow to come up the page stays, never the browser's own error page; it is loaded again by itself when APAD answers", gone && kept && again && pidNow() !== before, JSON.stringify({ gone, kept, again, before, now: pidNow() })); }
   } catch (e) { check("update page: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     swapping.kill();

@@ -1198,7 +1198,10 @@
       topnote("Restarting…");
       if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
       const target = new URL(r.url);
-      setTimeout(() => { if (target.host !== location.host) location.href = target.href; else location.reload(); }, 2500);
+      // loaded again as soon as a server answers (a slow computer takes long to start one), never before: the browser's
+      // own error page would stay. Another address cannot be asked from this page: it is opened after a moment.
+      const back = async () => { if (await alivePid()) location.reload(); else setTimeout(back, 500); };
+      setTimeout(() => { if (target.host !== location.host) location.href = target.href; else back(); }, 2500);
     } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
   }
 

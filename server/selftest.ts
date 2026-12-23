@@ -1456,12 +1456,19 @@ async function qc() {
   await stopServer(a);
   // QC-01 fallback: the new server fails to come up → the old one takes its address back
   const p2 = port(), st2 = join(base, "st2");
-  const { s: b } = await startAt(`## Portal\n- port: ${p2}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st2, { APAD_TEST_FAIL_NEXT: "1", APAD_RESTART_WAIT_MS: "1200" });
+  const { s: b } = await startAt(`## Portal\n- port: ${p2}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, st2, { APAD_TEST_FAIL_NEXT: "1" });
   const HB = { authorization: `Bearer ${b.token}`, "content-type": "application/json" };
   const r2 = await fetch(`${b.base}/api/restart`, { method: "POST", headers: HB });
   let back: any = null;
   for (let i = 0; i < 900 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
-  check("restart whose new server fails: old server back on the old address, portal says so (QC-01)", r2.status === 200 && alive(b.proc.pid) && /restart failed/i.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
+  check("restart whose new server ends at once: old server back on the old address without waiting for the guard, portal says so with the server's own reason (QC-01, D130)", r2.status === 200 && alive(b.proc.pid) && /^The restart failed: the new server did not start\. The last thing it said: test: forced start failure \(APAD_FAIL_START\)\. APAD is running again/.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
+  { // D130 the one wait of every start, on a clock of its own
+    const { awaitStart } = await import("./startwait");
+    const go = async (upAt: number, endAt: number, step = 100) => { let t = 0, notes = 0, first = 0; const r = await awaitStart({ up: () => t >= upAt, runs: () => t < endAt, guard: 120_000, now: () => t, sleep: async () => { t += step; }, notice: () => { notes++; first ||= t; } }); return [r, t, notes, first].join(); };
+    const got = [await go(3000, 1e9), await go(119_000, 1e9), await go(1e9, 500), await go(1e9, 1e9), await go(200_000, 1e9, 60_000)];
+    check("waiting for a start: up as soon as it answers, however late before the guard; ended at once when its process is gone; the guard only for one that still runs; one note after 4 s; a computer that slept did not wait (D130)",
+      JSON.stringify(got) === JSON.stringify(["up,3000,0,0", "up,119000,1,4000", "ended,500,0,0", "slow,120000,1,4000", "up,240000,0,0"]), JSON.stringify(got));
+  }
   await stopServer(b);
 
   // QC-08: state copied from another folder → archived, fresh token, no adopted sessions

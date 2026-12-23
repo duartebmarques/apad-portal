@@ -1,6 +1,17 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-26
+APAD now waits for a slow start instead of reporting an error, and says why when a start really fails.
+
+### Fixed
+- **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits for as long as APAD is still coming up, tells you after a few seconds that it is starting, and then opens your browser. If it is not ready after 2 minutes, it says so and goes on starting; the next double-click waits for that same start.
+- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. The page now stays and comes back by itself when APAD answers.
+- **When APAD cannot start or restart, the message gives the reason** at once, without passwords or sign-in links.
+
+### After updating
+- Nothing to do.
+
 ## APAD 2026-12-25
 Private notes need one yes, and then they work by themselves for every project; if you already had them on, this update also sends the notes of projects you had not said yes to, so to keep one out, stop it or turn private notes off before you update.
 

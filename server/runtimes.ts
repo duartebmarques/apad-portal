@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
 import { BUN_NAME, bunAsset, killChild, runQuiet, samePath, tryLock, WIN } from "./os";
+import { awaitStart, startGuard } from "./startwait";
 import { limit, testSwitch } from "./testswitch";
 
 export type Sys = "linux" | "windows";
@@ -193,7 +194,7 @@ export async function selfCheck(bin: string, dir = APAD_DIR): Promise<string | n
   let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try { p = Bun.spawn([bin, join(dir, "server", "runtimes.ts"), "selfcheck"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: dir, windowsHide: true } as any) as any; }
   catch (e) { return `it does not start on this computer (${(e as Error).message.split("\n")[0]})`; }
-  const t = setTimeout(() => killChild(p), Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? 120000));
+  const t = setTimeout(() => killChild(p), Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? startGuard() + 60_000));
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
   if (code === 0 && /apad-selfcheck: ok/.test(out)) return null;
   const last = (out + "\n" + err).split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
@@ -217,7 +218,8 @@ async function selfCheckMain(): Promise<number> {
     const env: Record<string, string> = { ...process.env as any, APAD_RUNTIME_KEEP: "off", APAD_NO_FETCH: "1", APAD_HUD_AUTO: "off", APAD_NATIVE_USAGE: "off", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: join(tmp, "no-playbook") };
     srv = Bun.spawn([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", cfg, "--state", st, "--port", "0"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env, cwd: tmp, windowsHide: true } as any);
     const url = () => { try { return readFileSync(join(st, "url"), "utf8").trim(); } catch { return ""; } };
-    if (!(await until(() => !!url(), 45000))) return fail("the APAD server did not start on it");
+    const child = srv; // D130: a slow start is waited for; one that ends is a verdict at once
+    if (await awaitStart({ up: () => !!url(), runs: () => child.exitCode === null && child.signalCode === null }) !== "up") return fail("the APAD server did not start on it");
     const u = url(), base = u.replace(/\/?\?.*$/, ""), tk = decodeURIComponent(u.split("token=")[1] ?? "");
     let name = ""; try { name = ((await (await fetch(`${base}/api/info`, { headers: { "x-apad-token": tk }, signal: AbortSignal.timeout(limit(10000)) })).json()) as any).name; } catch {}
     if (name !== "APAD") return fail("the APAD server did not answer on it");
