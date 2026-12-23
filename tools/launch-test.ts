@@ -50,7 +50,8 @@ const launch = (dir = C, e: Record<string, string> = {}) => WIN ? run(["wscript.
 const cli = (dir: string, ...a: string[]) => WIN ? run(["cmd.exe", "/d", "/c", join(dir, "apad.cmd"), ...a]) : run(["bash", join(dir, "apad"), ...a]);
 const pidOf = (dir = C) => Number(read(join(stateOf(dir), "apad.pid")).trim().split(/\s/)[0]) || 0;
 // "APAD is starting" is no dialog: it comes by itself whenever a start takes a few seconds (a loaded computer), so only the checks about it look for it
-const startNotes = () => read(guiLog).split("\n").filter((l) => /"kind":"notify","title":"APAD is starting"/.test(l));
+const startNotes = () => read(guiLog).split("\n").filter((l) => /"kind":"notify","title":"APAD is starting","text":"This/.test(l));
+const ALREADY = "APAD is already starting. Your browser opens by itself when APAD is ready; there is no need to click again."; // the answer to one more double-click, on both systems
 const guiLines = () => read(guiLog).split("\n").filter((l) => l && !/"kind":"notify","title":"APAD is starting"/.test(l));
 /** A double-click this test does not wait for; D130: `hold` = the server it starts is held back while that file is there */
 const holdFile = join(base, "hold"), hold = { APAD_TEST_START_HOLD: holdFile };
@@ -184,22 +185,24 @@ try {
 
   // ---- D130 a slow start: waited for while its process runs, said once, never taken for a failed one ----
   { const launchDir = join(C, "PERSONAL", "launch"), fresh = () => { writeFileSync(guiLog, ""); writeFileSync(openLog, ""); }, stop = async () => { const p = pidOf(); cli(C, "stop"); await until(() => !alive(p), 8000); };
+    const left = () => readdirSync(launchDir); // nothing stays behind there after any ending: no lock, no start written down
     const noted = () => Number(read(join(launchDir, "starting")).split(" ")[0]) || 0;
     fresh(); writeFileSync(holdFile, "");
     const a = launchAside(C, hold);
     const told = await until(() => startNotes().length > 0 || a.ended()) && startNotes().length === 1, first = noted(); bgPids.add(first);
-    const waits = await never(() => a.ended(), 9000), quiet = guiLines().length === 0 && opened().length === 0; // longer than the 8 s after which a start once counted as failed
+    const l2 = launch(C, hold), answered = !a.ended() && read(guiLog).split(ALREADY).length === 2; // a second double-click ends with that answer while the first one still waits
+    const waits = await never(() => a.ended(), 9000), quiet = guiLines().every((l) => l.includes(ALREADY)) && opened().length === 0; // longer than the 8 s after which a start once counted as failed
     rmSync(holdFile); const codeA = await a.p.exited;
-    check("a slow start: after a few seconds one note that APAD is starting, no error while its server is still coming up; then the browser opens (D130)",
-      told && waits && quiet && codeA === 0 && opened().length === 1 && pidOf() === first && startNotes().length === 1 && guiLines().length === 0 && noted() === 0, JSON.stringify({ told, waits, quiet, codeA, opened: opened().length, first, pid: pidOf(), gui: read(guiLog) }));
+    check("a slow start: after a few seconds one note that APAD is starting, no error while its server is still coming up; then the browser opens; a second double-click meanwhile is told at once that APAD is already starting (D130)",
+      told && l2.code === 0 && answered && waits && quiet && codeA === 0 && opened().length === 1 && pidOf() === first && startNotes().length === 1 && left().length === 0, JSON.stringify({ told, answered, left: left(), waits, quiet, codeA, opened: opened().length, first, pid: pidOf(), gui: read(guiLog) }));
     await stop();
     // the guard ran out: true words, the start goes on, and the next double-click waits for that one instead of starting a second
     fresh(); writeFileSync(holdFile, "");
     const b = launch(C, { ...hold, APAD_TEST_START_GUARD_MS: "1" }), late = noted(), says = guiLines().join(" "); bgPids.add(late);
     const c = launchAside(C, hold), told2 = await until(() => startNotes().length > 0 || c.ended()) && !c.ended(), same = noted() === late && alive(late);
     rmSync(holdFile); const codeC = await c.p.exited;
-    check("a start that takes longer than the guard: the user reads that it goes on starting (not that it stopped); the next double-click waits for it and starts no second server (D130)",
-      b.code === 1 && late > 0 && /still starting/.test(says) && !/could not start|stopped/.test(says) && told2 && same && codeC === 0 && opened().length === 1 && pidOf() === late, JSON.stringify({ b, says, late, told2, same, codeC, opened: opened().length, pid: pidOf(), gui: read(guiLog) }));
+    check("a start that takes longer than the guard: the user reads that it is still trying (not that it stopped); the next double-click waits for it and starts no second server (D130)",
+      b.code === 1 && late > 0 && /APAD has been starting for 2 minutes and is not ready yet\. It is still trying\./.test(says) && !/could not start|stopped/.test(says) && left().length === 0 && told2 && same && codeC === 0 && opened().length === 1 && pidOf() === late, JSON.stringify({ b, says, late, told2, same, codeC, opened: opened().length, pid: pidOf(), gui: read(guiLog) }));
     // a restart: held back longer than the 10 s after which the old server once took over again
     const url0 = read(join(stateOf(C), "url")).trim(), b0 = url0.replace(/\/\?.*$/, ""), H = { "x-apad-token": decodeURIComponent(url0.split("token=")[1] ?? "") }; await stop();
     fresh(); launch(C, hold); const old = pidOf(); bgPids.add(old);
@@ -210,14 +213,40 @@ try {
     rmSync(holdFile); const codeD = await d.p.exited, now = await until(async () => { const p = await who(); return p && p !== old; }) ? await who() : 0; bgPids.add(now);
     const failed = await fetch(`${b0}/api/info`, { headers: H }).then(async (r) => (await r.json() as any).restartFailed).catch((e) => String(e));
     check("a slow restart: waited for while the new server is coming up, never called failed; a double-click meanwhile waits for it too and opens the one server (D130)",
-      rs === 200 && down && stays && told3 && codeD === 0 && now > 0 && pidOf() === now && failed === "" && opened().length === 1 && (opened()[0] ?? "").startsWith(b0 + "/") && await until(() => !alive(old)) && noted() === 0, JSON.stringify({ rs, down, stays, told3, codeD, old, now, pid: pidOf(), failed, opened: opened().length, gui: read(guiLog), log: read(join(stateOf(C), "server.log")).slice(-300) }));
+      left().length === 0 && rs === 200 && down && stays && told3 && codeD === 0 && now > 0 && pidOf() === now && failed === "" && opened().length === 1 && (opened()[0] ?? "").startsWith(b0 + "/") && await until(() => !alive(old)) && noted() === 0, JSON.stringify({ rs, down, stays, told3, codeD, old, now, pid: pidOf(), failed, opened: opened().length, gui: read(guiLog), log: read(join(stateOf(C), "server.log")).slice(-300) }));
     await stop();
+    // nobody waits any more when such a start ends: it takes its own note away, coming up or not
+    fresh(); writeFileSync(holdFile, ""); launch(C, { ...hold, APAD_TEST_START_GUARD_MS: "1" }); const e1 = noted(); bgPids.add(e1); rmSync(holdFile);
+    const cameUp = await until(() => !!read(join(stateOf(C), "url")).trim()) && await until(() => !left().length), upPid = pidOf(); await stop();
+    writeFileSync(holdFile, ""); launch(C, { ...hold, APAD_TEST_START_GUARD_MS: "1" }); const e2 = noted(); bgPids.add(e2);
+    const taken = Bun.serve({ port: PORT, hostname: "127.0.0.1", fetch: () => new Response("other program") }); rmSync(holdFile);
+    const endedSelf = await until(() => !alive(e2)); taken.stop(true);
+    check("a start nobody waits for any more leaves nothing behind in the launcher's folder, whether it comes up or ends (D130)", e1 > 0 && cameUp && upPid === e1 && e2 > 0 && endedSelf && left().length === 0, JSON.stringify({ e1, cameUp, upPid, e2, endedSelf, left: left() }));
+    // stop during a start: waited for, then stopped
+    fresh(); writeFileSync(holdFile, ""); const f = launchAside(C, hold); await until(() => noted() > 0); const fp = noted(); bgPids.add(fp);
+    const sp = Bun.spawn(WIN ? ["cmd.exe", "/d", "/c", join(C, "apad.cmd"), "stop"] : ["bash", join(C, "apad"), "stop"], { cwd: base, env: withPath(env, pathNoBun), stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
+    const early = await never(() => sp.exitCode !== null, 2000); rmSync(holdFile); const so = await new Response(sp.stdout as ReadableStream).text(), sc = await sp.exited; await f.p.exited;
+    check("stop during a start: it waits for the start and stops it, never \"not running\" while APAD then comes up", early && sc === 0 && /stopped \(pid/.test(so) && await until(() => !alive(fp)) && left().length === 0, JSON.stringify({ early, so, sc, left: left() }));
+    // a double-click while a restart still closes the sessions
+    { const closing = join(base, "closing"); fresh(); launch(C, { APAD_TEST_CLOSE_HOLD: closing }); const old = pidOf(); bgPids.add(old);
+      const url = read(join(stateOf(C), "url")).trim(), b1 = url.replace(/\/\?.*$/, ""), H1 = { "x-apad-token": decodeURIComponent(url.split("token=")[1] ?? "") }; writeFileSync(closing, "");
+      await fetch(`${b1}/api/restart`, { method: "POST", headers: H1 }); const gone = await until(async () => !(await fetch(`${b1}/api/alive`).then((r) => r.ok, () => false)));
+      fresh(); const g = launchAside(C), waited = await until(() => startNotes().length > 0 || g.ended()) && !g.ended() && opened().length === 0 && alive(old);
+      rmSync(closing); const code = await g.p.exited, now = pidOf(); bgPids.add(now);
+      check("a double-click while a restart is still closing the sessions waits for that restart: no dead address opened, no second server (D130)", gone && waited && code === 0 && opened().length === 1 && now > 0 && now !== old && await until(() => !alive(old)) && left().length === 0, JSON.stringify({ gone, waited, code, opened: opened(), old, now, left: left(), gui: read(guiLog) }));
+      await stop(); }
     // a server that ends at once: its own reason without waiting for the guard (120 s here: a wait would end in "still starting"), secrets masked
     const main = join(C, "server", "main.ts"), real = readFileSync(main), dies = (body: string) => { writeFileSync(main, body); fresh(); const r = launch(); return { r, says: guiLines().join(" ") }; };
-    const x = dies('console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 cannot be used");process.exit(2);\n'), y = dies('console.log("reading the settings");\nthrow new TypeError("test: broken for http://127.0.0.1/?token=fake-2");\n'), z = dies("process.exit(3);\n");
-    writeFileSync(main, real); fresh();
+    const x = dies(`console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 cannot be used, password=fake-3 {\\"api_key\\":\\"fake-4\\"} Bearer fake-5-bearer and " + ${JSON.stringify(read(join(stateOf(C), "token")).trim())});process.exit(2);\n`), y = dies('console.log("reading the settings");\nthrow new TypeError("test: broken for http://127.0.0.1/?token=fake-2");\n'), z = dies("process.exit(3);\n");
+    const known = read(join(stateOf(C), "token")).trim();
+    // a launcher that has given up and only shows its message: the next double-click is served, not told to wait for it
+    const msg = join(base, "message"); writeFileSync(msg, ""); writeFileSync(main, "process.exit(3);\n"); fresh();
+    const h = launchAside(C, { APAD_TEST_GUI_HOLD: msg }), shows = await until(() => guiLines().length > 0 || h.ended()) && !h.ended();
+    writeFileSync(main, real); const k = launch(), served = !h.ended() && opened().length === 1 && !read(guiLog).includes(ALREADY); bgPids.add(pidOf()); rmSync(msg); const hc2 = await h.p.exited;
+    check("a double-click while an earlier one only shows its message: APAD starts and opens, it is not told that APAD is already starting (D130)", shows && k.code === 0 && served && hc2 === 1 && left().length === 0, JSON.stringify({ shows, k, served, hc2, left: left(), gui: read(guiLog) }));
+    await stop(); fresh();
     check("a server that ends at once: the reason it gave is shown at once, also a crash's error, secrets masked; one that said nothing is said to have given no reason (D130)",
-      [x, y, z].every((q) => q.r.code === 1 && /could not start/.test(q.says) && !/still starting|fakepw|fake-\d/.test(q.says)) && /the fake address http:\/\/…@127\.0\.0\.1\/\?token=… cannot be used/.test(x.says) && /TypeError: test: broken for/.test(y.says) && /gave no reason/.test(z.says) && opened().length === 0, JSON.stringify([x, y, z].map((q) => [q.r.code, q.says])));
+      [x, y, z].every((q) => q.r.code === 1 && /could not start/.test(q.says) && !/still starting|fakepw|fake-\d/.test(q.says) && !q.says.includes(known)) && known.length > 20 && /It left this message:\\ntest: .*\\nDouble-click APAD again\. If it stops again, restart the computer and try once more\./.test(x.says) && /the fake address http:\/\/…@127\.0\.0\.1\/\?token=… cannot be used/.test(x.says) && /TypeError: test: broken for/.test(y.says) && /gave no reason\. Double-click APAD again\..* copy the whole APAD folder/.test(z.says) && left().length === 0 && opened().length === 0, JSON.stringify([x, y, z].map((q) => [q.r.code, q.says])));
     lap("slow start");
   }
 
@@ -307,6 +336,14 @@ try {
       up2 && waited && !vB.rejected && vB[BUN_NAME] === "9.9.9" && statSync(join(rt, "previous", BUN_NAME)).size === size0 && jv("previous")[BUN_NAME] === Bun.version && !existsSync(join(rt, "next", BUN_NAME)) && /this folder's own/.test(h2?.results?.find((x: any) => x.name === "bun")?.detail ?? "") && h2?.runtime?.previous?.includes(Bun.version),
       JSON.stringify({ up2, waited, vB, prev: jv("previous"), rt: h2?.runtime }));
     cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
+    // D130: the first start on a new runtime is not up at the guard: the previous one takes over within that one wait, and the new one is not refused for it
+    mkdirSync(join(rt, "next"), { recursive: true }); cpSync(join(rt, BUN_NAME), join(rt, "next", BUN_NAME)); writeFileSync(join(rt, "next", "versions.json"), JSON.stringify({ [BUN_NAME]: "9.9.8", checked: BUN_NAME }));
+    writeFileSync(guiLog, ""); writeFileSync(openLog, ""); writeFileSync(holdFile, "");
+    const gl = launch(C, { APAD_RUNTIME_KEEP: "off", ...hold, APAD_TEST_START_GUARD_MS: "5000" }), notes = startNotes().length, vG = jv(), going = Number(read(join(C, "PERSONAL", "launch", "starting")).split(" ")[0]) || 0, lives = alive(going), told5 = guiLines(); bgPids.add(going);
+    const nx = launchAside(C, { APAD_RUNTIME_KEEP: "off" }); await until(() => startNotes().length > notes || nx.ended()); rmSync(holdFile); const nc = await nx.p.exited;
+    check("runtime upgrade (D79, D130): a first start on a new runtime that is still not up at the limit: one notice, one wait, the start goes on on the one before, and the new version is not refused; the next double-click opens it",
+      gl.code === 1 && notes === 1 && told5.length === 1 && /still trying/.test(told5[0]) && vG[BUN_NAME] === "9.9.9" && !vG.rejected && going > 0 && lives && nc === 0 && opened().length === 1 && pidOf() === going && !existsSync(join(C, "PERSONAL", "launch", "starting")), JSON.stringify({ gl, notes, told5, vG, going, lives, nc, pid: pidOf(), opened: opened().length }));
+    cli(C, "stop"); await until(() => !alive(going), 8000);
     // a staged runtime that cannot start at all (planted): the launcher puts the previous one back at once and APAD starts
     mkdirSync(join(rt, "next"), { recursive: true }); writeFileSync(join(rt, "next", BUN_NAME), fakeBin("broken")); if (!WIN) require("node:fs").chmodSync(join(rt, "next", BUN_NAME), 0o755);
     writeFileSync(join(rt, "next", "versions.json"), JSON.stringify({ [BUN_NAME]: "9.9.7", checked: BUN_NAME }));
@@ -452,8 +489,12 @@ try {
     await until(() => !!commandLine(first.pid)?.includes("cli.ts"), 20000);
     writeFileSync(guiLog, ""); writeFileSync(openLog, "");
     const l = launch(), still = first.exitCode === null; // the first start never ends by itself: an answer is one that did not wait for it
-    first.kill();
-    check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && /already starting/.test(read(guiLog)) && opened().length === 0 && still, `${l.code} ${read(guiLog)} ${opened()}`);
+    // the same process, once it only shows its message (`told` names it): the double-click starts APAD
+    writeFileSync(join(C, "PERSONAL", "launch", "told"), String(first.pid)); const said = read(guiLog); writeFileSync(guiLog, "");
+    const l3 = launch(), opens = opened().length === 1 && !read(guiLog).includes(ALREADY); bgPids.add(pidOf()); rmSync(join(C, "PERSONAL", "launch", "told"), { force: true });
+    first.kill(); cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
+    check("a double-click while an earlier one only shows its message starts and opens APAD (Windows starter, D130)", l3.code === 0 && opens, `${l3.code} ${read(guiLog)} ${opened()}`);
+    check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && said.includes(ALREADY) && still, `${l.code} ${said}`);
   }
 
   // ---- D74 the "APAD is running" window: one window, never back after a click, never a tab by itself ----

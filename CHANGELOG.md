@@ -2,12 +2,12 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-26
-APAD now waits for a slow start instead of reporting an error, and says why when a start really fails.
+APAD now waits for a slow start instead of reporting an error, and when a start really fails it tells you the reason if there is one.
 
 ### Fixed
-- **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits for as long as APAD is still coming up, tells you after a few seconds that it is starting, and then opens your browser. If it is not ready after 2 minutes, it says so and goes on starting; the next double-click waits for that same start.
-- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. The page now stays and comes back by itself when APAD answers.
-- **When APAD cannot start or restart, or an update does not go in because the new version does not start, the message gives the reason** at once, without passwords or sign-in links.
+- **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits up to 2 minutes, tells you after a few seconds that APAD is starting, and then opens your browser. If APAD is not ready by then, it says so and goes on starting; the next double-click waits for that same start.
+- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. The page now stays and comes back by itself when APAD answers. If the restart changes APAD's address, you may still need to load the page again.
+- **A failed start says why.** When APAD cannot start or restart, or an update does not go in because the new version does not start, the message includes the reason when there is one, with passwords and sign-in links hidden.
 
 ### After updating
 - Nothing to do.

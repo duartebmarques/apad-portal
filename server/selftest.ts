@@ -1461,15 +1461,28 @@ async function qc() {
   const r2 = await fetch(`${b.base}/api/restart`, { method: "POST", headers: HB });
   let back: any = null;
   for (let i = 0; i < 900 && !back?.restartFailed; i++) { await Bun.sleep(100); back = await fetch(`${b.base}/api/info`, { headers: HB }).then((r) => r.json()).catch(() => null); }
-  check("restart whose new server ends at once: old server back on the old address without waiting for the guard, portal says so with the server's own reason (QC-01, D130)", r2.status === 200 && alive(b.proc.pid) && /^The restart failed: the new server did not start\. The last thing it said: test: forced start failure \(APAD_FAIL_START\)\. APAD is running again/.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
+  check("restart whose new server ends at once: old server back on the old address without waiting for the guard, portal says so with the server's own reason (QC-01, D130)", r2.status === 200 && alive(b.proc.pid) && /^APAD could not restart\. It left this message:\ntest: forced start failure \(APAD_FAIL_START\)\nAPAD is running again/.test(back?.restartFailed ?? ""), JSON.stringify(back?.restartFailed));
   { // D130 the guard of a restart: a new server that never gets ready is ended, and the old one says that it was slow, not that it stopped
     const hold = join(base, "hold"), { s: g } = await startAt(`## Portal\n- port: ${port()}\n## Projects\n- root: ${root}\n## Claude\n- command: bash ${script}\n`, join(base, "st2g"), { APAD_TEST_START_HOLD: hold, APAD_TEST_START_GUARD_MS: "1" });
-    const HG = { authorization: `Bearer ${g.token}` }; writeFileSync(hold, "");
+    const HG = { authorization: `Bearer ${g.token}` }, log = () => readFileSync(join(base, "st2g", "server.log"), "utf8"), next = new OwnPids(); writeFileSync(hold, "");
     await fetch(`${g.base}/api/restart`, { method: "POST", headers: HG }); let said = "";
     await until(async () => { said = (await (await fetch(`${g.base}/api/info`, { headers: HG })).json() as any).restartFailed; return !!said; });
-    rmSync(hold); const one = await never(() => /already in use/.test(readFileSync(join(base, "st2g", "server.log"), "utf8")), 3000); // a new server left behind would now ask for the address
-    check("restart whose new server is not ready at the guard: it is ended, the old server is back and says that it had not finished starting (D130)", one && /^The restart failed: the new server had not finished starting after 2 minutes, so it was stopped\. APAD is running again/.test(said), JSON.stringify({ one, said }));
+    const pid = Number(/the new server is process (\d+)/.exec(log())?.[1] ?? 0); next.add(pid); // still held: only the old server ends it
+    const one = pid > 0 && await until(() => !next.running().length); rmSync(hold);
+    check("restart whose new server is not ready at the guard: it is ended, the old server is back and says that it was not ready (D130)", one && /^APAD could not restart: it was still not ready after 2 minutes, so this attempt was stopped\. APAD is running again/.test(said), JSON.stringify({ pid, one, said }));
     await stopServer(g);
+  }
+  { // D130 what a person reads of a log: whatever is named or marked as a secret is hidden, a plain sentence about one is not
+    const { maskShown, startReason } = await import("./redact"), P = "PLANT", hidden = [`access_token: ${P}-kv`, `password=${P}-1`, `passwd: ${P}`, `sk-ant-oat01-${P}`, `Authorization: Bearer ${P}-b`, `-H 'Authorization: Basic ${P}='`, `Bearer ${P}-bearer`, `ANTHROPIC_API_KEY=${P}-env`, `GH_TOKEN=${P}`, `MY_KEY='${P} a'`,
+      `{"token":"${P} json","why":"kept"}`, `{\\"secret\\":\\"${P} x\\",\\"why\\":\\"kept\\"}`, `{ accessToken: "${P}", x: 1 }`, `clientSecret => ${P}`, `x-api-key: ${P}`, `password: 'it\\'s ${P}'`, `--password ${P} kept`, `ghp_${P}`, `github_pat_${P}`,
+      `http://127.0.0.1:1/?token=${P}&x=kept`, `https://host.example/login?code=${P}&state=${P}`, `%3Ftoken%3D${P}`, `https://u:${P}@host.example/kept`, `https://u:a/${P}@host.example/kept`, `https://${P}@host.example`, `u:${P}@host.example`, `the value ${P}-known alone`];
+    const plain = ["the token is missing", "Unexpected token '<', \"<html>\" is not valid JSON", "SyntaxError: Unexpected token: }", "token: not set", "tokens=12", "access_token is only 5 characters long", "the password must have 8 characters", "the bearer token expired", "bearer of bad news", "open /a/token: permission denied",
+      "cannot listen on 192.168.1.20: no such address on this computer", "git@github.com:org/repo.git", "http://127.0.0.1:7717/a@b", "key=5 monkey=5 keyboard: us", "at 12:30 me@host.example"];
+    const show = (l: string) => startReason(`apad: FAIL — ${l}\n`, false, [`${P}-known`]), leaks = hidden.filter((l) => show(l).includes(P) || !show(l).includes("…") || (l.includes("kept") && !show(l).includes("kept"))), eaten = plain.filter((l) => show(l) !== l || maskShown(l) !== l);
+    check("text of a log shown to a person: passwords, keys, tokens, sign-in links and known values are hidden in every form, a sentence about a token stays readable (D130)", !leaks.length && !eaten.length, JSON.stringify({ leaks: leaks.map((l) => [l, show(l)]), eaten: eaten.map((l) => [l, show(l)]) }));
+    // … and in a Linux dialog it is text, never markup: what each tool is handed (sticktest runs both ends with stand-ins)
+    const { dialogArgv } = await import("./os"), odd = "SyntaxError: <b>x</b> & C:\\new\nline 2", box = (tool: "kdialog" | "zenity") => dialogArgv(tool, "error", "T", odd).pop();
+    check("a line of a log in a Linux dialog is shown as it is written, never read as markup or an escape (D130)", box("kdialog") === "<qt>SyntaxError: &lt;b&gt;x&lt;/b&gt; &amp; C:\\\\new<br>line 2</qt>" && box("zenity") === "--text=SyntaxError: &lt;b&gt;x&lt;/b&gt; &amp; C:\\\\new\nline 2", `${box("kdialog")} | ${box("zenity")}`);
   }
   { // D130 the one wait of every start, on a clock of its own
     const { awaitStart } = await import("./startwait");

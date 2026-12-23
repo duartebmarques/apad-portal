@@ -52,17 +52,21 @@ Function CanWrite()
   On Error GoTo 0
 End Function
 
-' Another double-click of this folder is still starting APAD: say so instead of starting it once more
+' Another double-click of this folder is still starting APAD: say so instead of starting it once more. One that has given
+' up and only shows its message starts nothing any more: server\cli.ts writes its process number into the file `told`
 Function AlreadyStarting()
-  Dim procs, p, c, key
+  Dim procs, p, c, key, told
   AlreadyStarting = False
   key = LCase(dir & "\server\cli.ts")
+  told = ""
   On Error Resume Next
-  Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT CommandLine FROM Win32_Process WHERE Name = 'bun.exe'")
+  told = Trim(fso.OpenTextFile(dir & "\PERSONAL\launch\told", 1).ReadAll)
+  Err.Clear
+  Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'bun.exe'")
   If Err.Number <> 0 Then Exit Function
   For Each p In procs
     c = LCase(p.CommandLine & "")
-    If InStr(c, key) > 0 And (InStr(c, "cli.ts"" open") > 0 Or InStr(c, "cli.ts open") > 0) Then AlreadyStarting = True : Exit Function
+    If CStr(p.ProcessId) <> told And InStr(c, key) > 0 And (InStr(c, "cli.ts"" open") > 0 Or InStr(c, "cli.ts open") > 0) Then AlreadyStarting = True : Exit Function
   Next
 End Function
 
@@ -72,7 +76,7 @@ If Not CanWrite() Then
   WScript.Quit 1
 End If
 If AlreadyStarting() Then
-  Tell "info", "APAD is starting", "APAD is already starting. Your browser opens by itself when it is ready; there is no need to click again.", 8
+  Tell "info", "APAD is starting", "APAD is already starting. Your browser opens by itself when APAD is ready; there is no need to click again.", 8
   WScript.Quit 0
 End If
 

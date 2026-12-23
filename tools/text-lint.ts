@@ -42,7 +42,7 @@ add("APAD.config.example.md", readFileSync(join(APAD_DIR, "APAD.config.example.m
 // launcher messages shown graphically (gui …) in tools/open.sh
 add("tools/open.sh", readFileSync(join(APAD_DIR, "tools", "open.sh"), "utf8").split("\n").filter((l) => /gui (info|error|question)|notify-send|why=/.test(l)).join("\n"));
 // R11: the launcher's messages on both systems (server/cli.ts), the Windows bootstrap and launchers
-add("server/cli.ts", readFileSync(join(APAD_DIR, "server", "cli.ts"), "utf8").split("\n").filter((l) => /gui\(|notify\(|notifyAside\(|why = /.test(l)).join("\n"));
+add("server/cli.ts", readFileSync(join(APAD_DIR, "server", "cli.ts"), "utf8").split("\n").filter((l) => /box\(|notify\(|notifyAside[()]|why = |\? `APAD stopped|: "APAD stopped/.test(l)).join("\n"));
 add("tools/bootstrap-bun.ps1", readFileSync(join(APAD_DIR, "tools", "bootstrap-bun.ps1"), "utf8").split("\n").filter((l) => /Box /.test(l)).join("\n"));
 for (const f of SERVER_FILES) add(f, readFileSync(join(APAD_DIR, f), "utf8").split("\n").map((l) => (isServerUserText(l) ? l : "")).join("\n"));
 

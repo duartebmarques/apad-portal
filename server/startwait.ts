@@ -26,10 +26,12 @@ export async function awaitStart(o: StartWait): Promise<Started> {
 
 // A start under way is written down in the launcher's own folder (file `starting`: the process and its mark), so a
 // double-click that finds no server yet waits for that one and never starts a second. During a restart it names the old
-// server: that one runs until the new one answers, or answers again itself.
+// server: that one runs until the new one answers, or answers again itself. Whoever sees the start end takes it away: the
+// launcher or the old server that waits, and the new server itself once it serves or ends (nobody may be waiting any more).
 export const startFile = (launch: string) => join(launch, "starting");
 export function noteStart(launch: string, pid: number): void { try { mkdirSync(launch, { recursive: true, mode: 0o700 }); writeFileSync(startFile(launch), `${pid} ${bornMark(pid)}\n`, { mode: 0o600 }); } catch {} }
-export function endStart(launch: string): void { try { rmSync(startFile(launch), { force: true }); } catch {} }
+/** `pid`: only when it names that process. */
+export function endStart(launch: string, pid = 0): void { try { if (!pid || Number(readFileSync(startFile(launch), "utf8").split(" ")[0]) === pid) rmSync(startFile(launch), { force: true }); } catch {} }
 /** The start under way in the APAD folder `dir`, or null. */
 export function startUnderWay(launch: string, dir: string): { pid: number; mark: string } | null {
   let t = ""; try { t = readFileSync(startFile(launch), "utf8").trim(); } catch { return null; }

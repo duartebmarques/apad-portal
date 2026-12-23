@@ -182,6 +182,7 @@ body.keys-on #keys { display: flex; }
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--sel); border: 1px solid var(--field);
   border-radius: 6px; padding: 6px 10px; font-size: 12px; }
 #updnote[hidden], #topnote[hidden] { display: none; }
+#updnote span, #topnote span, #upd-failed-text { white-space: pre-line; overflow-wrap: anywhere; } /* a quoted reason stands on a line of its own (D130) */
 #updnote.n-bad, #topnote.n-bad { border-color: var(--bad); } #topnote.n-warn { border-color: var(--warn); } /* D3a: lime only for brand, selection, running and OK */
 /* D60: the result of an update looks like no other note: a heading, its state's colour, readable size */
 #updnote { width: min(560px, calc(100% - 24px)); box-sizing: border-box; font-size: 14px; padding: 10px 14px; border-width: 1px 1px 1px 6px; background: var(--panel); overflow-wrap: anywhere; }

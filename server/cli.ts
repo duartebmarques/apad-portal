@@ -5,10 +5,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSy
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
+import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
-import { maskUrls, redact, startReason } from "./redact";
+import { maskShown, startReason } from "./redact";
 import { awaitStart, endStart, noteStart, startFile, startGuard, startUnderWay, type Started } from "./startwait";
 
 // D60: the owner's files are in PERSONAL/ (where(): an old folder's root state/ and config until they move);
@@ -87,26 +87,38 @@ function startDetached(extra: string[]): Start {
 }
 /** D130: until the server answers or its process has ended; the guard only ends a hang. A start that takes a few seconds
  *  is said once (`tell`). One still under way at the guard stays written down: the next double-click waits for it. */
+let told = false; // one notice, however many servers this launcher starts
 async function started(s: Start, tell: () => void): Promise<Started> {
   const url = join(W().state, "url"), lock = join(W().launch, "open.lock"); let beat = 0;
-  const got = await awaitStart({ up: () => !!read(url), runs: () => stillRuns(s.pid, s.mark), notice: tell,
+  const got = await awaitStart({ up: () => !!read(url), runs: () => stillRuns(s.pid, s.mark), notice: () => { if (!told) { told = true; tell(); } },
     tick: () => { if (Date.now() - beat > 10_000) { beat = Date.now(); try { utimesSync(lock, new Date(), new Date()); } catch {} } } }); // a lock two minutes old counts as left behind
   if (got !== "slow") endStart(W().launch);
   return got;
 }
-/** One start, with D79's way back: when the server's process ended on the runtime just switched to, or was still not up
- *  at the guard, once more on the previous one. A slow start alone is never a reason. */
+/** One start, with D79's way back. The server's process ended on the runtime just switched to: once more on the previous
+ *  one, and the new one is refused when that works. It was still not up at the guard: that may be slowness or a hang, so
+ *  the start goes on on the previous one, without a second wait here and without refusing the new one (it is made ready
+ *  again, self-check included, and tried at a later start). */
 async function startOnce(extra: () => string[], sw: { from: string; to: string } | null, tell: () => void): Promise<Started> {
   const s = startDetached(extra()), got = await started(s, tell);
   if (got === "up" || !sw || inUse()) return got;
-  if (got === "slow") { killTree(s.pid, true, s.mark || undefined); for (let i = 0; i < 200 && stillRuns(s.pid, s.mark); i++) await Bun.sleep(50); endStart(W().launch); } // never two servers
-  const back = runtimeBack(sw); if (!back && got === "ended") return got;
+  if (got === "slow") {
+    killTree(s.pid, true, s.mark || undefined); for (let i = 0; i < 200 && stillRuns(s.pid, s.mark); i++) await Bun.sleep(50); // never two servers
+    runtimeBack(sw); startDetached(extra()); return got;
+  }
+  const back = runtimeBack(sw); if (!back) return got;
   const again = await started(startDetached(extra()), tell);
   runtimeVerdict(sw, back && again === "up");
   return again;
 }
-const failReason = () => { const l = read(W().log); return l.includes("FAIL —") ? startReason(l) : ""; };
-const inUse = () => /already in use/.test(failReason());
+/** The secrets this computer's APAD holds: hidden in whatever is shown from its log, by their value too. */
+function secretValues(): string[] {
+  const { loadConfig, parseConfigText } = require("./config") as typeof import("./config"), v = [read(join(W().state, "token"))];
+  try { const c = loadConfig(W().config); v.push(c.accessToken, c.apiKey, c.oauthToken, ...(parseConfigText(read(W().config)).get("github.token") ?? []).map((e) => e.v)); } catch {}
+  return v;
+}
+const reason = () => startReason(read(W().log), false, secretValues());
+const inUse = () => { const l = read(W().log); return l.includes("FAIL —") && /already in use/.test(startReason(l)); };
 
 /** D60: an old folder's personal files move into PERSONAL/ — only here (open / start), only with the
  *  launcher lock held and only when no server of this folder runs. Never stops the start: whatever could not
@@ -131,10 +143,10 @@ async function finishHandover(): Promise<void> {
   if (h && !h.finished) { try { if (await H.runHandover(APAD_DIR, 20000)) console.error("apad: the handover from the development folder is finished"); } catch (e) { console.error(`apad: the handover from the development folder stopped (${(e as Error).message}); it continues at the next start`); } where.fresh(APAD_DIR); }
 }
 /** The launcher lock (QE-15): taken, or waited for up to `ms` while another launcher holds it. */
-async function takeLock(ms = limit(30000)): Promise<(() => void) | null> {
+async function takeLock(ms = limit(30000), word = ""): Promise<(() => void) | null> {
   const lock = join(W().launch, "open.lock");
   for (const t = Date.now(); ;) {
-    const r = tryLock(lock); if (r) return r;
+    const r = tryLock(lock, word); if (r) return r;
     if (Date.now() - t >= ms) return null;
     await Bun.sleep(100);
   }
@@ -144,7 +156,7 @@ async function cmdStart(a: string[]): Promise<number> {
   const r0 = await running();
   if (r0) { say(`apad: already running (pid ${r0.pid})`); return 0; }
   const bad = ensurePersonal(APAD_DIR); if (bad) { say(`apad: FAIL — ${bad}`); return 1; }
-  const release = await takeLock();
+  const release = await takeLock(undefined, "start"); // it opens no browser: a double-click meanwhile does that itself
   if (!release) { const r = await running(); if (r) { say(`apad: already running (pid ${r.pid})`); return 0; } say("apad: FAIL — another APAD launcher keeps this folder busy; try again in a minute"); return 1; }
   let fg: Bun.Subprocess | null = null;
   try {
@@ -166,7 +178,7 @@ async function cmdStart(a: string[]): Promise<number> {
       const got = await startOnce(() => a.slice(1), sw, tell);
       if (got === "slow") { say(`apad: FAIL — the server has not finished starting after 2 minutes; it goes on starting (log: ${rel(W().log)})`); return 1; }
       if (got === "up") { say(`apad: started in background (pid ${read(join(W().state, "apad.pid")).split(/\s/)[0]}) — open ${read(join(W().state, "url"))}`); return 0; }
-      say(`apad: FAIL — server did not start; see ${rel(W().log)}`); say(maskUrls(redact(read(W().log).split("\n").slice(-5).join("\n")))); return 1;
+      say(`apad: FAIL — server did not start; see ${rel(W().log)}`); say(maskShown(read(W().log).split("\n").slice(-5).join("\n"), secretValues())); return 1;
     }
     fg = Bun.spawn([BUN, MAIN, ...a], { stdio: ["inherit", "inherit", "inherit"], cwd: APAD_DIR });
   } finally { release(); } // a foreground server runs on without the lock (its pid file now answers "running")
@@ -177,6 +189,9 @@ async function cmdStart(a: string[]): Promise<number> {
 }
 
 async function cmdStop(): Promise<number> {
+  // a start or a restart under way is waited for, then stopped as any other (its sessions end cleanly)
+  const late = startUnderWay(W().launch, APAD_DIR);
+  if (late && (await started(late, () => console.error("apad: still starting; it is stopped as soon as it has started"))) === "slow") { say(`apad: FAIL — APAD is still starting (pid ${late.pid}); stop it when it has started`); return 1; }
   const r = await running();
   if (!r) { say("apad: not running"); return 0; }
   const pid = r.pid, mark = bornMark(pid); // its number may be another program's once it has ended
@@ -195,59 +210,75 @@ async function cmdStatus(): Promise<number> {
 }
 
 // ---- double-click entry point (R10): graphical feedback only ----
+/** Every box of a double-click. This launcher has done what it can by then: its lock goes first, so the next double-click
+ *  is served at once, and the file `told` names it to the Windows starter, which otherwise takes it for a start under way. */
+let unlock = () => {};
+async function box(kind: "info" | "error", title: string, text: string): Promise<void> {
+  const mark = join(W().launch, "told"); unlock();
+  try { writeFileSync(mark, String(process.pid), { mode: 0o600 }); } catch {}
+  try { await gui(kind, title, text, W().launch); } finally { if (read(mark) === String(process.pid)) try { rmSync(mark); } catch {} }
+}
 async function openBrowser(state = W().state): Promise<boolean> {
   const url = read(join(state, "url"));
-  if (!url) { await gui("error", "APAD", "APAD is running but its address is unknown. Use Stop in the APAD menu (or restart this computer) and double-click APAD again.", W().launch); return false; }
-  if (!(await openUrl(url))) await gui("info", "APAD is running", `APAD could not open your browser. Open this address in your browser (it signs you in): ${url}`, W().launch);
+  if (!url) { await box("error", "APAD", "APAD is running but its address is unknown. Use Stop in the APAD menu (or restart this computer) and double-click APAD again."); return false; }
+  if (!(await openUrl(url))) await box("info", "APAD is running", `APAD could not open your browser. Open this address in your browser (it signs you in): ${url}`);
   return true;
 }
 const tellStarting = () => notifyAside("APAD is starting", "This can take a minute or two on a slow computer or drive. Your browser opens by itself when APAD is ready.", startFile(W().launch));
 async function stillStarting(): Promise<number> {
-  await gui("info", "APAD is still starting", "APAD has been starting for 2 minutes and is not ready yet. It goes on starting. Wait a few minutes, then double-click APAD again: it opens as soon as it is ready. If it still does not open, restart the computer and double-click APAD again.", W().launch); return 1;
+  await box("info", "APAD is still starting", "APAD has been starting for 2 minutes and is not ready yet. It is still trying. Wait a few minutes, then double-click APAD once more: your browser opens as soon as APAD is ready. If it still does not open, restart the computer and double-click APAD again."); return 1;
 }
 async function cmdOpen(): Promise<number> {
   const bad = ensurePersonal(APAD_DIR);
   if (bad) { await gui("error", "APAD cannot start", bad); return 1; }
   const lock = join(W().launch, "open.lock");
-  const release = tryLock(lock);
-  if (!release) { // QE-15: another double-click is already starting APAD — that one opens the tab
-    for (let i = 0; i < 300 && existsSync(lock); i++) await Bun.sleep(100);
-    return 0;
+  let release = tryLock(lock); const t0 = Date.now();
+  for (let word: string | null; !release; release = tryLock(lock)) {
+    if (Date.now() - t0 > limit(30000)) return 0; // a lock that can be neither read nor taken
+    if ((word = lockWord(lock)) === null) { await Bun.sleep(20); continue; } // being written, or just gone
+    if (word === "") { // QE-15: another double-click is already starting APAD — that one opens the tab (same text: the Windows starter)
+      (WIN ? notify : notifyAside)("APAD is starting", "APAD is already starting. Your browser opens by itself when APAD is ready; there is no need to click again.", startFile(W().launch)); return 0;
+    }
+    told = true; tellStarting(); // a start that opens no browser (at sign-in): waited for, then opened here
+    if (!(release = await takeLock(startGuard() + limit(30000)))) return stillStarting();
+    break;
   }
+  unlock = release;
   try {
     const r = await running(); // a server of the old program (root state/) or of this one: opened, nothing moves
     if (r) return (await openBrowser(r.state)) ? 0 : 1;
     const late = startUnderWay(W().launch, APAD_DIR); // an earlier start, or a restart, that is not up yet: waited for, never a second one (D130)
-    if (late) {
+    if (!late) endStart(W().launch); // of a start that was cut off
+    else {
       const got = await started(late, tellStarting);
       if (got === "up") return (await openBrowser()) ? 0 : 1;
       if (got === "slow") return stillStarting();
     }
     if (noexecAt(APAD_DIR)) {
-      await gui("error", "APAD cannot run from here", "Programs cannot run from the drive this APAD folder is on (it is mounted without permission to run programs). Copy the APAD folder onto this computer, for example into your home folder, and double-click APAD there.", W().launch); return 1;
+      await box("error", "APAD cannot run from here", "Programs cannot run from the drive this APAD folder is on (it is mounted without permission to run programs). Copy the APAD folder onto this computer, for example into your home folder, and double-click APAD there."); return 1;
     }
     const hold = await recoverUpdate(), r2 = await running(); // the swap waited for has started the server itself
     if (r2) return (await openBrowser(r2.state)) ? 0 : 1;
-    if (hold) { await gui("info", "APAD is being updated", hold, W().launch); return 1; }
+    if (hold) { await box("info", "APAD is being updated", hold); return 1; }
     await finishHandover(); migrate();
     // an invalid config → the portal opens in safe mode and shows the repair path
     const sw = switchRuntime();
     const modeNow = () => Bun.spawnSync([BUN, join(APAD_DIR, "server", "doctor.ts"), "check-config"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0 ? [] : ["--safe"];
     let got = await startOnce(modeNow, sw, tellStarting);
     if (got === "up") return (await openBrowser()) ? 0 : 1;
-    let why = failReason();
+    let why = "";
     if (got === "ended" && inUse()) { // another program holds APAD's port: use a free one this time, and say so
       got = await started(startDetached(["--port", "0", ...modeNow()]), tellStarting);
       if (got === "up") { notify("APAD", "Another program uses APAD's usual port, so APAD started on a different one this time."); return (await openBrowser()) ? 0 : 1; }
-      why = `Another program is using APAD's port and no free port could be used. (${why})`;
+      why = `Another program is using APAD's port and no free port could be used. (${reason()})`;
     }
     if (got === "slow") return stillStarting();
     if (!why) {
-      const last = startReason(read(W().log)).replace(/\.$/, "");
-      why = last ? `APAD stopped while it was starting. The last thing it said: ${last}. Double-click APAD again. If it stops again, restart the computer.`
-        : "APAD stopped while it was starting and gave no reason. Double-click APAD again. If it stops again, copy the APAD folder to another place (for example your home folder) and start it there."; // QF-01
+      const last = reason();
+      why = last ? `APAD stopped while it was starting. It left this message:\n${last}\nDouble-click APAD again. If it stops again, restart the computer and try once more.`
+        : "APAD stopped while it was starting and gave no reason. Double-click APAD again. If it stops again, restart the computer and try once more. If it still does not start, copy the whole APAD folder to another place (for example your home folder) and start it from there."; // QF-01
     }
-    await gui("error", "APAD could not start", why, W().launch); return 1;
+    await box("error", "APAD could not start", why); return 1;
   } finally { release(); }
 }
 

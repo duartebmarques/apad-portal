@@ -139,7 +139,7 @@ try {
     rmSync(join(d, "README.md"));
     if (WIN) for (const f of ["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"]) writeFileSync(join(d, ...f.split("/")) + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
   });
-  const C = newer("broken C", "test-C", (d) => writeFileSync(join(d, "server", "main.ts"), 'console.log("reading the settings");console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 cannot be used");process.exit(3);\n'));
+  const C = newer("broken C", "test-C", (d) => writeFileSync(join(d, "server", "main.ts"), 'console.log("reading the settings");console.error("apad: FAIL — test: the fake address http://someone:fakepw@127.0.0.1/?token=fake-1 with password=fake-2 cannot be used");process.exit(3);\n'));
   if (WIN) check("windows: the source files carry the mark of the web (the case is real)", hasMark(join(B, "server", "main.ts")));
 
   // ---- refusals ----
@@ -235,8 +235,8 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start. The last thing it said: test: the fake address http://…@127.0.0.1/?token=… cannot be used.", "Restart the computer") && !/fakepw|fake-1/.test(read(join(U, "journal.json"))) && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
-  check("a new version that said nothing, and one that ran into the limit: the text claims no more than that (D130)", SWP.didNotStart("1", { slow: false, said: "" }) === "The new version did not start. Restart the computer, then choose Retry. Version 1 still runs; nothing of yours was changed." && SWP.didNotStart("1", { slow: true, said: "" }).startsWith("The new version had not finished starting after 2 minutes, so it was stopped. Restart the computer, "), SWP.didNotStart("1", { slow: true, said: "" }));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start. It left this message:\ntest: the fake address http://…@127.0.0.1/?token=… with password=… cannot be used.\n", "Restart the computer").replace("\n ", "\n") && !/fakepw|fake-\d/.test(read(join(U, "journal.json"))) && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
+  check("a new version that said nothing, and one that ran into the limit: the text claims no more than that (D130)", SWP.didNotStart("1", { slow: false, said: "" }) === "The new version did not start. Restart the computer, then choose Retry. Version 1 still runs; nothing of yours was changed." && SWP.didNotStart("1", { slow: true, said: "" }).startsWith("The new version was still not ready after 2 minutes, so it was stopped. Wait until the computer is less busy, then choose Retry. Version 1 still runs"), SWP.didNotStart("1", { slow: true, said: "" }));
   check("after a rollback the staged version is still there (Retry possible) and PERSONAL is untouched", existsSync(join(U, "staging", "server", "main.ts")) && diff(P0, personalTree()).length === 0);
 
   // ---- a program file held by another program → rolled back, named; Retry once it is free ----

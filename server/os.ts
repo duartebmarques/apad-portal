@@ -281,12 +281,21 @@ export function canAsk(): boolean {
   if (WIN) return true;
   return hasDisplay() && !!(Bun.which("kdialog") || Bun.which("zenity"));
 }
+const entities = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** A Linux message box that shows `text` as it is written, whatever it holds (a line of a log): both tools read a
+ *  backslash as the start of an escape; zenity reads the text as Pango markup, kdialog as rich text when it looks like it. */
+export function dialogArgv(tool: "kdialog" | "zenity", kind: GuiKind, title: string, text: string): string[] {
+  const t = entities(text).replace(/\\/g, "\\\\");
+  return tool === "kdialog" ? ["kdialog", "--title", title, kind === "question" ? "--yesno" : kind === "error" ? "--error" : "--msgbox", `<qt>${t.replace(/\n/g, "<br>")}</qt>`]
+    : ["zenity", kind === "question" ? "--question" : kind === "error" ? "--error" : "--info", `--title=${title}`, `--text=${t}`];
+}
 /** Native message box; for "question" the result is true = yes. Falls back to a notification or, as a
  *  last resort, a local HTML page in the browser. */
 export async function gui(kind: GuiKind, title: string, text: string, stateDir?: string): Promise<boolean> {
   console.error(`apad: ${title} — ${text}`);
   if (process.env.APAD_GUI_LOG) { // tests: record instead of showing; APAD_GUI_ANSWER=yes answers questions
     try { writeFileSync(process.env.APAD_GUI_LOG, JSON.stringify({ kind, title, text }) + "\n", { flag: "a" }); } catch {}
+    for (const hold = testSwitch("APAD_TEST_GUI_HOLD"); hold && existsSync(hold);) await Bun.sleep(50); // a message nobody has closed yet
     return kind === "question" ? process.env.APAD_GUI_ANSWER === "yes" : true;
   }
   if (noOpen()) { wouldOpen(`a ${kind} window: ${title}`); return kind === "question" ? process.env.APAD_GUI_ANSWER === "yes" : true; } // QJ-14
@@ -298,12 +307,8 @@ export async function gui(kind: GuiKind, title: string, text: string, stateDir?:
       24 * 3600 * 1000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title });
     if (r.out) return kind === "question" ? /Yes/.test(r.out) : true;
   } else if (hasDisplay()) {
-    if (Bun.which("kdialog")) {
-      const r = Bun.spawnSync(["kdialog", "--title", title, kind === "question" ? "--yesno" : kind === "error" ? "--error" : "--msgbox", text], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
-      return kind === "question" ? r.exitCode === 0 : true;
-    }
-    if (Bun.which("zenity")) {
-      const r = Bun.spawnSync(["zenity", kind === "question" ? "--question" : kind === "error" ? "--error" : "--info", `--title=${title}`, `--text=${text}`], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
+    for (const tool of ["kdialog", "zenity"] as const) if (Bun.which(tool)) {
+      const r = Bun.spawnSync(dialogArgv(tool, kind, title, text), { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
       return kind === "question" ? r.exitCode === 0 : true;
     }
   }
@@ -461,7 +466,8 @@ export function notify(title: string, text: string): boolean {
   if (noOpen()) { wouldOpen(`a notification: ${title} — ${text}`); return true; } // QJ-14
   if (WIN) return runQuiet(balloon("Start-Sleep 8"), 15000, { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title }).ok;
   if (!Bun.which("notify-send")) return false;
-  return Bun.spawnSync(["notify-send", "-a", "APAD", title, text], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0;
+  return Bun.spawnSync(["notify-send", "-a", "APAD", title, entities(text)], // its body is markup
+    { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0;
 }
 
 /** Open a URL or local page in the user's browser. Linux: xdg-open → gio → kioclient → $BROWSER → known
@@ -494,17 +500,19 @@ export function noexecAt(dir: string): boolean {
 }
 
 /** One launcher at a time (QE-15), on both systems: an exclusive lock file holding our pid; a lock whose
- *  owner is gone is taken over; one without a pid yet is being written by its taker. Returns a release function, or null when another launcher holds it. */
-export function tryLock(file: string): (() => void) | null {
+ *  owner is gone is taken over; one without a pid yet is being written by its taker. Returns a release function, or null when another launcher holds it.
+ *  `word` stands behind the pid: what kind of launcher holds it (lockWord). */
+export function tryLock(file: string, word = ""): (() => void) | null {
+  const mine = word ? `${process.pid} ${word}` : String(process.pid);
   checkWrite(file, "launcher lock");
   for (let i = 0; i < 2; i++) {
     try {
-      const fd = openSync(file, "wx", 0o600); writeFileSync(fd, String(process.pid)); closeSync(fd);
-      return () => { try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {} };
+      const fd = openSync(file, "wx", 0o600); writeFileSync(fd, mine); closeSync(fd);
+      return () => { try { if (readFileSync(file, "utf8") === mine) rmSync(file); } catch {} };
     } catch (e) {
       if ((e as any)?.code !== "EEXIST") return () => {}; // cannot lock here (read-only?): go on unlocked
       // what is seen here (owner and time) must still be there when it is taken away: one taker at a time (`.take`) looks again
-      const look = () => { try { return { owner: Number(readFileSync(file, "utf8")), at: statSync(file).mtimeMs }; } catch { return { owner: 0, at: 0 }; } };
+      const look = () => { try { return { owner: Number(readFileSync(file, "utf8").split(" ")[0]), at: statSync(file).mtimeMs }; } catch { return { owner: 0, at: 0 }; } };
       const seen = look(), age = seen.at ? Date.now() - seen.at : 0, take = file + ".take";
       if (seen.owner ? alive(seen.owner) && age < 120000 : age < 5000) { if (seen.at) return null; continue; } // gone meanwhile: try again
       try { closeSync(openSync(take, "wx", 0o600)); } catch { try { if (Date.now() - statSync(take).mtimeMs > 10000) rmSync(take); } catch {} return null; }
@@ -513,6 +521,9 @@ export function tryLock(file: string): (() => void) | null {
   }
   return null;
 }
+
+/** The word of a lock another launcher holds ("" = none), or null while it is being written or when it is gone. */
+export function lockWord(file: string): string | null { try { const m = /^\d+(?: (\S+))?$/.exec(readFileSync(file, "utf8")); return m ? m[1] ?? "" : null; } catch { return null; } }
 
 /** Bun's release asset (official names on github.com/oven-sh/bun/releases). For THIS computer the fastest
  *  build it can run; for another computer ("prepare this copy for …") the baseline build, which runs everywhere. */

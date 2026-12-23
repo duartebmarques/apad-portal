@@ -5,7 +5,7 @@
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
 import { killTree } from "../server/os";
-import { never, OwnPids, until } from "./wait";
+import { OwnPids, until } from "./wait";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -143,12 +143,14 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const menuSays = await text(h, "upd-failed"), nav = await text(h, "nav-update"); await shot(h, "undo-half-way-menu"); saveJournal(A, ended);
     check("update page: an undo stopped half-way says so with what is in the way and what helps; after OK the update page still says it, without Retry", half && hn.text.includes(HALF) && hn.buttons?.join() === "OK" && hn.free === true && hid && menuSays === HALF, JSON.stringify({ half, hn, hid, menuSays, nav }));
     // ---- Restart APAD on a slow computer: the page stays, and is loaded again only when a server answers (D130) ----
-    { const r = await open(), before = pidNow(); await r.ev(`window.__before=1`); writeFileSync(hold, "");
+    { const r = await open(), before = pidNow(); writeFileSync(hold, "");
+    // the page's own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
+    await r.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
     await r.ev(`document.getElementById('menu-restart').click()`); await r.waitFor(`document.getElementById('ask').open`, 8000); await r.click("#ask-yes");
     const gone = await until(async () => !(await fetch(s.base + "/api/alive").then((x) => x.ok, () => false)));
-    const kept = await never(async () => (await r.ev(`window.__before===1`).catch(() => false)) !== true, 5000); // longer than the 2.5 s after which it was once loaded in any case
+    const kept = await until(async () => (await r.ev(`window.__long>=3`).catch(() => false)) === true), says = await text(r, "topnote"), same = await r.ev(`window.__before===1`); await shot(r, "restart-waiting");
     rmSync(hold); const again = await r.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!document.getElementById('apad-menu')`, 15000);
-    check("restart page: while the new server is slow to come up the page stays, never the browser's own error page; it is loaded again by itself when APAD answers", gone && kept && again && pidNow() !== before, JSON.stringify({ gone, kept, again, before, now: pidNow() })); }
+    check("restart page: while the new server is slow to come up the page stays, never the browser's own error page, and says that APAD is restarting and comes back by itself, however long it takes, never that it is not answering; it is loaded again by itself when APAD answers", gone && kept && same === true && /^APAD is restarting\. This page comes back by itself/.test(says) && again && pidNow() !== before, JSON.stringify({ gone, kept, same, says, again, before, now: pidNow() })); }
   } catch (e) { check("update page: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     swapping.kill();

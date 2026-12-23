@@ -1190,18 +1190,22 @@
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
     } else topnote("");
   }
+  let restarting = 0, restartGone = false; // since when this page waits for a restart it asked for; has the old server gone?
   async function restartApad() {
     const live = lastSessions.filter((s) => s.running).length;
     if (!(await ask(`Restart APAD now?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, "Restart APAD"))) return;
     try {
-      const r = await api("/api/restart", { method: "POST" });
-      topnote("Restarting…");
+      const old = await alivePid(), r = await api("/api/restart", { method: "POST" });
       if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
       const target = new URL(r.url);
-      // loaded again as soon as a server answers (a slow computer takes long to start one), never before: the browser's
-      // own error page would stay. Another address cannot be asked from this page: it is opened after a moment.
-      const back = async () => { if (await alivePid()) location.reload(); else setTimeout(back, 500); };
-      setTimeout(() => { if (target.host !== location.host) location.href = target.href; else back(); }, 2500);
+      restarting = Date.now();
+      // Another address cannot be asked from this page: it is opened after a moment.
+      if (target.host !== location.host) { topnote("APAD is restarting and opens at its new address."); setTimeout(() => { location.href = target.href; }, 2500); return; }
+      topnote("APAD is restarting. This page comes back by itself; on a slow computer that can take a few minutes.");
+      // loaded again when a server answers after the old one went (the new one, or the old one that says why it failed),
+      // never before: the browser's own error page would stay
+      const back = async () => { const p = await alivePid(); if (p && (restartGone || p !== old)) location.reload(); else { if (!p) restartGone = true; setTimeout(back, 500); } };
+      setTimeout(back, 500);
     } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
   }
 
@@ -3336,10 +3340,11 @@
     };
     sock.onclose = () => {
       if (events !== sock) return;
-      events = null;
+      events = null; if (restarting) restartGone = true;
       $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage();
       clearTimeout(offlineHelp); const help = () => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return;
         if (updating && Date.now() - updating < 180000) { offlineHelp = setTimeout(help, 5000); return; } // an update is being put in place: that takes longer than a restart
+        if (restarting && Date.now() - restarting < 900000) { offlineHelp = setTimeout(help, 5000); return; } // it ends when a server answers (the old one does when the new one fails); a quarter of an hour without either is a hang
         offlineNote = true;
         topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }; offlineHelp = setTimeout(help, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
       clearTimeout(eventsRetry);

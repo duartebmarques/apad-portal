@@ -24,7 +24,7 @@ import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } fro
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
-import { redact, startReason, tail4 } from "./redact";
+import { maskShown, redact, startReason, tail4 } from "./redact";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -60,6 +60,9 @@ if (!opt("--config") || !opt("--state")) { const e = ensurePersonal(); if (e) fa
 const W = where.fresh();
 const CONFIG_PATH = opt("--config") ? resolvePath(opt("--config")!, process.cwd()) : W.config;
 const STATE = opt("--state") ? resolvePath(opt("--state")!, process.cwd()) : W.state;
+/** The launcher's folder, where a start under way is written down (D130), also after the folder was moved; "" = a test's or development server (--state) */
+const launchDir = () => { let at = ""; try { at = movedTo; } catch {} return opt("--state") ? "" : where.fresh(at && at !== "?" ? at : APAD_DIR).launch; }; // (an early end: movedTo is not set yet)
+process.on("exit", () => { try { const l = launchDir(); if (l) endStart(l, process.pid); } catch {} }); // this start ended, whoever still waits for it
 try { checkWrite(CONFIG_PATH, "settings"); checkWrite(STATE, "state"); } catch (e) { if (e instanceof ProgramWriteError) fail(e.message); throw e; }
 // `--safe` (QC-11): start with defaults (loopback, generated token) even when the config is invalid, so the
 // Settings helper can repair it from the portal.
@@ -489,8 +492,10 @@ async function greenProblem(): Promise<string | null> {
 const PLAIN_COPY_UPDATE = "This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.";
 const LEGACY_NOTE = "Your personal files move into the PERSONAL folder the next time APAD starts after Stop or after this computer restarts.";
 /** The result of the last update / undo, until the user has seen it (`stuck`: it stopped half-way, `error` says why). `retry`: the version that did not go in is still ready. */
+/** The update's state for a page: what a failed one quotes of a log also loses the secrets this APAD knows by value. */
+const updateStatus = () => { const s = updateCore.status(); return s.last?.error ? { ...s, last: { ...s.last, error: redact(s.last.error, logSecrets()) } } : s; };
 function updateNote() {
-  try { const s = updateCore.status(), l = s.last; if (l && !l.seen && s.interrupted) return { ...l, stuck: true, error: s.interrupted, canUndo: false, retry: false }; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? { ...l, canUndo: s.canUndo, retry: l.state === "rolledback" && !!s.staged } : null; } catch { return null; }
+  try { const s = updateStatus(), l = s.last; if (l && !l.seen && s.interrupted) return { ...l, stuck: true, error: s.interrupted, canUndo: false, retry: false }; return l && !l.seen && ["done", "undone", "rolledback"].includes(l.state) ? { ...l, canUndo: s.canUndo, retry: l.state === "rolledback" && !!s.staged } : null; } catch { return null; }
 }
 /** This server may be the new version itself, answering a moment before the swapper records the update as done: the pages
  *  already open are told the result then. */
@@ -1381,12 +1386,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
       const R = await import("./release");
       // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
-      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, core: updateCore.status(), text: "Checking for updates is switched off (test run)." });
-      if (!R.installed().repo) return json({ checkout: false, core: updateCore.status(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
+      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
+      if (!R.installed().repo) return json({ checkout: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, core: updateCore.status(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
@@ -1418,7 +1423,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ error: "unknown action" }, 404);
   }
   // D60 update core: Update from a folder… → stage + verify; apply / undo swap after this server stops
-  if (p === "/api/update/core" && req.method === "GET") return json(updateCore.status());
+  if (p === "/api/update/core" && req.method === "GET") return json(updateStatus());
   if (p === "/api/update/stage" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.source !== "string" || !b.source.trim()) return json({ error: "Choose the newer APAD folder to take the program from." }, 400);
@@ -1495,7 +1500,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/log" && req.method === "GET") { // Show log: tail, secrets redacted
     let t = ""; try { t = readFileSync(join(STATE, "server.log"), "utf8"); } catch { t = "(no log yet — the log is written when APAD runs in the background)"; }
-    return json({ text: redact(t, logSecrets()).split("\n").slice(-300).join("\n") }); // D60: the same redaction as the log writer
+    return json({ text: maskShown(t, logSecrets()).split("\n").slice(-300).join("\n") }); // D60, D130: more than the log writer hides
   }
   if (p === "/api/login-link" && req.method === "GET") return json({ url: loginUrl }); // the caller already holds the token
   if (p === "/api/playbook" && req.method === "GET") {
@@ -1677,6 +1682,7 @@ writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
 }
 for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}
 writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
+if (launchDir()) endStart(launchDir()); // D130: the start is over, also when nobody waits for it any more
 // The one place the token is printed: a terminal, once. Any other stdout (--daemon's log file, the system journal
 // of the "start with this computer" service, a test's pipe) gets the address only; the login URL is in
 // PERSONAL/state/url (mode 600), where the launcher and the tests read it.
@@ -1715,19 +1721,21 @@ async function shutdown(sig: string, restart = false) {
   if (stopping) return;
   stopping = true;
   closeWindow();
+  // D130: from here on a double-click waits for this restart: it is written down before the old address goes
+  if (restart) { if (launchDir()) noteStart(launchDir(), process.pid); for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {} }
   console.log(`APAD stopping (${sig}); killing ${[...sessions.sessions.values()].filter((s) => s.running).length} running session(s)`);
   server.stop(true);
+  for (const hold = restart && testSwitch("APAD_TEST_CLOSE_HOLD"); hold && existsSync(hold);) await Bun.sleep(50); // tests: sessions that take long to close
   await Promise.race([Promise.all([sessions.shutdown(), notes.stop()]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
   endProbes(); // a check of Claude Code still running must not outlive the server
-  for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
+  if (!restart) for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
   runMark.clean(); // D123: a clean stop (a restart's new server starts its own run)
   if (restart) {
     // portal "restart" (D24): a fresh background server with the same arguments (minus --safe); it writes
     // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
     // D60: the moved folder's state folder by the same rule as at start (where.fresh: PERSONAL/state, or an old root state/)
     const stateNow = () => (movedTo && movedTo !== "?" && !opt("--state") ? where.fresh(movedTo).state : STATE);
-    const log = join(stateNow(), "server.log"), launchDir = opt("--state") ? "" : where.fresh(movedTo && movedTo !== "?" ? movedTo : APAD_DIR).launch;
-    if (launchDir) noteStart(launchDir, process.pid); // a double-click meanwhile waits for this restart (D130)
+    const log = join(stateNow(), "server.log");
     try { writeFileSync(log, "", { flag: "a", mode: 0o600 }); chmodSync(log, 0o600); } catch {}
     // D79: a checked newer runtime waiting in runtime/next/ is taken at this restart (this server is on its way out);
     // one that does not even start is put back at once
@@ -1741,11 +1749,12 @@ async function shutdown(sig: string, restart = false) {
     // own session / no console window, output appended to the log; NO umask: children keep the user's (QC-10)
     const logged = (() => { try { return statSync(log).size; } catch { return 0; } })();
     const child = spawnDetached(argv, log, env, movedTo || APAD_DIR), mark = bornMark(child);
+    try { writeFileSync(log, `apad: restart: the new server is process ${child}\n`, { flag: "a" }); } catch {} // into the new server's log, which a server started in a terminal does not write to
     const up = () => { const st = stateNow(); try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return !!pid && pid !== process.pid && existsSync(join(st, "url")); } catch { return false; } };
     const got = await awaitStart({ up, runs: () => stillRuns(child, mark) });
-    if (got === "up") { if (launchDir) endStart(launchDir); process.exit(0); }
+    if (got === "up") process.exit(0);
     if (got === "slow") { killTree(child, true, mark || undefined); for (let i = 0; i < 200 && stillRuns(child, mark); i++) await Bun.sleep(50); } // never two servers
-    let said = ""; if (got === "ended") try { said = startReason(readFileSync(log).subarray(logged).toString("utf8"), true); } catch {} // this server writes there too
+    let said = ""; if (got === "ended") try { said = startReason(readFileSync(log).subarray(logged).toString("utf8"), true, logSecrets()); } catch {} // this server writes there too
     // the new server did not come up: back on the old settings (sessions stay interrupted — resumable)
     // (D79: was it the runtime just switched to? Its self-check decides: failing → the previous one is back for good)
     // (one that only took too long says nothing about the runtime: the previous one is back, this one is not refused)
@@ -1755,8 +1764,8 @@ async function shutdown(sig: string, restart = false) {
       server = Bun.serve<ViewerData>({ ...serveOptions, port: BOUND_PORT });
       stopping = false; sessions.stopping = false; notes.resume(); runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
-      if (launchDir) endStart(launchDir);
-      restartFailed = `The restart failed: ${got === "slow" ? "the new server had not finished starting after 2 minutes, so it was stopped" : "the new server did not start"}.${said ? ` The last thing it said: ${said.replace(/\.$/, "")}.` : ""} APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
+      if (launchDir()) endStart(launchDir());
+      restartFailed = `APAD could not restart${got === "slow" ? ": it was still not ready after 2 minutes, so this attempt was stopped." : said ? `. It left this message:\n${said}\n` : "."}${said ? "" : " "}APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
       console.error("apad: " + restartFailed);
       if (args.includes("--daemon")) statusWindow(); // D69: the window comes back with the server
       return;
