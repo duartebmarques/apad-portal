@@ -18,8 +18,8 @@
 // OS-neutral: the "no hooks" path is the only per-OS value.
 import { limit } from "./testswitch";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { WIN } from "./os";
 
 /** The environment of a git call that names files: a name is that name, never a pattern (git reads `[ ] * ?` and a leading
@@ -76,7 +76,9 @@ function placeOf(dir: string): string | null {
   for (let d = resolve(dir); ; d = dirname(d)) {
     const g = join(d, ".git"); let isDir = false; try { isDir = statSync(g).isDirectory(); } catch {}
     const has = (at: string) => ["HEAD", "objects", "refs", "commondir"].map((n) => (existsSync(join(at, n)) ? 1 : 0)).join("");
-    if (isDir) parts.push(`d${has(g)}`, has(d));
+    // which folder a repository takes its settings from is what `commondir` holds: its bytes, wherever git would read one
+    const bare = existsSync(join(d, "HEAD")) ? markOf(join(d, "commondir")) : "-"; if (bare === null) return null; parts.push(bare);
+    if (isDir) { const c = markOf(join(g, "commondir")); if (c === null) return null; parts.push(`d${has(g)}`, c, has(d)); }
     else {
       const m = markOf(g); if (m === null) return null; parts.push(m, has(d));
       if (m !== "-") { let to = ""; try { to = readFileSync(g, "utf8").match(/^gitdir:\s*(.+?)\s*$/m)?.[1] ?? ""; } catch {} const c = to && markOf(join(resolve(d, to), "commondir")); if (c === null) return null; parts.push(c); }
@@ -101,20 +103,33 @@ const INCLUDE = /^(include|includeif\..+)\.path$/i;
  *  follows them (INCLUDE_DEPTH). The files are read one by one (`--file`), so this user's own settings and APAD's own
  *  `-c` ones are never among them. Fail closed: `unread` names what could not be read in full — the config files of a
  *  repository that could not be located, an include that exists but cannot be read, one APAD cannot place
- *  (`%(prefix)`, `~` without a home), or a chain deeper than git's limit; the caller then treats the folder as risky.
+ *  (includeAt), or a chain deeper than git's limit; the caller then treats the folder as risky.
  *  Written as steps (the git call to make → its output, null = failed) so one walk serves the async and sync callers. */
 export const INCLUDE_DEPTH = 10; // git's own limit: a deeper chain makes every git command stop
+/** The file an include in `from` names, placed as git places it (tried with git 2.55): `~/` is the home folder, any other
+ *  path that is not absolute begins beside the file that names it, and nothing else is expanded (`$HOME` is a plain name).
+ *  The path is not tidied: git leaves `link/../x` to the system, which goes through the link. `why` = git may follow it to a
+ *  place APAD cannot tell: another user's home (`~name`), git's own folder, a home folder that is not known. On Windows,
+ *  without HOME, both places git takes for it are read, and a path from the drive's root is on the drive of `dir`. */
+export function includeAt(from: string, value: string, dir: string, env: Record<string, string | undefined>, win = WIN): { files: string[] } | { why: string } {
+  const p = win ? win32 : posix, v = value;
+  if (v.startsWith("~/") || (win && v.startsWith("~\\"))) {
+    const homes = env.HOME !== undefined ? [env.HOME] : win ? [...new Set([env.HOMEDRIVE && env.HOMEPATH ? env.HOMEDRIVE + env.HOMEPATH : "", env.USERPROFILE ?? ""])].filter(Boolean) : [];
+    return homes.length ? { files: homes.map((h) => `${h}/${v.slice(2)}`) } : { why: "no home folder to place it" };
+  }
+  if (v.startsWith("~") || v.startsWith("%(prefix)")) return { why: v.slice(0, 40) };
+  if (win && /^[\\/](?![\\/])/.test(v)) return { files: [win32.resolve(dir, v)] };
+  if (p.isAbsolute(v)) return { files: [v] };
+  if (win && /^.:/su.test(v)) return { why: v.slice(0, 40) }; // "C:x": from wherever that drive's current folder is
+  return { files: [`${p.dirname(from)}/${v}`] };
+}
 function* walk(dir: string, env: Record<string, string>, git: string, basis?: Basis, withTop = false): Generator<string[], { settings: Setting[]; unread: string[]; top: string }, string | null> {
-  const { dirname, isAbsolute, resolve } = require("node:path") as typeof import("node:path");
   const settings: Setting[] = [], unread: string[] = [], seen = new Set<string>(), todo: [string, number][] = [];
   const queue = (from: string, s: Setting, depth: number) => {
     if (!INCLUDE.test(s.key) || !s.value) return;
-    let v = s.value; const home = env.HOME || env.USERPROFILE || "";
-    if (/^~[\/\\]/.test(v)) { if (!home) return void unread.push(`${s.key} (no home folder to place it)`); v = resolve(home, v.slice(2)); }
-    else if (/^%\(prefix\)/.test(v)) return void unread.push(`${s.key} (${v.slice(0, 40)})`);
-    else if (!isAbsolute(v)) v = resolve(dirname(from), v);
+    const at = includeAt(from, s.value, dir, env); if ("why" in at) return void unread.push(`${s.key} (${at.why})`);
     if (depth >= INCLUDE_DEPTH) return void unread.push(`${s.key} (more than ${INCLUDE_DEPTH} files deep)`);
-    todo.push([v, depth + 1]);
+    for (const f of at.files) todo.push([f, depth + 1]);
   };
   // git 2.31+ prints absolute paths; an older one is asked again and its answer is relative to the folder
   let dirs: string[] = [], top = "";
@@ -124,10 +139,10 @@ function* walk(dir: string, env: Record<string, string>, git: string, basis?: Ba
   if (dirs.length === 2) todo.push([resolve(dirs[0], "config"), 0], [resolve(dirs[1], "config.worktree"), 0]); // read even when worktreeConfig is off
   else if (inRepo(dir)) unread.push("its config files (git could not locate them)");
   while (todo.length) {
-    const [f, depth] = todo.shift()!; if (seen.has(f)) continue; seen.add(f); basis?.files.set(f, markOf(f));
+    const [f, depth] = todo.shift()!; let one = f; try { one = join(realpathSync(dirname(f)), basename(f)); } catch {} if (seen.has(one)) continue; seen.add(one); basis?.files.set(f, markOf(f));
     if (!existsSync(f)) continue; // git skips a missing include too
     const o = yield [git, ...SAFE_BASE, "-C", dir, "config", "--no-includes", "-z", "--file", f, "--list"];
-    if (o === null) { unread.push(`a config file it names could not be read (${require("node:path").basename(f)})`); continue; }
+    if (o === null) { unread.push(`a config file it names could not be read (${basename(f)})`); continue; }
     for (const s of parseZ(o)) { settings.push(s); queue(f, s, depth); }
   }
   return { settings, unread, top };

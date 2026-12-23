@@ -6,6 +6,7 @@ A deleted private note is now always deleted on GitHub in the same sync.
 
 ### Fixed
 - **A deleted private note could stay on GitHub for one more sync.** When a folder in a project's notes had become a note of the same name and another note was deleted before the next sync, that deletion was not sent, while the project showed as in sync. The next sync sent it. Both now go in one sync.
+- **A project's own git settings could still start a program in rare cases.** APAD switches off every program that a project's git settings name before it uses git there. It missed settings kept in a second file when the path to that file named a user (`~name/…`), went through a link and back, or had a doubled slash after `~`. These are now found, or APAD does not use git in that project.
 
 ### After updating
 - Nothing to do.

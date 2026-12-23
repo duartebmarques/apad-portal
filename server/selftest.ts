@@ -3731,6 +3731,42 @@ async function gitSafetyPhase() {
   await hostileGitConfig(d);
 }
 
+/** R10-11 (a): every way of writing an include that git follows is read or refused, each with a program named behind it;
+ *  what git does with the form is asked of git in the same folder. And: a kept answer is not used once `commondir` names
+ *  another folder's settings. */
+async function includeForms(base: string, CMD: string, mark: string) {
+  const { Guards, includeAt, netRisk, repoGuard, repoGuardSync, REFUSE } = await import("./gitsafe"), { cpSync, rmSync, symlinkSync } = require("node:fs") as typeof import("node:fs"), { relative } = require("node:path") as typeof import("node:path");
+  const d = join(base, "forms"), q = join(d, "q"), home = join(d, "home"), far = join(d, "far"), D = join(q, ".git"), sl = (p: string) => p.replace(/\\/g, "/"), wrong: string[] = [];
+  for (const x of [q, home, join(far, "deep"), join(D, "sub"), join(D, "$HOME")]) mkdirSync(x, { recursive: true });
+  const env = { ...process.env, HOME: home, GIT_TERMINAL_PROMPT: "0" } as Record<string, string>, git = (cwd: string, ...x: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, ...x], { stdout: "pipe", stderr: "pipe", env }); return { code: r.exitCode, out: r.stdout.toString().trim() }; };
+  git(q, "init", "-q"); writeFileSync(join(q, ".gitattributes"), "* filter=x\n"); writeFileSync(join(q, "f"), "1");
+  const plain = readFileSync(join(D, "config"), "utf8"), program = `[filter "x"]\n\tclean = ${JSON.stringify(CMD)}\n`, KEY = "filter.x.clean";
+  // [the form, the file it names ("" = none), git follows it, read or refused]
+  type Row = [string, string, boolean, "read" | "refused", string?]; const inD = (f: string) => join(D, f), at = join(home, "x.cfg");
+  const rows: Row[] = [[sl(at), at, true, "read"], ["x.cfg", inD("x.cfg"), true, "read"], ["./sub/../sub/x.cfg", inD("sub/x.cfg"), true, "read"], ["../f.cfg", join(q, "f.cfg"), true, "read"], ["~/x.cfg", at, true, "read"], ["~//./x.cfg", at, true, "read"], ["$HOME/x.cfg", inD("$HOME/x.cfg"), true, "read"], ["%(prefix)/x.cfg", "", false, "refused"], ["~", "", false, "refused"], ["~apad-no-such-user/x.cfg", "", false, "refused"]];
+  if (!WINS) { // another user's home (this one's, by name) and a link in the path: git for Windows has no user by name, and a link needs a right there
+    symlinkSync(join(far, "deep"), join(D, "link")); const [user, real] = Bun.spawnSync(["sh", "-c", 'u=$(id -un); echo "$u"; eval echo "~$u"'], { stdout: "pipe" }).stdout.toString().trim().split("\n"), by = `~${user}/${relative(real, at)}`;
+    rows.push([by, at, true, "refused"], [by, at, false, "refused", "includeIf.onbranch:not-now.path"], [`~${user}`, "", false, "refused"], ["link/../x.cfg", join(far, "x.cfg"), true, "read"]);
+  }
+  for (const [form, file, follows, want, key = "include.path"] of rows) {
+    writeFileSync(join(D, "config"), plain); git(q, "config", "--local", key, form); if (file) writeFileSync(file, program);
+    const seen = git(q, "config", "--includes", "--get", KEY).out !== "", g = await repoGuard(q, env), gs = repoGuardSync(q, env), risk = await netRisk(q, env);
+    rmSync(mark, { force: true }); Bun.spawnSync(["git", ...g, "-C", q, "add", "f"], { stdout: "ignore", stderr: "ignore", env }); const ran = existsSync(mark); rmSync(mark, { force: true }); if (file) rmSync(file); rmSync(join(D, "index"), { force: true });
+    const got = g.includes(REFUSE) ? "refused" : g.includes(`${KEY}=`) ? "read" : "missed";
+    if (seen !== follows || got !== want || ran || g.join() !== gs.join() || (risk !== null) !== (want === "refused")) wrong.push(`${key} ${form}: git ${seen ? "follows" : "does not"}, ${got}, ran ${ran}, ${risk}`);
+  }
+  check("git in a project folder: every way of writing an include that git follows (beside the file, absolute, ~/, another user's home by name, through a link and back, a name like $HOME) is read, or git is refused there; the program named behind it never runs (R10-11)", !wrong.length, wrong.join(" || "));
+  // both systems' forms, wherever this runs
+  const W = { USERPROFILE: "C:\\Users\\a", HOMEDRIVE: "H:", HOMEPATH: "\\a" }, w = (v: string, e: Record<string, string> = W) => { const r = includeAt("E:/p/.git/config", v, "E:\\p", e, true); return "why" in r ? "refused" : r.files.map(sl).join(); }, u = (v: string, e: Record<string, string>) => { const r = includeAt("/p/.git/config", v, "/p", e, false); return "why" in r ? "refused" : r.files.join(); };
+  const table: [string, string][] = [[w("~/x"), "H:/a/x,C:/Users/a/x"], [w("~\\x"), "H:/a/x,C:/Users/a/x"], [w("~/x", { ...W, HOME: "D:\\h" }), "D:/h/x"], [w("~/x", {}), "refused"], [w("~bea/x"), "refused"], [w("C:/x"), "C:/x"], [w("C:\\x"), "C:/x"], [w("C:x"), "refused"], [w("/x"), "E:/x"], [w("\\x"), "E:/x"], [w("//s/t/x"), "//s/t/x"], [w("sub\\x"), "E:/p/.git/sub/x"], [w("%(prefix)/x"), "refused"],
+    [u("~/x", { HOME: "/h" }), "/h/x"], [u("~/x", { USERPROFILE: "/h" }), "refused"], [u("~\\x", { HOME: "/h" }), "refused"], [u("~bea", { HOME: "/h" }), "refused"], [u("C:x", {}), "/p/.git/C:x"], [u("l/../x", {}), "/p/.git/l/../x"]], off = table.filter(([a, b]) => a !== b);
+  check("an include is placed as its system places it: a Windows drive, a path from the drive's root, both home folders of Windows, and what cannot be placed is refused (R10-11)", !off.length, JSON.stringify(off));
+  { const other = join(d, "other-git"), guards = new Guards(), has = () => guards.of(q).args.includes(`${KEY}=`); writeFileSync(join(D, "config"), plain); writeFileSync(join(D, "commondir"), ".\n"); const before = has(), kept = guards.of(q) === guards.of(q);
+    cpSync(D, other, { recursive: true, filter: (f) => !/[\\/]link$/.test(f) }); rmSync(join(other, "commondir")); writeFileSync(join(other, "config"), plain + program); writeFileSync(join(D, "commondir"), `${sl(other)}\n`);
+    const seen = git(q, "config", "--get", KEY).out !== "", after = has();
+    check("a kept reading of a folder's git settings is not used again once its `commondir` names other settings (R10-11)", !before && kept && seen && after, JSON.stringify({ before, kept, seen, after })); }
+}
+
 /** R10-11 (b, c): a folder's own git settings that would run a command on fetch (an ext:: remote it allows itself, an
  *  ssh command) or send the request elsewhere (a proxy, TLS keys, an extra header, insteadOf) — no program runs, no
  *  connection is made, no token leaves; the git check says the server was not asked. Both systems: the "program" is Bun. */
@@ -3816,6 +3852,7 @@ async function hostileGitConfig(d: string) {
       && !!(out.chain as any).r10 && (out.chain as any).fs10 && /more than 10 files deep|could not locate/.test((out.chain as any).r11 ?? "") && (out.chain as any).refuse11
       && !!(out.oldgit as any).risk && (out.oldgit as any).fs && (out.oldgit as any).sync && /could not locate/.test((out.oldgit as any).noneRisk ?? "") && (out.oldgit as any).noneRefuse && (out.oldgit as any).plain === false,
     JSON.stringify({ chain: out.chain, oldgit: out.oldgit, eq: out.eq, ran: existsSync(mark) ? readFileSync(mark, "utf8") : "", conns, heard, out }).slice(0, 1500));
+  await includeForms(base, CMD, mark);
   const { maskUrls } = await import("./redact"), mu = maskUrls("fatal: https://u:p@ss@host.example/x.git?a=b@c and ssh://git@h/x");
   check("git's words in a log: an address's user name and password are masked whole, also a password holding `@` (R10-11)", mu === "fatal: https://…@host.example/x.git?a=b@c and ssh://…@h/x", mu);
 }
