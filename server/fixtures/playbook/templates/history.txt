@@ -39,5 +39,8 @@ file agent/LEARNINGS.md pbpfsdmyjfx34mbx
 file agent/PIPELINE.md 5lf3vqwkh3fdty6a
 first agent/LEARNINGS.md rsy54w6st52yls2h
 first agent/PIPELINE.md rwle6dmsuwhn7ncl
-version 6 current
+version 6 docs(templates): a project's CLAUDE.md loads its agent/RULES.md
 block Playbook state: t3hvj34jm2yt2422
+version 7 current
+file agent/ideas/BACKLOG.md 27hc5424lmov2xik
+first agent/ideas/BACKLOG.md eelx7ysiassm56ka
