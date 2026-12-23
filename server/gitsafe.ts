@@ -131,12 +131,12 @@ function* walk(dir: string, env: Record<string, string>, git: string, basis?: Ba
   return { settings, unread };
 }
 async function own(dir: string, env: Record<string, string>, git: string, basis?: Basis) { const g = walk(dir, env, git, basis); let r = g.next(); while (!r.done) r = g.next(await outN(r.value, env)); return r.value; }
-function ownSync(dir: string, env: Record<string, string>, git: string) { const g = walk(dir, env, git); let r = g.next(); while (!r.done) r = g.next(outSyncN(r.value, env)); return r.value; }
+function ownSync(dir: string, env: Record<string, string>, git: string, basis?: Basis) { const g = walk(dir, env, git, basis); let r = g.next(); while (!r.done) r = g.next(outSyncN(r.value, env)); return r.value; }
 
 /** (c): why APAD must not ask this folder's servers (null = it may). Read from the folder's own config files only, and
  *  from its `.lfsconfig` (the LFS server addresses git-lfs takes from the folder's files). */
-export async function netRisk(dir: string, env: Record<string, string> = process.env as any, git = "git"): Promise<string | null> {
-  const { settings, unread } = await own(dir, env, git);
+export async function netRisk(dir: string, env: Record<string, string> = process.env as any, git = "git", known?: { settings: Setting[]; unread: string[] }): Promise<string | null> {
+  const { settings, unread } = known ?? await own(dir, env, git); // known: what Guards.of() answered just now
   if (unread.length) return `its own git settings could not all be read: ${unread[0]}`;
   const top = (await out([git, ...SAFE_BASE, "-C", dir, "rev-parse", "--show-toplevel"], env)).trim();
   const lfs = top ? parseZ(await out([git, ...SAFE_BASE, "-C", dir, "config", "--no-includes", "-z", "--file", require("node:path").join(top, ".lfsconfig"), "--list"], env)) : [];
@@ -172,12 +172,28 @@ export function guardEnv(args: string[]): Record<string, string> | null {
   return env;
 }
 /** repoGuard for synchronous callers (the same overrides). */
-export function repoGuardSync(dir: string, env: Record<string, string> = process.env as any, git = "git"): string[] {
-  const o = ownSync(dir, env, git), keys = riskyKeys(o.settings);
+export function repoGuardSync(dir: string, env: Record<string, string> = process.env as any, git = "git"): string[] { return argsOf(ownSync(dir, env, git), env, git); }
+function argsOf(o: { settings: Setting[]; unread: string[] }, env: Record<string, string>, git: string): string[] {
+  const keys = riskyKeys(o.settings);
   if (o.unread.length) return [...SAFE_BASE, "-c", REFUSE];
   const ssh = keys.some((k) => /^core\.sshcommand$/i.test(k)) ? outSync([git, "config", "--global", "--get", "core.sshCommand"], env).trim() : "";
   const helpers = keys.some((k) => /^credential\./i.test(k)) ? ["--system", "--global"].flatMap((s) => outSync([git, "config", s, "--get-all", "credential.helper"], env).split(/\r?\n/).filter(Boolean)) : [];
   return assemble(keys, ssh, helpers);
+}
+/** What a folder's own settings say: the overrides (as repoGuardSync) and the settings netRisk judges. */
+export interface Held { args: string[]; settings: Setting[]; unread: string[]; basis: Basis }
+/** repoGuardSync and netRisk's reading for one caller that works in a few folders for a while (the private notes' worker):
+ *  an answer is used again only while the repository's place and the bytes of every settings file it was read from, those
+ *  that were not there too, are the same (sameBasis, before each use). Not kept: settings that could not all be read, and
+ *  an answer that also holds this user's own settings (the ssh command, credential helpers), which no basis covers. */
+export class Guards {
+  private kept = new Map<string, Held>();
+  of(dir: string): Held {
+    const was = this.kept.get(dir); if (was && sameBasis(was.basis)) return was;
+    const env = process.env as any, basis: Basis = { dir, place: placeOf(dir), files: new Map() }, o = ownSync(dir, env, "git", basis), now: Held = { ...o, args: argsOf(o, env, "git"), basis };
+    if (o.unread.length || o.settings.some((s) => /^(core\.sshcommand$|credential\.)/i.test(s.key))) this.kept.delete(dir); else this.kept.set(dir, now);
+    return now;
+  }
 }
 /** Not a valid setting (no section): git stops before doing anything ("key does not contain a section"). */
 export const REFUSE = "apad-refuses-a-git-setting-of-this-folder-it-cannot-override";

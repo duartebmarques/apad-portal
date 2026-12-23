@@ -19,7 +19,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFile
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { netRisk, REFUSE, repoGuardSync } from "./gitsafe";
+import { Guards, netRisk, REFUSE } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeWith, type Author, type Clash } from "./notes-both";
@@ -58,6 +58,7 @@ export interface Ctx {
   owner?: string;               // the GitHub account private notes were turned on for: signed in as another one, nothing is read or written on GitHub
   gh?: string[] | null;         // the GitHub CLI (tests: a stand-in); undefined = the real one
   out?: (line: string) => void;
+  guards?: Guards;              // what the folders' own git settings said, kept by a caller of several calls (the portal's worker); none = read anew by each call
 }
 export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
@@ -91,9 +92,11 @@ const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const ADDRESS_RE = /^[a-z0-9][a-z0-9.:-]*(\/[a-z0-9._~+-]+)+$/;
 const projectDir = (c: Ctx) => c.project ?? c.apad;
 const mountOf = (c: Ctx) => c.mount ?? join(projectDir(c), "agent", "private");
+/** What a folder's own git settings say: the caller's kept reading, else read now. */
+const guardOf = (c: Ctx, dir: string) => (c.guards ?? new Guards()).of(dir), kept = (c: Ctx): Ctx => (c.guards ? c : { ...c, guards: new Guards() });
 /** The git calls in a mount: always this very repository and folder (whatever its settings or the environment say), its
  *  own program-naming settings overridden (gitsafe), no link ever written, a renamed note never matched with another. */
-const inMount = (c: Ctx): GitCtx => { const M = mountOf(c); return { git: c.git, ended: () => gitEnded(join(M, ".git")), pre: [...repoGuardSync(M), `--git-dir=${join(M, ".git")}`, `--work-tree=${M}`, "-c", "core.symlinks=false", "-c", "core.bare=false", "-c", "merge.renames=false"] }; };
+const inMount = (c: Ctx): GitCtx => { const M = mountOf(c); return { git: c.git, ended: () => gitEnded(join(M, ".git")), pre: [...guardOf(c, M).args, `--git-dir=${join(M, ".git")}`, `--work-tree=${M}`, "-c", "core.symlinks=false", "-c", "core.bare=false", "-c", "merge.renames=false"] }; };
 const refusedBy = (m: GitCtx) => !!m.pre?.includes(REFUSE);
 const storeOf = (c: Ctx) => c.store ?? join(c.apad, "PERSONAL", "notes");
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -136,7 +139,7 @@ export function addressOf(origin: string): { id: string; address: string } | nul
 export function projectOf(c: Ctx): { id: string; address: string } | null {
   return addressOf(runGit(inProject(c), projectDir(c), ["remote", "get-url", "origin"]).out);
 }
-const inProject = (c: Ctx): GitCtx => ({ git: c.git, pre: repoGuardSync(projectDir(c)) });
+const inProject = (c: Ctx): GitCtx => ({ git: c.git, pre: guardOf(c, projectDir(c)).args });
 
 const writeIfMissing = (f: string, text: string, made: string[], name: string) => { if (!existsSync(f)) { writeFileSync(f, text); made.push(name); } };
 
@@ -289,6 +292,7 @@ const walkSig = (M: string): { sig: string; has: boolean } => {
 /** What the page has to know about a project; reads only. `prev` = the last answer: files that did not change are not
  *  read again; `brief`: without its files. `scratch`: an empty bare repository of APAD's, for listing a folder that is none yet. */
 export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Facts {
+  c = kept(c);
   const P = projectDir(c), M = mountOf(c), pg = inProject(c), g = (...x: string[]) => runGit(pg, P, x);
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
@@ -511,7 +515,7 @@ export function status(c: Ctx): { ok: boolean; lines: string[]; plan?: Plan } {
 type Net = { a: Auth; url: string };
 /** This project's branch as GitHub has it now, fetched: R = its commit ("" = none there yet). */
 async function reach(c: Ctx, m: GitCtx, M: string, branch: string, n: Net): Promise<{ R: string } | { why: string; kind: Trouble["kind"] }> {
-  const risk = await netRisk(M); // the folder's own settings could send the notes elsewhere: no network call in it
+  const risk = await netRisk(M, undefined, undefined, guardOf(c, M)); // the folder's own settings could send the notes elsewhere: no network call in it
   if (risk) return { why: `the notes folder has a git setting APAD does not follow: ${risk}`, kind: "git" };
   // by its address, never by the name `origin`: what was asked to be private is what is written to
   const ls = await runGitNet(m, M, ["ls-remote", "--heads", n.url, `refs/heads/${branch}`], { token: n.a.token });
@@ -571,7 +575,7 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
 }
 /** `repo`: the repository private notes are on for; a folder set to another one is not sent. */
 export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): Promise<Result> {
-  const r = starting(c), { say, done } = r;
+  c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "";

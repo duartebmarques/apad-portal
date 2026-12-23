@@ -288,7 +288,7 @@ try {
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {
     /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
-    const MOST = { same: 65, changed: 75, received: 72, round: 19 };
+    const MOST = { same: 55, changed: 65, received: 62, round: 19 };
     let n = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
     const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
     /** the git programs APAD itself starts in a round: git writes one file per process, one started by git carries its starter's name in its own */

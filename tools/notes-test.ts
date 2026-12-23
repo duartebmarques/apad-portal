@@ -343,6 +343,23 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     G(X, "config", "--unset", `url.${away}.insteadOf`); G(X, "remote", "set-url", "origin", AB); const r3: any = await N.sync(x);
     check("the notes go to the repository that was asked to be private, whatever address the folder names as its origin", r3.ok && there(id, "a.md") === "a2" && !G(AB, "for-each-ref").out, s(r3));
   }
+  { // the same settings, written between two uses of one kept reading (the portal's worker keeps it for a round)
+    const { Guards } = await import("../server/gitsafe"), { x, X, id } = two("late"), P = x.apad, guards = new Guards(), c: any = { ...x, guards }, ran = join(base, "late-ran"), prog = join(base, "late.ts"), slash = (p: string) => p.replaceAll("\\", "/"), wrong: string[] = [], look = () => N.lookAt(c, join(base, "late-look.git"));
+    writeFileSync(prog, `require("node:fs").writeFileSync(${J(ran)}, "x"); process.stdout.write(require("node:fs").readFileSync(0));`); G(P, "init", "-q"); G(P, "remote", "add", "origin", "https://github.com/ann/late-1.git"); put(X, { "a.md": "a\n" }); await N.init(x, at(id));
+    const cfg = join(X, ".git", "config"), extra = join(base, "late-extra"), filter = `[filter "x"]\n\tclean = "\\"${slash(process.execPath)}\\" \\"${slash(prog)}\\""\n`; G(X, "config", "include.path", slash(extra)); put(X, { ".git/info/attributes": "*.md filter=x\n" });
+    /** a sync with the kept reading: what a use of an old one would do is seen */
+    const go = async (what: string, n: string, sent = true) => { put(X, { "a.md": `${n}\n` }); const r: any = await N.sync(c); if (existsSync(ran) || (there(id, "a.md") === n) !== sent || (sent ? r.state !== "synced" : r.trouble?.kind !== "git")) wrong.push(`${what}: ran ${existsSync(ran)} there ${there(id, "a.md")} ${s(r)}`); rmSync(ran, { force: true }); };
+    await go("before", "one"); const same = guards.of(X) === guards.of(X); // it is kept
+    writeFileSync(extra, filter); await go("a file it includes, not there before", "two"); rmSync(extra); await go("gone again", "three");
+    const t = read(cfg); writeFileSync(cfg, t + filter); await go("a program", "four"); writeFileSync(cfg, t);
+    { // the same length and time: only the bytes tell
+      const pad = "[user]\n\tname = 00000000\n", name = pad.replace("[user]\n\tname = 00000000", "[http]\n\tproxy = 0000000"), then = new Date("2001-01-01"); writeFileSync(cfg, t + pad); utimesSync(cfg, then, then); await go("a harmless one", "five");
+      writeFileSync(cfg, t + name); utimesSync(cfg, then, then); if (pad.length !== name.length) wrong.push("not the same length"); await go("where it sends, the same length and time", "six", false); writeFileSync(cfg, t); }
+    const a1 = look().address; G(P, "remote", "set-url", "origin", "https://github.com/ann/late-2.git"); const a2 = look().address, o1 = look().off; G(X, "config", "apad.notes-off", "1"); const o2 = look().off, stopped: any = await N.sync(c);
+    G(X, "config", "--unset", "apad.notes-off"); G(X, "config", "credential.helper", ""); const user = guards.of(X) !== guards.of(X); G(X, "config", "--unset", "credential.helper"); G(X, "config", "include.path", "%(prefix)/x"); const unread = guards.of(X) !== guards.of(X) && guards.of(X).unread.length > 0;
+    check("a git setting written between two uses of one kept reading counts at the next use: a program, an included file that was not there, where it sends (also with the same length and time), the project's address, a stop; settings that cannot all be read, or that need the user's own, are never kept",
+      same && !wrong.length && a1 === "ann/late-1" && a2 === "ann/late-2" && !o1 && o2 && stopped.state === "stopped" && user && unread, `${J([same, a1, a2, o1, o2, stopped.state, user, unread])} ${wrong.join(" || ")}`);
+  }
   { // an ordinary project beside APAD, signed in with the settings' token
     const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");
     mkdirSync(project); G(project, "init", "-q"); G(project, "remote", "add", "origin", "https://github.com/ann/website.git"); put(M, { "plan.md": "plan\n", "keys.md": `x\n\n${ownSecret}\n` });

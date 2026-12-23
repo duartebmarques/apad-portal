@@ -10,6 +10,7 @@ import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
 import { attach, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, type Ctx, type Facts, type Registered } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
+import { Guards } from "./gitsafe";
 
 export interface Setting { apad: string; store: string; token: string; gh?: string[] | null; git?: string[] }
 /** What the clone of `main` on this computer says, without asking GitHub. */
@@ -35,8 +36,9 @@ function readMain(c: Ctx): Main {
   }
   return { devices, projects, others };
 }
+const guards = new Guards(); // as long as this process
 async function run(s: Setting, j: Job): Promise<unknown> {
-  const c: Ctx = { apad: s.apad, store: s.store, token: s.token, gh: s.gh, git: s.git, create: false }, at = (path: string): Ctx => ({ ...c, project: path });
+  const c: Ctx = { apad: s.apad, store: s.store, token: s.token, gh: s.gh, git: s.git, create: false, guards }, at = (path: string): Ctx => ({ ...c, project: path });
   switch (j.do) {
     case "look": {
       const a = signIn(s.token, s.gh); let account: string | null = null, repo: string | null = null;
