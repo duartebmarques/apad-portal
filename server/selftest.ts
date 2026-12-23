@@ -2631,7 +2631,7 @@ echo "FAKEARGV:$*"; exec cat > /dev/null
   const hangs = await P(cfgWith(fake("hangs", { hang: true })), 1500); await hcP;
   if (!WINS) { // QG-09: a timed-out probe takes its grandchildren down too
     const gp = Number(readFileSync(join(base, "grandchild.pid"), "utf8").trim() || 0);
-    check("probe timeout ends the whole process tree (no orphaned grandchild) (QG-09)", gp > 0 && !alive(gp), String(gp));
+    check("probe timeout ends the whole process tree (no orphaned grandchild) (QG-09)", gp > 0 && await until(() => !alive(gp)), String(gp)); // ended, not "already gone at this instant": a killed process is there until the system has taken it away
   }
   if (!WINS) { // a check still running when the server stops ends with it (otherwise it could later write into the login folder of a folder that has moved)
     rmSync(join(base, "grandchild.pid"), { force: true });
