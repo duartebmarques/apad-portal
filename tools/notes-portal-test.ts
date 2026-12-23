@@ -1,11 +1,12 @@
-// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
+// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends|starts] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
 // systems, headless, no network: two servers of this checkout, each with a machine id, settings, projects folder and
 // personal folder of its own ("Desk", "Pocket"), against the stand-in GitHub (tools/github-standin.ts) and local bare
 // repositories. Shown here: with private notes on every project syncs without a call, and nothing of one after its stop,
 // whichever APAD of the computer it was given in; a changed address goes on, another account stops; the project's own git never sees the notes; the
 // token's places; the timer's decisions with given times; a round at work never holds the server up and can be ended.
 // Waits end on events (D128). Invented names only. The parts are phases of their own in the selftest; none = all, one after
-// the other. Each has its own servers, folders and stand-in, and every part but the first begins with `ready()`.
+// the other. Each has its own servers, folders and stand-in, and every part but the first and `starts` begins with
+// `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
 
-const PARTS = ["answers", "stops", "itself", "work", "ends"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["answers", "stops", "itself", "work", "ends", "starts"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
@@ -283,6 +284,26 @@ try {
     }
     await q.stop();
   }
+  }
+  // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
+  if (PART === "starts") {
+    /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
+    const MOST = { same: 65, changed: 75, received: 72, round: 19 };
+    let n = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
+    const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
+    /** the git programs APAD itself starts in a round: git writes one file per process, one started by git carries its starter's name in its own */
+    const starts = async () => {
+      const t = join(base, `starts-${++n}`); mkdirSync(t); process.env.GIT_TRACE2_EVENT = t; try { await q.round(); } finally { delete process.env.GIT_TRACE2_EVENT; }
+      return readdirSync(t).map((f) => read(join(t, f)).split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((ev) => !ev[0].sid.includes("/")).sort((a, b) => (ev(a) < ev(b) ? -1 : 1)).map((e) => { const a: string[] = e.find((x) => x.event === "start")?.argv ?? []; return a.slice(1).filter((v, i, all) => !/^-[cC]$/.test(v) && !/^-[cC]$/.test(all[i - 1] ?? "") && !/^--(git-dir|work-tree)=/.test(v)).join(" ").replaceAll(base, "").slice(0, 60); });
+    }, ev = (e: any[]) => e.find((x) => x.event === "start")?.time ?? "", fine = () => q.state().projects.length === of.length && q.state().projects.every((p) => p.state === "synced") && !q.state().trouble;
+    const on = [await q.call("on", { on: true, name: "Desk" }), await away.call("on", { on: true, name: "Desk" })]; await q.round(); await away.round(); await q.round(); // the last: a round after nothing more arrives
+    const one = await starts(), ok1 = fine(); of.push(make(2), make(3)); await q.round(); await q.round(); const three = await starts(), ok3 = fine() && branches().length === 3;
+    put(notesOf(of[0].path), { "a.md": "changed here\n" }); const c = await starts(), okC = fine() && there("ann--p1", "a.md") === "changed here"; await q.round();
+    put(notesOf(far), { "b.md": "changed there\n" }); await away.round(); const g = await starts(), okG = fine() && read(join(notesOf(of[0].path), "b.md")) === "changed there\n";
+    const same = (three.length - one.length) / 2, round = one.length - same, changed = c.length - three.length + same, received = g.length - three.length + same, all = { same, changed, received, round };
+    check(`a round starts at most ${MOST.same} git programs for a project in which nothing changed, ${MOST.changed} where a note changed, ${MOST.received} where one is received, and ${MOST.round} once (now ${same}, ${changed}, ${received} and ${round})`,
+      on.every((r) => r.status === 200) && ok1 && ok3 && okC && okG && same > 5 && round > 5 && (Object.keys(MOST) as (keyof typeof MOST)[]).every((k) => all[k] <= MOST[k]), `${J([ok1, ok3, okC, okG, all])} ${J(one)}`);
+    if (verbose) console.log(J({ one, three, changed: c, received: g }, null, 1));
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
