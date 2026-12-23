@@ -72,7 +72,7 @@ If Not CanWrite() Then
   WScript.Quit 1
 End If
 If AlreadyStarting() Then
-  Tell "info", "APAD is starting", "APAD is already starting. Your browser opens by itself in a moment; there is no need to click again.", 8
+  Tell "info", "APAD is starting", "APAD is already starting. Your browser opens by itself when it is ready; there is no need to click again.", 8
   WScript.Quit 0
 End If
 

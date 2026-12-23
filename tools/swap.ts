@@ -6,7 +6,7 @@
 //    bit), each step journaled before it is made; files the OLD manifest lists and the new one does not are moved to
 //    previous/ too (no old manifest → nothing is removed); the new manifest is written last. A file still locked after
 //    the retry window (10 s), or one this user may not change → everything is put back and the journal names the file
-//    and why. Then the server is started; no pid + url + /api/alive within 10 s → reversed, the previous version started, the journal says so.
+//    and why. Then the server is started; no pid + url + /api/alive (its process ended, or 120 s) → reversed, the previous version started, the journal says so.
 //  kind "undo": the steps of the last update reversed (previous/ back in place, added files removed).
 // Reversal is idempotent and crash-safe: it only looks at what exists. The launcher reverses a journal that is
 // still "swapping" when no swapper runs (recover()).
@@ -109,6 +109,8 @@ export function inTheWay(e: unknown): { what: string; fix: string } | null {
 }
 /** How every failed update reads: the reason and what to do first; then what is so now. */
 export const notUpdated = (from: string, why: string, next: string) => `${why} ${next}, then choose Retry. ${from && from !== "unknown" ? `Version ${from}` : "The version you had"} still runs; nothing of yours was changed.`;
+/** The new version's server ended, or did not answer within the limit (it is then ended too); `said` = its own reason. */
+export const didNotStart = (from: string, o: { slow: boolean; said: string }) => notUpdated(from, o.slow ? "The new version had not finished starting after 2 minutes, so it was stopped." : `The new version did not start.${o.said ? ` The last thing it said: ${o.said.replace(/\.$/, "")}.` : ""}`, "Restart the computer");
 /** Files that could not go back yet: why, and what finishes it (every start tries again). */
 export function notBack(e: unknown): string { const way = inTheWay(e); return `${way ? `${way.what} ${way.fix}, then quit` : codeOf(e) === "ENOSPC" ? "The drive APAD is on is full. Delete something you no longer need or empty the trash, then quit" : "APAD does not know why. Quit"} APAD and start it again: it finishes that then.`; }
 /** The sentence for an error of any kind. */
@@ -220,11 +222,15 @@ function killTree(apad: string, pid: number) {
  *  (D83), and a shorter window rolled back an update that was fine. */
 let startedEnded = () => false; // has the server startServer() last started ended?
 let started = 0; // the pid of the server startServer() last saw answer
+let notUp = { slow: false, said: "" }; // why the server startServer() last started is not up
+// startReason() of server/redact.ts, which picks the reason out of a log and masks secrets: from the staged copy, the
+// version this file comes from. Without it nothing of a log is quoted.
+let reasonIn: (log: string) => string = () => "";
 export async function startServer(apad: string, j: Journal): Promise<boolean> {
   mkdirSync(j.stateDir, { recursive: true });
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
   const fd = openSync(join(j.stateDir, "server.log"), "a", 0o600);
-  let pid = 0;
+  let pid = 0, logged = 0; try { logged = statSync(join(j.stateDir, "server.log")).size; } catch {}
   try {
     const c = spawn(j.bun, [join(apad, "server", "main.ts"), ...j.argv, "--daemon"], { detached: true, stdio: ["ignore", fd, fd], windowsHide: true, cwd: apad, env: process.env });
     c.on("error", () => {}); c.unref(); startedEnded = () => c.exitCode !== null || c.signalCode !== null; pid = c.pid ?? 0;
@@ -238,6 +244,8 @@ export async function startServer(apad: string, j: Journal): Promise<boolean> {
     if (p !== pid || !u) continue;
     try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(2000) }); if (r.ok && (await r.json() as any).pid === pid) { started = pid; return true; } } catch {}
   }
+  notUp = { slow: alive(pid) && !startedEnded(), said: "" };
+  if (!notUp.slow) try { notUp.said = reasonIn(readFileSync(join(j.stateDir, "server.log")).subarray(logged).toString("utf8")); } catch {}
   killTree(apad, pid);
   for (const f of ["apad.pid", "url"]) rmSync(join(j.stateDir, f), { force: true });
   return false;
@@ -427,11 +435,12 @@ export async function run(apad: string): Promise<number> {
     const l = takeStageLock(apad); if ("release" in l) l.release(); // a lock left by a cut-off stage goes: the version now in place may not know it
     await startServer(apad, j); return 0;
   }
+  try { const m = await import(join(U, "staging", "server", "redact.ts")); if (typeof m.startReason === "function") reasonIn = m.startReason; } catch {}
   try { place(apad, j); }
   catch (e) {
     return fail(whyNot(j.fromVersion, e), { ...causeOf(e), file: e instanceof Locked || e instanceof Unwritable ? e.rel : undefined, detail: `The update could not be put in place (${said(e)}); the previous version is back.` });
   }
-  if (!(await startServer(apad, j))) return fail(notUpdated(j.fromVersion, "The new version did not start.", "Restart the computer"), { cause: "apad", detail: "Update failed; the previous version is back." });
+  if (!(await startServer(apad, j))) return fail(didNotStart(j.fromVersion, notUp), { cause: "apad", detail: "Update failed; the previous version is back." });
   testCut("alive");
   return finish(apad, j, fail);
 }
