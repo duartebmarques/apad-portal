@@ -205,7 +205,9 @@ for await (const _ of console) {}
       r = await api("/api/log"); step("show log", r.status === 200, "");
       const pidA = pidNow();
       r = await api("/api/restart", "POST", {}); const back = await until(() => pidNow() > 0 && pidNow() !== pidA && alive(pidNow()) && !!urlNow(), 15000); started();
-      step("restart", r.status === 200 && back && (await api("/api/info")).status === 200, JSON.stringify(r.j));
+      // a restart that did not come back says what the server knows of it: the process now, and the reason the old server kept
+      const why = back ? "" : ` | process before ${pidA}, now ${pidNow()}, alive ${alive(pidNow())} | the server says: ${await api("/api/info").then((x) => JSON.stringify(x.j?.restartFailed ?? "nothing").slice(0, 500), (e) => `no answer (${String(e?.message ?? e).slice(0, 120)})`)}`;
+      step("restart", r.status === 200 && back && (await api("/api/info")).status === 200, JSON.stringify(r.j) + why);
       await stop(); step("stop", !alive(pidNow()));
       for (const a of [["check-config"], ["doctor"], ["config", "show"], ["config", "set", "scrollback_bytes", "400000"], ["status"]]) { const x = run(...a); step(a.join(" "), a[0] === "doctor" || a[0] === "status" ? x.code !== null : x.code === 0, x.out.slice(-200)); }
       // a broken config (the user's own edit) → safe mode; the file is put back byte for byte afterwards
