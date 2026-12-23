@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
-import { attach, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, type Ctx, type Facts, type Registered } from "./notes";
+import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, walkSig, type Ctx, type Facts, type Registered } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
 import { Guards } from "./gitsafe";
@@ -17,7 +17,7 @@ export interface Setting { apad: string; store: string; token: string; gh?: stri
 export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]> }
 /** A project to sync: the id and the address it had when it was looked at, and the repository private notes are on for. */
 export interface Folder { path: string; id: string; repo: string; address: string }
-export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean }
+export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean; /** what `main` says too */ main: boolean }
   | { do: "open"; name: string; was: string[]; projects: Registered[]; owner: string }
   | ({ do: "sync"; local: boolean } & Folder)
   | { do: "attach"; path: string; id: string; repo: string; start: boolean } | { do: "stop"; path: string }
@@ -45,7 +45,7 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       if (a && j.who) { const me = await whoami(a); if (me.ok) { account = me.login; const r = await getRepo(a, me.login, NOTES_REPO); if (r.ok && r.repo?.private) repo = `${r.repo.owner}/${r.repo.name}`; } }
       const facts: Record<string, Facts> = {};
       for (const p of j.projects) facts[p.path] = lookAt(at(p.path), join(s.store, "look.git"), p.prev);
-      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, repo, main: readMain(c), facts, host: hostname() };
+      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, repo, main: j.main ? readMain(c) : undefined, facts, host: hostname() };
     }
     case "open": {
       const v = runGit(c, s.store, ["--version"]), n = v.out.match(/(\d+)\.(\d+)/);
@@ -54,13 +54,17 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       const r = await openRound({ ...c, owner: j.owner }, j); return { ...r, main: readMain(c) };
     }
     case "sync": { // looked at again right before: the project may have changed since
+      // the readings of both folders' settings from the look at the round's start: while they still hold after the sync, the address and
+      // the stop mark (both are git settings) are what the look below said, and the round need not look again
+      const M = join(j.path, "agent", "private"), had = [j.path, M].map((d) => guards.last(d));
       const c2 = at(j.path), f = lookAt(c2, join(s.store, "look.git"), undefined, true); if (f.off) return { stopped: true };
       if (!f.address || f.tracked || f.taken || f.foreign || (f.attached ? f.attached !== j.id : f.address !== j.address)) return { moved: true };
-      if (!f.attached || f.repo.toLowerCase() !== j.repo.toLowerCase()) { // not set up yet, or for another repository
+      if (!f.attached || f.repo.toLowerCase() !== j.repo.toLowerCase()) { had.fill(null); // not set up yet, or for another repository
         if (j.local) return { later: true }; // without GitHub it is not known whether the project has another id there
         const a = await attach(c2, { id: j.id, repo: j.repo }); if (!a.ok) return a.stopped ? { stopped: true } : { why: a.why };
       }
-      const { lines, ...r } = await sync(c2, j); return r; }
+      const files = walkSig(M), { lines, ...r } = await sync(c2, j), facts = factsAfter(f, files, r);
+      return facts && guards.holds(j.path, had[0]) && guards.holds(M, had[1]) ? { ...r, facts } : r; }
     case "attach": return attach(at(j.path), j);
     case "stop": return stopFolder(at(j.path));
     case "name": return { ...(await keepDevice({ ...c, create: j.create, owner: j.owner }, j)), main: readMain(c) };

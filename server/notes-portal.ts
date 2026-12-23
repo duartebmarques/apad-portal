@@ -106,9 +106,11 @@ class Worker {
     try {
       this.p.stdin.write(JSON.stringify(j) + "\n"); this.p.stdin.flush();
       const parts: Uint8Array[] = []; // a line may come in pieces, cut inside a character
-      for (;;) { const r = await this.rd.read(); if (r.done) return { ended: true }; parts.push(r.value); if (r.value.includes(10)) return JSON.parse(dec.decode(Buffer.concat(parts))); }
-    } catch { return { ended: true }; }
+      for (;;) { const r = await this.rd.read(); if (r.done) { this.dead = true; return { ended: true }; } parts.push(r.value); if (r.value.includes(10)) return JSON.parse(dec.decode(Buffer.concat(parts))); }
+    } catch { this.dead = true; return { ended: true }; }
   }
+  /** It ended, or was told to. */
+  get gone() { return this.dead; }
   /** Nothing more to do: it ends by itself. */
   close() { this.dead = true; try { this.p?.stdin.end(); } catch {} }
   /** End it now, with every git it started. */
@@ -200,14 +202,16 @@ export class NotesPortal {
   /** End what is at work in a project's notes folder (`path`; none = in any), now, with its git: the round's worker or one of its own. */
   private async endWork(path?: string) { await Promise.all([...this.works].filter(([, p]) => (path === undefined ? p : p === path)).map(([w]) => w.kill())); }
   private take(r: any) { if (r?.main) this.main = r.main; }
-  /** Read the projects' folders again (`only`: this one). GitHub is asked only who is signed in, and only while off. */
-  private look(only?: Listed): Promise<void> {
+  /** Read the projects' folders again (`only`: this one). GitHub is asked only who is signed in, and only while off.
+   *  `round`: in the round's worker; with `done`, at its end: only the projects it has no newer answer of. */
+  private look(only?: Listed, round?: { w: Worker; done?: Set<string>; main?: boolean }): Promise<void> {
     const go = async () => {
-      const list = only ? [only] : this.o.projects();
-      const r = await this.once({ do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on });
+      const done = round?.done, main = !done || !!round?.main, list = only ? [only] : this.o.projects().filter((p) => !done?.has(p.path)); if (done && !main && !list.length) return;
+      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on, main };
+      let r = round ? await round.w.ask(j) : await this.once(j); if (r.ended && round && this.s.on) r = await this.once(j); // the round's worker is gone, and no turning off ended it
       if (!r.facts) return;
       this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.seenRepo = r.repo; }
-      this.facts = only ? { ...this.facts, ...r.facts } : r.facts; if (!only) this.lookedAt = Date.now();
+      this.facts = only || done ? { ...this.facts, ...r.facts } : r.facts; if (!only && !done) this.lookedAt = Date.now(); // after a round the page reads anew as long after its start's look
     };
     const j = (this.looking ?? Promise.resolve()).then(go, go).finally(() => { if (this.looking === j) this.looking = null; }); this.looking = j; return j;
   }
@@ -220,20 +224,22 @@ export class NotesPortal {
     this.round_ = go().catch((e) => { console.error(`apad: private notes: ${(e as Error).message}`); }).finally(() => { this.round_ = null; this.clock.ended = Date.now(); this.changed(); });
     this.changed(); return this.round_;
   }
+  /** All in one worker: its start's look, the turns, and at the end a look at the projects whose turn did not already say how they stand. */
   private async oneRound() {
-    await this.look(); if (!this.s.on || this.stopping) return;
     const fresh = () => { const n = new Worker(this.setting); this.works.set(n, ""); return (this.worker = n); };
-    let w = fresh(); const live = () => this.s.on && !this.stopping;
+    let w = fresh(), begun = false, main = true; const live = () => this.s.on && !this.stopping, done = new Set<string>();
     /** a job in a project's folder; ended by a stop: a new worker goes on with the others */
     const inFolder = async (path: string, j: Job): Promise<any> => { this.works.set(w, path); let r: any; try { r = await w.ask(j); } finally { this.works.set(w, ""); } if (r.ended && live()) { this.works.delete(w); w = fresh(); } return r; };
     try {
+      await this.look(undefined, { w }); if (!live()) return; begun = true;
+      if (w.gone) { this.works.delete(w); w = fresh(); }
       // a stop that is kept here only (given before its folder was set up, by an earlier version): marked in the folder
       // too, so that another APAD folder of this computer, or a changed address, does not undo it
       for (const p of this.o.projects()) { const f = this.facts[p.path]; if (this.judged(p)?.state !== "out" || f.off || f.attached || !f.has || this.answering.has(p.path)) continue; await inFolder(p.path, { do: "stop", path: p.path }); if (!live()) return; }
       const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
       const open = await this.o.exclusive(() => w.ask({ do: "open", name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
-      this.take(open); let local = false;
+      this.take(open); main = !open.main; let local = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
       else this.trouble = null;
       for (const { p, id } of yes()) {
@@ -243,12 +249,16 @@ export class NotesPortal {
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
         if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `the last sync did not work (${r.failed})` }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
+        if (r.facts) { this.facts = { ...this.facts, [p.path]: r.facts }; done.add(p.path); }
         this.took(p.path, id, r); const t = (r as Outcome).trouble;
         this.changed();
         if (t && t.kind !== "git") { this.trouble = t; if (t.kind !== "offline") return; local = true; }
       }
       if (!local) { this.s.last = new Date().toISOString(); this.save(); }
-    } finally { w.close(); this.works.delete(w); if (this.worker === w) this.worker = null; if (!this.stopping) await this.look(); }
+    } finally {
+      if (this.worker === w) this.worker = null;
+      try { if (begun && !this.stopping) await (this.s.on ? this.look(undefined, { w, done, main }) : this.look()); } finally { w.close(); this.works.delete(w); }
+    }
   }
   private heres = () => [...new Set(Object.values(this.facts).filter((f) => f.attached).map((f) => f.here).filter(Boolean))];
   private last(path: string, id: string): Last {

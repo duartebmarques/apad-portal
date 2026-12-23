@@ -188,6 +188,9 @@ export interface Held { args: string[]; settings: Setting[]; unread: string[]; b
  *  an answer that also holds this user's own settings (the ssh command, credential helpers), which no basis covers. */
 export class Guards {
   private kept = new Map<string, Held>();
+  /** The reading kept for a folder, as it is (null = none): with `holds`, later, it proves that no setting changed in between. */
+  last(dir: string): Held | null { return this.kept.get(dir) ?? null; }
+  holds(dir: string, h: Held | null): boolean { return !!h && this.kept.get(dir) === h && sameBasis(h.basis); }
   of(dir: string): Held {
     const was = this.kept.get(dir); if (was && sameBasis(was.basis)) return was;
     const env = process.env as any, basis: Basis = { dir, place: placeOf(dir), files: new Map() }, o = ownSync(dir, env, "git", basis), now: Held = { ...o, args: argsOf(o, env, "git"), basis };

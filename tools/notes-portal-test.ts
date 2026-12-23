@@ -288,22 +288,51 @@ try {
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {
     /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
-    const MOST = { same: 55, changed: 65, received: 62, round: 19 };
+    const MOST = { same: 39, changed: 49, received: 53, round: 17 };
     let n = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
     const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
+    /** the page's figures as they are after a round, and as a portal that knows nothing yet reads them */
+    const figures = (x: InstanceType<typeof NotesPortal>) => J(x.state().projects.map((p) => [p.name, p.id, p.state, p.text, p.notes, p.bytes, p.left])), anew = async () => { const x = other("starts", undefined, true, undefined, of); await x.get(); return figures(x); }, unlike: string[] = [], asAnew = async (what: string) => { const [a, b] = [figures(q), await anew()]; if (a !== b) unlike.push(`${what}: ${a} anew ${b}`); };
+    /** the worker processes this process starts meanwhile */
+    const spawn = Bun.spawn; let workers = 0; (Bun as any).spawn = (...a: any[]) => { if (Array.isArray(a[0]) && String(a[0][1]).endsWith("notes-job.ts")) workers++; return (spawn as any)(...a); };
     /** the git programs APAD itself starts in a round: git writes one file per process, one started by git carries its starter's name in its own */
     const starts = async () => {
-      const t = join(base, `starts-${++n}`); mkdirSync(t); process.env.GIT_TRACE2_EVENT = t; try { await q.round(); } finally { delete process.env.GIT_TRACE2_EVENT; }
+      const t = join(base, `starts-${++n}`); mkdirSync(t); process.env.GIT_TRACE2_EVENT = t; const w0 = workers; try { await q.round(); } finally { delete process.env.GIT_TRACE2_EVENT; } if (workers - w0 !== 1) unlike.push(`${workers - w0} workers`);
       return readdirSync(t).map((f) => read(join(t, f)).split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((ev) => !ev[0].sid.includes("/")).sort((a, b) => (ev(a) < ev(b) ? -1 : 1)).map((e) => { const a: string[] = e.find((x) => x.event === "start")?.argv ?? []; return a.slice(1).filter((v, i, all) => !/^-[cC]$/.test(v) && !/^-[cC]$/.test(all[i - 1] ?? "") && !/^--(git-dir|work-tree)=/.test(v)).join(" ").replaceAll(base, "").slice(0, 60); });
     }, ev = (e: any[]) => e.find((x) => x.event === "start")?.time ?? "", fine = () => q.state().projects.length === of.length && q.state().projects.every((p) => p.state === "synced") && !q.state().trouble;
     const on = [await q.call("on", { on: true, name: "Desk" }), await away.call("on", { on: true, name: "Desk" })]; await q.round(); await away.round(); await q.round(); // the last: a round after nothing more arrives
-    const one = await starts(), ok1 = fine(); of.push(make(2), make(3)); await q.round(); await q.round(); const three = await starts(), ok3 = fine() && branches().length === 3;
-    put(notesOf(of[0].path), { "a.md": "changed here\n" }); const c = await starts(), okC = fine() && there("ann--p1", "a.md") === "changed here"; await q.round();
-    put(notesOf(far), { "b.md": "changed there\n" }); await away.round(); const g = await starts(), okG = fine() && read(join(notesOf(of[0].path), "b.md")) === "changed there\n";
+    const one = await starts(), ok1 = fine(); of.push(make(2), make(3)); await q.round(); await q.round(); const three = await starts(), ok3 = fine() && branches().length === 3; await asAnew("nothing changed");
+    put(notesOf(of[0].path), { "a.md": "changed here\n" }); const c = await starts(), okC = fine() && there("ann--p1", "a.md") === "changed here"; await asAnew("a note changed"); await q.round();
+    put(notesOf(far), { "b.md": "changed there\n" }); await away.round(); const g = await starts(), okG = fine() && read(join(notesOf(of[0].path), "b.md")) === "changed there\n"; await asAnew("a note received");
     const same = (three.length - one.length) / 2, round = one.length - same, changed = c.length - three.length + same, received = g.length - three.length + same, all = { same, changed, received, round };
     check(`a round starts at most ${MOST.same} git programs for a project in which nothing changed, ${MOST.changed} where a note changed, ${MOST.received} where one is received, and ${MOST.round} once (now ${same}, ${changed}, ${received} and ${round})`,
       on.every((r) => r.status === 200) && ok1 && ok3 && okC && okG && same > 5 && round > 5 && (Object.keys(MOST) as (keyof typeof MOST)[]).every((k) => all[k] <= MOST[k]), `${J([ok1, ok3, okC, okG, all])} ${J(one)}`);
     if (verbose) console.log(J({ one, three, changed: c, received: g }, null, 1));
+    { // what a round knows without a second look
+      const [p1, p2, p3] = of.map((p) => notesOf(p.path)); put(p2, { "keys.md": `x\n${["sk", "ant", "oat01", "K9".repeat(24)].join("-")}\n`, "d.md": "four\n" }); rmSync(join(p1, "b.md")); await starts(); await asAnew("a file left out, one new, one gone");
+      for (const f of readdirSync(p3)) if (f !== ".git") rmSync(join(p3, f), { recursive: true, force: true }); await starts(); await asAnew("all notes came back"); await starts(); await asAnew("the round after");
+      check("a round is the work of one worker process, and what the page shows after it, without a second look at a project that synced, is what a fresh look says: nothing changed, a note changed, received, new, gone, left out, all notes brought back", !unlike.length && row({ j: q.state() }, "p2")?.left.length === 1 && read(join(p3, "a.md")) === "a\n", unlike.join(" || "));
+    }
+    { // a git of APAD's that does something else once, for one command in one folder
+      const DO = join(base, "do.json"), DID = join(base, "did"), stub = join(base, "git-once.ts"), p1 = of[0].path, M = notesOf(p1), gits = new OwnPids();
+      writeFileSync(stub, `const a = process.argv.slice(2), fs = require("node:fs"); let d = null; try { d = JSON.parse(fs.readFileSync(${J(DO)}, "utf8")); } catch {}
+if (d && a.includes(d.word) && a[1] === d.at) { fs.rmSync(${J(DO)}); if (d.write) fs.writeFileSync(d.write[0], d.write[1]); if (d.run) Bun.spawnSync(d.run, { windowsHide: true }); fs.writeFileSync(${J(DID)}, String(process.pid)); while (d.hold && fs.existsSync(d.hold)) await Bun.sleep(20); }
+const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
+      const s = other("starts", [process.execPath, stub], true, () => existsSync(DO), of), once = (d: object) => { rmSync(DID, { force: true }); writeFileSync(DO, J(d)); }, one = () => s.state().projects.find((x) => x.name === "p1")!, did = () => read(DID) !== "";
+      await s.round(); put(M, { "a.md": "before its turn\n" }); once({ word: "write-tree", at: M, write: [join(M, "a.md"), "while its turn ran\n"] }); await s.round(); const first = there("ann--p1", "a.md"), was = did(); await s.round(); const then = there("ann--p1", "a.md"), at1 = one();
+      check("a note edited while its project's turn runs is sent by the next round", was && first === "before its turn" && then === "while its turn ran" && at1.state === "synced", J([was, first, then, at1]));
+      // stopped in the notes folder by another APAD, after the turn looked at the project
+      const mark = ["git", "-C", M, "config", "apad.notes-off", "1"]; once({ word: "write-tree", at: M, run: mark }); await s.round(); const o1 = one().state, was1 = did(); G(M, "config", "--unset", "apad.notes-off"); await s.round();
+      put(M, { "a.md": "not after the stop\n" }); once({ word: "commit-tree", at: M, run: mark }); await s.round(); const o2 = one().state, was2 = did(), sent = there("ann--p1", "a.md"); G(M, "config", "--unset", "apad.notes-off"); await s.round(); const back = there("ann--p1", "a.md");
+      check("a stop another APAD marks in the folder while the turn runs: nothing more is sent, and the round ends with the project shown as stopped, also when there was nothing to send", was1 && was2 && o1 === "out" && o2 === "out" && sent === "while its turn ran" && back === "not after the stop", J([was1, was2, o1, o2, sent, back]));
+      // a stop, and off, while the round's first look runs
+      const hold = join(base, "hold-look"), heldAt = async () => { writeFileSync(hold, ""); once({ word: "check-ignore", at: p1, hold }); const r = s.round(); await until(did); gits.add(Number(read(DID))); return r; };
+      put(M, { "a.md": "looked at\n" }); const h1 = heldAt(); await until(did); const no_ = s.call("project", { project: p1, sync: false }); rmSync(hold, { force: true }); const n1 = await no_; await h1; gits.end(); const st1 = one().state, m1 = G(M, "config", "apad.notes-off").out, k1 = there("ann--p1", "a.md");
+      check("a stop while the round's first look runs: the project is stopped and marked, nothing of it is sent, the others sync", n1.status === 200 && st1 === "out" && m1 === "1" && k1 === "not after the stop" && s.state().projects.filter((p) => p.state === "synced").length === 2 && !!s.state().last, J([n1.status, st1, m1, k1, s.state().projects.map((p) => p.state)]));
+      await s.call("project", { project: p1, sync: true }); await s.round(); put(M, { "a.md": "off while looking\n" }); const h2 = heldAt(); await until(did); const pid = Number(read(DID)), off = await s.call("on", { on: false }); await h2; const gone = await until(() => !alive(pid)); gits.end(); rmSync(hold, { force: true });
+      check("turned off while the round's first look runs: that ends at once, with its git, and nothing is sent", off.status === 200 && !s.state().on && !s.state().running && gone && there("ann--p1", "a.md") === "looked at", J([off.status, gone, there("ann--p1", "a.md")])); await s.stop();
+    }
+    (Bun as any).spawn = spawn;
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {

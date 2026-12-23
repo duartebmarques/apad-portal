@@ -71,12 +71,12 @@ export type Trouble = { kind: "account" | "offline" | "public" | "right" | "sign
  *  changed meanwhile (`held` names them) · busy = another APAD works in this folder · stopped = nothing was done. */
 export interface Outcome {
   state: "synced" | "waiting" | "held" | "busy" | "stopped"; trouble: Trouble | null;
-  notes: number; bytes: number; sent: number; received: number; /** notes brought back after a cleanup */ back: number;
+  notes: number; bytes: number; sent: number; received: number; /** notes brought back after a cleanup */ back: number; /** it wrote files here: received, brought back, second ones, APAD's own */ wrote: boolean;
   /** recorded here and not on GitHub */ unsent: boolean; /** second files made, for notes changed on both sides */ both: string[];
   left: Left[]; held: string[]; /** this device's and GitHub's commit */ here: string; other: string;
 }
 export interface Result extends Outcome { ok: boolean; lines: string[] }
-const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, unsent: false, both: [], left: [], held: [], here: "", other: "" });
+const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, wrote: false, unsent: false, both: [], left: [], held: [], here: "", other: "" });
 /** A file that counts as a note: not git's own, not the device's name, not the folder's README. */
 export const isNote = (rel: string) => !/^(\.git[^/]*|\.here|README\.md)$/.test(rel);
 /** GitHub's or git's answer → the kind of trouble. */
@@ -284,7 +284,7 @@ export interface Facts {
   has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
-const walkSig = (M: string): { sig: string; has: boolean } => {
+export const walkSig = (M: string): { sig: string; has: boolean } => {
   const h = createHash("sha256"); let has = false;
   const w = (d: string, rel: string) => { let ns: string[] = []; try { ns = readdirSync(d).sort(); } catch {} for (const n of ns) { if (n === ".git") continue; const p = join(d, n), r = rel ? `${rel}/${n}` : n; try { const s = lstatSync(p); if (s.isDirectory()) w(p, r); else { h.update(`${r}\0${s.size}\0${s.mtimeMs}\0`); has ||= isNote(r); } } catch {} } };
   w(M, ""); return { sig: h.digest("hex"), has };
@@ -318,6 +318,10 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   }
   return { ...f, notes: pl.notes, bytes: pl.bytes, left: pl.left };
 }
+/** What the page has to know after a sync, without looking again: `f` = the brief look right before it, `files` = the files
+ *  as they were before the sync read them (so one edited meanwhile shows as changed at the next look), the counts the
+ *  sync's own. null = look again: it did not end in sync, or wrote files here. */
+export const factsAfter = (f: Facts, files: { sig: string; has: boolean }, r: Outcome): Facts | null => (r.state !== "synced" || r.wrote ? null : { ...f, has: files.has, sig: `${files.sig}${f.attached}`, notes: r.notes, bytes: r.bytes, left: r.left });
 // ---- whose repository the notes folder is: APAD's own say so in their settings, from before they are a repository ----
 const NOT_OURS = "Its notes folder already belongs to something else, which APAD leaves alone.";
 const MADE_KEY = "apad.notes-made", MADE = "[apad]\n\tnotes-made = 1\n";
@@ -610,7 +614,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   // way to the other devices' version of that file; nothing a person wrote is replaced
   if (R && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
     const p = join(M, f), theirs = g("cat-file", "blob", `${R}:${f}`);
-    if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) writeFileSync(p, theirs.raw ?? "");
+    if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
   }
   // 1. upload checks, 2. commit as this device
   let pl = plan(c, m);
@@ -623,7 +627,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     if (all && (notes.length > 1 || gone.has(".gitignore"))) {
       const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
       if (notes.some((h) => !here.has(h.blob))) {
-        resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" });
+        out.wrote = true; resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: pl.gone.join("\0") + "\0" });
         pl = plan(c, m); out.back = notes.filter((h) => existsSync(join(M, ...h.path.split("/")))).length;
         if (co.code !== 0 && out.back < notes.length) return fail(`notes: all notes were gone from this folder and could not all be put back (${co.why}); nothing was sent`, co.why);
         say(`notes: all notes were gone from this folder; ${out.back} came back from the last recorded version, and no deletion was sent`);
@@ -668,7 +672,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const own = pl.left.filter((l) => names.has(l.path) || (l.path.endsWith("/") && [...names].some((p) => p.startsWith(l.path)))).map((l) => l.path);
     const held = [...new Set([...own, ...inTheWay(m, M, ch.filter((x) => x.how === "A").map((x) => x.path), Mg, known)])];
     if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return done(false, { state: "held", held }); }
-    const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
+    out.wrote = true; const before = testSwitch("APAD_TEST_NOTES_BEFORE_APPLY"); if (before) { const [f, t] = before.split("\t"); writeFileSync(join(M, f), t); }
     const to = C ? [C, Mg] : [Mg]; let rt = second.length ? g("read-tree", "-n", "-m", "-u", ...to) : null;
     // the second files first, once git says it can write all: ended between two files, the next sync still finds this
     // device's text beside the note, and comes to the same two files
