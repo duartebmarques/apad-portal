@@ -1,4 +1,4 @@
-// bun tools/notes-portal-test.ts [-v] [--part answers|choose|stops|itself|work|ends] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
+// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
 // systems, headless, no network: two servers of this checkout, each with a machine id, settings, projects folder and
 // personal folder of its own ("Desk", "Pocket"), against the stand-in GitHub (tools/github-standin.ts) and local bare
 // repositories. Shown here: nothing of a project reaches GitHub without its yes, and nothing after a no, whichever APAD
@@ -16,7 +16,7 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
 
-const PARTS = ["answers", "choose", "stops", "itself", "work", "ends"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["answers", "stops", "itself", "work", "ends"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
@@ -34,7 +34,7 @@ try {
   put(notesOf(web), { "next.md": "first\n", ".gitignore": "*\n" }); put(notesOf(plain), { "a.md": "a\n" }); put(notesOf(part), { "a.md": "a\n" }); G(part, "add", "-A"); G(part, "commit", "-q", "-m", "notes in the project"); put(notesOf(forge), { "f.md": "f\n" });
 
   const web2 = project(pocket.root, "site-copy", "git@github.com:ann/website.git");
-  const P = web2, V = (note = "next.md") => pocket.call(`versions?project=${encodeURIComponent(P)}&note=${encodeURIComponent(note)}`), pick = (v: any, keep: string, note = "next.md") => pocket.call("choose", { project: P, note, keep, here: v.j.here.version, other: v.j.other.version }), r_ = (r: any) => row(r, "site-copy"), undo = () => pocket.call("undo", { project: P }), at = (f: string) => read(join(notesOf(P), f)), text = (r: any) => r.j.error ?? "", SECOND = "next (from Desk).md";
+  const SECOND = "next (from Tablet).md";
   /** both devices on ("Desk", "Tablet"), a yes for the website on each, their notes the same */
   const ready = async () => {
     await desk.start(); await desk.call("on", { on: true, name: "Desk" }); await answer(desk, row(await synced(desk), "website"), true); await synced(desk);
@@ -89,32 +89,11 @@ try {
   const h1 = await pocket.call("device", { name: "Tablet" }), h2 = await synced(desk), h3 = await desk.call("device", { name: "tablet" });
   check("a rename shows on the other device after its next sync; its name is refused there", h1.status === 200 && h1.j.me.name === "Tablet" && h2.j.devices.some((x: any) => x.name === "Tablet" && !x.me) && h3.status === 409, `${J(h2.j.devices)} ${show(h3)}`);
 
-    // a choice, and one after an undo, whose work is ended half-way
-    {
-    put(notesOf(web), { "next.md": "d8\n" }); await synced(desk); put(notesOf(P), { "next.md": "t8\n" }); await synced(pocket); await pocket.stop(); await pocket.start({ APAD_TEST_NOTES_END_AFTER: "written" }); const e1 = await pick(await V(), "other"); await pocket.stop(); await pocket.start(); const s7 = r_(await synced(pocket)), n7 = at("next.md");
-    await undo(); await pocket.stop(); await pocket.start({ APAD_TEST_NOTES_END_AFTER: "rewritten" }); const e2 = await pick(await V(), "both"), half = [at("next.md"), at(SECOND)]; await pocket.stop(); await pocket.start(); const s8 = r_(await synced(pocket)); await synced(desk);
-    check("a choice whose work is ended half-way is kept, and the next sync finishes it; no text is lost", e1.status === 502 && /next sync goes on/.test(text(e1)) && s7?.state === "synced" && n7 === "d8\n" && e2.status === 502 && J(half) === J(["d8\n", "d8\n"]) && s8?.state === "synced" && at("next.md") === "t8\n" && at(SECOND) === "d8\n" && read(join(notesOf(web), "next.md")) === "t8\n" && read(join(notesOf(web), SECOND)) === "d8\n", `${show(e1)} ${J(s7)} ${n7} ${show(e2)} ${J(half)} ${J(s8)}`);
-    }
-  }
-  if (PART === "choose") {
-  await ready();
-  // ---- both changed ----
-  put(notesOf(web), { "next.md": "desk's\n" }); await synced(desk); put(notesOf(web2), { "next.md": "tablet's\n" }); const i1 = await synced(pocket), t1 = tip("ann--website");
-  check("the same note changed on both: the project needs the user, both versions stay", row(i1, "site-copy")?.state === "choose" && row(i1, "site-copy").group === "needs" && J(row(i1, "site-copy").choose) === '[{"note":"next.md"}]' && there("ann--website", "next.md") === "desk's" && read(join(notesOf(web2), "next.md")) === "tablet's\n", show(i1));
-  // ---- choosing: the page's calls ----
-    const v1 = await V(), bad = [await V("../../code.txt"), await V("from-pocket.md"), await pocket.call("choose", { project: P, note: "next.md", keep: "all", here: v1.j.here.version, other: v1.j.other.version }), await pocket.call("choose", { project: P, note: "next.md", keep: "here", here: "../x", other: "" }), await pocket.call("choose", { project: base, note: "next.md", keep: "here", here: "", other: "" }), await undo()];
-    check("versions: both texts with their devices and times, and the name a second note would get; a note that needs no choice, another keep, no ids and a folder that is no project are refused", v1.status === 200 && J(Object.keys(v1.j.here)) === '["version","device","time","text","deleted","bytes"]' && v1.j.here.text === "tablet's\n" && v1.j.here.device === "Tablet" && v1.j.other.text === "desk's\n" && v1.j.other.device === "Desk" && !v1.j.other.deleted && v1.j.other.bytes === 7 && [v1.j.here.time, v1.j.other.time].every((t: string) => new Date(t).toISOString() === t) && v1.j.bothAs === SECOND && !("only" in v1.j) && J(bad.map((b) => b.status)) === "[409,409,400,400,403,409]", `${J(v1.j)} ${J(bad.map((b) => [b.status, text(b)]))}`);
-    put(notesOf(P), { "next.md": "tablet's, later\n" }); const c1 = await pick(v1, "other"), v2 = await V();
-    check("choose: a version that changed since it was shown is refused (409) and nothing is changed; read again, it is the newer one", c1.status === 409 && /changed again/.test(text(c1)) && at("next.md") === "tablet's, later\n" && tip("ann--website") === t1 && v2.j.here.text === "tablet's, later\n", `${show(c1)} ${J(v2.j.here)}`);
-    const c2 = await pick(v2, "other"), c2r = r_(c2), sent = await until(() => tip("ann--website") !== t1), c2b = await synced(pocket), c2d = await synced(desk);
-    check("choose the other version: it is the note at once, the row says what was done and offers to take it back; sent, and the same on the other device", c2.status === 200 && c2r?.choose.length === 0 && c2r.state !== "choose" && J(c2r.undo) === J({ note: "next.md", text: "Kept the version of Desk. Your other devices get this at their next sync." }) && sent && at("next.md") === "desk's\n" && r_(c2b)?.state === "synced" && row(c2d, "website")?.state === "synced" && read(join(notesOf(web), "next.md")) === "desk's\n" && G(NB, "log", "-m", "-p", "--format=", "p/ann--website").out.includes("tablet's, later"), `${show(c2)} ${J(c2r)} ${show(c2b)} ${show(c2d)}`);
-    const u1 = await undo(), v3 = await V(), stays = at("next.md"), s1 = r_(await synced(pocket)), old = await pick(v1, "here"), c3 = await pick(v3, "both"), s2 = r_(await synced(pocket)), d2 = await synced(desk);
-    check("undo: the note stays as it is and needs the user again, with the same two versions; another choice is written and sent as an ordinary change", u1.status === 200 && r_(u1)?.state === "choose" && r_(u1).group === "needs" && r_(u1).undo === null && /took your choice back/.test(r_(u1).text) && v3.j.again === true && v3.j.here.text === "tablet's, later\n" && v3.j.here.time === v2.j.here.time && v3.j.other.version === v2.j.other.version && v3.j.other.device === "Desk" && v3.j.bothAs === SECOND && stays === "desk's\n" && s1?.state === "choose" && old.status === 409
-      && c3.status === 200 && /^Kept both, as two notes\./.test(r_(c3).undo?.text ?? "") && at("next.md") === "tablet's, later\n" && at(SECOND) === "desk's\n" && s2?.state === "synced" && !!d2 && read(join(notesOf(web), SECOND)) === "desk's\n" && read(join(notesOf(web), "next.md")) === "tablet's, later\n", `${J(r_(u1))} ${J(v3.j)} ${J(s1)} ${show(old)} ${show(c3)} ${J(s2)}`);
-    const u2 = await undo(), v4 = await V(); await pocket.stop(); await pocket.start(); const v5 = await V(), c4 = await pick(v5, "here"), s3 = r_(await synced(pocket)), gone = !existsSync(join(notesOf(P), SECOND)) && !there("ann--website", SECOND);
-    check("a choice taken back is still open after a restart; from both to one, the second note goes", u2.status === 200 && J(v4.j) === J(v5.j) && c4.status === 200 && gone && s3?.state === "synced" && /^Kept the version of this machine \(Tablet\)\./.test(s3.undo?.text ?? ""), `${show(u2)} ${J(v5.j)} ${show(c4)} ${J(s3)}`);
-    put(notesOf(P), { "next.md": "written since\n" }); const u3 = await undo(), s4 = r_(await synced(pocket));
-    check("a note that changed since the choice: it cannot be taken back any more, and that is not offered", u3.status === 409 && /changed since/.test(text(u3)) && s4?.undo === null && s4.state === "synced" && at("next.md") === "written since\n", `${show(u3)} ${J(s4)}`);
+  // ---- the same note changed on both, and a round whose work is ended half-way ----
+  put(notesOf(web), { "next.md": "desk's\n" }); await synced(desk); await pocket.stop(); put(notesOf(web2), { "next.md": "tablet's\n" }); await pocket.start({ APAD_TEST_NOTES_END_AFTER: "written" }); await synced(pocket); const half = tip("ann--website") !== "" && !there("ann--website", SECOND); await pocket.stop(); await pocket.start();
+  const i1 = await synced(pocket), i2 = await synced(desk), both = [web, web2].map((p) => [read(join(notesOf(p), "next.md")), read(join(notesOf(p), SECOND))]);
+  check("the same note changed on both devices: nobody is asked, both have both versions as two files and show the project as synced; also when the work was ended half-way", half && J(both) === J([["desk's\n", "tablet's\n"], ["desk's\n", "tablet's\n"]]) && row(i1, "site-copy")?.state === "synced" && row(i2, "website")?.state === "synced" && G(NB, "log", "-m", "-p", "--format=", "p/ann--website").out.includes("tablet's"), `${half} ${J(both)} ${show(i1)} ${show(i2)}`);
+  { const gone = [await pocket.call(`versions?project=${encodeURIComponent(web2)}&note=next.md`), await pocket.call("choose", { project: web2 }), await pocket.call("undo", { project: web2 })]; check("there is no call for choosing between versions any more", gone.every((r) => r.status === 404), J(gone)); }
   }
   if (PART === "stops") {
   await ready();
@@ -151,13 +130,6 @@ try {
   }
   if (PART === "itself") {
   await ready();
-    {
-    // two notes at once, one of them deleted on the other device
-    await synced(desk); rmSync(join(notesOf(web), "next.md")); put(notesOf(web), { "from-pocket.md": "desk's too\n" }); await synced(desk); put(notesOf(P), { "next.md": "kept\n", "from-pocket.md": "mine\n" }); const s5 = r_(await synced(pocket)), t7 = tip("ann--website"), v6 = await V(), twice = await pick(v6, "both"), c5 = await pick(v6, "here"), a1 = r_(await synced(pocket)), held = tip("ann--website") === t7;
-    gh.setMode("500"); const off_ = r_(await synced(pocket)); gh.setMode("ok"); const u4 = await undo(), c6 = await pick(await V(), "here"), v7 = await V("from-pocket.md"), c7 = await pick(v7, "other", "from-pocket.md"); const s6 = r_(await synced(pocket)), d3 = await synced(desk);
-    check("two notes: a choice is kept and can be taken back until the last one is made, also while GitHub does not answer; then all go at once; a note deleted on the other device can be kept", s5?.choose.length === 2 && v6.j.other.deleted === true && v6.j.other.text === null && !("bothAs" in v6.j) && twice.status === 400 && c5.status === 200 && a1?.state === "choose" && J(a1.choose) === '[{"note":"from-pocket.md"}]' && /^Kept the note\. It counts once/.test(a1.undo?.text ?? "") && held && off_?.state === "choose" && J(off_.choose) === J(a1.choose) && r_(u4)?.choose.length === 2 && c6.status === 200 && c7.status === 200 && s6?.state === "synced"
-      && at("next.md") === "kept\n" && at("from-pocket.md") === "desk's too\n" && !!d3 && read(join(notesOf(web), "next.md")) === "kept\n", `${J(s5)} ${J(v6.j)} ${show(twice)} ${J(a1)} ${J(off_)} ${show(u4)} ${show(c7)} ${J(s6)}`);
-    }
   // ---- by itself ----
   const p1 = await desk.call("every", { minutes: 7 }), p2 = await desk.call("every", { minutes: 5 }); await desk.stop(); put(notesOf(web), { "next.md": "by itself\n" }); await desk.start();
   const p3 = await until(() => there("ann--website", "next.md") === "by itself"); check("after a start a round runs by itself; only the four times can be chosen", p1.status === 400 && p2.j.every === 5 && p3, `${show(p1)} ${there("ann--website", "next.md")}`);
@@ -185,7 +157,7 @@ try {
     await third.stop(); }
   // ---- the states the page is tested with are what this server gives ----
   { const S = await import("./ui-notes-states"), DESK = "aaaaaaaaaaaa", me = D.deviceId(), sorted = (x: any): any => (Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x);
-    const LEFT: Record<string, any> = { "line 4 looks like a password or key. Remove it and the note is sent.": { kind: "secret", line: 4 } }, RAW: Record<string, string> = { signin: "HTTP 401", git: "old" }, wrong: string[] = [], from = { name: "Pocket", email: `apad-bbbbbbbbbbbb@invalid`, time: "" };
+    const LEFT: Record<string, any> = { "line 4 looks like a password or key. Remove it and the note is sent.": { kind: "secret", line: 4 } }, RAW: Record<string, string> = { signin: "HTTP 401", git: "old" }, wrong: string[] = [];
     /** the server with what lies behind a staged state: its folders, answers, last results; never the texts */
     const serverOf = (st: any) => {
       const projects: any[] = st.projects, q: any = new NotesPortal({ apad: base, store: join(base, "staged"), token: () => TOKEN, gh: null, projects: () => projects.map((p) => ({ path: p.project, name: p.name })), resolve: (x) => projects.map((p) => ({ path: p.project, name: p.name })).find((p) => p.path === x) ?? null, deviceName: () => st.suggest, exclusive: (f) => f(), push: () => {}, available: st.available });
@@ -196,17 +168,13 @@ try {
         const [as, now = as] = p.id.split(">"), yes = !["ask", "out", "cannot"].includes(p.state), left = p.left.map((l: any) => ({ path: l.note, why: "", ...LEFT[l.why] }));
         q.facts[p.project] = { own: true, address: now.replace("--", "/"), id: now, folder: true, attached: yes ? as : "", repo: yes ? repo : "", off: false, foreign: false, tracked: false, here: "", has: true, notes: p.notes, bytes: p.bytes, left, sig: "" };
         if (yes || p.state === "out") q.s.projects[as] = { answer: yes ? "yes" : "no", at: "", repo, addresses: [as.replace("--", "/")] };
-        q.main.others[as] = p.others; const undo = p.undo ? { note: p.undo.note, here: "1", other: "2", base: "", keep: "both", as: "", time: "", from } : null;
-        q.s.results[p.project] = { id: as, state: p.state === "choose" ? "choose" : "synced", unsent: p.state === "waiting", sent: p.sent, received: p.received, choose: p.choose.map((c: any) => c.note), held: [], back: 0, why: "", choices: [], undo, open: null };
+        q.main.others[as] = p.others;
+        q.s.results[p.project] = { id: as, state: "synced", unsent: p.state === "waiting", sent: p.sent, received: p.received, held: [], back: 0, why: "" };
       }
       return q;
     };
     for (const [n, st] of Object.entries(S.STATES) as [string, any][]) { const got = JSON.parse(J(serverOf(st).state()).replaceAll(me, DESK)); got.me.system = st.me.system; if (J(sorted(got)) !== J(sorted(st))) wrong.push(`${n}: ${Object.keys({ ...got, ...st }).filter((k) => J(sorted(got[k])) !== J(sorted(st[k]))).map((k) => `${k} ${J(got[k])} staged ${J(st[k])}`).join("; ").slice(0, 700)}`); }
-    for (const [n, v] of Object.entries(S.VERSIONS) as [string, any][]) {
-      const q = serverOf(S.STATES.choose), P = S.STATES.choose.projects[0].project, side = (x: any) => ({ version: x.version, text: x.text, deleted: x.deleted, bytes: x.bytes, time: x.time }), choice = { note: "next-steps.md", here: v.here.version, other: v.other.version, base: "" }, l = q.s.results[P]; if (v.again) { l.state = "synced"; l.choose = []; l.open = { ...choice, keep: "both", as: "", time: "", from }; }
-      q.once = async () => ({ state: "choose", compared: true, choose: [choice], held: [], back: 0, unsent: true, sent: 0, received: 0, trouble: null, versions: { choice, here: side(v.here), other: side(v.other), from, as: v.bothAs ?? "" } }); const got = await q.versions(P, "next-steps.md"); if (J(sorted(got.body)) !== J(sorted(v))) wrong.push(`versions ${n}: ${J(got.body).slice(0, 600)}`);
-    }
-    check(`the ${Object.keys(S.STATES).length} states and ${Object.keys(S.VERSIONS).length} pairs of versions the page is tested with are, field by field and word for word, what this server gives`, !wrong.length, wrong.join(" || ")); }
+    check(`the ${Object.keys(S.STATES).length} states the page is tested with are, field by field and word for word, what this server gives`, !wrong.length, wrong.join(" || ")); }
   // ---- addresses and ids ----
   const id = (u: string) => N.addressOf(u)?.id ?? null;
   check("an address gives the same id on every device, never one another project has, and never a sign-in; a folder or a name only this computer knows gives none",
@@ -237,27 +205,26 @@ try {
     check("the token is in no program's arguments, no answer, no kept answer, no log and no repository's settings", read(REC).includes("push") && all.every((t) => !t.includes(TOKEN) && !t.includes(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"))), String(all.findIndex((t) => t.includes(TOKEN))));
     } else {
     await q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO }); await q.round(); writeFileSync(held + ".open", "");
-    // ---- a no, off and the server's stop hold for a choice too, waiting for its turn or at work ----
-    await q.call("every", { minutes: 0 }); await pocket.start(); await synced(pocket); put(notesOf(web2), { "next.md": "tablet's\n" }); await synced(pocket); put(notesOf(web), { "next.md": "mine\n" }); await q.round();
-    const V = () => q.versions(web, "next.md"), pick = (v: any): Promise<any> => !v.body.here ? Promise.resolve({ status: 0, body: v.body }) : q.call("choose", { project: web, note: "next.md", keep: "other", here: v.body.here.version, other: v.body.other.version }), yes = () => q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO }), noTo = () => q.call("project", { project: web, sync: false, id: one("website").id, repo: REPO });
-    const now = () => J([G(notesOf(web), "rev-parse", "HEAD").out, read(join(notesOf(web), "next.md")), read(join(notesOf(web), "later.md"))]), ended = async (pid: number) => { const ok = pid > 0 && await until(() => !alive(pid)); gits.end(); return ok; };
+    // ---- a no, off and the server's stop end the work on a note changed on both ----
+    await q.call("every", { minutes: 0 }); await pocket.start(); await synced(pocket);
+    const yes = () => q.call("project", { project: web, sync: true, id: one("website").id, repo: REPO }), noTo = () => q.call("project", { project: web, sync: false, id: one("website").id, repo: REPO });
+    const ended = async (pid: number) => { const ok = pid > 0 && await until(() => !alive(pid)); gits.end(); return ok; };
     const holdAt = (word: string) => { rmSync(HELD, { force: true }); writeFileSync(HOLD, J({ word })); }, isHeld = async () => { const ok = await until(() => read(HELD) !== ""); rmSync(HOLD, { force: true }); gits.add(Number(read(HELD))); return ok; };
     const acts: [string, () => Promise<unknown>, () => Promise<unknown>][] = [["no", noTo, yes], ["off", () => q.call("on", { on: false }), () => q.call("on", { on: true, name: "Desk" })], ["stop", async () => { const s = q.stop(); await q.end(); await s; }, async () => { q.resume(); }]];
-    const queued: string[] = [], running: string[] = [];
-    for (const [name, act, back] of acts) {
-      await q.round(); const v: any = await V(); put(notesOf(web), { "later.md": `${name}\n` }); const s0 = now(); holdAt("fetch"); void q.round(); const at1 = await isHeld(), c1 = pick(v), v1 = V(); await act(); const [c2, v2]: any[] = await Promise.all([c1, v1]);
-      if (!(v.status === 200 && at1 && c2.status !== 200 && v2.status !== 200 && now() === s0)) queued.push(`${name}: ${at1} ${J(v).slice(0, 200)} ${J(c2.body).slice(0, 200)} ${J(v2.body).slice(0, 200)} ${s0} ${now()}`);
-      await back(); await q.round(); const w: any = await V(), s1 = now(); holdAt("read-tree"); const c3 = pick(w); const at2 = await isHeld(), pid2 = Number(read(HELD)); await act(); const gone2 = await ended(pid2); const c4: any = await c3;
-      if (!(w.status === 200 && at2 && gone2 && c4.status !== 200 && now() === s1)) running.push(`${name}: ${at2} ${gone2} ${J(c4.body).slice(0, 200)} ${s1} ${now()}`);
-      await back(); await q.round();
+    const wrong: string[] = [], files = () => J(readdirSync(notesOf(web)).filter((f) => /^next/.test(f)).sort().map((f) => [f, read(join(notesOf(web), f))]));
+    for (const [i, [name, act, back]] of acts.entries()) {
+      put(notesOf(web2), { "next.md": `tablet's ${name}\n` }); await synced(pocket); put(notesOf(web), { "next.md": `mine ${name}\n` }); const f0 = files(), t0 = tip("ann--website"); holdAt("merge-tree"); const r = q.round(), at1 = await isHeld(), pid = Number(read(HELD)); await act(); const gone = await ended(pid); await r;
+      const stays = files() === f0 && tip("ann--website") === t0; await back(); await q.round(); await q.round(); await synced(pocket); const second = `next (from Desk)${i ? ` ${i + 1}` : ""}.md`, ok = [web, web2].every((p) => read(join(notesOf(p), "next.md")) === `tablet's ${name}\n` && read(join(notesOf(p), second)) === `mine ${name}\n`);
+      if (!(at1 && gone && stays && ok && one("website").state === "synced")) wrong.push(`${name}: held ${at1} ended ${gone} stays ${stays} both ${ok} ${files()} ${J(one("website"))}`);
     }
-    check("a choice, or a look at both versions, that waited for a sync does nothing in the notes folder after a no, after turning off or while the server stops", !queued.length, queued.join(" || "));
-    check("a choice at work is ended at once by a no, by turning off and by the server's stop, with its git; the folder stays as it was", !running.length, running.join(" || "));
+    check("work on a note changed on both is ended at once by a no, by turning off and by the server's stop, with its git, and no file changed; the next round after it keeps both versions", !wrong.length, wrong.join(" || "));
     await noTo(); holdAt("--unset-all"); const y1 = yes(), at3 = await isHeld(), pid3 = Number(read(HELD)); await noTo(); const gone3 = await ended(pid3); const y2 = await y1;
     check("a no while the yes before it still sets the folder up ends that too, and stands", at3 && gone3 && y2.status === 409 && one("website").state === "out" && G(notesOf(web), "config", "apad.notes-off").out === "1", `${at3} ${gone3} ${J(y2.body).slice(0, 200)} ${J(one("website"))}`);
-    await yes(); await q.round(); await q.round(); { const f = join(base, "third", "portal.json"), k = JSON.parse(read(f)), l = k.results[web]; for (const x of ["choices", "undo", "open"]) delete l[x]; mkdirSync(join(base, "fourth")); writeFileSync(join(base, "fourth", "portal.json"), J(k)); }
-    const old = other("fourth"); let g = ""; try { const s = await old.get(); g = s.projects.find((x) => x.name === "website")!.state; } catch (e) { g = String(e); }
-    check("answers kept by an earlier version, without the fields for choices, are read", g === "choose", g);
+    // ---- a choice left open by the version that asked for one (v2026.12.23) ----
+    await yes(); await q.round(); await q.round(); await q.stop(); put(notesOf(web2), { "next.md": "tablet's last\n" }); await synced(pocket); put(notesOf(web), { "next.md": "mine last\n" });
+    { const k = JSON.parse(read(join(base, "third", "portal.json"))), c = { note: "next.md", here: "1".repeat(40), other: "2".repeat(40), base: "", keep: "other", as: "", time: "", from: { name: "Tablet", email: "", time: "" } }; Object.assign(k.results[web], { state: "choose", unsent: true, choose: ["next.md"], choices: [c], undo: c, open: { ...c, next: { keep: "here", as: "" } } }); put(join(base, "fourth"), { "portal.json": J(k) }); }
+    const old = other("fourth"), s0 = (await old.get()).projects.find((x) => x.name === "website"); await old.round(); await synced(pocket); const s1 = old.state().projects.find((x) => x.name === "website"), kept = JSON.parse(read(join(base, "fourth", "portal.json"))).results[web];
+    check("answers kept by the version that asked which one to keep are read: an open choice is waiting, the next round keeps both, and nothing of the choice stays", s0?.state === "waiting" && s0.text === "waiting to be sent" && s1?.state === "synced" && [web, web2].every((p) => read(join(notesOf(p), "next.md")) === "tablet's last\n" && read(join(notesOf(p), "next (from Desk) 4.md")) === "mine last\n") && ["choose", "choices", "undo", "open"].every((x) => !(x in kept)), `${J(s0)} ${J(s1)} ${J(kept)} ${files()}`); await old.stop();
     }
     await q.stop();
   }

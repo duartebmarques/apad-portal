@@ -7,8 +7,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
-import { attach, chooseAgain, keepDevice, lookAt, openRound, removeDevice, settle, stopFolder, sync, versions, type Chosen, type Ctx, type Facts, type Keep } from "./notes";
-import { stillLeft } from "./notes-choose";
+import { attach, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, type Ctx, type Facts } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
 
@@ -17,10 +16,9 @@ export interface Setting { apad: string; store: string; token: string; gh?: stri
 export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]> }
 /** A project the user said yes to, as that yes named it. */
 export interface Folder { path: string; id: string; repo: string; /** the addresses the project may have */ addresses: string[] }
-export type Job = { do: "look"; projects: { path: string; prev?: Facts; /** what choices left there: the answer's `gone` names those that are not so any more */ left?: Record<string, Record<string, string>> }[]; who: boolean }
+export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean }
   | { do: "open"; name: string; was: string[]; projects: { id: string; addresses: string[] }[] }
-  | ({ do: "sync"; local: boolean; choices: Chosen[] } & Folder) | ({ do: "settle"; choices: Chosen[] } & Folder)
-  | ({ do: "versions"; note: string; again?: Chosen } & Folder) | ({ do: "again"; was: Chosen; keep: Keep; as: string } & Folder)
+  | ({ do: "sync"; local: boolean } & Folder)
   | { do: "attach"; path: string; id: string; repo: string } | { do: "stop"; path: string }
   | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean } | { do: "remove"; id: string };
 
@@ -43,9 +41,9 @@ async function run(s: Setting, j: Job): Promise<unknown> {
     case "look": {
       const a = signIn(s.token, s.gh); let account: string | null = null, repo: string | null = null;
       if (a && j.who) { const me = await whoami(a); if (me.ok) { account = me.login; const r = await getRepo(a, me.login, NOTES_REPO); if (r.ok && r.repo?.private) repo = `${r.repo.owner}/${r.repo.name}`; } }
-      const facts: Record<string, Facts> = {}; const gone: Record<string, string[]> = {};
-      for (const p of j.projects) { facts[p.path] = lookAt(at(p.path), join(s.store, "look.git"), p.prev); const g = Object.keys(p.left ?? {}).filter((k) => !stillLeft(join(p.path, "agent", "private"), p.left![k])); if (g.length) gone[p.path] = g; }
-      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, repo, main: readMain(c), facts, gone, host: hostname() };
+      const facts: Record<string, Facts> = {};
+      for (const p of j.projects) facts[p.path] = lookAt(at(p.path), join(s.store, "look.git"), p.prev);
+      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, repo, main: readMain(c), facts, host: hostname() };
     }
     case "open": {
       const v = runGit(c, s.store, ["--version"]), n = v.out.match(/(\d+)\.(\d+)/);
@@ -53,10 +51,10 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       if (Number(n[1]) < 2 || (Number(n[1]) === 2 && Number(n[2]) < 38)) return { ok: false, trouble: { kind: "git", text: "old" } }; // merge-tree --write-tree came with 2.38
       const r = await openRound(c, j); return { ...r, main: readMain(c) };
     }
-    case "sync": case "settle": case "versions": case "again": { // looked at again right before: the project's address may have changed since
+    case "sync": { // looked at again right before: the project's address may have changed since
       const c2 = at(j.path), f = lookAt(c2, join(s.store, "look.git"), undefined, true); if (f.off) return { stopped: true };
       if (f.attached !== j.id || !f.address || (f.id !== j.id && !j.addresses.includes(f.address)) || f.tracked || f.foreign) return { moved: true };
-      const { lines, ...r } = j.do === "sync" ? await sync(c2, j) : j.do === "settle" ? await settle(c2, j) : j.do === "versions" ? await versions(c2, j) : await chooseAgain(c2, j); return r; }
+      const { lines, ...r } = await sync(c2, j); return r; }
     case "attach": return attach(at(j.path), j);
     case "stop": return stopFolder(at(j.path));
     case "name": return { ...(await keepDevice({ ...c, create: j.create }, j)), main: readMain(c) };
