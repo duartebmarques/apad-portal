@@ -51,7 +51,7 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["unreadable", "1 file could not be read.", "# files could not be read."],
   ["listed", "1 file is in a folder that this project's notes leave out (.gitignore), so changes to it are not sent. The version sent before stays on GitHub.", "# files are in folders that this project's notes leave out (.gitignore), so changes to them are not sent. The versions sent before stay on GitHub."],
   ["repository", "1 folder is a project of its own and is not part of the notes.", "# folders are projects of their own and are not part of the notes."],
-  ["link", "1 link to another place is not part of the notes.", "# links to other places are not part of the notes."],
+  ["link", "1 link to another place is not part of the notes. Notes sent before under its name stay on GitHub.", "# links to other places are not part of the notes. Notes sent before under their names stay on GitHub."],
 ];
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
   const of = left.filter((l) => l.kind === kind); if (!of.length) return [];

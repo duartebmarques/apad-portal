@@ -10,7 +10,7 @@
 // (engineChecks); the devices and their names (deviceChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
 // this one work in the same folders and the same repository (olderChecks). One line per check.
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -432,6 +432,35 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     { put(X, { ".gitignore": `${lists}more\n`, "more/d.md": "d3\n" }); const t0 = tip(id), r = await sync(x, { git: gitThat("nolist", `if (a.includes("check-ignore")) { console.error("fatal: no"); process.exit(128); }`) }); want("a git that cannot tell", r.state === "waiting" && r.trouble?.kind === "git" && tip(id) === t0, r); rmSync(join(X, "more"), { recursive: true }); put(X, { "more": "a note now\n", ".gitignore": `${lists}more/\n` }); const r2 = await sync(x); want("the folder became a note", r2.state === "synced" && there(id, "more") === "a note now" && !left(r2), r2); }
     { put(X, { ".gitignore": lists, ".git/info/exclude": "sub/\n", "sub/a.md": "still sent\n" }); const r = await sync(x); want("a list that is not the notes' own", r.state === "synced" && !left(r) && there(id, "sub/a.md") === "still sent", r); }
     check("a folder of sent notes that is listed in the notes' .gitignore: the project goes on syncing; what is changed, added or deleted in that folder here is not sent, the version sent before stays on GitHub and on the other device, each such note is named with the reason; a newer version is received, never over a changed file; off the list it is sent again; a git that cannot tell what is listed stops the sync", !wrong.length, wrong.join(" || "));
+  }
+  { // a link among the notes, also where sent ones were: it is no part of them, so nothing behind it is read, sent or written, and what was sent under its name stays
+    const wrong: string[] = [], { x, y, X, Y, id } = two("linked"), out = join(base, "linked-out"), at_ = join(X, "sub"), left = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}`).sort().join(), KEY = ["sk", "ant", "oat01", "L8".repeat(24)].join("-");
+    const want = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${left(r)} ${s(r).replaceAll(KEY, "<key>")}`); }, look = () => N.lookAt(x, join(base, "linked-look.git")), unlink = (p: string) => { try { unlinkSync(p); } catch { rmdirSync(p); } }, sentStays = () => there(id, "sub/c.md") === "c" && there(id, "sub/in/d.md") === "d";
+    put(X, { "a.md": "a\n", "one.md": "one\n", "sub/c.md": "c\n", "sub/in/d.md": "d\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id)); await N.sync(y); const t0 = tip(id);
+    renameSync(at_, out); symlinkSync(out, at_, "junction"); // on Windows a kind of link that needs no right; elsewhere an ordinary one
+    { const r: any = await N.sync(x), l = look(); want("the same files behind it", r.state === "synced" && !r.unsent && tip(id) === t0 && left(r) === "link:sub" && left(l) === "link:sub" && l.notes === 2 && r.notes === 2, r); }
+    put(out, { "c.md": `changed\n${KEY}\n`, "new.md": "new\n" }); rmSync(join(out, "in", "d.md")); put(X, { "a.md": "a2\n" });
+    { const r: any = await N.sync(x), l = look(); want("other files behind it", r.state === "synced" && left(r) === "link:sub" && left(l) === "link:sub" && there(id, "a.md") === "a2" && sentStays() && !there(id, "sub/new.md"), r); }
+    { const ig = read(join(X, ".gitignore")); put(X, { ".gitignore": `${ig}sub\n` }); const r: any = await N.sync(x); want("on the notes' own list", r.state === "synced" && left(r) === "link:sub" && sentStays(), r); put(X, { ".gitignore": ig }); await N.sync(x); }
+    { await N.sync(y); put(Y, { "sub/in/d.md": "pocket's\n" }); const r0: any = await N.sync(y), r: any = await N.sync(x); want("a newer version from elsewhere", r0.state === "synced" && r.state === "held" && String(r.held) === "sub" && !existsSync(join(out, "in", "d.md")) && lstatSync(at_).isSymbolicLink() && read(join(out, "c.md")).startsWith("changed\n"), r); put(Y, { "sub/in/d.md": "d\n" }); await N.sync(y); }
+    renameSync(out, `${out}-2`); { const r: any = await N.sync(x); want("a link to nowhere", r.state === "synced" && left(r) === "link:sub" && sentStays(), r); }
+    unlink(at_); renameSync(`${out}-2`, at_); put(X, { "sub/c.md": "back\n" }); { const r: any = await N.sync(x); want("the folder again", r.state === "synced" && !left(r) && there(id, "sub/c.md") === "back" && there(id, "sub/new.md") === "new" && !there(id, "sub/in/d.md"), r); }
+    let file = false; try { renameSync(join(X, "one.md"), join(base, "linked-one.md")); symlinkSync(join(base, "linked-one.md"), join(X, "one.md")); file = true; } catch { renameSync(join(base, "linked-one.md"), join(X, "one.md")); }
+    if (file) { writeFileSync(join(base, "linked-one.md"), "changed\n"); const r: any = await N.sync(x); want("one note", r.state === "synced" && left(r) === "link:one.md" && there(id, "one.md") === "one", r); }
+    check(`a link among the notes where sent ones were (a folder${file ? ", a single note" : ""}): the project goes on syncing, the link is named once as left out, nothing behind it is read or sent, no deletion either, and what was sent before stays on GitHub; a newer version from another device is not written through it; the folder back in its place is sent again`, !wrong.length, wrong.join(" || "));
+  }
+  { // names that are not UTF-8 text (Linux allows them; only a git used by hand can have recorded one)
+    const { x, X, id } = two("bytes"), odd = (i: number) => Buffer.concat([Buffer.from(join(X, "n")), Buffer.of(i), Buffer.from(".md")]), names = () => Bun.spawnSync(["git", "-C", NB, "ls-tree", "-r", "-z", "--name-only", `p/${id}`], { stdout: "pipe", windowsHide: true } as any).stdout!.toString("latin1").split("\0").filter((f) => /^n/.test(f)).sort(), L = (f: string) => Buffer.from(f).toString("latin1"), like = "n\ufffd.md"; // how both are shown
+    let can = false; try { writeFileSync(odd(0xff), "odd\n"); can = existsSync(odd(0xff)) && !existsSync(join(X, like)); } catch {}
+    if (!can) console.log("notes-test: not run: a note whose name is not UTF-8 text (this disk does not keep such a name)");
+    else {
+      const wrong: string[] = [], left = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}`).join(), want = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${left(r)} ${J(names())} ${s(r)}`); };
+      put(X, { "a.md": "a\n", [like]: "a name of its own\n" }); await N.init(x, at(id)); { const r: any = await N.sync(x); want("new", r.state === "synced" && left(r) === `name:${like}` && J(names()) === J([L(like)]), r); }
+      writeFileSync(odd(0xfe), "odd 2\n"); G(X, "add", "-A"); G(X, "commit", "-q", "-m", "by hand"); { const r: any = await N.sync(x); want("recorded by hand", r.state === "synced" && left(r) === `name:${like},name:${like}` && J(names()) === J([L(like), "n\xfe.md", "n\xff.md"]), r); }
+      unlinkSync(odd(0xff)); { const r: any = await N.sync(x); want("one deleted", r.state === "synced" && left(r) === `name:${like}` && J(names()) === J([L(like), "n\xfe.md"]) && there(id, like) === "a name of its own", r); }
+      for (const f of readdirSync(X, { encoding: "buffer" }) as any as Buffer[]) if (f.toString() !== ".git") rmSync(Buffer.concat([Buffer.from(`${X}/`), f]) as any, { force: true }); { const r: any = await N.sync(x); want("all gone", r.state === "synced" && r.back === 3 && readFileSync(odd(0xfe), "utf8") === "odd 2\n" && names().length === 2, r); }
+      check("a note whose name is not UTF-8 text is left out and named; once recorded by hand, its deletion is sent, by its own name and never as that of a note that is shown the same; it comes back with the others when all were gone", !wrong.length, wrong.join(" || "));
+    }
   }
   { // an ordinary project beside APAD, signed in with the settings' token
     const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");
