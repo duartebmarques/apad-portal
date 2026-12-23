@@ -9,9 +9,11 @@
 // no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request; the engine's guards
 // (engineChecks); the devices and their names (deviceChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
 // this one work in the same folders and the same repository (olderChecks). One line per check.
+// The parts `both` and `ended` make each world (a GitHub folder, two devices, their stores) once per set of first notes and
+// give every check a full copy of it (copyWorld); a prepared world that a check wrote into fails the part (treeHash).
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -46,9 +48,12 @@ const N = await import("../server/notes");
 const GHM = await import("../server/github");
 
 const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
+const NOTES = "test-owner/apad-private-notes";
+/** the folder that stands for GitHub's git side now: the part's own, or that of the pair of devices at work (bothChecks) */
+const hub = () => process.env.APAD_TEST_GITHUB_BASE!;
 /** a bare repository as GitHub keeps it: empty, or with the README auto_init writes on main */
 function bare(owner: string, name: string, readme: boolean) {
-  const d = join(GB, owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
+  const d = join(hub(), owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
   if (readme) {
     const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
     const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();
@@ -59,7 +64,7 @@ function bare(owner: string, name: string, readme: boolean) {
 }
 gh.onCreate((r) => bare(r.owner.login, r.name, true));
 gh.contents((o, n, p) => {
-  const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null;
+  const d = join(hub(), o, `${n}.git`); if (!existsSync(d)) return null;
   if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
   const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
 });
@@ -562,21 +567,51 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
 }
 /** A note changed on both sides: both versions on both devices after one sync each, GitHub's under the note's name and the
  *  other device's beside it, both in the history; also when the program is ended after any step (`ended`: those checks
- *  alone). Two computers = two machine ids: "Attic" sends first, "Cellar" meets the clash. */
+ *  alone). Two computers = two machine ids: "Attic" sends first, "Cellar" meets the clash. Each check has a GitHub folder,
+ *  two devices and their stores of its own: a full copy of a world made once per set of first notes and never used itself. */
 async function bothChecks(ended: boolean) {
+  const worlds = new Map<string, World>();
+  try { await bothCases(ended, worlds); } finally { process.env.APAD_TEST_GITHUB_BASE = GB; }
+  for (const w of worlds.values()) if (treeHash(w.dir) !== w.hash) check("a prepared world is as it was made: no check writes into it", false, w.dir);
+}
+interface World { dir: string; id: string; repo: any; /** of every file, when it was made */ hash: string }
+/** Every file, folder and link under a folder, with what is in it. */
+function treeHash(dir: string): string {
+  const h = createHash("sha256"), w = (d: string, rel: string) => { for (const n of readdirSync(d).sort()) { const p = join(d, n), at = `${rel}/${n}`, st = lstatSync(p); if (st.isDirectory()) { h.update(`d ${at}\0`); w(p, at); } else { const b = st.isSymbolicLink() ? Buffer.from(readlinkSync(p)) : readFileSync(p); h.update(`f ${at}\0${b.length}\0`).update(b); } } };
+  w(dir, ""); return h.digest("hex");
+}
+/** A full copy of a prepared world. Its git settings name the folder that stands for GitHub: the copy's own from now on. */
+function copyWorld(from: string, to: string) {
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+  const plain = (t: string) => t.replace(/\\+/g, "/").toLowerCase(), forms = (d: string) => [d.replaceAll("\\", "\\\\"), d, d.replaceAll("\\", "/")]; // as git writes a path on Windows, as it is, with slashes
+  for (const f of [["x", "agent", "private"], ["y", "agent", "private"], ["x-store", "main"], ["y-store", "main"]].map((d) => join(to, ...d, ".git", "config"))) {
+    let t = readFileSync(f, "utf8"); for (const [i, a] of forms(from).entries()) t = t.replaceAll(a, forms(to)[i]);
+    if (plain(t).includes(plain(from)) || !plain(t).includes(plain(join(to, "github")))) throw new Error(`a copied world still names the one it was made from: ${f}`);
+    writeFileSync(f, t);
+  }
+}
+async function bothCases(ended: boolean, worlds: Map<string, World>) {
   const J = JSON.stringify, on = async <T>(machine: string, f: () => Promise<T>): Promise<T> => { const was = process.env.APAD_TEST_MACHINE; process.env.APAD_TEST_MACHINE = machine; try { return await f(); } finally { if (was === undefined) delete process.env.APAD_TEST_MACHINE; else process.env.APAD_TEST_MACHINE = was; } };
   type Files = Record<string, string | Buffer | null>;
   const put = (d: string, files: Files) => { for (const [f, t] of Object.entries(files)) { if (t === null) { rmSync(join(d, f), { recursive: true, force: true }); continue; } mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
   const notes = (d: string) => { const s = snap(d); for (const f of [".here", ".gitattributes", ".gitignore", "README.md"]) delete s[f]; return Object.fromEntries(Object.entries(s).sort().map(([k, v]) => [k, Buffer.from(v, "base64").toString("latin1")])); };
   const same = (a: Record<string, string>, b: Record<string, string>) => J(Object.entries(a).sort()) === J(Object.entries(b).sort());
-  const MX = `raw-both-${randomBytes(8).toString("hex")}`, MY = `raw-both-${randomBytes(8).toString("hex")}`, sx = join(base, "both-x"), sy = join(base, "both-y"), B = await import("../server/notes-both");
+  const MX = `raw-both-${randomBytes(8).toString("hex")}`, MY = `raw-both-${randomBytes(8).toString("hex")}`, B = await import("../server/notes-both");
   let n = 0;
-  /** two devices with the notes `from`, the same on both */
+  const devices = (dir: string) => { const at = (n: string) => ({ ...dev(join(dir, n)), store: join(base, dir, `${n}-store`) }), x = at("x"), y = at("y"); return { x, y, X: mountOf(x), Y: mountOf(y) }; };
+  /** two devices with the notes `from`, the same on both, in a GitHub folder of their own */
+  const prepare = async (from: Files): Promise<World> => {
+    const name = `prepared-${worlds.size + 1}`, dir = join(base, name), id = `ann--both${worlds.size + 1}`, at = { id, addresses: [id.replace("--", "/")] }, { x, y, X } = devices(name);
+    process.env.APAD_TEST_GITHUB_BASE = join(dir, "github"); gh.repos.delete(NOTES); await on(MX, () => N.keepDevice(x, { name: "Attic" })); await on(MY, () => N.keepDevice(y, { name: "Cellar" }));
+    put(X, from); const made: { ok: boolean }[] = []; await on(MX, async () => { made.push(await N.init(x, at), await N.sync(x)); }); await on(MY, async () => { made.push(await N.init(y, at), await N.sync(y)); });
+    if (!made.every((r) => r.ok)) throw new Error(`a world could not be prepared: ${J(made)}`);
+    const w = { dir, id, repo: { ...gh.repos.get(NOTES)! }, hash: treeHash(dir) }; worlds.set(J(from), w); return w;
+  };
   const pair = async (from: Files) => {
-    const k = ++n, x = { ...dev(`both${k}-x`), store: sx }, y = { ...dev(`both${k}-y`), store: sy }, X = mountOf(x), Y = mountOf(y), id = `ann--both${k}`, at = { id, addresses: [`ann/both${k}`] };
-    if (k === 1) { await on(MX, () => N.keepDevice(x, { name: "Attic" })); await on(MY, () => N.keepDevice(y, { name: "Cellar" })); }
-    put(X, from); await on(MX, async () => { await N.init(x, at); await N.sync(x); }); await on(MY, async () => { await N.init(y, at); await N.sync(y); });
-    return { x, y, X, Y, id, attic: () => on(MX, () => N.sync(x)), cellar: () => on(MY, () => N.sync(y)), history: () => G(NB, "log", "-m", "-p", "--text", "--format=", `p/${id}`).out, sent: () => G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n") };
+    const w = worlds.get(J(from)) ?? await prepare(from), name = `pair-${++n}`, dir = join(base, name), id = w.id, github = join(dir, "github"), bare = join(github, "test-owner", "apad-private-notes.git");
+    copyWorld(w.dir, dir); process.env.APAD_TEST_GITHUB_BASE = github; gh.repos.set(NOTES, { ...w.repo }); // until the next pair
+    const { x, y, X, Y } = devices(name);
+    return { x, y, X, Y, id, attic: () => on(MX, () => N.sync(x)), cellar: () => on(MY, () => N.sync(y)), history: () => G(bare, "log", "-m", "-p", "--text", "--format=", `p/${id}`).out, sent: () => G(bare, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n") };
   };
   /** Attic's change is on GitHub, Cellar's is not */
   const apart = async (from: Files, here: Files, there: Files) => { const p = await pair(from); put(p.X, there); await p.attic(); put(p.Y, here); return p; };
@@ -587,7 +622,7 @@ async function bothChecks(ended: boolean) {
     const got: string[] = [];
     for (const step of ["recorded", "merged", "second", "written", "moved", "sent"]) {
       const k = await apart(FROM, HERE, THERE); put(k.Y, { "late.md": "late\n" }); G(k.y.apad, "init", "-q"); G(k.y.apad, "remote", "add", "origin", `https://github.com/ann/${k.id.slice(5)}.git`);
-      const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: sy, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
+      const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: k.y.store, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
       const [said, err] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]), cut = said === "", has = (w: string) => Object.values(notes(k.Y)).some((t) => t.includes(w)) || G(k.Y, "log", "-m", "-p", "--format=", "HEAD", `refs/remotes/origin/p/${k.id}`).out.includes(w), lost = ["cellar's", "attic's", "late"].filter((w) => !has(w));
       const r = await once(k), again = await once(k), want = { "late.md": "late\n", "mine.md": "m\n", [SECOND]: "cellar's\n", "plan/next.md": "attic's\n", "rest.md": "r2\n" };
       if (!(cut && !lost.length && r.ok && again.ok && same(r.f, want) && same(again.f, want) && ["cellar's", "attic's"].every((w) => k.history().includes(w)) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) got.push(`${step}: ended ${cut} ${said} ${err} lost ${lost} ${r.show} || again ${again.show} ${readdirSync(join(k.Y, ".git"))}`);
