@@ -225,8 +225,16 @@ try {
     // stop during a start: waited for, then stopped
     fresh(); writeFileSync(holdFile, ""); const f = launchAside(C, hold); await until(() => noted() > 0); const fp = noted(); bgPids.add(fp);
     const sp = Bun.spawn(WIN ? ["cmd.exe", "/d", "/c", join(C, "apad.cmd"), "stop"] : ["bash", join(C, "apad"), "stop"], { cwd: base, env: withPath(env, pathNoBun), stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
-    const early = await never(() => sp.exitCode !== null, 2000); rmSync(holdFile); const so = await new Response(sp.stdout as ReadableStream).text(), sc = await sp.exited; await f.p.exited;
-    check("stop during a start: it waits for the start and stops it, never \"not running\" while APAD then comes up", early && sc === 0 && /stopped \(pid/.test(so) && await until(() => !alive(fp)) && left().length === 0, JSON.stringify({ early, so, sc, left: left() }));
+    const early = await never(() => sp.exitCode !== null, 2000); rmSync(holdFile); const so = await new Response(sp.stdout as ReadableStream).text(), sc = await sp.exited, fc = await f.p.exited;
+    check("stop during a start: it waits for the start and stops it, never \"not running\" while APAD then comes up; the double-click that waited opens no browser on the stopped APAD and shows no error", early && sc === 0 && /stopped \(pid/.test(so) && await until(() => !alive(fp)) && fc === 0 && opened().length === 0 && guiLines().length === 0 && left().length === 0, JSON.stringify({ early, so, sc, fc, opened: opened(), gui: guiLines(), left: left() }));
+    { // the same while the start is one without a browser (at sign-in) and the double-click waits for its turn
+      fresh(); writeFileSync(holdFile, ""); const asCli = (...a: string[]) => Bun.spawn(WIN ? ["cmd.exe", "/d", "/c", join(C, "apad.cmd"), ...a] : ["bash", join(C, "apad"), ...a], { cwd: base, env: withPath({ ...env, ...hold }, pathNoBun), stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
+      const d1 = asCli("start", "-d"); await until(() => noted() > 0); const dp = noted(); bgPids.add(dp);
+      const w = launchAside(C, hold), waited = await until(() => startNotes().length > 0 || w.ended()) && !w.ended(), s1 = asCli("stop"), asked = await until(() => existsSync(join(stateOf(C), "stop-asked")) || s1.exitCode !== null) && s1.exitCode === null;
+      rmSync(holdFile); const codes = [await d1.exited, await s1.exited, await w.p.exited], now = pidOf(); if (now) bgPids.add(now);
+      check("stop while a start is under way and a double-click waits for its turn: APAD is stopped, no browser opens and nothing is started again", waited && asked && codes[1] === 0 && codes[2] === 0 && await until(() => !alive(dp)) && !(now && alive(now)) && opened().length === 0 && left().length === 0, JSON.stringify({ waited, asked, codes, dp, now, opened: opened(), gui: read(guiLog), left: left() }));
+      fresh(); const n = launch(), opens = opened().length === 1; bgPids.add(pidOf()); await stop();
+      check("a double-click after that stop starts and opens APAD as ever", n.code === 0 && opens && !existsSync(join(stateOf(C), "stop-asked")), JSON.stringify({ n, opens })); }
     // a double-click while a restart still closes the sessions
     { const closing = join(base, "closing"); fresh(); launch(C, { APAD_TEST_CLOSE_HOLD: closing }); const old = pidOf(); bgPids.add(old);
       const url = read(join(stateOf(C), "url")).trim(), b1 = url.replace(/\/\?.*$/, ""), H1 = { "x-apad-token": decodeURIComponent(url.split("token=")[1] ?? "") }; writeFileSync(closing, "");
@@ -244,7 +252,16 @@ try {
     const h = launchAside(C, { APAD_TEST_GUI_HOLD: msg }), shows = await until(() => guiLines().length > 0 || h.ended()) && !h.ended();
     writeFileSync(main, real); const k = launch(), served = !h.ended() && opened().length === 1 && !read(guiLog).includes(ALREADY); bgPids.add(pidOf()); rmSync(msg); const hc2 = await h.p.exited;
     check("a double-click while an earlier one only shows its message: APAD starts and opens, it is not told that APAD is already starting (D130)", shows && k.code === 0 && served && hc2 === 1 && left().length === 0, JSON.stringify({ shows, k, served, hc2, left: left(), gui: read(guiLog) }));
-    await stop(); fresh();
+    await stop();
+    // two such messages open at once: each launcher has its own mark for the Windows starter; closing the later one leaves the earlier one's
+    { const m1 = join(base, "message 1"), m2 = join(base, "message 2"), told = () => left().filter((n) => /^told-\d+$/.test(n)).sort(); for (const m of [m1, m2]) writeFileSync(m, ""); writeFileSync(main, "process.exit(3);\n"); fresh();
+      const first = launchAside(C, { APAD_TEST_GUI_HOLD: m1 }), one = await until(() => guiLines().length === 1 || first.ended()) && !first.ended(), t1 = told();
+      const second = launchAside(C, { APAD_TEST_GUI_HOLD: m2 }), two = await until(() => guiLines().length === 2 || second.ended()) && !second.ended(), t2 = told();
+      rmSync(m2); await second.p.exited; const t3 = told(); rmSync(m1); await first.p.exited; writeFileSync(main, real);
+      check("two messages open: each launcher marks its own; closing the later one leaves the mark of the earlier one, closing both leaves none (D130)", one && two && t1.length === 1 && t2.length === 2 && t2.includes(t1[0]) && t3.join() === t1.join() && left().length === 0, JSON.stringify({ one, two, t1, t2, t3, left: left() })); }
+    // one that was ended with its message open left its mark: the next double-click takes it away
+    { const gone = Bun.spawnSync([process.execPath, "-e", ""]).pid; writeFileSync(join(launchDir, `told-${gone}`), ""); fresh(); launch(); bgPids.add(pidOf()); check("a mark left by a launcher that was ended with its message open goes at the next double-click (D130)", opened().length === 1 && left().length === 0, left().join()); await stop(); }
+    fresh();
     check("a server that ends at once: the reason it gave is shown at once, also a crash's error, secrets masked; one that said nothing is said to have given no reason (D130)",
       [x, y, z].every((q) => q.r.code === 1 && /could not start/.test(q.says) && !/still starting|fakepw|fake-\d/.test(q.says) && !q.says.includes(known)) && known.length > 20 && /It left this message:\\ntest: .*\\nDouble-click APAD again\. If it stops again, restart the computer and try once more\./.test(x.says) && /the fake address http:\/\/…@127\.0\.0\.1\/\?token=… cannot be used/.test(x.says) && /TypeError: test: broken for/.test(y.says) && /gave no reason\. Double-click APAD again\..* copy the whole APAD folder/.test(z.says) && left().length === 0 && opened().length === 0, JSON.stringify([x, y, z].map((q) => [q.r.code, q.says])));
     lap("slow start");
@@ -489,12 +506,16 @@ try {
     await until(() => !!commandLine(first.pid)?.includes("cli.ts"), 20000);
     writeFileSync(guiLog, ""); writeFileSync(openLog, "");
     const l = launch(), still = first.exitCode === null; // the first start never ends by itself: an answer is one that did not wait for it
-    // the same process, once it only shows its message (`told` names it): the double-click starts APAD
-    writeFileSync(join(C, "PERSONAL", "launch", "told"), String(first.pid)); const said = read(guiLog); writeFileSync(guiLog, "");
-    const l3 = launch(), opens = opened().length === 1 && !read(guiLog).includes(ALREADY); bgPids.add(pidOf()); rmSync(join(C, "PERSONAL", "launch", "told"), { force: true });
+    check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && read(guiLog).includes(ALREADY) && still, `${l.code} ${read(guiLog)}`);
+    // two of them, both only showing their message (each has its mark): the double-click starts APAD, also once the later message is closed;
+    // with a mark missing its launcher counts as a start under way again
+    const later = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(C, "server", "cli.ts"), "open"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any), markOf = (p: number) => join(C, "PERSONAL", "launch", `told-${p}`);
+    await until(() => !!commandLine(later.pid)?.includes("cli.ts"), 20000);
+    const click = () => { writeFileSync(guiLog, ""); writeFileSync(openLog, ""); const r = launch(); return `${r.code} ${opened().length} ${read(guiLog).includes(ALREADY)}`; };
+    writeFileSync(markOf(first.pid), ""); const one = click(); writeFileSync(markOf(later.pid), ""); const both = click(); bgPids.add(pidOf());
+    rmSync(markOf(later.pid)); later.kill(); await later.exited; const left1 = click(); rmSync(markOf(first.pid)); const none = click();
     first.kill(); cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
-    check("a double-click while an earlier one only shows its message starts and opens APAD (Windows starter, D130)", l3.code === 0 && opens, `${l3.code} ${read(guiLog)} ${opened()}`);
-    check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && said.includes(ALREADY) && still, `${l.code} ${said}`);
+    check("double-clicks beside earlier ones that only show their message start and open APAD, also after the later message is closed; one without its mark is a start under way (Windows starter, D130)", JSON.stringify([one, both, left1, none]) === JSON.stringify(["0 0 true", "0 1 false", "0 1 false", "0 0 true"]), JSON.stringify([one, both, left1, none]));
   }
 
   // ---- D74 the "APAD is running" window: one window, never back after a click, never a tab by itself ----

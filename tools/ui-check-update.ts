@@ -142,15 +142,34 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await h.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await h.waitFor(`document.getElementById('upd-failed').getClientRects().length`, 8000);
     const menuSays = await text(h, "upd-failed"), nav = await text(h, "nav-update"); await shot(h, "undo-half-way-menu"); saveJournal(A, ended);
     check("update page: an undo stopped half-way says so with what is in the way and what helps; after OK the update page still says it, without Retry", half && hn.text.includes(HALF) && hn.buttons?.join() === "OK" && hn.free === true && hid && menuSays === HALF, JSON.stringify({ half, hn, hid, menuSays, nav }));
-    // ---- Restart APAD on a slow computer: the page stays, and is loaded again only when a server answers (D130) ----
-    { const r = await open(), before = pidNow(); writeFileSync(hold, "");
-    // the page's own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
-    await r.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
-    await r.ev(`document.getElementById('menu-restart').click()`); await r.waitFor(`document.getElementById('ask').open`, 8000); await r.click("#ask-yes");
+    // ---- Restart APAD on a slow computer: every open page stays, says so, and is loaded again only when a server answers (D130) ----
+    { await fetch(s.base + "/api/update/seen", { method: "POST", headers: { authorization: `Bearer ${s.token}` } }); // the update's result is answered: a notice behind it would wait
+    const r = await open(), q = await open(), both = [r, q], before = pidNow(); writeFileSync(hold, "");
+    // the pages' own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
+    const mark = (x: Page) => x.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
+    const health = (x: Page) => x.ev(`(()=>{document.getElementById('apad-menu').click();return document.getElementById('menu').open})()`);
+    const restart = async (x: Page) => { await x.ev(`document.getElementById('menu-restart').click()`); await x.waitFor(`document.getElementById('ask').open`, 8000); await x.click("#ask-yes"); };
+    const NOT = "/not answering|could not run/", shows = (x: Page) => x.ev(`document.body.innerText.replace(/\\s+/g,' ')`).then(String);
+    const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!document.getElementById('apad-menu')`, 15000);
+    for (const x of both) { await mark(x); await health(x); }
+    await restart(r); // the other page only hears of it
     const gone = await until(async () => !(await fetch(s.base + "/api/alive").then((x) => x.ok, () => false)));
-    const kept = await until(async () => (await r.ev(`window.__long>=3`).catch(() => false)) === true), says = await text(r, "topnote"), same = await r.ev(`window.__before===1`); await shot(r, "restart-waiting");
-    rmSync(hold); const again = await r.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!document.getElementById('apad-menu')`, 15000);
-    check("restart page: while the new server is slow to come up the page stays, never the browser's own error page, and says that APAD is restarting and comes back by itself, however long it takes, never that it is not answering; it is loaded again by itself when APAD answers", gone && kept && same === true && /^APAD is restarting\. This page comes back by itself/.test(says) && again && pidNow() !== before, JSON.stringify({ gone, kept, same, says, again, before, now: pidNow() })); }
+    const waits = [] as { kept: boolean; says: string; same: boolean; menu: unknown; stale: boolean }[];
+    for (const [i, x] of both.entries()) {
+      const kept = await until(async () => (await x.ev(`window.__long>=3||${NOT}.test(document.getElementById('topnote').textContent)`).catch(() => false)) === true);
+      const menu = [await x.ev(`document.getElementById('menu').open`), await health(x)]; // it was open; and it is not opened over the note
+      waits.push({ kept, says: await text(x, "topnote"), same: (await x.ev(`window.__before===1`)) === true, menu, stale: /not answering|could not run/.test(await shows(x)) }); await shot(x, `restart-waiting${i ? "-other-page" : ""}`);
+    }
+    rmSync(hold); const again = [await loaded(r), await loaded(q)], now = pidNow();
+    check("restart page: while the new server is slow to come up every open page, not only the one that asked, stays and says that APAD is restarting and comes back by itself, however long it takes; the APAD menu that was open goes, and nothing says that APAD is not answering; each is loaded again by itself when APAD answers",
+      gone && waits.every((w) => w.kept && w.same && /^APAD is restarting\. This page comes back by itself/.test(w.says) && !w.stale && JSON.stringify(w.menu) === "[false,false]") && again.every(Boolean) && now !== before, JSON.stringify({ gone, waits, again, before, now }));
+    // a new server that ends with a plain last line: every page is loaded again on the old server and says that reason and what to do
+    const main = join(A, "server", "main.ts"), real = readFileSync(main); writeFileSync(main, 'console.log("plain: the drive stopped answering"); process.exit(2);\n');
+    for (const x of both) { await x.waitFor(`document.getElementById('topnote').hidden || document.getElementById('topnote').textContent`, 8000); await mark(x); }
+    await restart(q); const back = [await loaded(r), await loaded(q)], FAILED = "APAD could not restart. It left this message: plain: the drive stopped answering APAD is running again on the previous settings; sessions were interrupted and can be resumed. Choose Restart APAD again. If it fails again, restart the computer.";
+    for (const x of both) await x.waitFor(`/could not restart/.test(document.getElementById('topnote').textContent)`, 15000);
+    const notes = [await text(r, "topnote"), await text(q, "topnote")]; writeFileSync(main, real); await shot(r, "restart-failed");
+    check("restart page: a restart whose new server ends: every open page comes back on the old one and says the new server's last line, that APAD is running again, and what to do next", back.every(Boolean) && notes.every((n) => n === FAILED) && pidNow() === now, JSON.stringify({ back, notes, now, pid: pidNow() })); }
   } catch (e) { check("update page: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     swapping.kill();

@@ -11,55 +11,144 @@ export const SECRET_SHAPES: { id: string; what: string; re: RegExp }[] = [
   { id: "R4", what: "login link with its token", re: /(?:[?&#]|%3[Ff]|%26)token=[A-Za-z0-9_-]{32,}/g },
 ];
 
+/** A private key's first line, hidden: its mark stays, so whoever shows the log later still knows that a key follows. */
+const PEM_CUT = "-----BEGIN …-----";
+
 /** `text` with every given value (4+ characters) and every secret shape replaced by "…".
  *  A login link keeps its `?token=` (also shorter tokens): `?token=…`. */
 export function redact(text: string, values: (string | null | undefined)[] = []): string {
   let t = String(text);
   // longest first, so a value that contains another is hidden whole
   for (const v of [...new Set(values.filter((x): x is string => !!x && x.length >= 4))].sort((a, b) => b.length - a.length)) t = t.split(v).join("…");
-  for (const s of SECRET_SHAPES) t = t.replace(s.re, (m) => (s.id === "R4" ? m.replace(/token=.*$/, "token=…") : "…"));
+  for (const s of SECRET_SHAPES) t = t.replace(s.re, (m) => (s.id === "R4" ? m.replace(/token=.*$/, "token=…") : s.id === "R3" ? PEM_CUT : "…"));
   return t.replace(/([?&#]token=)(?!…)[^\s&"']+/g, "$1…");
 }
 
 /** A user name and password inside an address (`https://user:pass@host`) never reach a log or a page. */
-export const maskUrls = (t: string) => String(t).replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/]+@/gi, "$1…@"); // up to the last `@` before the path: a password may hold one
-// ---- text of a log that a person reads: there a secret has no fixed shape, only a name beside it ----
-const SEP = String.raw`(\\*["'${"`"}]?[ \t]*(?:=>|[:=]|%3D)[ \t]*)`; // also after a closing quote: "token": "x", {\"token\":\"x\"}
-const VALUE = (bare: string) => String.raw`((\\+["'${"`"}])(?:(?!\4)[^\n])*|(["'${"`"}])(?:\\.|(?!\5)[^\\\n])*|${bare})`;
-const WORD = "[\\w.-]{0,64}(?:password|passwd|passphrase|secret|token|credentials?|(?:api|access|private|signing|secret)[ _-]?key)(?:[_-]\\w{0,40}|\\d{1,4})?";
-const HEADER = new RegExp(`\\b((?:proxy-)?authorization|(?:set-)?cookie)${SEP}${VALUE("[^\\n]+")}`, "gi"); // its whole value: a scheme and what follows, several cookies
-const NAMED = new RegExp(`(${WORD})${SEP}${VALUE("\\S+")}`, "gi");
-const ENV = new RegExp(`\\b([A-Z][A-Z0-9_]{0,64}_(?:KEY|PASS|PWD|AUTH))${SEP}${VALUE("\\S+")}`, "g");
-const FLAG = new RegExp(`(--?${WORD})([ \\t]+)${VALUE("\\S+")}`, "gi");
-/** words of a sentence about a secret ("token: not set"), which are not its value */
-const PLAIN = /^(?:null|undefined|true|false|none|empty|unknown|no|not|is|was|has|must|cannot|could|too|missing|expected|required|invalid|denied|permission)$/i;
-const hideValue = (all: string, name: string, sep: string, value: string, escaped?: string, quote?: string): string => {
-  const q = escaped ?? quote ?? "", v = value.slice(q.length);
-  if (/^…(?:[&\s]|$)/.test(v) || (v.length < 3 && !/[a-z0-9]/i.test(v)) || (!q && PLAIN.test(v.split(/\s/)[0].replace(/[.,;:!)]+$/, "")))) return all;
-  return `${name}${sep}${q}…`;
-};
-/** The one way text of a log reaches a person (a dialog, a notification, a note in the portal): the known secret
- *  `values`, the secret shapes, and whatever is named or marked as a secret: `password=`, `"token": "…"`, `NAME_KEY=`,
- *  `Bearer …`, a login link, `user:pw@`. In doubt it hides too much; a plain sentence about a token stays readable. */
-export function maskShown(text: string, values: (string | null | undefined)[] = []): string {
-  return maskUrls(redact(text, values))
-    .replace(/(\b[a-z][a-z0-9+.-]{0,30}:\/\/)[^\s@/:]*:(?!\d+\/)[^\s@]*@/gi, "$1…@") // a password with a `/` in it
-    .replace(/(^|[\s"'`(=<,])[^\s:@/"'`(=<,]+:[^\s@/]+@(?=[a-z[]|\d{1,3}(?:\.\d{1,3}){3})/gim, "$1…@") // user:pw@host without a scheme
-    .replace(/sk-ant-[\w-]+|\bsk-[\w-]{20,}|\b(?:gh[pousr]_|github_pat_)\w+/g, "…")
-    .replace(/([?&#](?:code|state|key|sig|signature|auth|session|ticket|otp)=)[^\s&"']+/gi, "$1…")
-    .replace(HEADER, hideValue).replace(NAMED, hideValue).replace(ENV, hideValue).replace(FLAG, hideValue)
-    .replace(/\b(bearer:?[ \t]+)([^\s"'`,]+)/gi, (all, b, v) => (/^(?:[a-z]{1,7}|auth[a-z]*|…)[.:;)]*$/i.test(v) ? all : `${b}…`));
-}
+export const maskUrls = (t: string) => String(t).replace(/(:\/\/)[^\s/]+@/g, "$1…@"); // up to the last `@` before the path: a password may hold one
 
-/** What a start that failed says about itself in its log: the server's own reason (its last FAIL line), else the error a
- *  crash printed, else the last line (not when `others` write to that log too). One line, secrets masked; "" = it said nothing. */
-export function startReason(log: string, others = false, values: (string | null | undefined)[] = []): string {
-  const lines = String(log).replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+// ---- text of a log that a person reads (SPEC D130) ----
+// There a secret has no fixed shape, only a name beside it. Decided:
+//  - in doubt it hides too much: a word after a key name goes even when it is an ordinary word ("password: at least 32"
+//    loses "at", "unknown key: colour" loses "colour"). Only the words of PLAIN and one or two signs stay.
+//  - this is for what a person might show someone else; the log file itself stays as it was written.
+// The cost grows with the length of the text and never faster, whatever the text is:
+//  - a line is cut to MAX_LINE first, so no pattern below ever sees more;
+//  - a pattern either has only counted repeats before its last part, or its one uncounted run can begin at a single place
+//    (after "://", or where no character of the run stands before it), so no text is walked again from every position;
+//  - values and `user:pw@` are found by code that only moves forward.
+const MAX_LINE = 2000;
+const STRONG = "password|passwd|passphrase|secret|token|credentials?|(?:api|access|private|signing|secret)[ _-]?key", MORE = "(?:[_-]\\w{0,40}|\\d{1,4})?";
+/** A name and its separator, also after a closing quote ("token": "x", {\"token\":\"x\"}). m[1]: a header, whose whole value goes (a scheme and what follows, several cookies). */
+const NAMED = new RegExp(`(?:\\b((?:proxy-)?authorization|(?:set-)?cookie)|(?:${STRONG})${MORE}|(?<![a-z0-9])(?:pwd|pass|key)\\d{0,4}|(?<=_)auth)\\\\{0,4}["'\`]?[ \\t]{0,20}(?:=>|:=|={1,3}|:|%3D)`, "gi");
+const FLAG = new RegExp(`(?<![\\w-])--?[\\w.-]{0,40}?(?:${STRONG})${MORE}(?=[ \\t])()`, "gi"); // --api-token x
+const QUERY = /([?&#](?:code|state|key|sig|signature|auth|session|ticket|otp|pwd|pass)=)[^\s&"']+/gi;
+const TOKENS = [
+  /sk-ant-[\w-]+/g,
+  /(?<![A-Za-z0-9])(?:sk-[\w-]{20,}|xox[a-z]-[\w-]{8,}|glpat-[\w-]{8,}|npm_[A-Za-z0-9]{16,}|(?:gh[pousr]_|github_pat_)\w+|AKIA[A-Z0-9]{16})/g,
+  /(?<![\w-])eyJ[\w-]{5,}\.[\w-]{2,}(?:\.[\w-]*)?/g, // a JWT
+];
+const SCHEME = /\b(bearer|basic)(:?[ \t]{1,20})([^\s"'`,]+)/gi;
+/** words of a sentence about a secret ("token: not set"), which are not its value */
+const PLAIN = /^(?:null|undefined|true|false|none|empty|unknown|no|not|is|was|has|must|cannot|could|too|missing|expected|required|invalid|denied|permission)[.,;:!)]{0,3}(?:\s|$)/i;
+
+/** The value that starts at `s`: quoted, a header's whole line, one of a query, or one word. null = nothing to hide. */
+function valueAt(line: string, s: number, whole: boolean, query: boolean): { from: number; to: number } | null {
+  const open = /^(?:\\{1,8}["'`]|["'`])/.exec(line.slice(s, s + 9))?.[0] ?? "", from = s + open.length, head = line.slice(from, from + 25);
+  if (!head || /^…(?:[&\s"'`\\]|$)/.test(head) || /^[^\sa-z0-9]{1,2}(?:[\s"'`\\]|$)/i.test(head) || (!open && PLAIN.test(head))) return null;
+  let to = from;
+  if (open.length > 1) to = line.indexOf(open, from);
+  else if (open) { while (to < line.length && line[to] !== open) to += line[to] === "\\" ? 2 : 1; }
+  else if (whole) to = line.length;
+  else { const end = query ? /[&\s"']|%26/g : /\s/g; end.lastIndex = from; to = end.exec(line)?.index ?? line.length; }
+  return to === from ? null : { from, to: to < 0 ? line.length : Math.min(to, line.length) };
+}
+/** Does the name around `i` stand in an address's query (also an encoded one)? */
+function inQuery(line: string, i: number): boolean {
+  let j = i; while (j > 0 && i - j < 64 && /[\w.-]/.test(line[j - 1])) j--;
+  return /[?&#]/.test(line[j - 1] ?? "") || (line[j - 1] === "%" && /^(?:3F|26)/i.test(line.slice(j, j + 2)));
+}
+interface Next { value: "" | "word" | "line" } // the line before ended with a name and its colon: the value stands on this one
+function hideValues(line: string, names: RegExp, next: Next): string {
+  let out = "", at = 0; names.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = names.exec(line));) {
+    let s = m.index + m[0].length; while (line[s] === " " || line[s] === "\t") s++;
+    if (/[:>]$/.test(m[0]) && (s >= line.length || /^[|>][+-]?$/.test(line.slice(s, s + 3)))) { next.value = m[1] ? "line" : "word"; break; }
+    const v = valueAt(line, s, !!m[1], inQuery(line, m.index));
+    if (v) { out += `${line.slice(at, v.from)}…`; at = v.to; }
+    names.lastIndex = v ? v.to : s;
+  }
+  return out + line.slice(at);
+}
+/** `user:pw@host` in one word, with or without a scheme, also with a `/` in the password after a scheme */
+function hideUser(w: string): string {
+  let at = w.lastIndexOf("@"); while (at > 0 && !/^(?:[a-z[]|\d{1,3}(?:\.\d{1,3}){3})/i.test(w.slice(at + 1, at + 17))) at = w.lastIndexOf("@", at - 1);
+  if (at <= 0) return w;
+  const scheme = w.indexOf("://");
+  if (scheme >= 0 && scheme < at) {
+    const s = scheme + 3, c = w.indexOf(":", s), slash = w.indexOf("/", s);
+    return c < 0 || c > at || w[s] === "[" || (slash >= 0 && slash < c) || /^\d{1,5}\//.test(w.slice(c + 1, c + 7)) ? w : `${w.slice(0, s)}…${w.slice(at)}`;
+  }
+  const slash = w.lastIndexOf("/", at);
+  for (let i = 0, user = 0; i < at; i++) {
+    if (/["'`(=<,\\]/.test(w[i])) user = i + 1;
+    else if (w[i] === ":" && i > user && slash < user) return `${w.slice(0, user)}…${w.slice(at)}`;
+  }
+  return w;
+}
+function maskLine(line: string, values: (string | null | undefined)[], next: Next): string {
+  if (line.length > MAX_LINE) { // cut between two words where there is one near: half a secret is not recognised
+    let i = MAX_LINE; while (i > MAX_LINE - 200 && !/\s/.test(line[i - 1])) i--;
+    line = `${line.slice(0, i)}…`;
+  }
+  let t = redact(line, values);
+  if (next.value && t.trim()) {
+    const v = valueAt(t, /^[\s>|*-]*/.exec(t)![0].length, next.value === "line", false); next.value = "";
+    if (v) t = `${t.slice(0, v.from)}…${t.slice(v.to)}`;
+  }
+  t = maskUrls(t).replace(/\S+/g, (w) => (w.includes("@") ? hideUser(w) : w));
+  for (const re of TOKENS) t = t.replace(re, "…");
+  t = hideValues(hideValues(t.replace(QUERY, "$1…"), NAMED, next), FLAG, next);
+  t = t.replace(SCHEME, (all, name, gap, v) => ((/^bearer$/i.test(name) ? /^(?:[a-z]{1,7}|auth[a-z]*|…)[.:;)]{0,3}$/i.test(v) : !/[a-z][A-Z]|\d|=$/.test(/^[\w+/-]{6,}={0,2}/.exec(v)?.[0] ?? "")) ? all : `${name}${gap}…`));
+  return t.replace(/[\w-]{32,}/g, (r) => (/[a-z]/.test(r) && /[A-Z]/.test(r) && /\d/.test(r) ? "…" : r)); // a random run; a commit id has no capitals
+}
+/** Keys in their own block: all between BEGIN and END goes; without an END, the rest of the line and what follows as
+ *  long as it is only base64. */
+function hideBlocks(lines: string[]): string[] {
+  const B = "-----BEGIN", E = "-----END", ahead: string[] = []; // the first mark on line i or after it
+  for (let i = lines.length - 1; i >= 0; i--) { const b = lines[i].indexOf(B), e = lines[i].indexOf(E); ahead[i] = b < 0 && e < 0 ? ahead[i + 1] ?? "" : e < 0 || (b >= 0 && b < e) ? B : E; }
+  let open: "" | "end" | "base64" = "";
+  const after = (l: string, e: number) => { const c = l.indexOf("-----", e + E.length); return c < 0 ? l.length : c + 5; };
+  return lines.map((l, i) => {
+    let out = "", at = 0;
+    if (open === "end") { const e = l.indexOf(E); if (e < 0) return "…"; out = "…"; at = after(l, e); open = ""; }
+    else if (open) { const t = l.trim(); if (!t) return l; if (/^[\w+/=-]+$/.test(t) || /^(?:Proc-Type|DEK-Info|Version|Comment):/.test(t)) return "…"; open = ""; }
+    for (let b: number; (b = l.indexOf(B, at)) >= 0;) {
+      out += `${l.slice(at, b)}…`; const e = l.indexOf(E, b);
+      if (e < 0) { open = ahead[i + 1] === E ? "end" : "base64"; return out; }
+      at = after(l, e);
+    }
+    return out + l.slice(at);
+  });
+}
+const linesOf = (text: string) => String(text).replace(/\x1b\[[0-9;]{0,20}m/g, "").split(/\r\n|\n|\r/);
+function maskLines(lines: string[], values: (string | null | undefined)[]): string[] { const next: Next = { value: "" }; return hideBlocks(lines).map((l) => maskLine(l, values, next)); }
+/** The one way text of a log reaches a person (a dialog, a notification, a note in the portal, Show log): the known
+ *  secret `values`, the shapes of known tokens and keys, random runs, and whatever a name beside it marks as a secret. */
+export const maskShown = (text: string, values: (string | null | undefined)[] = []): string => maskLines(linesOf(text), values).join("\n");
+/** The last `n` lines of a log, masked with the lines before them in view (a key may begin there). */
+export const shownTail = (log: string, n: number, values: (string | null | undefined)[] = []): string => maskLines(linesOf(log).slice(-(n + 200)), values).slice(-n).join("\n");
+
+/** What a start that failed says about itself in its log, picked the same way for the start dialog, the restart note and
+ *  the update note: the server's own reason (its last FAIL line), else the error a crash printed, else the last line.
+ *  `own`: what another process wrote there meanwhile, never the reason. One line, masked; "" = it said nothing. */
+export function startReason(log: string, values: (string | null | undefined)[] = [], own: string[] = []): string {
+  const not = new Set(own.flatMap(linesOf).map((l) => l.trim()));
+  const lines = maskLines(linesOf(log).filter((l) => !not.has(l.trim())), values).map((l) => l.trim()).filter((l) => l && l !== "…");
   const last = (re: RegExp) => lines.filter((l) => re.test(l)).pop();
-  const own = last(/FAIL —/)?.replace(/^.*?FAIL — /, "").replace(/ — fix the file, or run .*$/, "");
-  const line = own ?? last(/^(?:error|panic|[A-Z]\w*Error)\b[^:]*:/) ?? (others ? [] : lines).filter((l) => !/^(?:at |\d+ \||\^|Bun v\d)/.test(l)).pop() ?? "";
-  const safe = maskShown(line, values);
-  return safe.length > 300 ? `${safe.slice(0, 299)}…` : safe;
+  const fail = last(/FAIL —/)?.replace(/^.*?FAIL — /, "").replace(/ — fix the file, or run .*$/, "");
+  const line = fail ?? last(/^(?:error|panic|[A-Z]\w*Error)\b[^:]*:/) ?? lines.filter((l) => !/^(?:at |\d+ \||\^|Bun v\d)/.test(l)).pop() ?? "";
+  return line.length > 300 ? `${line.slice(0, 299)}…` : line;
 }
 /** The last 4 characters of a secret, shown only when it has 12 or more (a shorter one would be shown nearly whole); else "". */
 export const tail4 = (v: string | null | undefined) => (v && v.length >= 12 ? v.slice(-4) : "");

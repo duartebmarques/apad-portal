@@ -53,20 +53,19 @@ Function CanWrite()
 End Function
 
 ' Another double-click of this folder is still starting APAD: say so instead of starting it once more. One that has given
-' up and only shows its message starts nothing any more: server\cli.ts writes its process number into the file `told`
+' up and only shows its message starts nothing any more: server\cli.ts keeps a file told-<its process number> while its message is open
 Function AlreadyStarting()
-  Dim procs, p, c, key, told
+  Dim procs, p, c, key
   AlreadyStarting = False
   key = LCase(dir & "\server\cli.ts")
-  told = ""
   On Error Resume Next
-  told = Trim(fso.OpenTextFile(dir & "\PERSONAL\launch\told", 1).ReadAll)
-  Err.Clear
   Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'bun.exe'")
   If Err.Number <> 0 Then Exit Function
   For Each p In procs
     c = LCase(p.CommandLine & "")
-    If CStr(p.ProcessId) <> told And InStr(c, key) > 0 And (InStr(c, "cli.ts"" open") > 0 Or InStr(c, "cli.ts open") > 0) Then AlreadyStarting = True : Exit Function
+    If InStr(c, key) > 0 And (InStr(c, "cli.ts"" open") > 0 Or InStr(c, "cli.ts open") > 0) Then
+      If Not fso.FileExists(dir & "\PERSONAL\launch\told-" & CStr(p.ProcessId)) Then AlreadyStarting = True : Exit Function
+    End If
   Next
 End Function
 

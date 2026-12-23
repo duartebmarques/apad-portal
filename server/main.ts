@@ -24,7 +24,7 @@ import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } fro
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
-import { maskShown, redact, startReason, tail4 } from "./redact";
+import { redact, shownTail, startReason, tail4 } from "./redact";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -50,7 +50,8 @@ const logSecrets = (): string[] => { // before a value exists (early start-up li
   try { v.push(TOKEN); } catch {}
   return [...v, githubToken()];
 };
-for (const k of ["log", "error", "warn", "info"] as const) { const orig = console[k].bind(console); console[k] = (...a: unknown[]) => orig(redact(require("node:util").format(...a), logSecrets())); }
+let printed: string[] | null = null; // D130: what this server prints while it waits for the one a restart started (both write to the same log)
+for (const k of ["log", "error", "warn", "info"] as const) { const orig = console[k].bind(console); console[k] = (...a: unknown[]) => { const t = redact(require("node:util").format(...a), logSecrets()); printed?.push(t); orig(t); }; }
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 // Plain one-line reasons, never a stack trace (QA-04/05); the way out of a broken config is --safe (QC-11)
 const fail = (msg: string, hint = ""): never => { console.error(`apad: FAIL — ${msg}${hint}`); process.exit(2); };
@@ -1185,9 +1186,11 @@ async function api(req: Request, url: URL): Promise<Response> {
       try { const l = Bun.listen({ hostname: next.bind, port: next.port, socket: { data() {} } }); l.stop(true); }
       catch (e) { return json({ error: `Restart refused — cannot listen on ${next.bind}:${next.port} (${(e as any).code ?? (e as Error).message}); the portal keeps running` }, 409); }
     }
-    setTimeout(() => shutdown("restart", true), 50);
     const host = next.bind === "0.0.0.0" || next.bind === "::" ? "127.0.0.1" : next.bind;
-    return json({ ok: true, url: `http://${host.includes(":") ? `[${host}]` : host}:${next.port || BOUND_PORT}/`, tokenChanged: (next.accessToken || "") !== (SAFE ? "" : running.accessToken || "") });
+    // the page that asked and every other one say the same: whose server goes, where the new one answers (moved: another address)
+    restartNote = { pid: process.pid, url: `http://${host.includes(":") ? `[${host}]` : host}:${next.port || BOUND_PORT}/`, moved: next.bind !== cfg.bind || (next.port !== BOUND_PORT && next.port !== 0), tokenChanged: (next.accessToken || "") !== (SAFE ? "" : running.accessToken || "") };
+    setTimeout(() => shutdown("restart", true), 50);
+    return json({ ok: true, ...restartNote });
   }
   if (p === "/api/projects" && req.method === "POST") return newProject(await body(req));
   if (p === "/api/projects/open" && req.method === "POST") { // D88: a listed project's folder in the file manager (never any other path)
@@ -1500,7 +1503,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/log" && req.method === "GET") { // Show log: tail, secrets redacted
     let t = ""; try { t = readFileSync(join(STATE, "server.log"), "utf8"); } catch { t = "(no log yet — the log is written when APAD runs in the background)"; }
-    return json({ text: maskShown(t, logSecrets()).split("\n").slice(-300).join("\n") }); // D60, D130: more than the log writer hides
+    return json({ text: shownTail(t, 300, logSecrets()) }); // D60, D130: more than the log writer hides
   }
   if (p === "/api/login-link" && req.method === "GET") return json({ url: loginUrl }); // the caller already holds the token
   if (p === "/api/playbook" && req.method === "GET") {
@@ -1603,7 +1606,7 @@ const serveOptions = {
     }
     if (url.pathname.startsWith("/v/")) return serveView(req, url); // a rendered artifact copy: the key is the capability
     // the launcher asks "are you the server of this folder?" (Windows has no /proc): pid + a key of the folder, no secrets
-    if (url.pathname === "/api/alive" && req.method === "GET") return json({ pid: process.pid, dirKey: dirKey(APAD_DIR) });
+    if (url.pathname === "/api/alive" && req.method === "GET") return stopping ? json({ error: "APAD is stopping" }, 503) : json({ pid: process.pid, dirKey: dirKey(APAD_DIR) });
     if (url.pathname.startsWith("/api/")) {
       if (req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) return json({ error: "forbidden origin" }, 403); // QC-17
       if (!tokenOk(headerToken(req))) return json({ error: "unauthorized" }, 401);
@@ -1669,7 +1672,7 @@ const loginUrl = `http://${shownHost}:${server.port}/?token=${encodeURIComponent
 const BOUND_PORT = server.port;
 // QE-13: remember the last port that worked, for safe mode with an unreadable config
 if (!SAFE && cfg.port !== 0) { try { writeFileSync(join(STATE, "last-port"), String(BOUND_PORT), { mode: 0o600 }); } catch {} }
-let restartFailed = "";
+let restartFailed = "", restartNote: { pid: number; url: string; moved: boolean; tokenChanged: boolean } | null = null;
 const portFilter = new PortFilter(join(STATE, "port-filter.json"), () => BOUND_PORT!, (t) => console.error(t)); // D125
 const PIDFILE = join(STATE, "apad.pid"), URLFILE = join(STATE, "url");
 writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
@@ -1724,6 +1727,9 @@ async function shutdown(sig: string, restart = false) {
   // D130: from here on a double-click waits for this restart: it is written down before the old address goes
   if (restart) { if (launchDir()) noteStart(launchDir(), process.pid); for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {} }
   console.log(`APAD stopping (${sig}); killing ${[...sessions.sessions.values()].filter((s) => s.running).length} running session(s)`);
+  // D130: every open page is told before its connection goes. A page answers by closing its events connection, so the wait
+  // ends as soon as all know; a page that does not answer (asleep, an older one) holds the restart up for this long at most
+  if (restart && restartNote) { broadcast({ type: "restarting", ...restartNote }); for (const t = performance.now(); eventSockets.size && performance.now() - t < 1500;) await Bun.sleep(10); }
   server.stop(true);
   for (const hold = restart && testSwitch("APAD_TEST_CLOSE_HOLD"); hold && existsSync(hold);) await Bun.sleep(50); // tests: sessions that take long to close
   await Promise.race([Promise.all([sessions.shutdown(), notes.stop()]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
@@ -1748,13 +1754,16 @@ async function shutdown(sig: string, restart = false) {
     if (movedTo) argv[1] = join(movedTo, "server", "main.ts"); // QF-05: restart from where the folder is now
     // own session / no console window, output appended to the log; NO umask: children keep the user's (QC-10)
     const logged = (() => { try { return statSync(log).size; } catch { return 0; } })();
+    printed = [];
     const child = spawnDetached(argv, log, env, movedTo || APAD_DIR), mark = bornMark(child);
-    try { writeFileSync(log, `apad: restart: the new server is process ${child}\n`, { flag: "a" }); } catch {} // into the new server's log, which a server started in a terminal does not write to
+    const line = `apad: restart: the new server is process ${child}`; printed.push(line);
+    try { writeFileSync(log, `${line}\n`, { flag: "a" }); } catch {} // into the new server's log, which a server started in a terminal does not write to
     const up = () => { const st = stateNow(); try { const pid = Number(readFileSync(join(st, "apad.pid"), "utf8")); return !!pid && pid !== process.pid && existsSync(join(st, "url")); } catch { return false; } };
     const got = await awaitStart({ up, runs: () => stillRuns(child, mark) });
     if (got === "up") process.exit(0);
     if (got === "slow") { killTree(child, true, mark || undefined); for (let i = 0; i < 200 && stillRuns(child, mark); i++) await Bun.sleep(50); } // never two servers
-    let said = ""; if (got === "ended") try { said = startReason(readFileSync(log).subarray(logged).toString("utf8"), true, logSecrets()); } catch {} // this server writes there too
+    let said = ""; if (got === "ended") try { said = startReason(readFileSync(log).subarray(logged).toString("utf8"), logSecrets(), printed); } catch {} // this server writes there too
+    printed = null;
     // the new server did not come up: back on the old settings (sessions stay interrupted — resumable)
     // (D79: was it the runtime just switched to? Its self-check decides: failing → the previous one is back for good)
     // (one that only took too long says nothing about the runtime: the previous one is back, this one is not refused)
@@ -1765,7 +1774,7 @@ async function shutdown(sig: string, restart = false) {
       stopping = false; sessions.stopping = false; notes.resume(); runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
       if (launchDir()) endStart(launchDir());
-      restartFailed = `APAD could not restart${got === "slow" ? ": it was still not ready after 2 minutes, so this attempt was stopped." : said ? `. It left this message:\n${said}\n` : "."}${said ? "" : " "}APAD is running again on the previous settings; sessions were interrupted and can be resumed.`;
+      restartFailed = `APAD could not restart${got === "slow" ? ": it was still not ready after 2 minutes, so this attempt was stopped." : said ? `. It left this message:\n${said}\n` : "."}${said ? "" : " "}APAD is running again on the previous settings; sessions were interrupted and can be resumed. Choose Restart APAD again. If it fails again, restart the computer.`;
       console.error("apad: " + restartFailed);
       if (args.includes("--daemon")) statusWindow(); // D69: the window comes back with the server
       return;

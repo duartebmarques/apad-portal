@@ -1,14 +1,14 @@
 // APAD command line, one code base for Linux and Windows (R11). `apad` (bash) and `apad.cmd` only find Bun
 // and run this file; everything else happens here. Run without arguments for the list of commands.
 import { limit } from "./testswitch";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
-import { maskShown, startReason } from "./redact";
+import { shownTail, startReason } from "./redact";
 import { awaitStart, endStart, noteStart, startFile, startGuard, startUnderWay, type Started } from "./startwait";
 
 // D60: the owner's files are in PERSONAL/ (where(): an old folder's root state/ and config until they move);
@@ -76,9 +76,12 @@ function runtimeVerdict(sw: { from: string; to: string } | null, startedOnPrevio
 }
 
 interface Start { pid: number; mark: string }
+/** `stop` during a start writes down when it was asked; a double-click made before that then opens nothing and starts
+ *  nothing more. Beside the server's own files, not the launcher's: it stays until the next start, as several may be waiting. */
+const clickedAt = Date.now(), stopAsked = () => join(W().state, "stop-asked"), stoppedSince = () => Number(read(stopAsked())) >= clickedAt;
 function startDetached(extra: string[]): Start {
   const st = W().state; try { mkdirSync(st, { recursive: true, mode: 0o700 }); } catch {}
-  try { rmSync(join(st, "url"), { force: true }); } catch {}
+  for (const f of [join(st, "url"), stopAsked()]) try { rmSync(f, { force: true }); } catch {}
   // log private by explicit mode — no umask here: sessions must keep the user's umask (QC-10)
   writeFileSync(W().log, "", { mode: 0o600 }); try { require("node:fs").chmodSync(W().log, 0o600); } catch {}
   const pid = spawnDetached([BUN, MAIN, "--daemon", ...extra], W().log, process.env, APAD_DIR);
@@ -101,7 +104,7 @@ async function started(s: Start, tell: () => void): Promise<Started> {
  *  again, self-check included, and tried at a later start). */
 async function startOnce(extra: () => string[], sw: { from: string; to: string } | null, tell: () => void): Promise<Started> {
   const s = startDetached(extra()), got = await started(s, tell);
-  if (got === "up" || !sw || inUse()) return got;
+  if (got === "up" || !sw || inUse() || (got === "ended" && stoppedSince())) return got;
   if (got === "slow") {
     killTree(s.pid, true, s.mark || undefined); for (let i = 0; i < 200 && stillRuns(s.pid, s.mark); i++) await Bun.sleep(50); // never two servers
     runtimeBack(sw); startDetached(extra()); return got;
@@ -117,7 +120,7 @@ function secretValues(): string[] {
   try { const c = loadConfig(W().config); v.push(c.accessToken, c.apiKey, c.oauthToken, ...(parseConfigText(read(W().config)).get("github.token") ?? []).map((e) => e.v)); } catch {}
   return v;
 }
-const reason = () => startReason(read(W().log), false, secretValues());
+const reason = () => startReason(read(W().log), secretValues());
 const inUse = () => { const l = read(W().log); return l.includes("FAIL —") && /already in use/.test(startReason(l)); };
 
 /** D60: an old folder's personal files move into PERSONAL/ — only here (open / start), only with the
@@ -178,7 +181,7 @@ async function cmdStart(a: string[]): Promise<number> {
       const got = await startOnce(() => a.slice(1), sw, tell);
       if (got === "slow") { say(`apad: FAIL — the server has not finished starting after 2 minutes; it goes on starting (log: ${rel(W().log)})`); return 1; }
       if (got === "up") { say(`apad: started in background (pid ${read(join(W().state, "apad.pid")).split(/\s/)[0]}) — open ${read(join(W().state, "url"))}`); return 0; }
-      say(`apad: FAIL — server did not start; see ${rel(W().log)}`); say(maskShown(read(W().log).split("\n").slice(-5).join("\n"), secretValues())); return 1;
+      say(`apad: FAIL — server did not start; see ${rel(W().log)}`); say(shownTail(read(W().log), 5, secretValues())); return 1;
     }
     fg = Bun.spawn([BUN, MAIN, ...a], { stdio: ["inherit", "inherit", "inherit"], cwd: APAD_DIR });
   } finally { release(); } // a foreground server runs on without the lock (its pid file now answers "running")
@@ -191,6 +194,7 @@ async function cmdStart(a: string[]): Promise<number> {
 async function cmdStop(): Promise<number> {
   // a start or a restart under way is waited for, then stopped as any other (its sessions end cleanly)
   const late = startUnderWay(W().launch, APAD_DIR);
+  if (late) try { writeFileSync(stopAsked(), `${Date.now()}\n`, { mode: 0o600 }); } catch {}
   if (late && (await started(late, () => console.error("apad: still starting; it is stopped as soon as it has started"))) === "slow") { say(`apad: FAIL — APAD is still starting (pid ${late.pid}); stop it when it has started`); return 1; }
   const r = await running();
   if (!r) { say("apad: not running"); return 0; }
@@ -211,13 +215,16 @@ async function cmdStatus(): Promise<number> {
 
 // ---- double-click entry point (R10): graphical feedback only ----
 /** Every box of a double-click. This launcher has done what it can by then: its lock goes first, so the next double-click
- *  is served at once, and the file `told` names it to the Windows starter, which otherwise takes it for a start under way. */
+ *  is served at once, and a file of its own, `told-<process number>`, is there as long as its box is open: the Windows
+ *  starter takes a launcher without one for a start under way. */
 let unlock = () => {};
 async function box(kind: "info" | "error", title: string, text: string): Promise<void> {
-  const mark = join(W().launch, "told"); unlock();
-  try { writeFileSync(mark, String(process.pid), { mode: 0o600 }); } catch {}
-  try { await gui(kind, title, text, W().launch); } finally { if (read(mark) === String(process.pid)) try { rmSync(mark); } catch {} }
+  const mark = join(W().launch, `told-${process.pid}`); unlock();
+  try { writeFileSync(mark, "", { mode: 0o600 }); } catch {}
+  try { await gui(kind, title, text, W().launch); } finally { try { rmSync(mark, { force: true }); } catch {} }
 }
+/** Marks of launchers that were ended with their box open */
+function clearTold(): void { try { for (const n of readdirSync(W().launch)) { const m = /^told-(\d+)$/.exec(n); if (m && (Number(m[1]) === process.pid || !alive(Number(m[1])))) rmSync(join(W().launch, n), { force: true }); } } catch {} }
 async function openBrowser(state = W().state): Promise<boolean> {
   const url = read(join(state, "url"));
   if (!url) { await box("error", "APAD", "APAD is running but its address is unknown. Use Stop in the APAD menu (or restart this computer) and double-click APAD again."); return false; }
@@ -230,7 +237,7 @@ async function stillStarting(): Promise<number> {
 }
 async function cmdOpen(): Promise<number> {
   const bad = ensurePersonal(APAD_DIR);
-  if (bad) { await gui("error", "APAD cannot start", bad); return 1; }
+  if (bad) { await box("error", "APAD cannot start", bad); return 1; }
   const lock = join(W().launch, "open.lock");
   let release = tryLock(lock); const t0 = Date.now();
   for (let word: string | null; !release; release = tryLock(lock)) {
@@ -243,14 +250,16 @@ async function cmdOpen(): Promise<number> {
     if (!(release = await takeLock(startGuard() + limit(30000)))) return stillStarting();
     break;
   }
-  unlock = release;
+  unlock = release; clearTold();
   try {
+    if (stoppedSince()) return 0; // stopped while this one waited for its turn
     const r = await running(); // a server of the old program (root state/) or of this one: opened, nothing moves
     if (r) return (await openBrowser(r.state)) ? 0 : 1;
     const late = startUnderWay(W().launch, APAD_DIR); // an earlier start, or a restart, that is not up yet: waited for, never a second one (D130)
     if (!late) endStart(W().launch); // of a start that was cut off
     else {
       const got = await started(late, tellStarting);
+      if (got !== "slow" && stoppedSince()) return 0;
       if (got === "up") return (await openBrowser()) ? 0 : 1;
       if (got === "slow") return stillStarting();
     }
@@ -265,10 +274,12 @@ async function cmdOpen(): Promise<number> {
     const sw = switchRuntime();
     const modeNow = () => Bun.spawnSync([BUN, join(APAD_DIR, "server", "doctor.ts"), "check-config"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0 ? [] : ["--safe"];
     let got = await startOnce(modeNow, sw, tellStarting);
+    if (got !== "slow" && stoppedSince()) return 0;
     if (got === "up") return (await openBrowser()) ? 0 : 1;
     let why = "";
     if (got === "ended" && inUse()) { // another program holds APAD's port: use a free one this time, and say so
       got = await started(startDetached(["--port", "0", ...modeNow()]), tellStarting);
+      if (got !== "slow" && stoppedSince()) return 0;
       if (got === "up") { notify("APAD", "Another program uses APAD's usual port, so APAD started on a different one this time."); return (await openBrowser()) ? 0 : 1; }
       why = `Another program is using APAD's port and no free port could be used. (${reason()})`;
     }

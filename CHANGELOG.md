@@ -6,8 +6,8 @@ APAD now waits for a slow start instead of reporting an error, and when a start 
 
 ### Fixed
 - **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits up to 2 minutes, tells you after a few seconds that APAD is starting, and then opens your browser. If APAD is not ready by then, it says so and goes on starting; the next double-click waits for that same start.
-- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. The page now stays and comes back by itself when APAD answers. If the restart changes APAD's address, you may still need to load the page again.
-- **A failed start says why.** When APAD cannot start or restart, or an update does not go in because the new version does not start, the message includes the reason when there is one, with passwords and sign-in links hidden.
+- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. Every open APAD page now stays, says that APAD is restarting, and comes back by itself when APAD answers. If the restart changes APAD's address, you may still need to load the page again.
+- **A failed start says why.** When APAD cannot start or restart, or an update does not go in because the new version does not start, the message includes the reason when there is one and what to do next. Passwords, keys and sign-in links that APAD recognizes are hidden there and in the log it shows you; when in doubt it hides a word too many.
 
 ### After updating
 - Nothing to do.

@@ -33,7 +33,7 @@
   const NOT_ANSWERING = "APAD is not answering. If it is restarting, try again in a moment.";
   async function api(path, opts = {}) {
     const r = await fetch(path, { ...opts, headers: { "authorization": "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } })
-      .catch((e) => { throw e instanceof TypeError ? new TypeError(NOT_ANSWERING) : e; }); // the browser's own words ("Failed to fetch") are never shown
+      .catch((e) => { throw e instanceof TypeError ? new TypeError(restarting ? restartText : NOT_ANSWERING) : e; }); // the browser's own words ("Failed to fetch") are never shown
     if (r.status === 401) {
       try { if (tokenSaved) localStorage.removeItem("apad.token"); } catch {}
       tokenSaved = false;
@@ -1150,7 +1150,8 @@
     renderGetStarted(); renderHome();
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
-    if (updNoteUp()) {
+    if (restarting) topnote(restartText); // nothing else counts until a server answers
+    else if (updNoteUp()) {
       if (actionNote) topnote(actionNote.html, actionNoteButtons()); else topnote("");
     } else if (info.restartFailed) {
       topnote(esc(info.restartFailed), [], "bad");
@@ -1190,23 +1191,32 @@
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
     } else topnote("");
   }
-  let restarting = 0, restartGone = false; // since when this page waits for a restart it asked for; has the old server gone?
+  // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
+  // `restartGone`: has the old server gone?
+  let restarting = 0, restartGone = false, restartText = "";
   async function restartApad() {
     const live = lastSessions.filter((s) => s.running).length;
     if (!(await ask(`Restart APAD now?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, "Restart APAD"))) return;
-    try {
-      const old = await alivePid(), r = await api("/api/restart", { method: "POST" });
-      if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
-      const target = new URL(r.url);
-      restarting = Date.now();
-      // Another address cannot be asked from this page: it is opened after a moment.
-      if (target.host !== location.host) { topnote("APAD is restarting and opens at its new address."); setTimeout(() => { location.href = target.href; }, 2500); return; }
-      topnote("APAD is restarting. This page comes back by itself; on a slow computer that can take a few minutes.");
-      // loaded again when a server answers after the old one went (the new one, or the old one that says why it failed),
-      // never before: the browser's own error page would stay
-      const back = async () => { const p = await alivePid(); if (p && (restartGone || p !== old)) location.reload(); else { if (!p) restartGone = true; setTimeout(back, 500); } };
-      setTimeout(back, 500);
-    } catch (e) { if (e.message !== "unauthorized") topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
+    try { restartUnderWay(await api("/api/restart", { method: "POST" })); }
+    catch (e) { if (e.message !== "unauthorized" && !restarting) topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
+  }
+  /** Every open page says the same and waits the same way. `r`: the answer to the page that asked, or what the server
+   *  tells every page right before it goes, whichever comes first. */
+  function restartUnderWay(r) {
+    if (restarting) return;
+    restarting = Date.now();
+    if (r.tokenChanged) { try { localStorage.setItem("apad.tokenChanged", "1"); } catch {} }
+    for (const d of document.querySelectorAll("dialog[open]")) d.close(); // what stands in one is about a server that goes: its questions would only fail
+    const target = new URL(r.url);
+    if (target.hostname === "127.0.0.1") target.hostname = location.hostname; // the server names its own computer; the page keeps the name it was opened with (localhost, another device)
+    const moved = r.moved && target.host !== location.host;
+    restartText = moved ? "APAD is restarting and opens at its new address." : "APAD is restarting. This page comes back by itself; on a slow computer that can take a few minutes.";
+    topnote(restartText);
+    if (moved) { setTimeout(() => { location.href = target.href; }, 2500); return; } // another address cannot be asked from this page: it is opened after a moment
+    // loaded again when a server answers after the old one went (the new one, or the old one that says why it failed),
+    // never before: the browser's own error page would stay
+    const back = async () => { const p = await alivePid(); if (p && (restartGone || p !== r.pid)) location.reload(); else { if (!p) restartGone = true; setTimeout(back, 500); } };
+    setTimeout(back, 500);
   }
 
   // ---- new project (M5) ----
@@ -2101,6 +2111,7 @@
   for (const b of document.querySelectorAll("#menu .m-go")) b.onclick = () => menuGo(b.dataset.page);
   $("menu-back").onclick = () => { $("menu").classList.remove("m-paged"); $("menu-where").textContent = ""; const b = document.querySelector(`#menu .m-go[data-page="${menuPage}"]`); if (b) b.focus(); };
   async function openMenu(page) {
+    if (restarting) return; // the note says it: nothing in there can be asked now
     if (!$("menu").open) $("menu").showModal();
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-release").hidden = true; $("upd-apply").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true;
     menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
@@ -3333,6 +3344,7 @@
       else if (m.type === "usage") setUsage(m.usage);
       else if (m.type === "done") { if (info.doneSound !== false) doneSound.play(); }
       else if (m.type === "config") setInfo(m.info);
+      else if (m.type === "restarting") { restartUnderWay(m); sock.close(); } // closing it is the answer: this page knows
       else if (m.type === "playbook") setPlaybook(m.playbook);
       else if (m.type === "notes") nSet(m.notes);
       else if (m.type === "project-update") setRule(m.project); // D124: one project's rules state changed
@@ -3348,7 +3360,7 @@
         offlineNote = true;
         topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }; offlineHelp = setTimeout(help, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
       clearTimeout(eventsRetry);
-      eventsRetry = setTimeout(() => refresh(), 2000);
+      if (!restarting) eventsRetry = setTimeout(() => refresh(), 2000); // a restart: the page is loaded again when a server answers
     };
     sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); };
   }
