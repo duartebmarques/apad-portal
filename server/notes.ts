@@ -19,7 +19,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFile
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Guards, netRisk, REFUSE } from "./gitsafe";
+import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeWith, type Author, type Clash } from "./notes-both";
@@ -295,13 +295,13 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   c = kept(c);
   const P = projectDir(c), M = mountOf(c), pg = inProject(c), g = (...x: string[]) => runGit(pg, P, x);
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
-  const own = existsSync(join(P, ".git")) && same(g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
+  const own = existsSync(join(P, ".git")) && same(guardOf(c, P).top || g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
   const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
   if (!folder) { f.link = notAFolder(P); f.has = f.link && isThere(M); return f; }
   const repo = existsSync(join(M, ".git")) && !begun(M), m = repo ? inMount(c) : null;
   if (m) {
-    f.attached = runGit(m, M, ["config", "apad.notes-id"]).out.trim(); f.repo = runGit(m, M, ["config", "apad.notes-repo"]).out.trim(); f.off = isOff(m, M);
+    { const k = marksOf(c, m, M); f.attached = k.id; f.repo = k.repo; f.off = k.off; }
     f.foreign = !isDir(join(M, ".git")) || refusedBy(m) || (!f.attached && (!ours(m, M) || runGit(m, M, ["rev-parse", "--verify", "--quiet", "HEAD"]).code === 0 || runGit(m, M, ["for-each-ref"]).out !== ""));
     if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
@@ -471,8 +471,8 @@ export interface Plan { send: string[]; gone: string[]; left: Left[]; /** the no
 /** What a sync would send: every file git sees (not ignored), each one judged; tracked files that are gone. */
 export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standard"]): Plan {
   const M = mountOf(c), out: Plan = { send: [], gone: [], left: [], notes: 0, bytes: 0 };
-  const all = runGit(m, M, ["ls-files", "-z", "--cached", "--others", ...ignore]).out.split("\0").filter(Boolean);
-  const deleted = new Set(runGit(m, M, ["ls-files", "-z", "--deleted"]).out.split("\0").filter(Boolean));
+  const all: string[] = [], deleted = new Set<string>(); // each with git's letter before it: R = it knows the file, and it is gone (listed as known too)
+  for (const e of runGit(m, M, ["ls-files", "-z", "-t", "--cached", "--others", "--deleted", ...ignore]).out.split("\0")) if (e) { all.push(e.slice(2)); if (e.startsWith("R ")) deleted.add(e.slice(2)); }
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
   const seenCase = new Map<string, string>();
   for (const rel of [...new Set(all)].sort()) {
@@ -517,8 +517,17 @@ export function status(c: Ctx): { ok: boolean; lines: string[]; plan?: Plan } {
 
 // ---------------- sync ----------------
 type Net = { a: Auth; url: string };
-/** This project's branch as GitHub has it now, fetched: R = its commit ("" = none there yet). */
-async function reach(c: Ctx, m: GitCtx, M: string, branch: string, n: Net): Promise<{ R: string } | { why: string; kind: Trouble["kind"] }> {
+/** The last commit here with its files' tree, and GitHub's commit as last fetched ("" = none). */
+type Refs = { head: string; tree: string; remote: string };
+function refsOf(m: GitCtx, M: string, branch: string): Refs {
+  const mine = `refs/heads/${branch}`, theirs = `refs/remotes/origin/${branch}`, r = runGit(m, M, ["for-each-ref", "--format=%(HEAD) %(refname) %(objectname) %(tree)", mine, theirs]);
+  const l = r.code === 0 ? r.out.split(/\r?\n/).flatMap((x) => { const y = x.match(/^([* ]) (\S+) ([0-9a-f]{40,64}) ([0-9a-f]*)$/); return y ? [{ now: y[1] === "*", ref: y[2], id: y[3], tree: y[4] }] : []; }) : [], h = l.find((x) => x.now && x.ref === mine);
+  if (h?.tree) return { head: h.id, tree: h.tree, remote: l.find((x) => x.ref === theirs)?.id ?? "" };
+  const rev = (x: string) => runGit(m, M, ["rev-parse", "--verify", "--quiet", x]).out.trim(), head = rev("HEAD"); // no commit yet, or not on that branch: one by one
+  return { head, tree: head ? rev(`${head}^{tree}`) : "", remote: rev(theirs) };
+}
+/** This project's branch as GitHub has it now, fetched: R = its commit ("" = none there yet); `at` = how both stand after it. */
+async function reach(c: Ctx, m: GitCtx, M: string, branch: string, n: Net): Promise<{ R: string; at?: Refs } | { why: string; kind: Trouble["kind"] }> {
   const risk = await netRisk(M, undefined, undefined, guardOf(c, M)); // the folder's own settings could send the notes elsewhere: no network call in it
   if (risk) return { why: `the notes folder has a git setting APAD does not follow: ${risk}`, kind: "git" };
   // by its address, never by the name `origin`: what was asked to be private is what is written to
@@ -527,7 +536,7 @@ async function reach(c: Ctx, m: GitCtx, M: string, branch: string, n: Net): Prom
   if (!ls.out.trim()) return { R: "" };
   const fe = await runGitNet(m, M, ["fetch", "-q", n.url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { token: n.a.token });
   if (fe.code !== 0) return { why: `the notes on GitHub could not be downloaded (${fe.why})`, kind: troubleKind(undefined, fe.err + fe.why) };
-  return { R: runGit(m, M, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).out.trim() };
+  const at = refsOf(m, M, branch); return { R: at.remote, at };
 }
 /** The entries `git merge-tree -z` lists for a merge it could not finish: the notes changed on both sides (read from git's records, never its words). */
 function clashes(entries: string[], C: string, R: string): Clash[] {
@@ -561,6 +570,21 @@ function inTheWay(m: GitCtx, M: string, added: string[], tree: string, known: Se
 /** The user stopped this folder in a portal of this computer (any APAD folder's): nothing works in it until the user starts it again. */
 const OFF_KEY = "apad.notes-off", STOPPED = "notes: syncing of this folder was stopped in the portal (APAD menu → Private notes); nothing was done";
 const isOff = (m: GitCtx, M: string) => runGit(m, M, ["config", "--get", OFF_KEY]).out.trim() !== "";
+/** APAD's own marks in a notes folder's git settings: the project's id, the repository, the user's stop. Asked together, and
+ *  used again only with the kept reading of those settings (guardOf compares their bytes at each call), so a mark written
+ *  meanwhile, by another APAD too, is seen. An answer without the id is never kept: it could be a git that was cut off. */
+interface Marks { id: string; repo: string; off: boolean }
+const marksRead = new WeakMap<Held, Marks>();
+function marksOf(c: Ctx, m: GitCtx, M: string): Marks {
+  const held = guardOf(c, M), was = marksRead.get(held); if (was) return was;
+  const r = runGit(m, M, ["config", "-z", "--get-regexp", "^apad\\."]), one = (k: string) => runGit(m, M, ["config", "--get", k]).out.trim();
+  if (r.code !== 0 && r.code !== 1) return { id: one("apad.notes-id"), repo: one("apad.notes-repo"), off: isOff(m, M) };
+  const all = parseZ(r.out), last = (k: string) => all.findLast((s) => s.key === k)?.value.trim() ?? "", now: Marks = { id: last("apad.notes-id"), repo: last("apad.notes-repo"), off: last(OFF_KEY) !== "" };
+  if (r.code === 0 && now.id) marksRead.set(held, now);
+  return now;
+}
+/** The branch a notes folder is on: from git's own file where that names a notes branch, else asked. */
+const branchOf = (m: GitCtx, M: string) => read(join(M, ".git", "HEAD")).match(/^ref: refs\/heads\/(p\/[a-z0-9][a-z0-9._-]*)\s*$/)?.[1] ?? runGit(m, M, ["symbolic-ref", "--short", "HEAD"]).out.trim();
 /** `f` as the only APAD in a mount that is set up, on its branch, not stopped and (when named) set to `repo`. */
 async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>): Promise<Result> {
   const { say, done } = r;
@@ -568,11 +592,10 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
   if (!existsSync(join(M, ".git"))) { say("notes: the notes folder is not set up — `./apad notes init`"); return done(false); }
   const m = inMount(c);
   if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
-  const branch = runGit(m, M, ["symbolic-ref", "--short", "HEAD"]).out.trim();
+  const branch = branchOf(m, M);
   if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder is not on the branch of its notes" } }); }
   return alone(c, branch, r, async () => {
-    if (isOff(m, M)) { say(STOPPED); return done(false); }
-    const full = runGit(m, M, ["config", "apad.notes-repo"]).out.trim();
+    const { off, repo: full } = marksOf(c, m, M); if (off) { say(STOPPED); return done(false); }
     if (repo !== undefined && repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
     return f(m, M, branch, full);
   });
@@ -582,7 +605,7 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
-    let a: Auth | null = null, why = "", R = "", url = "";
+    let a: Auth | null = null, why = "", R = "", url = "", at: Refs | undefined;
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };
     if (o.local) why = "--local";
     else if (!REPO_RE.test(full)) why = "no notes repository is attached (`./apad notes init`)";
@@ -594,25 +617,25 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
       else {
         url = remoteUrl(ow, nm);
         const n = await reach(c, m, M, branch, { a, url });
-        if ("why" in n) not(n.why, n.kind); else R = n.R;
+        if ("why" in n) not(n.why, n.kind); else ({ R, at } = n);
       }
     }
-    return round(c, m, M, branch, { a, url, full, R, send: true, why }, r);
+    return round(c, m, M, branch, { a, url, full, R, at, send: true, why }, r);
   });
 }
 const otherName = (c: Ctx, a: Author) => authorName(readDevices(join(storeOf(c), "main")), a);
 /** Record this folder, bring in R (GitHub's commit) and send. why set = record only; send false = all but the sending. */
-async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth | null; url: string; full: string; R: string; send: boolean; why: string }, r: ReturnType<typeof starting>): Promise<Result> {
+async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth | null; url: string; full: string; R: string; /** as reach left it, a moment ago; none = asked here */ at?: Refs; send: boolean; why: string }, r: ReturnType<typeof starting>): Promise<Result> {
   const { say, done, out } = r, { R } = n, g = (...x: string[]) => runGit(m, M, x), split = (s: string) => s.split("\0").filter(Boolean);
   const fail = (text: string, why: string, more: Partial<Outcome> = {}) => { say(text); return done(false, { state: "waiting", trouble: { kind: "git", text: why }, ...more }); };
-  const headOld = g("rev-parse", "--verify", "--quiet", "HEAD").out.trim(); out.here = headOld; out.other = R;
+  const refs = n.at ?? refsOf(m, M, branch), headOld = refs.head; out.here = headOld; out.other = R;
   // the index starts from the last commit without any file times: `git add` then reads every note's content, so an
   // edit git's quick check would call unchanged (same size, the old time stamp kept or a coarse clock) is still sent
   const resetIndex = () => (headOld ? g("read-tree", headOld) : g("read-tree", "--empty"));
   const ri = resetIndex(); if (ri.code !== 0) return fail(`notes: git could not record the notes (${ri.why}); nothing was sent`, ri.why);
   // histories that began apart (recorded here before the first contact, or never): APAD's own unchanged template gives
   // way to the other devices' version of that file; nothing a person wrote is replaced
-  if (R && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
+  if (R && R !== headOld && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
     const p = join(M, f), theirs = g("cat-file", "blob", `${R}:${f}`);
     if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
   }
@@ -641,13 +664,13 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   const tree = g("write-tree").out.trim();
   const dev = me(c), device = dev.name, env = author(device, dev.email);
   let C = headOld;
-  if (headOld ? g("rev-parse", `${headOld}^{tree}`).out.trim() !== tree : pl.send.length > 0) {
+  if (headOld ? refs.tree !== tree : pl.send.length > 0) {
     const ct = runGit(m, M, ["commit-tree", tree, ...(headOld ? ["-p", headOld] : []), "-m", `notes: ${device} ${new Date().toISOString().slice(0, 16)}Z`], { env }); C = ct.out.trim();
     if (!C) { resetIndex(); return fail("notes: git could not record the notes; nothing was sent", ct.why); }
     const up = g("update-ref", "HEAD", C, ...(headOld ? [headOld] : [])); if (up.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${up.why}); nothing was sent`, up.why); }
     endAfter("recorded");
   }
-  out.here = C; out.unsent = !!C && C !== g("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`).out.trim();
+  out.here = C; out.unsent = !!C && C !== refs.remote;
   if (n.why) { say(`notes: ${C !== headOld ? "changes recorded" : "nothing new"} on this computer only — not sent (${n.why})`); return done(true, { state: "waiting" }); }
   // 3. merge, decided before any file here changes
   const anc = (x: string, y: string) => g("merge-base", "--is-ancestor", x, y).code === 0;
@@ -687,7 +710,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   // 5. push
   const sending = !!Mg && Mg !== R;
   if (sending) {
-    if (isOff(m, M)) { say(STOPPED.replace("nothing was done", "nothing was sent")); return done(false); } // taken back while this ran
+    if (marksOf(c, m, M).off) { say(STOPPED.replace("nothing was done", "nothing was sent")); return done(false); } // taken back while this ran
     const pu = await runGitNet(m, M, ["push", "-q", n.url, `${Mg}:refs/heads/${branch}`], { token: n.a!.token });
     if (pu.code !== 0) { // another device was faster: no trouble, the next round takes its notes in first
       const race = /non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why);

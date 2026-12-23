@@ -288,7 +288,7 @@ try {
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {
     /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
-    const MOST = { same: 39, changed: 49, received: 53, round: 17 };
+    const MOST = { same: 22, changed: 30, received: 32, round: 17 };
     let n = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
     const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
     /** the page's figures as they are after a round, and as a portal that knows nothing yet reads them */

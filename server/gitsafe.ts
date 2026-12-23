@@ -104,7 +104,7 @@ const INCLUDE = /^(include|includeif\..+)\.path$/i;
  *  (`%(prefix)`, `~` without a home), or a chain deeper than git's limit; the caller then treats the folder as risky.
  *  Written as steps (the git call to make → its output, null = failed) so one walk serves the async and sync callers. */
 export const INCLUDE_DEPTH = 10; // git's own limit: a deeper chain makes every git command stop
-function* walk(dir: string, env: Record<string, string>, git: string, basis?: Basis): Generator<string[], { settings: Setting[]; unread: string[] }, string | null> {
+function* walk(dir: string, env: Record<string, string>, git: string, basis?: Basis, withTop = false): Generator<string[], { settings: Setting[]; unread: string[]; top: string }, string | null> {
   const { dirname, isAbsolute, resolve } = require("node:path") as typeof import("node:path");
   const settings: Setting[] = [], unread: string[] = [], seen = new Set<string>(), todo: [string, number][] = [];
   const queue = (from: string, s: Setting, depth: number) => {
@@ -117,7 +117,9 @@ function* walk(dir: string, env: Record<string, string>, git: string, basis?: Ba
     todo.push([v, depth + 1]);
   };
   // git 2.31+ prints absolute paths; an older one is asked again and its answer is relative to the folder
-  let dirs = (yield [git, ...SAFE_BASE, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"])?.split(/\r?\n/).filter(Boolean) ?? [];
+  let dirs: string[] = [], top = "";
+  if (withTop) { dirs = (yield [git, ...SAFE_BASE, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--show-toplevel"])?.split(/\r?\n/).filter(Boolean) ?? []; if (dirs.length === 3) top = dirs.pop()!; } // no answer (a repository without files of its own): asked without it
+  if (dirs.length !== 2) dirs = (yield [git, ...SAFE_BASE, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"])?.split(/\r?\n/).filter(Boolean) ?? [];
   if (dirs.length !== 2) dirs = ((yield [git, ...SAFE_BASE, "-C", dir, "rev-parse", "--git-common-dir", "--git-dir"])?.split(/\r?\n/).filter(Boolean) ?? []).map((d) => resolve(dir, d));
   if (dirs.length === 2) todo.push([resolve(dirs[0], "config"), 0], [resolve(dirs[1], "config.worktree"), 0]); // read even when worktreeConfig is off
   else if (inRepo(dir)) unread.push("its config files (git could not locate them)");
@@ -128,18 +130,18 @@ function* walk(dir: string, env: Record<string, string>, git: string, basis?: Ba
     if (o === null) { unread.push(`a config file it names could not be read (${require("node:path").basename(f)})`); continue; }
     for (const s of parseZ(o)) { settings.push(s); queue(f, s, depth); }
   }
-  return { settings, unread };
+  return { settings, unread, top };
 }
 async function own(dir: string, env: Record<string, string>, git: string, basis?: Basis) { const g = walk(dir, env, git, basis); let r = g.next(); while (!r.done) r = g.next(await outN(r.value, env)); return r.value; }
-function ownSync(dir: string, env: Record<string, string>, git: string, basis?: Basis) { const g = walk(dir, env, git, basis); let r = g.next(); while (!r.done) r = g.next(outSyncN(r.value, env)); return r.value; }
+function ownSync(dir: string, env: Record<string, string>, git: string, basis?: Basis, withTop = false) { const g = walk(dir, env, git, basis, withTop); let r = g.next(); while (!r.done) r = g.next(outSyncN(r.value, env)); return r.value; }
 
 /** (c): why APAD must not ask this folder's servers (null = it may). Read from the folder's own config files only, and
  *  from its `.lfsconfig` (the LFS server addresses git-lfs takes from the folder's files). */
-export async function netRisk(dir: string, env: Record<string, string> = process.env as any, git = "git", known?: { settings: Setting[]; unread: string[] }): Promise<string | null> {
+export async function netRisk(dir: string, env: Record<string, string> = process.env as any, git = "git", known?: { settings: Setting[]; unread: string[]; top: string }): Promise<string | null> {
   const { settings, unread } = known ?? await own(dir, env, git); // known: what Guards.of() answered just now
   if (unread.length) return `its own git settings could not all be read: ${unread[0]}`;
-  const top = (await out([git, ...SAFE_BASE, "-C", dir, "rev-parse", "--show-toplevel"], env)).trim();
-  const lfs = top ? parseZ(await out([git, ...SAFE_BASE, "-C", dir, "config", "--no-includes", "-z", "--file", require("node:path").join(top, ".lfsconfig"), "--list"], env)) : [];
+  const top = known?.top || (await out([git, ...SAFE_BASE, "-C", dir, "rev-parse", "--show-toplevel"], env)).trim();
+  const lfs = top && existsSync(join(top, ".lfsconfig")) ? parseZ(await out([git, ...SAFE_BASE, "-C", dir, "config", "--no-includes", "-z", "--file", join(top, ".lfsconfig"), "--list"], env)) : [];
   for (const { key: k, value: v } of [...settings, ...lfs]) {
     if (NET_RISKY.test(k)) return `its own git setting ${k}`;
     if (/^remote\..+\.(url|pushurl)$/i.test(k) && !goodRemote(v.trim())) return `a remote address of a kind APAD does not use (${k})`;
@@ -180,8 +182,9 @@ function argsOf(o: { settings: Setting[]; unread: string[] }, env: Record<string
   const helpers = keys.some((k) => /^credential\./i.test(k)) ? ["--system", "--global"].flatMap((s) => outSync([git, "config", s, "--get-all", "credential.helper"], env).split(/\r?\n/).filter(Boolean)) : [];
   return assemble(keys, ssh, helpers);
 }
-/** What a folder's own settings say: the overrides (as repoGuardSync) and the settings netRisk judges. */
-export interface Held { args: string[]; settings: Setting[]; unread: string[]; basis: Basis }
+/** What a folder's own settings say: the overrides (as repoGuardSync), the settings netRisk judges, and the top folder of
+ *  its repository ("" = git did not say; it follows from the place and the settings, so it holds as long as they do). */
+export interface Held { args: string[]; settings: Setting[]; unread: string[]; top: string; basis: Basis }
 /** repoGuardSync and netRisk's reading for one caller that works in a few folders for a while (the private notes' worker):
  *  an answer is used again only while the repository's place and the bytes of every settings file it was read from, those
  *  that were not there too, are the same (sameBasis, before each use). Not kept: settings that could not all be read, and
@@ -193,7 +196,7 @@ export class Guards {
   holds(dir: string, h: Held | null): boolean { return !!h && this.kept.get(dir) === h && sameBasis(h.basis); }
   of(dir: string): Held {
     const was = this.kept.get(dir); if (was && sameBasis(was.basis)) return was;
-    const env = process.env as any, basis: Basis = { dir, place: placeOf(dir), files: new Map() }, o = ownSync(dir, env, "git", basis), now: Held = { ...o, args: argsOf(o, env, "git"), basis };
+    const env = process.env as any, basis: Basis = { dir, place: placeOf(dir), files: new Map() }, o = ownSync(dir, env, "git", basis, true), now: Held = { ...o, args: argsOf(o, env, "git"), basis };
     if (o.unread.length || o.settings.some((s) => /^(core\.sshcommand$|credential\.)/i.test(s.key))) this.kept.delete(dir); else this.kept.set(dir, now);
     return now;
   }
