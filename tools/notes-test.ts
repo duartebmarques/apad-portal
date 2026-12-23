@@ -24,6 +24,7 @@ const PARTS = ["sync", "guards", "both", "ended"], PART = process.argv.includes(
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v");
+const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : "";
 const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} notes: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); }; // one line: the selftest reads it line by line
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -183,7 +184,7 @@ try {
     const y14 = await N.sync(A1); delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = prev;
     check("a test run (APAD_NO_FETCH, no stand-in) asks GitHub nothing; the notes are recorded here only", y14.ok && gh.seen.length === n0 && /this computer only/.test(all(y14)) && remoteSha() === r2, all(y14)); }
 
-  const older = process.argv.indexOf("--older"); if (older > 0) await olderChecks(await import(join(resolve(process.argv[older + 1]), "server", "notes.ts")));
+  if (older) await olderChecks(await import(join(older, "server", "notes.ts")));
 
   // ---- find or create: the other answers ----
   const fresh = async (login: string, setup: () => void) => { gh.setLogin(login); setup(); const c = dev(`F-${login}`); const r = await N.init(c, { id: `${login}--x`, addresses: [`${login}/x`] }); return { r, c }; };
@@ -521,6 +522,25 @@ async function olderChecks(O: typeof N) {
   await N.keepDevice({ ...n, mount: OM }, { name: "Desk" }); const listed = names(); await O.init(n, at(id)); await O.init({ ...n, mount: OM }, at(id));
   check("older: it leaves the list of devices alone, and its versions are found by the name in `.here`", names() === listed && listed !== "" && D.deviceOf(D.readDevices(join(olderStore, "main")), { name: G(OM, "log", "-1", "--format=%an", h0).out, email: G(OM, "log", "-1", "--format=%ae", h0).out })?.name === "Desk", `${listed} ${names()}`);
   check("older: either version's clone of main serves the other, and init again changes nothing", r12.ok && r13.ok && r14.ok && !/could not be sent/.test(all(r12) + all(r13) + all(r14)) && G(NB, "cat-file", "-e", "main:projects/ann--older-two.json").code === 0, `${all(r12)} || ${all(r13)} || ${all(r14)}`);
+  if (existsSync(join(older, "server", "notes-portal.ts"))) await olderPortals();
+}
+/** The portal of the version that asks per project, on one device, beside this one on another: what the new one sends by
+ *  itself is a question there, and an address the new one registered is known there. */
+async function olderPortals() {
+  const { NotesPortal: New } = await import("../server/notes-portal"), { NotesPortal: Old } = await import(join(older, "server", "notes-portal.ts"));
+  const site = (at: string, origin: string) => { const p = join(base, at, "site"); mkdirSync(p, { recursive: true }); G(p, "init", "-q"); G(p, "remote", "add", "origin", origin); return p; }, URL_ = "https://github.com/test-owner/site.git", M = (p: string) => join(p, "agent", "private");
+  const portal = (C: any, name: string, path: string) => { const of = [{ path, name: "site" }], q = new C({ apad: base, store: join(base, `portal-${name}`), token: () => TOKEN, gh: null, projects: () => of, resolve: (p: unknown) => of.find((x) => x.path === p) ?? null, deviceName: () => name, exclusive: (f: any) => f(), push: () => {} });
+    const as = async <T>(f: () => Promise<T>) => { process.env.APAD_TEST_MACHINE = `raw-${name}`; return f(); }; return { on: () => as(async () => { await q.call("on", { on: true, name }); await q.round(); }), round: () => as(() => q.round()), call: (r: string, b: any) => as(() => q.call(r, b)), row: () => q.state().projects[0] }; };
+  const was = process.env.APAD_TEST_MACHINE, P = site("new-side", URL_), O = site("old-side", URL_), n = portal(New, "Newer", P), o = portal(Old, "Older", O), there = (f: string) => G(NB, "show", `p/test-owner--site:${f}`).out;
+  try {
+    mkdirSync(M(P), { recursive: true }); mkdirSync(M(O), { recursive: true }); writeFileSync(join(M(P), "a.md"), "a\n"); writeFileSync(join(M(O), "o.md"), "o\n");
+    await n.on(); await o.on(); const asks = o.row();
+    check("older: a project this version sent first is the older portal's usual question; nothing of it is sent from there unasked", there("a.md") === "a" && asks?.state === "ask" && !there("o.md"), JSON.stringify([n.row(), asks]));
+    await o.call("project", { project: O, sync: true, id: asks.id, repo: "test-owner/apad-private-notes" }); await o.round(); await n.round();
+    G(P, "remote", "set-url", "origin", "https://github.com/test-owner/site-2.git"); await n.round(); G(O, "remote", "set-url", "origin", "https://github.com/test-owner/site-2.git"); writeFileSync(join(M(O), "o.md"), "o2\n"); await o.round();
+    if (o.row()?.state !== "synced") await o.round();
+    check("older: an address this version registered is known there, and the older one, which has a yes, syncs on", readFileSync(join(M(P), "o.md"), "utf8") === "o\n" && o.row()?.state === "synced" && there("o.md") === "o2", JSON.stringify([n.row(), o.row()]));
+  } finally { if (was === undefined) delete process.env.APAD_TEST_MACHINE; else process.env.APAD_TEST_MACHINE = was; }
 }
 function k(o: Record<string, string>, f: string) { return f in o; }
 const badN = results.filter((x) => !x).length;

@@ -45,7 +45,8 @@ export function notesFixture(base: string) {
   const row = (r: { j: any }, name: string) => r.j.projects?.find((x: any) => x.name === name), show = (r: { status?: number; j: any }) => `${r.status} ${J(r.j.error ?? { t: r.j.trouble, run: r.j.running, p: r.j.projects?.map((x: any) => [x.name, x.state, x.id, x.notes, x.text]) })}`;
   /** a round to its end, and the state after it */
   const synced = async (d: Dev) => { const r = await d.call("sync", {}); await until(async () => !(await d.call("")).j.running); return d.call(""); };
-  const answer = (d: Dev, r: any, sync: boolean, repo = REPO) => d.call("project", { project: r.project, sync, id: r.id, repo });
+  /** stop a project (false) or start it again */
+  const answer = (d: Dev, r: any, sync: boolean) => d.call("project", { project: r.project, sync });
   /** end what still runs */
   const close = async () => { for (const p of procs) try { if (p.exitCode === null) { p.kill("SIGKILL"); await p.exited; } } catch {} gh.stop(); };
   return { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, procs, answers, device, project, notesOf, row, show, synced, answer, close };

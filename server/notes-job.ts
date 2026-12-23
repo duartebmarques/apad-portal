@@ -7,20 +7,20 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
-import { attach, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, type Ctx, type Facts } from "./notes";
+import { attach, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, type Ctx, type Facts, type Registered } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
 
 export interface Setting { apad: string; store: string; token: string; gh?: string[] | null; git?: string[] }
 /** What the clone of `main` on this computer says, without asking GitHub. */
 export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]> }
-/** A project the user said yes to, as that yes named it. */
-export interface Folder { path: string; id: string; repo: string; /** the addresses the project may have */ addresses: string[] }
+/** A project to sync: the id and the address it had when it was looked at, and the repository private notes are on for. */
+export interface Folder { path: string; id: string; repo: string; address: string }
 export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean }
-  | { do: "open"; name: string; was: string[]; projects: { id: string; addresses: string[] }[] }
+  | { do: "open"; name: string; was: string[]; projects: Registered[]; owner: string }
   | ({ do: "sync"; local: boolean } & Folder)
-  | { do: "attach"; path: string; id: string; repo: string } | { do: "stop"; path: string }
-  | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean } | { do: "remove"; id: string };
+  | { do: "attach"; path: string; id: string; repo: string; start: boolean } | { do: "stop"; path: string }
+  | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean; owner?: string } | { do: "remove"; id: string; owner: string };
 
 function readMain(c: Ctx): Main {
   const reg = join(c.store!, "main"), g = (...a: string[]) => runGit(c, reg, a).out, devices = readDevices(reg), projects: Main["projects"] = {}, others: Main["others"] = {};
@@ -49,16 +49,20 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       const v = runGit(c, s.store, ["--version"]), n = v.out.match(/(\d+)\.(\d+)/);
       if (v.code !== 0 || !n) return { ok: false, trouble: { kind: "git", text: "missing" } };
       if (Number(n[1]) < 2 || (Number(n[1]) === 2 && Number(n[2]) < 38)) return { ok: false, trouble: { kind: "git", text: "old" } }; // merge-tree --write-tree came with 2.38
-      const r = await openRound(c, j); return { ...r, main: readMain(c) };
+      const r = await openRound({ ...c, owner: j.owner }, j); return { ...r, main: readMain(c) };
     }
-    case "sync": { // looked at again right before: the project's address may have changed since
+    case "sync": { // looked at again right before: the project may have changed since
       const c2 = at(j.path), f = lookAt(c2, join(s.store, "look.git"), undefined, true); if (f.off) return { stopped: true };
-      if (f.attached !== j.id || !f.address || (f.id !== j.id && !j.addresses.includes(f.address)) || f.tracked || f.foreign) return { moved: true };
+      if (!f.address || f.tracked || f.foreign || (f.attached ? f.attached !== j.id : f.address !== j.address)) return { moved: true };
+      if (!f.attached || f.repo.toLowerCase() !== j.repo.toLowerCase()) { // not set up yet, or for another repository
+        if (j.local) return { later: true }; // without GitHub it is not known whether the project has another id there
+        const a = await attach(c2, { id: j.id, repo: j.repo }); if (!a.ok) return a.stopped ? { stopped: true } : { why: a.why };
+      }
       const { lines, ...r } = await sync(c2, j); return r; }
     case "attach": return attach(at(j.path), j);
     case "stop": return stopFolder(at(j.path));
-    case "name": return { ...(await keepDevice({ ...c, create: j.create }, j)), main: readMain(c) };
-    case "remove": return { ...(await removeDevice(c, j.id)), main: readMain(c) };
+    case "name": return { ...(await keepDevice({ ...c, create: j.create, owner: j.owner }, j)), main: readMain(c) };
+    case "remove": return { ...(await removeDevice({ ...c, owner: j.owner }, j.id)), main: readMain(c) };
   }
 }
 if (import.meta.main) {

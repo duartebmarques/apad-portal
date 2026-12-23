@@ -8,7 +8,7 @@ export const LONG = "customer-portal-migration-from-the-old-billing-system-2024-
 export const REPO = { name: "ann/apad-private-notes", url: "https://github.com/ann/apad-private-notes" };
 const DESK = { id: "aaaaaaaaaaaa", name: "Desk", system: "linux", seen: day(0), me: true }, POCKET = { id: "bbbbbbbbbbbb", name: "Pocket", system: "linux", seen: day(3 * D), me: false }, TOWER = { id: "cccccccccccc", name: "Tower", system: "windows", seen: day(9 * D), me: false };
 export const project = (name: string, o: NotesState = {}): NotesState => ({ project: `/sample/${name}`, name, id: `ann--${name}`, group: "in", state: "synced", text: "", notes: 2, bytes: 12_288, sent: iso(20 * MIN), received: iso(3 * H), left: [], others: [], ...o });
-export const ask = (name: string, o: NotesState = {}) => project(name, { group: "needs", state: "ask", text: "waiting for your answer", sent: null, received: null, ...o });
+const waits = (name: string, o: NotesState = {}) => project(name, { state: "waiting", text: "waiting to be sent", ...o });
 const SYNCED = [project("apad", { notes: 6 }), project("data-tools", { notes: 3, sent: iso(2 * D) })];
 const OUT = [project("notes-app", { group: "out", state: "out", notes: 1, sent: null, received: null })];
 const base: NotesState = { available: true, on: true, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), trouble: null, projects: [...SYNCED, ...OUT] };
@@ -20,9 +20,9 @@ export const STATES = {
   offagain: { ...base, on: false },
   on: base,
   empty: { ...base, projects: [], devices: [DESK] },
-  ask: { ...base, projects: [ask("website", { others: [POCKET.id] }), ...SYNCED, ...OUT] },
-  moved: { ...base, projects: [project("website", { group: "needs", state: "moved", id: "ann--website>ann--site", text: "website now has the address ann/site. Are these still the same notes?" }), ...SYNCED] },
-  offline: { ...trouble("offline", "GitHub cannot be reached."), projects: [project("apad", { notes: 6, state: "waiting", text: "waiting to be sent" }), ...SYNCED.slice(1)] },
+  waiting: { ...base, projects: [waits("website", { others: [POCKET.id], sent: null, received: null }), ...SYNCED, ...OUT] },
+  account: trouble("account", "APAD is signed in to GitHub as bea now, but private notes are on for ann/apad-private-notes. Nothing is sent or received until you turn them on for bea, or sign in with the earlier account again."),
+  offline: { ...trouble("offline", "GitHub cannot be reached."), projects: [waits("apad", { notes: 6 }), ...SYNCED.slice(1)] },
   public: trouble("public", "Syncing is stopped: your notes repository ann/apad-private-notes is public now."),
   right: trouble("right", "This GitHub sign-in may not write to ann/apad-private-notes."),
   signin: trouble("signin", "GitHub did not accept the sign-in."),
@@ -30,7 +30,7 @@ export const STATES = {
   taken: trouble("taken", "ann/apad-private-notes holds something else than your notes."),
   git: trouble("git", "The git on this machine (Desk) is too old for private notes."),
   left: { ...base, projects: [project("website", { left: [{ note: "keys.md", why: "line 4 looks like a password or key. Remove it and the note is sent." }] }), ...SYNCED, project("old-tools", { id: "", sent: null, received: null, group: "out", state: "cannot", text: "has no address on GitHub or another git site, so APAD cannot recognise it on your other devices" })] },
-  many: { ...base, projects: [ask(LONG, { notes: 4 }), ask("mobile-client", { notes: 5 }), ...SYNCED, ...["billing-service", "design-system", "infra-scripts", "docs-site", "chat-bot", "photo-sorter", "home-dashboard"].map((n, i) => project(n, { notes: i + 1, sent: iso((i + 1) * D) })), project(`${LONG}-2`, { notes: 4 }), ...OUT, project("old-experiments", { group: "out", state: "out", notes: 1 })] },
+  many: { ...base, projects: [project(LONG, { notes: 4 }), project("mobile-client", { notes: 5 }), ...SYNCED, ...["billing-service", "design-system", "infra-scripts", "docs-site", "chat-bot", "photo-sorter", "home-dashboard"].map((n, i) => project(n, { notes: i + 1, sent: iso((i + 1) * D) })), project(`${LONG}-2`, { notes: 4 }), ...OUT, project("old-experiments", { group: "out", state: "out", notes: 1 })] },
   twins: { ...base, devices: [DESK, POCKET, { ...TOWER, name: "Pocket" }] },
 } satisfies Record<string, NotesState>;
 /** Page code: `/api/notes*` is answered from window.__notes: `state`, and per route `on[<route>]` = one

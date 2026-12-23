@@ -1,10 +1,11 @@
-// D101 (g) Private notes in the portal: the user's answers, the one state object the page draws, and the rounds that
-// sync by themselves. The work with git and GitHub is server/notes.ts's, done in a process of its own
+// D101 (g) Private notes in the portal: on or off, the projects the user stopped, the one state object the page draws, and
+// the rounds that sync by themselves. The work with git and GitHub is server/notes.ts's, done in a process of its own
 // (server/notes-job.ts); this file decides what may be done.
-// Sending a project's notes needs two things to agree: the yes kept here (`portal.json` in the personal folder's notes/,
-// by the project's id, naming the repository it was given for) and the notes folder itself, set up by that yes and not
-// stopped since (its own git config, so a no given in one APAD folder also stops the others of this computer). Each
-// project is asked about again right before its turn; a no ends the work on that project at once.
+// Turning private notes on is the yes for every project, now and later, and for the one repository kept with it (`repo` in
+// `portal.json`, in the personal folder's notes/): signed in to another GitHub account, nothing is sent. The round sets
+// each project's notes folder up. A project the user stopped is kept here (a "no", by the project's id) and in its notes
+// folder (its own git config, so a stop in one APAD folder also stops the others of this computer); only the user's "Sync
+// again" takes that mark away. Each project is looked at again right before its turn; a stop ends the work on it at once.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -17,7 +18,9 @@ import { clashWords, deviceId, nameIssue, suggestName, thisSystem, type Device }
 import { limit, testSwitch } from "./testswitch";
 
 export const EVERY = [0, 5, 15, 60];
-interface Answer { answer: "yes" | "no"; at: string; /** the repository named in the question */ repo: string; addresses: string[] }
+/** "no" = stopped. A "yes" (given per project by earlier versions, or by "Sync again") is needed for nothing here; an
+ *  earlier version asks where it is missing. */
+interface Answer { answer: "yes" | "no"; at: string; repo: string; addresses: string[] }
 /** The last sync of a project's folder. */
 interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string }
 export interface Store { v: 1; on: boolean; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last> }
@@ -30,11 +33,12 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
   return [[path, x]];
 }));
 const EMPTY = (): Store => ({ v: 1, on: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
-export type ProjectState = { project: string; name: string; id: string; group: "needs" | "in" | "out"; state: "ask" | "moved" | "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
+export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
   sent: string | null; received: string | null; left: { note: string; why: string }[]; others: string[] };
 export interface NotesState { available: boolean; on: boolean; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
+const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** A file that is left out, in the user's words (never the secret itself). */
 export function leftWords(l: Left): string {
@@ -49,30 +53,27 @@ export function leftWords(l: Left): string {
   }
 }
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
-  const text = { offline: "GitHub cannot be reached.", public: `Syncing is stopped: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
+  const text = { account: `APAD is signed in to GitHub as ${t.text} now, but private notes are on for ${o.repo}. Nothing is sent or received until you turn them on for ${t.text}, or sign in with the earlier account again.`,
+    offline: "GitHub cannot be reached.", public: `Syncing is stopped: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
     signin: /^no GitHub sign-in/i.test(t.text) ? `APAD has no GitHub sign-in on ${o.machine}.` : "GitHub did not accept the sign-in.", gone: `The repository ${o.repo} was renamed or deleted.`, taken: `${o.repo} holds something else than your notes.`,
     git: t.text === "missing" ? `There is no git on ${o.machine}.` : t.text === "old" ? `The git on ${o.machine} is too old for private notes.` : `Git could not do its work on ${o.machine}: ${t.text}` }[t.kind];
   return { kind: t.kind, text };
 }
 
 export interface Listed { path: string; name: string }
-/** What is known of a project, and what the user said → how it stands. null = nothing to show. `yes` = its notes may be
- *  sent (sync), `as` = the id its notes have in the repository, `address` = the address to keep with a yes. */
-export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "repo" | "projects">, m: Pick<Main, "projects" | "others">): { state: ProjectState["state"]; id: string; as: string; yes: boolean; text: string } | null {
+/** What is known of a project, and whether the user stopped it → how it stands. null = nothing to show. `yes` = its notes
+ *  sync, `id` = the id they have in the repository. */
+export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects">, m: Pick<Main, "projects" | "others">): { state: "synced" | "out" | "cannot"; id: string; yes: boolean; text: string } | null {
   if (!f) return null;
-  // the id: the folder's own; else that of the project registered with this address (it had another one once); else the address's
-  const reg = f.address && !f.attached ? Object.keys(m.projects).filter((id) => m.projects[id].includes(f.address)).sort()[0] : "", as = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
-  const there = !!as && as in m.others, a = as ? s.projects[as] : undefined, out = (state: ProjectState["state"], text = "", id = as) => ({ state, id, as, yes: false, text });
-  if (!f.has && !f.attached && !there) return null;
+  // the id: the folder's own, also after its address changed; else that of the project registered with this address (it had another one once); else the address's
+  const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
+  if (!f.has && !f.attached && !(id && id in m.others)) return null;
+  const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.foreign) return out("cannot", "its folder agent/private is already a git repository of something else");
   if (f.tracked) return out("cannot", "these notes are part of the project itself");
   if (!f.address) return out("cannot", "has no address on GitHub or another git site, so APAD cannot recognise it on your other devices");
-  // the folder belongs to another address than the project has now: the id names both, so it changes with every further one
-  const moved = !!f.attached && f.id !== f.attached && !(m.projects[f.attached] ?? []).includes(f.address) && !(a?.addresses ?? []).includes(f.address), id = moved ? `${f.attached}>${f.id}` : as;
-  if (f.off || a?.answer === "no") return out("out", "", id);
-  if (moved) return out("moved", `${p.name} now has the address ${f.address}. Are these still the same notes?`, id);
-  if (!f.attached || !a || !sameRepo(a.repo, s.repo) || !sameRepo(f.repo, s.repo)) return out("ask", "waiting for your answer");
-  return { state: "synced", id: as, as, yes: true, text: "" };
+  if (f.off || s.projects[id]?.answer === "no") return out("out");
+  return { state: "synced", id, yes: true, text: "" };
 }
 
 export interface Clock { on: boolean; every: number; running: boolean; /** ms; 0 = not since the start */ ended: number; started: number; sessionEnded: number; trouble: Trouble["kind"] | null }
@@ -81,7 +82,7 @@ export function due(c: Clock, now: number): boolean {
   if (!c.on || !c.every || c.running) return false;
   if (!c.ended) return now - c.started >= 5000;
   if (c.trouble === "public" || c.trouble === "gone" || c.trouble === "taken") return false; // until the user says "Check again"
-  if (c.trouble === "signin" || c.trouble === "right") return now - c.ended >= 3600_000;
+  if (c.trouble === "signin" || c.trouble === "right" || c.trouble === "account") return now - c.ended >= 3600_000;
   return now - c.ended >= c.every * 60_000 || (c.sessionEnded > 0 && now - c.sessionEnded >= 60_000);
 }
 
@@ -123,7 +124,7 @@ export class NotesPortal {
   private signin: NotesState["signin"] = "none"; private host = ""; private seenAccount: string | null = null; private seenRepo: string | null = null;
   private trouble: Trouble | null = null; private clock = { started: Date.now(), ended: 0, sessionEnded: 0 }; private tokenThen = "";
   private lookedAt = 0; private looking: Promise<void> | null = null; private round_: Promise<void> | null = null; private again = false;
-  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** noes per project folder */ private noes = new Map<string, number>(); private sentState = ""; private timers: any[] = [];
+  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; private timers: any[] = [];
   constructor(private o: PortalOpts) { this.available = o.available ?? true; this.s = this.load(); this.tokenThen = o.token(); }
 
   // ---------------- what is kept ----------------
@@ -131,7 +132,11 @@ export class NotesPortal {
   private load(): Store {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
-    return { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, on: j.on === true };
+    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15 };
+    // an earlier version took over another account's repository by itself and asked each project again: yeses that all
+    // name another repository are the ones private notes were turned on for
+    const yes = Object.values(s.projects).filter((a) => a?.answer === "yes" && a.repo); if (yes.length && !yes.some((a) => sameRepo(a.repo, s.repo))) { s.repo = yes[0].repo; s.account = ownerOf(s.repo); }
+    return { ...s, on: j.on === true && !!s.repo }; // on is for one repository
   }
   private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); const t = `${this.file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; writeFileSync(t, JSON.stringify(this.s, null, 1) + "\n", { mode: 0o600 }); replaceFile(t, this.file); }
 
@@ -141,26 +146,33 @@ export class NotesPortal {
   private suggest() { return suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host]); }
   private judged(p: Listed) { return judge(p, this.facts[p.path], this.s, this.main); }
   state(): NotesState {
-    const id = deviceId(), repo = this.s.repo ?? this.seenRepo, me = this.me(), list: ProjectState[] = [];
+    const id = deviceId(), { account, repo } = this.shown(), me = this.me(), list: ProjectState[] = [];
     if (this.available) for (const p of this.o.projects()) {
       const j = this.judged(p); if (!j) continue;
-      const f = this.facts[p.path], r = this.s.results[p.path]?.id === j.as ? this.s.results[p.path] : undefined;
-      let { state, text } = j;
-      if (j.yes && r) {
-        if (r.held.length) { state = "waiting"; text = `${r.held.map((n) => `"${n}"`).join(", ")} also changed on another device. The other version waits, because the one here is not sent.`; }
+      const f = this.facts[p.path], r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined;
+      let text = j.text, state: ProjectState["state"] = j.state;
+      if (j.yes) {
+        if (!r) { state = "waiting"; text = "waiting to be sent"; }
+        else if (r.held.length) { state = "waiting"; text = `${r.held.map((n) => `"${n}"`).join(", ")} also changed on another device. The other version waits, because the one here is not sent.`; }
         else if (r.state === "held") { state = "waiting"; text = "a note changed while it synced; the next sync goes on"; }
         else if (r.state === "busy") { state = "waiting"; text = "another APAD works in this folder right now"; }
         else if (r.why) { state = "waiting"; text = r.why; }
         else if (r.state === "stopped") { state = "waiting"; text = "the last sync did nothing in its notes folder; the next one tries again"; }
-        else if (r.unsent) { state = "waiting"; text = "waiting to be sent"; }
+        else if (r.unsent || !sameRepo(f.repo, this.s.repo)) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
-      list.push({ project: p.path, name: p.name, id: j.id, group: state === "ask" || state === "moved" ? "needs" : state === "out" || state === "cannot" ? "out" : "in", state, text, notes: f.notes, bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: f.left.map((l) => ({ note: l.path, why: leftWords(l) })), others: (this.main.others[j.as] ?? []).filter((d) => d !== id) });
+      list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
+        sent: r?.sent ?? null, received: r?.received ?? null, left: f.left.map((l) => ({ note: l.path, why: leftWords(l) })), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
-    return { available: this.available, on: this.available && this.s.on, signin: this.signin, account: this.s.account ?? this.seenAccount, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
+    return { available: this.available, on: this.available && this.s.on, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: !!this.round_, last: this.s.last,
       trouble: this.trouble && this.s.on ? troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
+  }
+  /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
+   *  would use, so the ones of the sign-in as it is now. */
+  private shown(): { account: string | null; repo: string | null } {
+    if (this.s.on || !this.seenAccount) return { account: this.s.account ?? this.seenAccount, repo: this.s.repo ?? this.seenRepo };
+    return { account: this.seenAccount, repo: this.seenRepo ?? (this.s.repo && ownerOf(this.s.repo).toLowerCase() === this.seenAccount.toLowerCase() ? this.s.repo : null) };
   }
   private changed() { if (!this.available) return; const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
 
@@ -185,15 +197,14 @@ export class NotesPortal {
   private look(only?: Listed): Promise<void> {
     const go = async () => {
       const list = only ? [only] : this.o.projects();
-      const r = await this.once({ do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on && !this.s.repo });
+      const r = await this.once({ do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on });
       if (!r.facts) return;
       this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.seenRepo = r.repo; }
       this.facts = only ? { ...this.facts, ...r.facts } : r.facts; if (!only) this.lookedAt = Date.now();
     };
     const j = (this.looking ?? Promise.resolve()).then(go, go).finally(() => { if (this.looking === j) this.looking = null; }); this.looking = j; return j;
   }
-  private folder(path: string, as: string): Folder { const a = this.s.projects[as]; return { path, id: as, repo: a.repo, addresses: [...a.addresses, ...(this.main.projects[as] ?? [])] }; }
-  /** One round: every project with a yes, one after the other. One at a time; asked for again meanwhile = once more after it. */
+  /** One round: every project that is not stopped, one after the other. One at a time; asked for again meanwhile = once more after it. */
   round(): Promise<void> {
     if (!this.s.on || this.stopping) return Promise.resolve();
     if (this.round_) { this.again = true; return this.round_; }
@@ -206,20 +217,26 @@ export class NotesPortal {
     await this.look(); if (!this.s.on || this.stopping) return;
     const fresh = () => { const n = new Worker(this.setting); this.works.set(n, ""); return (this.worker = n); };
     let w = fresh(); const live = () => this.s.on && !this.stopping;
+    /** a job in a project's folder; ended by a stop: a new worker goes on with the others */
+    const inFolder = async (path: string, j: Job): Promise<any> => { this.works.set(w, path); let r: any; try { r = await w.ask(j); } finally { this.works.set(w, ""); } if (r.ended && live()) { this.works.delete(w); w = fresh(); } return r; };
     try {
-      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, as: j.as }] : []; });
-      const open = await this.o.exclusive(() => w.ask({ do: "open", name: this.s.name, was: this.heres(), projects: yes().map(({ as }) => ({ id: as, addresses: this.s.projects[as].addresses })) }));
+      // a stop that is kept here only (given before its folder was set up, by an earlier version): marked in the folder
+      // too, so that another APAD folder of this computer, or a changed address, does not undo it
+      for (const p of this.o.projects()) { const f = this.facts[p.path]; if (this.judged(p)?.state !== "out" || f.off || f.attached || !f.has || this.answering.has(p.path)) continue; await inFolder(p.path, { do: "stop", path: p.path }); if (!live()) return; }
+      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
+      const open = await this.o.exclusive(() => w.ask({ do: "open", name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); let local = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
-      else { this.trouble = null; if (!sameRepo(open.repo, this.s.repo)) { this.s.repo = open.repo; this.s.account = open.repo.split("/")[0]; this.save(); } } // another account: every yes named the other repository, so each project asks again
-      for (const { p, as } of yes()) {
+      else this.trouble = null;
+      for (const { p, id } of yes()) {
         if (!live()) return;
-        if (!this.judged(p)?.yes) continue; // answered since
-        this.works.set(w, p.path); let r: any; try { r = await w.ask({ do: "sync", local, ...this.folder(p.path, as) }); } finally { this.works.set(w, ""); }
-        if (r.ended) { if (!live()) return; this.works.delete(w); w = fresh(); continue; } // a no ended it: on with the others
-        if (r.failed || r.moved || r.stopped) { if (r.failed) this.result(p.path, as, { why: `Git could not do its work: ${r.failed}` }); continue; } // moved, stopped by another APAD: the look below says so
-        this.took(p.path, as, r); const t = (r as Outcome).trouble;
+        if (!this.judged(p)?.yes) continue; // stopped since
+        const r = await inFolder(p.path, { do: "sync", local, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
+        if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
+        if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `Git could not do its work: ${r.failed}` }); continue; }
+        if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
+        this.took(p.path, id, r); const t = (r as Outcome).trouble;
         this.changed();
         if (t && t.kind !== "git") { this.trouble = t; if (t.kind !== "offline") return; local = true; }
       }
@@ -248,7 +265,7 @@ export class NotesPortal {
   private ok(): Reply { this.changed(); return { status: 200, body: this.state() }; }
   private failed(r: any): Reply {
     if (r.clash) return no(409, clashWords(r.clash), { sameAs: r.clash.id });
-    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.s.repo ?? this.seenRepo ?? `your ${NOTES_REPO}`, machine: this.machine }).text : r.why ?? "APAD could not finish this. Try again in a moment.");
+    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.shown().repo ?? `your ${NOTES_REPO}`, machine: this.machine }).text : r.why ?? "APAD could not finish this. Try again in a moment.");
   }
   async call(route: string, b: any): Promise<Reply> {
     if (!this.available) return no(404, "not found");
@@ -267,7 +284,8 @@ export class NotesPortal {
     const name = this.named(b); if (typeof name !== "string") return name;
     const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true })); this.take(r);
     if (!r.ok) return this.failed(r);
-    Object.assign(this.s, { on: true, name, repo: r.repo, account: r.repo.split("/")[0] }); this.trouble = null; this.save();
+    if (!sameRepo(this.s.repo, r.repo)) { this.s.results = {}; for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes") delete this.s.projects[id]; } // another account: what was sent, and an earlier version's yeses, were for the other one; what the user stopped stays stopped
+    Object.assign(this.s, { on: true, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.seenRepo = r.repo; this.trouble = null; this.save();
     void this.round(); return this.ok();
   }
   private async turnOff(): Promise<Reply> { this.s.on = false; this.save(); await this.endRound(); return this.ok(); }
@@ -276,37 +294,41 @@ export class NotesPortal {
   private async device(b: any): Promise<Reply> {
     if (typeof b.remove === "string") {
       if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This device is not in the list any more.");
-      const r = await this.o.exclusive(() => this.once({ do: "remove", id: b.remove })); this.take(r); return r.ok ? this.ok() : this.failed(r);
+      const r = await this.o.exclusive(() => this.once({ do: "remove", id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
     }
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, was: this.heres(), create: false })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
     if (!r.ok) return this.failed(r);
     this.s.name = name; this.save(); return this.ok();
   }
-  /** Yes or no to one project. What was shown (its id, the repository) must still be so: else 409, and it is shown again. */
+  /** Stop one project (`sync` false), or start it again. */
   private async answer(b: any): Promise<Reply> {
     const p = this.o.resolve(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
     if (typeof b.sync !== "boolean") return no(400, "Say whether this project syncs.");
-    const before = this.judged(p);
-    if (!b.sync && before && b.id === before.id) { this.noes.set(p.path, (this.noes.get(p.path) ?? 0) + 1); if (before.yes) this.keep(before.as, "no"); await this.endWork(p.path); } // first of all nothing more is sent, and nothing works in its folder
-    const noes = this.noes.get(p.path), since = () => (!this.s.on ? no(409, "Private notes are off.") : this.noes.get(p.path) !== noes ? no(409, "This project was left out meanwhile.") : null);
-    await this.look(p); const j = this.judged(p), f = this.facts[p.path];
-    if (!j) return no(409, "This project has no private notes any more.");
-    if (j.state === "cannot") return no(409, `${p.name} cannot sync: ${j.text}.`);
-    if (b.id !== j.id || !sameRepo(b.repo, this.s.repo)) { this.changed(); return no(409, "This project changed since the page showed it. Read it once more."); }
-    if (!b.sync) {
-      this.keep(j.as, "no"); const r = f.attached ? await this.once({ do: "stop", path: p.path }) : { ok: true }; await this.look(p);
-      return r.ok ? this.ok() : no(502, `${p.name} is left out here, but its folder could not be marked, so another APAD on ${this.machine} may still sync it. Try again.`);
-    }
+    this.answering.add(p.path);
+    try { return await (b.sync ? this.startOne(p) : this.stopOne(p)); } finally { this.answering.delete(p.path); }
+  }
+  private async stopOne(p: Listed): Promise<Reply> {
+    this.stops.set(p.path, (this.stops.get(p.path) ?? 0) + 1);
+    const before = this.judged(p); if (before && before.state !== "cannot") this.keep(before.id, "no"); await this.endWork(p.path); // first of all nothing more is sent, and nothing works in its folder
+    await this.look(p); const j = this.judged(p); if (!j || j.state === "cannot") return this.cannot(p, j);
+    this.keep(j.id, "no"); const r = await this.once({ do: "stop", path: p.path }); await this.look(p);
+    return r.ok ? this.ok() : no(502, `${p.name} is stopped here, but its folder could not be marked, so another APAD on ${this.machine} may still sync it. Try again.`);
+  }
+  private async startOne(p: Listed): Promise<Reply> {
+    const stops = this.stops.get(p.path), since = () => (!this.s.on ? no(409, "Private notes are off.") : this.stops.get(p.path) !== stops ? no(409, "This project was stopped meanwhile.") : null);
+    if (!this.judged(p)?.yes) await this.endWork(p.path); // at most the round marking an earlier stop
+    await this.look(p); const j = this.judged(p); if (!j || j.state === "cannot") return this.cannot(p, j);
     { const x = since(); if (x) return x; }
     if (!j.yes) {
-      const r = await this.once({ do: "attach", path: p.path, id: j.as, repo: this.s.repo! });
-      const x = since(); if (x) { await this.look(p); this.changed(); return x; } // a no meanwhile stands
+      const r = await this.once({ do: "attach", path: p.path, id: j.id, repo: this.s.repo!, start: true });
+      const x = since(); if (x) { await this.look(p); this.changed(); return x; } // a stop meanwhile stands
       if (!r.ok) { await this.look(p); this.changed(); return no(r.why ? 409 : 502, r.why ?? "APAD could not finish this. Try again in a moment."); }
-      this.keep(j.as, "yes", f.address); await this.look(p);
+      this.keep(j.id, "yes", this.facts[p.path].address); await this.look(p);
     }
     void this.round(); return this.ok();
   }
+  private cannot(p: Listed, j: ReturnType<typeof judge>): Reply { this.changed(); return no(409, j ? `${p.name} cannot sync: ${j.text}.` : "This project has no private notes any more."); }
   private keep(id: string, answer: Answer["answer"], address = "") {
     const was = this.s.projects[id]; this.s.projects[id] = { answer, at: new Date().toISOString(), repo: this.s.repo!, addresses: [...new Set([...(was?.addresses ?? []), address].filter(Boolean))] }; this.save();
   }
@@ -318,7 +340,7 @@ export class NotesPortal {
   }
   sessionEnded() { this.clock.sessionEnded ||= Date.now(); }
   private tick() {
-    if (this.o.token() !== this.tokenThen && this.trouble) { this.tokenThen = this.o.token(); if (this.trouble.kind === "signin" || this.trouble.kind === "right") { if (this.s.every) void this.round(); return; } } // another sign-in: no waiting
+    if (this.o.token() !== this.tokenThen && this.trouble) { this.tokenThen = this.o.token(); if (["signin", "right", "account"].includes(this.trouble.kind)) { if (this.s.every) void this.round(); return; } } // another sign-in: no waiting
     if (due({ on: this.s.on, every: this.s.every, running: !!this.round_, trouble: this.trouble?.kind ?? null, ...this.clock }, Date.now())) void this.round();
   }
   /** The server stops: no further project is begun; the one at work may finish, `end()` ends it. */

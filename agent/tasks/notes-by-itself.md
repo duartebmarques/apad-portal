@@ -9,7 +9,8 @@ Constraints:
 - A project whose address changed keeps its notes by itself: no "are these still the same notes?".
 - The same note changed on two devices: both versions are kept by itself (the other one beside it, named by its device), nothing is lost, the sync goes on; sessions are told to join such a pair.
 - The only choice left per project is to stop its sync (and to start it again); an earlier "no" stays a no.
-- An install that turned private notes on under the earlier promise (nothing sent before a yes per project) sends nothing new for unanswered projects until one single yes on the page.
+- An install that already has private notes on needs no further answer after the update: its yes covers every project from then on (the release notes say so). No one-time question, no marker for it.
+- Another GitHub account than the one private notes were turned on for: nothing is sent to its repository until private notes are turned on for it.
 - Notes that are not sent are shown as one line per reason with a count, never one line per note (a project can have hundreds).
 - The repository is private, always; secrets are left out; troubles (offline, public, gone, right, sign-in) stay as they are.
 - The menu's line for private notes never counts projects that need the user.
@@ -19,7 +20,7 @@ Done-when:
 - a note changed on both devices ends as two files on both devices, no state "choose" left, the sync goes on
 - a changed address syncs on without a question
 - the page with 14 projects shows no "Needs you" group; the list of projects is folded
-- an install with the earlier answers: one yes, then all sync; before it nothing new is sent
+- an install with the earlier answers: after the update every project with notes syncs without a click, except those with an earlier no
 - whole selftest, uicheck and tour pass on both systems
 Start from: server/notes-portal.ts (judge, state, answer, round), server/notes-choose.ts, server/notes.ts, server/notes-job.ts, server/sessions.ts (what a session is told), web/app.js (the Private notes page, from "---- Private notes (D101)"), tools/notes-portal-test.ts, tools/ui-notes-states.ts, tools/ui-check-notes.ts, tools/ui-tour.ts, docs/SPEC.md D101 (g) to (i)
 Design: the design note `review/notes-by-itself-architect.md` in the private notes; its sections "Decisions", "The page, word for word" and "Steps" are binding for each step below.
@@ -29,7 +30,7 @@ Role: backend. Design note: decisions 5, 6 and 8, and "Step 1" (files, what is a
 Done-when: a note changed on both devices is two files on both after one sync each, and the project is `synced`; the whole selftest passes.
 
 ## Step 2: one yes covers every project; files not sent are grouped
-Role: backend, two commits. Design note: decisions 1 to 4, then 7, and "Step 2".
+Role: backend, two commits. Design note: decisions 2 to 4, then 7, and "Step 2", without the marker `all`, the route `all`, the state `later` and the staged state `earlier`: private notes being on is the yes for every project (the Constraints above overrule the design note here).
 Done-when: with private notes on, the first note of a new project is on the second device without a call to `project`; no state holds more than seven `left` entries per project; the whole selftest passes.
 
 ## Step 3: the page shows a state

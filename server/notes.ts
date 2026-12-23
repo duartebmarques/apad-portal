@@ -15,7 +15,7 @@
 // it carry server/gitsafe.ts's overrides, and settings that could lead the notes elsewhere stop the sync.
 // git runs through server/notegit.ts (the token only as a github.com header in this one process's environment, never
 // in argv or a repository's config; no prompts, no hooks, windowsHide). Same code on Linux and Windows.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -55,13 +55,15 @@ export interface Ctx {
   git?: string[];               // the git program (tests: a recorder)
   token?: string;               // the settings' GitHub token; none = the GitHub CLI's sign-in
   create?: boolean;             // false: a repository that is not there is not made (a round by itself)
+  owner?: string;               // the GitHub account private notes were turned on for: signed in as another one, nothing is read or written on GitHub
   gh?: string[] | null;         // the GitHub CLI (tests: a stand-in); undefined = the real one
   out?: (line: string) => void;
 }
 export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
 export interface Left { path: string; why: string; kind: LeftKind; line?: number }
-export type Trouble = { kind: "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string };
+/** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
+export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
  *  state: synced = the same on GitHub · waiting = recorded here, not sent (trouble says why; null = asked not to, or
  *  nothing attached) · held = a file here is in the way of a received one, or
@@ -141,14 +143,15 @@ const writeIfMissing = (f: string, text: string, made: string[], name: string) =
 // ---------------- the repository ----------------
 export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null }
   | { ok: false; kind: "clone"; why: string; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string }
-  | { ok: false; kind: "none" | "local" | "refused"; why: string; status?: number };
+  | { ok: false; kind: "none" | "local" | "refused" | "account"; why: string; status?: number };
 /** Files for the repository's `main` (null = removed), and the commit's words. Asked again when another device was faster. */
 export type Register = (reg: string) => { files: Record<string, string | null>; message: string } | null;
 /** The private repository (D101): signed in with the settings' GitHub token, else the GitHub CLI's (github.signIn);
  *  found by name and marker or created private (github.findOrCreate); its `main` cloned into the personal folder's
  *  `notes/main/` and the marker kept there. `register` adds files to the same commit on `main` (notes: a project's
  *  entry). kind none = no sign-in, local = GitHub not reached or refused the sign-in, refused = a repository of that
- *  name that is public or not ours (left untouched), clone = found but not downloaded.
+ *  name that is public or not ours (left untouched), clone = found but not downloaded, account = signed in as another
+ *  account than `Ctx.owner` (`why` = its name; its repository is not looked at).
  *  Several devices write `main`: each time it is set to GitHub's, the own files are written on it and sent; when
  *  another device was faster the whole step is done again (MAIN_TRIES). */
 export const MAIN_TRIES = 3;
@@ -157,6 +160,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   if (!a) return { ok: false, kind: "none", why: "no GitHub sign-in on this computer" };
   const me = await whoami(a);
   if (!me.ok) return { ok: false, kind: "local", why: me.why, status: me.status };
+  if (c.owner && me.login.toLowerCase() !== c.owner.toLowerCase()) return { ok: false, kind: "account", why: me.login };
   const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false);
   if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
@@ -224,7 +228,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
 
 // ---------------- this device among the devices ----------------
 export type Named = { ok: true; me: Device; devices: Device[]; /** GitHub has it (false: recorded here, sent with the next contact) */ sent: boolean; repo: string } | { ok: false; why: string; clash?: Device; trouble?: Trouble };
-const notReached = (e: Exclude<Ensured, { ok: true }>): Trouble => ({ kind: e.kind === "none" ? "signin" : e.kind === "refused" ? (/ is public/.test(e.why) ? "public" : "taken") : troubleKind("status" in e ? e.status : undefined, e.why), text: e.why });
+const notReached = (e: Exclude<Ensured, { ok: true }>): Trouble => ({ kind: e.kind === "account" ? "account" : e.kind === "none" ? "signin" : e.kind === "refused" ? (/ is public/.test(e.why) ? "public" : "taken") : troubleKind("status" in e ? e.status : undefined, e.why), text: e.why });
 /** Write this device's entry: its first name, a new one, or only that it was seen today (nothing is written when that
  *  stands already, so at most once a day). Judged against GitHub's list as it is at that moment. A name another device
  *  has is refused, whatever the letter case, unless `sameAs` says that entry is this very machine, set up again. An
@@ -242,13 +246,20 @@ export async function keepDevice(c: Ctx, o: { name: string; sameAs?: string; was
   if (!m || "clash" in m) return { ok: false, why: m ? clashWords(m.clash) : "The list of devices could not be written.", ...(m ? { clash: m.clash } : {}) };
   return { ok: true, me: m.entry, devices: readDevices(e.reg), sent: e.sent?.ok !== false, repo: e.full };
 }
+/** A project that syncs, for `main`: its id and the address it has now. `fixed`: the id is its folder's own, or this
+ *  device already found it on `main`; else it is only made from the address. */
+export interface Registered { id: string; address: string; fixed: boolean }
 /** The start of a round: what GitHub's `main` says now, this device seen today, and the addresses of the projects that
- *  sync. Never makes a repository. A device that is not listed any more is listed again, by `name`. */
-export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: { id: string; addresses: string[] }[]; day?: string }): Promise<{ ok: true; repo: string; sent: boolean } | { ok: false; trouble: Trouble }> {
+ *  sync. Never makes a repository. A device that is not listed any more is listed again, by `name`. A project whose
+ *  address `main` has under another id (another device knew it before its address changed) gets no second entry. */
+export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: Registered[]; day?: string }): Promise<{ ok: true; repo: string; sent: boolean } | { ok: false; trouble: Trouble }> {
   const e = await ensureRepo({ ...c, create: false }, { register: (reg) => {
     const list = readDevices(reg), id = deviceId(), day = o.day ?? today(), prev = list.find((d) => d.id === id), was = prev ? (o.was ?? []).filter((w) => w && w !== prev.name && !prev.was.includes(w)) : [];
     const e = prev ? { entry: { ...prev, system: thisSystem(), seen: prev.seen > day ? prev.seen : day, was: [...prev.was, ...was] } } : entryFor(list, { id, system: thisSystem(), day }, { name: o.name, was: o.was }); // its own name stands, also where two devices chose the same one apart
-    return { files: { ...("entry" in e ? { [deviceFile(id)]: deviceText(e.entry) } : {}), ...Object.fromEntries(o.projects.map((p) => [`projects/${p.id}.json`, projectEntry([...addressesOf(read(join(reg, "projects", `${p.id}.json`))), ...p.addresses])])) }, message: "notes: devices and projects" };
+    const entries = join(reg, "projects"), text = (pid: string) => read(join(entries, `${pid}.json`)); let names: string[] = []; try { names = readdirSync(entries); } catch {}
+    const known = new Set(names.flatMap((f) => addressesOf(read(join(entries, f))))), files: Record<string, string> = {};
+    for (const p of o.projects) if (p.fixed || text(p.id) || !known.has(p.address)) files[`projects/${p.id}.json`] = projectEntry([...addressesOf(files[`projects/${p.id}.json`] ?? text(p.id)), p.address]);
+    return { files: { ...("entry" in e ? { [deviceFile(id)]: deviceText(e.entry) } : {}), ...files }, message: "notes: devices and projects" };
   } });
   if (!e.ok) return { ok: false, trouble: notReached(e) };
   if (e.sent?.ok === false && troubleKind(undefined, e.sent.why) !== "offline") return { ok: false, trouble: { kind: troubleKind(undefined, e.sent.why), text: e.sent.why } };
@@ -263,13 +274,13 @@ export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devi
   return { ok: true, devices: readDevices(e.reg) };
 }
 
-// ---------------- a project as it stands, and the user's yes and no ----------------
+// ---------------- a project as it stands, setting its folder up, and stopping it ----------------
 export interface Facts {
   own: boolean; /** its git origin, as `address` and the id made from it */ address: string; id: string;
   /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; foreign: boolean; tracked: boolean; here: string;
   has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
-const ALL = "*"; // the ignore file a first note comes with: everything, until the user's yes
+const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
 const walkSig = (M: string): { sig: string; has: boolean } => {
   const h = createHash("sha256"); let has = false;
   const w = (d: string, rel: string) => { let ns: string[] = []; try { ns = readdirSync(d).sort(); } catch {} for (const n of ns) { if (n === ".git") continue; const p = join(d, n), r = rel ? `${rel}/${n}` : n; try { const s = lstatSync(p); if (s.isDirectory()) w(p, r); else { h.update(`${r}\0${s.size}\0${s.mtimeMs}\0`); has ||= isNote(r); } } catch {} } };
@@ -302,39 +313,59 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   }
   return { ...f, notes: pl.notes, bytes: pl.bytes, left: pl.left };
 }
-/** The user's yes to a project, the part on this computer: kept out of the project's git first (one line in its local
- *  ignore list, only if it is not ignored already), then the folder a repository of its own, set to that repository.
- *  Nothing is sent; no note is changed. */
-export async function attach(c: Ctx, o: { id: string; repo: string }): Promise<{ ok: true } | { ok: false; why: string }> {
-  const P = projectDir(c), M = mountOf(c), pg = inProject(c), no = (why: string) => ({ ok: false as const, why });
+/** `agent` or `agent/private` is there and is no folder (a link, a file): nothing is written through it. */
+const notAFolder = (P: string) => [join(P, "agent"), join(P, "agent", "private")].some((d) => { try { return !lstatSync(d).isDirectory(); } catch { return false; } });
+/** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already.
+ *  "" = they are ignored now; `rules`: the project's own rules undo that line. */
+function keepOut(c: Ctx): { why: string; rules?: true } {
+  const P = projectDir(c), pg = inProject(c), ignored = () => runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 0;
+  if (ignored()) return { why: "" };
+  const f = resolve(P, runGit(pg, P, ["rev-parse", "--git-path", "info/exclude"]).out.trim() || ".git/info/exclude");
+  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}/agent/private/\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
+  return ignored() ? { why: "" } : { why: "The project's own rules would take the notes into the project, so they cannot sync.", rules: true };
+}
+/** Set a project's notes folder up for a repository, the part on this computer: kept out of the project's git first, then
+ *  the folder a repository of its own, set to that repository (also when it was set to another one). Nothing is sent; no
+ *  note is changed. A folder the user stopped stays stopped (`stopped`): only with `start`, the user's own "Sync again",
+ *  is the mark taken away. `apad.notes-repo` is written last: until then the folder counts as not set up. */
+export async function attach(c: Ctx, o: { id: string; repo: string; start?: boolean }): Promise<{ ok: true } | { ok: false; why: string; stopped?: boolean }> {
+  const P = projectDir(c), M = mountOf(c), no = (why: string, stopped = false) => ({ ok: false as const, why, ...(stopped ? { stopped } : {}) });
   if (!ID_RE.test(o.id) || !REPO_RE.test(o.repo)) return no("This project cannot be named in the notes repository.");
-  const ignored = () => runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 0;
+  if (notAFolder(P)) return no("Its folder agent/private is a link or a file, not a folder, so its notes cannot sync.");
+  const off = () => !o.start && existsSync(join(M, ".git")) && isOff(inMount(c), M), STOP = "The notes of this project were stopped.";
+  if (off()) return no(STOP, true);
   mkdirSync(M, { recursive: true });
-  if (!ignored()) {
-    const f = resolve(P, runGit(pg, P, ["rev-parse", "--git-path", "info/exclude"]).out.trim() || ".git/info/exclude");
-    try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); writeFileSync(f, `${t}${t && !t.endsWith("\n") ? "\n" : ""}/agent/private/\n`); } catch (e) { return no(`The project's own ignore list could not be written (${(e as Error).message}).`); }
-    if (!ignored()) return no("The project's own rules would take the notes into the project, so they cannot sync.");
-  }
+  const out = keepOut(c); if (out.why) return no(out.why);
   if (!existsSync(join(M, ".git"))) { const g = runGit(c, M, ["init", "-q"]); if (g.code !== 0) return no(`Git could not make the notes folder a repository (${g.why}).`); }
   const r = await alone({ ...c, out: undefined }, `p/${o.id}`, starting({ ...c, out: undefined }), async () => {
     const s = starting({ ...c, out: undefined }), m = inMount(c), g = (...x: string[]) => runGit(m, M, x), stop = (text: string) => s.done(false, { trouble: { kind: "git", text } });
     if (refusedBy(m)) return stop("The notes folder's own git settings cannot be read in full.");
-    const was = g("config", "apad.notes-id").out.trim();
+    if (off()) return stop(STOP);
+    const was = g("config", "apad.notes-id").out.trim(), had = g("config", "apad.notes-repo").out.trim();
     if (was && was !== o.id) return stop("The notes folder already belongs to another project.");
     if (!was) { if (g("rev-parse", "--verify", "--quiet", "HEAD").code === 0) return stop("The notes folder is already a git repository of something else."); g("symbolic-ref", "HEAD", `refs/heads/p/${o.id}`); }
-    const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm);
-    for (const [k, v] of [...mountSettings(o.id), ["apad.notes-repo", o.repo]]) { const x = g("config", k, v); if (x.code !== 0) return stop(`Git could not set up the notes folder (${x.why}).`); }
+    const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`Git could not set up the notes folder (${x.why}).`); };
+    for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
+    if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
     if (g("remote", "get-url", "origin").code === 0) g("remote", "set-url", "origin", url); else g("remote", "add", "origin", url);
     const ig = join(M, ".gitignore"); if (!existsSync(ig) || read(ig).trim() === ALL) writeFileSync(ig, IGNORE);
     writeIfMissing(join(M, ".gitattributes"), ATTRIBUTES, [], ""); const mine = me(c); writeIfMissing(join(M, ".here"), (mine.named ? fileSafe(mine.name) : deviceName(M)) + "\n", [], "");
-    if (isOff(m, M)) g("config", "--unset-all", OFF_KEY); // last: until here the folder stays stopped
+    { const bad = set("apad.notes-repo", o.repo); if (bad) return bad; }
+    if (o.start && isOff(m, M)) g("config", "--unset-all", OFF_KEY);
     return s.done(true);
   });
-  return r.ok ? { ok: true } : no(r.state === "busy" ? "Another APAD works in this project's notes folder right now. Try again in a moment." : r.trouble?.text ?? "The notes folder could not be set up.");
+  return r.ok ? { ok: true } : no(r.state === "busy" ? "Another APAD works in this project's notes folder right now. Try again in a moment." : r.trouble?.text ?? "The notes folder could not be set up.", r.trouble?.text === STOP);
 }
-/** The user's no to a project that synced: kept in the folder's own git settings, so every APAD of this computer stops. */
+/** The user stopped a project: kept in the folder's own git settings, so every APAD of this computer stops. A folder
+ *  that was never set up becomes a repository for that mark, kept out of the project's git like any other. */
 export function stopFolder(c: Ctx): { ok: boolean; why: string } {
-  const M = mountOf(c); if (!existsSync(join(M, ".git"))) return { ok: true, why: "" };
+  const P = projectDir(c), M = mountOf(c), fine = { ok: true, why: "" };
+  if (!existsSync(join(M, ".git"))) {
+    if (notAFolder(P)) return fine; // no APAD sets such a folder up
+    const out = keepOut(c); if (out.why) return out.rules ? fine : { ok: false, why: out.why }; // nor one the project's rules would take in
+    try { mkdirSync(M, { recursive: true }); } catch (e) { return { ok: false, why: (e as Error).message }; }
+    const g = runGit(c, M, ["init", "-q"]); if (g.code !== 0) return { ok: false, why: g.why };
+  }
   const r = runGit(inMount(c), M, ["config", OFF_KEY, "1"]); return { ok: r.code === 0, why: r.why };
 }
 
@@ -500,7 +531,7 @@ function inTheWay(m: GitCtx, M: string, added: string[], tree: string, known: Se
   }
   return [...out];
 }
-/** The user stopped this folder in a portal of this computer (any APAD folder's): nothing works in it until a new yes. */
+/** The user stopped this folder in a portal of this computer (any APAD folder's): nothing works in it until the user starts it again. */
 const OFF_KEY = "apad.notes-off", STOPPED = "notes: syncing of this folder was stopped in the portal (APAD menu → Private notes); nothing was done";
 const isOff = (m: GitCtx, M: string) => runGit(m, M, ["config", "--get", OFF_KEY]).out.trim() !== "";
 /** `f` as the only APAD in a mount that is set up, on its branch, not stopped and (when named) set to `repo`. */
@@ -519,7 +550,7 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
     return f(m, M, branch, full);
   });
 }
-/** `repo`: the repository the user said yes to; a folder set to another one is not sent. */
+/** `repo`: the repository private notes are on for; a folder set to another one is not sent. */
 export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): Promise<Result> {
   const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
