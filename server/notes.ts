@@ -142,7 +142,7 @@ export function projectOf(c: Ctx): { id: string; address: string } | null {
 }
 const inProject = (c: Ctx): GitCtx => ({ git: c.git, pre: guardOf(c, projectDir(c)).args });
 
-const writeIfMissing = (f: string, text: string, made: string[], name: string) => { if (!existsSync(f)) { writeFileSync(f, text); made.push(name); } };
+const writeIfMissing = (f: string, text: string, made: string[], name: string) => { if (!isThere(f)) { /* a link that leads nowhere is there: written, it would make a file outside */ writeFileSync(f, text); made.push(name); } };
 
 // ---------------- the repository ----------------
 export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null; /** GitHub's branches as it named them at this contact: `p/<id>` → commit; none = not asked, or no answer */ heads?: Record<string, string> }
@@ -386,7 +386,7 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
     for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
     if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
     if (g("remote", "get-url", "origin").code === 0) g("remote", "set-url", "origin", url); else g("remote", "add", "origin", url);
-    const ig = join(M, ".gitignore"); if (!existsSync(ig) || read(ig).trim() === ALL) writeFileSync(ig, IGNORE);
+    const ig = join(M, ".gitignore"), at = stat(ig); if (!at || (at.isFile() && read(ig).trim() === ALL)) writeFileSync(ig, IGNORE);
     writeIfMissing(join(M, ".gitattributes"), ATTRIBUTES, [], ""); const mine = me(c); writeIfMissing(join(M, ".here"), (mine.named ? fileSafe(mine.name) : deviceName(M)) + "\n", [], "");
     { const bad = set("apad.notes-repo", o.repo); if (bad) return bad; }
     if (o.start && isOff(m, M)) g("config", "--unset-all", OFF_KEY);
@@ -451,7 +451,7 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
       if (wrote.length) say(`notes: written (they were missing): ${wrote.join(", ")}`);
     };
     // the ignore file first: nothing it leaves out may be looked at by a later step
-    if (!existsSync(join(M, ".gitignore"))) { writeFileSync(join(M, ".gitignore"), IGNORE); say("notes: written (it was missing): .gitignore"); }
+    if (!isThere(join(M, ".gitignore"))) { writeFileSync(join(M, ".gitignore"), IGNORE); say("notes: written (it was missing): .gitignore"); }
     // GitHub
     const e = await ensureRepo(c, { register: (reg) => ({ files: { [`projects/${id}.json`]: projectEntry([...addressesOf(read(join(reg, "projects", `${id}.json`))), ...addresses]) }, message: `notes: register ${id}` }) });
     if (!e.ok && e.kind === "none") { say("notes: no GitHub sign-in on this computer (GitHub CLI) — the notes stay on this computer only for now"); defaults(); return done(true, { state: "waiting", trouble: { kind: "signin", text: e.why } }); }
@@ -775,8 +775,8 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     // histories that began apart (recorded here before the first contact, or never): APAD's own unchanged template gives
     // way to the other devices' version of that file; nothing a person wrote is replaced
     if (R && R !== headOld && (!headOld || !g("merge-base", headOld, R).out.trim())) for (const [f, text] of [[".gitattributes", ATTRIBUTES], [".gitignore", IGNORE], ["README.md", README]]) {
-      const p = join(M, f), theirs = g("cat-file", "blob", `${R}:${f}`);
-      if (theirs.code === 0 && (existsSync(p) ? read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
+      const p = join(M, f), at = stat(p), theirs = g("cat-file", "blob", `${R}:${f}`); // a link is left out like any other: never written through
+      if (theirs.code === 0 && (at ? at.isFile() && read(p) === text : !headOld)) { writeFileSync(p, theirs.raw ?? ""); out.wrote = true; }
     }
     // 1. upload checks, 2. commit as this device
     if (!listed) pl = plan(c, m, undefined, hash);
