@@ -93,7 +93,7 @@ if (hc > 0) {
       up && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail) && /this folder's own/.test(bun?.detail ?? "") && !/download failed|not in this folder yet/.test(log), JSON.stringify({ code: l.code, out: l.out.slice(-200), up, sys, bun, gui: guiLines(), log: log.slice(-300) }));
     if (!WIN) console.log(`  runtime/bun permission bits as copied: ${modeBefore ? "runnable" : "not runnable"} (${(modeBefore).toString(8)}); after the start: ${(statSync(join(H, "runtime", "bun")).mode & 0o111).toString(8)}`);
     cli(H, "stop"); await until(() => !alive(pidOf(H)), 10000);
-  } finally { const q = pidOf(H); if (q && alive(q)) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+  } finally { const q = pidOf(H); if (q && alive(q) && commandLine(q)?.includes("main.ts")) { try { process.kill(q); } catch {} } await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
   const f = results.filter((r) => !r[0]);
   console.log(`apad launch-test --hand-copy (${WIN ? "Windows" : "Linux"}): ${f.length ? "FAIL" : "PASS"} — ${results.length - f.length}/${results.length}`);
   process.exit(f.length ? 1 : 0);

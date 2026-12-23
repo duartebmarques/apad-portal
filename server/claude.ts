@@ -2,7 +2,7 @@
 // configured `claude` without spending model tokens (only --version, --help, `auth status`) and reports
 // what works, what is reduced and what the portal can offer. OS-neutral: per-OS install locations.
 import { limit } from "./testswitch";
-import { killAll } from "./os";
+import { hasEnded, killAll } from "./os";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -77,8 +77,8 @@ function runnable(p: string) { try { if (!statSync(p).isFile()) return false; if
 /** The checks of Claude Code that are running right now (`--version`, `--help`, `auth status`). A server that
  *  stops ends them first: left alone, one outlives the server and writes into the login folder a moment later —
  *  after the launcher moved an old folder's personal files, into the old place, which then exists again. */
-const live = new Set<number>();
-export function endProbes(): void { for (const pid of live) killAll(pid); live.clear(); }
+const live = new Set<Bun.Subprocess<"ignore", "pipe", "pipe">>();
+export function endProbes(): void { for (const p of live) if (!hasEnded(p)) killAll(p.pid); live.clear(); }
 
 type RunResult = { code: number | null; out: string; err: string; hung: boolean; spawnError?: string };
 async function run(argv: string[], env: Record<string, string>, ms = limit(6000), cwd?: string): Promise<RunResult> {
@@ -88,10 +88,10 @@ async function run(argv: string[], env: Record<string, string>, ms = limit(6000)
   // on timeout answer at once: a grandchild may keep the output pipes open long after the program is killed
   let timer: Timer | undefined;
   const done = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(([out, err, code]) => ({ code, out, err, hung: false }));
-  const late = new Promise<{ code: null; out: string; err: string; hung: true }>((res) => { timer = setTimeout(() => { killAll(p.pid); /* QG-09: the whole tree */ res({ code: null, out: "", err: "", hung: true }); }, ms); });
-  live.add(p.pid);
+  const late = new Promise<{ code: null; out: string; err: string; hung: true }>((res) => { timer = setTimeout(() => { if (!hasEnded(p)) killAll(p.pid); /* QG-09: the whole tree */ res({ code: null, out: "", err: "", hung: true }); }, ms); });
+  live.add(p);
   const r = await Promise.race([done, late]);
-  clearTimeout(timer); live.delete(p.pid);
+  clearTimeout(timer); live.delete(p);
   return r;
 }
 
