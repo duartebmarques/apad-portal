@@ -12,6 +12,10 @@ await quietNetSelf(); // D109
 
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} turns: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+/** Its sessions end first: a server ended hard on Windows leaves their programs running in the folder that is deleted next. */
+const stop = async () => { const s = srv; if (!s) return; srv = null; const h = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
+  try { for (const x of ((await (await fetch(`${s.base}/api/sessions`, { headers: h })).json()) as any).sessions) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: h }); await fetch(`${s.base}/api/stop`, { method: "POST", headers: h, body: "{}" }); } catch {}
+  if (!await until(() => s.proc.exitCode !== null || s.proc.signalCode !== null, 10_000)) s.proc.kill("SIGKILL"); await s.proc.exited; };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-turns-test-"))), ROOT = join(import.meta.dir, "..");
 let srv: Awaited<ReturnType<typeof startTestServer>> | null = null, ws: WebSocket | null = null;
 try {
@@ -64,11 +68,11 @@ try {
   await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => (await shown()) === "-", 10_000); const ended = await shown(), kept = !!readTurn(turnFile(join(state, "usage"), id));
   await api(`/api/sessions/${id}`, "DELETE");
   check("an ended session shows no state, and its mark goes with it", ended === "-" && kept && !existsSync(turnFile(join(state, "usage"), id)), JSON.stringify([ended, kept]));
-  srv.proc.kill("SIGTERM"); await srv.proc.exited; srv = await start("");
+  await stop(); srv = await start("");
   const old = await launch();
   check("a Claude Code that does not know the events gets none of these hooks (it would hold the start with a warning)", !!old.hooks.Stop && EV.every((e) => !(e in old.hooks)), JSON.stringify(Object.keys(old.hooks)));
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { ws?.close(); if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+finally { ws?.close(); await stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 const bad = results.filter((x) => !x).length;
 console.log(`turns: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);
