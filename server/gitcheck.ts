@@ -35,9 +35,9 @@ export interface GitState {
 }
 
 const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || limit(15_000); // tests: a shorter wait for a server that never answers
-async function run(argv: string[], cwd: string, env: Record<string, string>, timeout = LIMIT_MS) {
+export async function run(argv: string[], cwd: string, env: Record<string, string>, timeout = LIMIT_MS, input?: string, started?: (p: Bun.Subprocess) => void) {
   try {
-    const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any);
+    const p = Bun.spawn(argv, { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); started?.(p);
     // R10-05: on the time limit the whole tree goes (git's transport helper keeps the pipes open otherwise, and
     // waiting for them would never end), and the answer does not wait for the pipes
     let t: Timer | undefined;
@@ -51,7 +51,7 @@ async function run(argv: string[], cwd: string, env: Record<string, string>, tim
 
 /** git's environment for a background check: gitEnv (no prompts, no credential windows, English, no inherited git
  *  config variables, the GitHub token only as a github.com header of this process) + ssh that never asks. */
-function checkEnv(token?: string): Record<string, string> {
+export function checkEnv(token?: string): Record<string, string> {
   const env = gitEnv(token);
   if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes -o ConnectTimeout=8";
   env.SSH_ASKPASS_REQUIRE = "never"; env.GIT_ASKPASS = ""; env.SSH_ASKPASS = "";

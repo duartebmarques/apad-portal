@@ -574,6 +574,38 @@
     el.hidden = false; el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + g.text; el.append(t);
     if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
   }
+  // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
+  // What needs the user is a tag on the project's row too; `copyShow`: the dialog was opened for this line
+  const copies = new Map(); let copyShow = false;
+  const copyOf = (p) => copies.get(pkey(p.path));
+  function setCopy(path, c) {
+    const k = pkey(path), was = copies.get(k); if (c) copies.set(k, c); else copies.delete(k);
+    if (!!(c && c.needs) !== !!(was && was.needs)) { renderProjects(); noticeDot(); }
+    if ($("launch").open && launchProject && pkey(launchProject.path) === k) renderCopy(c);
+  }
+  const loadCopy = (p) => api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderCopy(r.copy); }).catch(() => {});
+  const copyRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short copy-due", `<span class="rd-in"><span class="rd-chip">not backed up</span></span>`, `${p.name}: its private copy on GitHub waits for you. ${copyOf(p).why || ""}`, () => openCopy(p))); return d; };
+  function openCopy(p) { copyShow = true; openLaunch(p); }
+  const signInGitHub = () => btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); if (info.ghCli) confirmTask("gh-login"); else openMenu("signin"); });
+  function renderCopy(c) {
+    const el = $("launch-copy"); el.hidden = !c; if (!c) return; el.replaceChildren();
+    const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+    const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
+    el.append(`Private copy on GitHub: ${word}${c.why ? ` ${c.why}` : ""}${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
+    const act = (body) => async () => { try { const r = await api("/api/backup", { method: "POST", body: JSON.stringify({ path: c.path, ...body }) }); setCopy(c.path, r.copy); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
+    if (c.url) { const a = document.createElement("a"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = c.url.replace("https://", ""); el.append(" ", a); }
+    if (c.signin) el.append(" ", signInGitHub());
+    if (c.state === "found") el.append(" ", btn("banner-act quiet", "These are only examples: send anyway", "The history goes to your private repository as it is", act({ do: "send", head: c.head })));
+    if (c.state === "stopped") el.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
+    else if (c.state !== "off") el.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
+    if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
+  }
+  /** The row of the switch in Settings: what it lacks */
+  function copySwitch() {
+    const row = $("set-project_backup") && $("set-project_backup").closest(".set-row"); if (!row) return;
+    const old = row.querySelector(".set-lacks"); if (old) old.remove(); if (!info || !info.backupNoSignIn) return;
+    const s = document.createElement("span"); s.className = "set-lacks"; s.setAttribute("role", "status"); s.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); row.append(s);
+  }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
   // start, and another device or person (the project's git server moved, not by a push from here)
   let foreignSessions = [];
@@ -879,7 +911,7 @@
     };
     return st;
   })();
-  window.apad.tell = tell; // tests
+  window.apad.tell = tell; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; // tests
   $("tell-me").onclick = async () => {
     const ok = await tell.set(true); renderSessions();
     topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
@@ -1016,6 +1048,7 @@
         ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
         l.append(ib); if (cat === "ok") l.append(rowCheck(p, rs));
         l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
+        if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
         rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
         ul.append(l);
       }
@@ -1043,9 +1076,10 @@
     $("launch-args").value = ""; $("launch-label").value = ""; $("launch-err").textContent = "";
     previewLaunch();
     renderLaunchOthers(p); // D97: who else works on this project, before a second session starts
+    renderCopy(copyOf(p)); if (p.git) loadCopy(p); // D132
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
-        api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
+        api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
         // R10-05: the answer comes as an event; a server that never answers is said, not "checking…" forever
         setTimeout(() => { if ($("launch").open && launchProject === p && !gitStates.has(pkey(p.path))) $("launch-gitstate").textContent = "Git: its server has not answered yet; APAD keeps trying in the background."; }, 20000); } }
     $("launch-brain").hidden = !!p.brain; $("launch-addbrain").hidden = false; $("launch-brain-msg").textContent = "";
@@ -1206,14 +1240,14 @@
   { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote", "getstarted"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
-    info = i || {}; if (info.portQuestions !== undefined) pfHere = info.portQuestions;
+    const backed = info && info.projectBackup; info = i || {}; if (info.portQuestions !== undefined) pfHere = info.portQuestions;
     if (info.os) knownOs = info.os; else info.os = knownOs; // a pushed update may carry no system name: keep the one we know (D76)
     $("dev-chip").hidden = !info.devFolder; $("daily-box").hidden = !info.devFolder; // D60
     if (info.os === "windows") { // R11: Windows words for Windows users
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    renderGetStarted(); renderHome();
+    renderGetStarted(); renderHome(); copySwitch(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
     if (restarting) topnote(restartText); // nothing else counts until a server answers
@@ -1255,6 +1289,13 @@
       const seen = async () => { try { await api("/api/remote-control/seen", { method: "POST" }); } catch {} info.rcNotice = false; setInfo(info); };
       topnote("New: sessions now start with <b>Remote Control</b>, so you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account. This page itself stays on this computer.",
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
+    } else if (info.backupDone) { // D132, once: how the first round after the yes ended
+      const d = info.backupDone, h = d.held, seen = async () => { try { await api("/api/backup/seen", { method: "POST" }); } catch {} info.backupDone = null; setInfo(info); };
+      const p = h.length && lastProjects.projects.find((x) => pkey(x.path) === pkey(h[0].path));
+      topnote(`${d.copied ? `${d.copied === 1 ? "1 project now has" : `${d.copied} projects now have`} a private copy on GitHub.` : ""}${h.length ? ` ${h.length} ${h.length === 1 ? "waits" : "wait"} for you: ${esc(h.slice(0, 3).map((x) => x.name).join(", "))}${h.length > 3 ? ` and ${h.length - 3} more` : ""}.` : ""}`.trim(), [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { label: "OK", quiet: !!p, run: seen }]);
+    } else if (info.backupOffer) { // D132, once: the one yes for the private copies; Settings changes it
+      const n = info.backupOffer, say = (on) => async () => { try { await api("/api/backup/on", { method: "POST", body: JSON.stringify({ on }) }); info.backupOffer = 0; setInfo(info); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
+      topnote(`${n === 1 ? "1 project exists" : `${n} projects exist`} only on this computer. APAD can keep a private copy of ${n === 1 ? "it" : "each"} in your GitHub account and keep it current by itself.`, [{ label: "Keep them safe", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
     } else topnote("");
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
@@ -2236,6 +2277,7 @@
     ["root", "Project folders (one per line)", "multi"], ["new_projects_root", "Where new projects go", "multi"], ["playbook_sync", "Collect new lessons for the playbook", "sync"], ["user", "GitHub user name (optional)", "text"],
     ["done_sound", "Play a short sound when Claude finishes or needs an answer (on this page, also on a phone; tap the page once so the browser allows sound)", "noyes"],
     ["remote_control", "Remote Control for new sessions (Yes: you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account; this page itself stays on this computer)", "noyes"],
+    ["project_backup", "Keep private copies of my projects on GitHub by itself (projects without a git server of their own; needs a GitHub sign-in)", "yesno"],
     ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
     ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
     ["update_prereleases", "Updates: also offer pre-releases (versions checked on Linux only, not yet on Windows)", "yesno", 1],
@@ -2276,7 +2318,7 @@
       if (kind === "sync" && inp.value !== "auto") inp.value = ""; // "notify" is the default said in words
       if (!vals.length && kind !== "bind" && kind !== "sync" && kind !== "yesno" && kind !== "noyes") inp.placeholder = k === "root" ? (r.effective.roots || []).join(", ") + " (default)" : k === "port" ? `${r.effective.port} (default)` : k === "command" ? "claude (default)" : "default";
       const save = btn("fix", "Save", "Save " + label, async () => {
-        const values = kind === "multi" ? inp.value.split("\n").map((x) => x.trim()).filter(Boolean) : [inp.value.trim()].filter(Boolean);
+        const values = kind === "multi" ? inp.value.split("\n").map((x) => x.trim()).filter(Boolean) : [inp.value.trim() || (k === "project_backup" ? "no" : "")].filter(Boolean); // a No there is an answer: it is not offered again
         try { const s = await api("/api/settings", { method: "POST", body: JSON.stringify({ key: k, values }) }); $("settings-msg").textContent = `${label}: saved.${s.restartNeeded ? " Restart APAD to use it." : " Applies within a few seconds."}${s.warnings && s.warnings.length ? " Note: " + s.warnings.join("; ") : ""}`; row.querySelector(".set-ok").textContent = s.restartNeeded ? "✓ Saved — restart to use it" : "✓ Saved"; }
         catch (e) { if (e.message !== "unauthorized") { $("settings-msg").textContent = `${label}: ${e.message}`; row.querySelector(".set-ok").textContent = "✗ Not saved: " + e.message; } }
       });
@@ -2287,7 +2329,7 @@
       row.append(lab, inp, acts, ok); (rare ? more : box).append(row);
       if (k === "done_sound" && tell.can) box.append(tellRow());
     }
-    box.append(more);
+    box.append(more); copySwitch();
   }
   $("settings-reset").onclick = async () => {
     if (!(await ask("Reset all settings to their defaults? A dated backup of your current settings is kept, and your sign-in and keys stay.", "Reset settings", true))) return;
@@ -3419,8 +3461,9 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); foreignSessions = m.foreign || []; renderParallel(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "git") setGit(m.git);
+      else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
       else if (m.type === "usage") setUsage(m.usage);
@@ -3486,7 +3529,7 @@
   function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
   // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
   function noticeDot() {
-    const due = rulesNeed(), on = warnShown || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
+    const due = rulesNeed(), on = warnShown || [...copies.values()].some((c) => c.needs) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
     $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? rulesDue(due) : "";
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");

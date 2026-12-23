@@ -94,7 +94,7 @@ const git = which("git");
 // R11: git is optional — without it new projects are plain folders and there is no project status
 line(git ? true : "warn", "git", git ? run(["git", "--version"]).out : `not installed (optional: new projects become plain folders without version history; no project status)${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined);
 const gh = which("gh");
-if (!gh) line("warn", "gh", "not installed (optional: only needed to publish projects to GitHub from a session)", WINOS ? "task:install-gh" : undefined);
+if (!gh) line("warn", "gh", "not installed (optional: for private copies of your projects, private notes and publishing on GitHub)", WINOS ? "task:install-gh" : undefined);
 else { const ghOk = run(["gh", "auth", "status"]).ok; line(ghOk ? true : "warn", "gh", ghOk ? "logged in" : "installed, not signed in (optional)", ghOk ? undefined : "task:gh-login"); }
 // D105: the playbook's tools are Python scripts that sessions run all the time — no longer optional
 { const py = pythonArgv(), canInstall = WINOS || process.platform === "linux", tried = existsSync(pythonAutoMarker(stateDir));

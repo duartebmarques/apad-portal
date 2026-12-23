@@ -258,7 +258,7 @@ const FORMS: Record<string, Form> = {
   "diff-tree": { opts: /^(-r|-z|--no-renames|--name-status|--raw)$/, needs: [/^--(name-status|raw)$/, "--name-status or --raw (a patch can be asked of a submodule: diff.submodule)"] },
   log: { opts: /^(-\d+|-n|--(format|since|date)=.*|--no-merges)$/s }, show: { opts: /^$/ }, branch: { opts: /^-[qD]$/ }, remote: { opts: /^--push$/ }, worktree: { opts: /^-b$/ },
   switch: { opts: /^(-[qc]|--(quiet|detach))$/, needs: QUIET }, checkout: { opts: /^(-q|--(quiet|detach))$/, needs: QUIET }, reset: { opts: /^(-q|--(quiet|keep|hard))$/, needs: QUIET }, merge: { opts: /^(-q|--(quiet|ff-only|no-edit))$/, needs: QUIET },
-  fetch: { opts: /^(-q|--(quiet|progress|no-tags|no-recurse-submodules|no-write-fetch-head))$/ }, push: { opts: /^(-q|--(quiet|progress))$/ },
+  fetch: { opts: /^(-q|--(quiet|progress|no-tags|no-recurse-submodules|no-write-fetch-head))$/ }, push: { opts: /^(-q|--(quiet|progress)|--force-with-lease=[^:\s]+:[0-9a-f]{40,64})$/ } /* forced only onto one named branch while it still is that very commit (D132) */,
   add: { opts: /^(-[Af]|--pathspec-(from-file=-|file-nul))$/, enters: true }, commit: { opts: /^(-q|-a|-m|-am|-qm|-qam|--(quiet|no-verify))$/, enters: true }, submodule: { opts: /^$/, enters: true }, stash: { opts: /^(-q|--quiet)$/, enters: true },
 };
 /** The further words of these commands that were tried (`remote update` would fetch, `submodule update` runs a command). */

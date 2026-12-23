@@ -9,6 +9,9 @@ import { tmpdir } from "node:os";
 import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
 import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
+import { Backups } from "./backup";
+import { signIn } from "./github";
+import { forgetSignIn } from "./release";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
@@ -211,7 +214,8 @@ const billing = () => (cfg.apiKey ? "api" : "subscription");
 const usage = new UsageStore(STATE, billing);
 // D96: is the project up to date with its git server — when a session starts (never delaying it), when its launch
 // dialog opens, and every few minutes while a session works in it (ls-remote first: a fetch only when the server moved)
-const gitc = new GitChecker(() => githubToken(), testSwitch("APAD_TEST_GIT") || "git");
+const ghCli = testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {};
+const gitc = new GitChecker(() => githubToken() || (cfg.projectBackup ? signIn("", ghCli.gh)?.token ?? "" : ""), testSwitch("APAD_TEST_GIT") || "git");
 const GIT_MODES = new Set(["new", "continue", "resume", "pick", "integrate"]);
 const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
 function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitPush, () => {}); }
@@ -227,6 +231,22 @@ async function scanRules(force = false) {
   const ps = updatable(); pu.forget(new Set(ps.map((p) => p.path)));
   for (const p of ps) await pu.refresh(p, { force, auto: cfg.updateRules }).catch((e) => console.error(`rules update ${p.name}:`, (e as Error).message));
 }
+// D132: private copies of the projects on the user's GitHub, by itself: shortly after the start, after a session's turn
+// and every 15 minutes, one project at a time. In a test only with APAD_TEST_BACKUP_MS (the wait before the first two)
+let backupOffer = 0, backupDone: { copied: number; held: { name: string; path: string }[] } | null = null;
+const BACKUP_MS = Number(testSwitch("APAD_TEST_BACKUP_MS")) || (inTestRun() || process.env.APAD_NO_FETCH ? 0 : 30_000);
+const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, on: () => cfg.projectBackup, ending: () => stopping,
+  projects: () => projects.names().map((p) => p.path).filter((p) => DEV || !samePath(p, APAD_DIR)), say: (path, copy) => broadcast({ type: "backup", path, copy }),
+  ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), offer: (n) => { if (n !== backupOffer) { backupOffer = n; broadcast({ type: "config", info: configInfo() }); } }, changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
+  kick: (p) => { if (BACKUP_MS && !SAFE) void backups.round([p]); },
+  done: (copied, held) => { if (!copied && !held.length) return; const names = projects.names(); backupDone = { copied, held: held.map((path) => ({ path, name: names.find((n) => samePath(n.path, path))?.name ?? path })) }; broadcast({ type: "config", info: configInfo() }); } }); // again: a check that had begun before the copy was there
+const backupTimers = new Map<string, Timer>();
+/** A look after a moment, at one project or at all (""): several calls meanwhile are one. */
+function backupSoon(path = "") {
+  if (!BACKUP_MS || SAFE) return; clearTimeout(backupTimers.get(path));
+  backupTimers.set(path, setTimeout(() => { backupTimers.delete(path); void backups.round(path ? [path] : undefined).catch((e) => console.error("apad: private copies:", (e as Error).message)); }, Math.max(BACKUP_MS, path ? backups.rest(path) : 0)));
+}
+backupSoon(); setInterval(() => backupSoon(), 15 * 60e3).unref?.();
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
 setFaultSink((rec, run) => { faults.add(rec, run ?? RUN); });
@@ -361,7 +381,7 @@ setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS)
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); } }, 1000); // D123 S8: a turn's end also collects its fault folder
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = cfg.projectBackup && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) backupSoon(at.path); } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start
@@ -439,7 +459,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); broadcast({ type: "config", info: configInfo() }); backupSoon(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -447,7 +467,7 @@ const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -513,7 +533,7 @@ function tellUpdateResult() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -641,11 +661,11 @@ function pollConfig() {
   applyOverrides(next);
   if (next.errors.length) { configState.errors = next.errors; broadcast({ type: "config", info: configInfo() }); return; } // keep running config
   configState.errors = [];
-  for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
+  const backed = cfg.projectBackup; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
   cfg.source = next.source; cfg.warnings = next.warnings;
   configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
-  void scanPlaybook(false); void reprobe();
+  void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
   broadcast({ type: "config", info: configInfo() });
   broadcast({ type: "projects" });
 }
@@ -1012,8 +1032,10 @@ async function api(req: Request, url: URL): Promise<Response> {
     // R10-05: never waits for the server (it may never answer): what is known now; a fresh answer arrives as a
     // `git` event when git is done (within its own time limit)
     const known = gitc.get(proj.path), fresh = !!known && Date.now() - known.at < 60e3 && url.searchParams.get("force") !== "1";
-    if (!fresh) void gitc.check(proj.path, { fetch: true }).then(gitPush, () => {});
-    return json({ git: known, checking: !fresh });
+    // a commit made since then: what is known is no longer so. Looked at again here first, which needs no server
+    const moved = known?.state === "up-to-date" && !!known.tip && await backups.head(proj.path) !== known.tip;
+    void (async () => { if (moved) gitPush(await gitc.check(proj.path)); if (!fresh) gitPush(await gitc.check(proj.path, { fetch: true })); })().catch(() => {});
+    return json({ git: moved ? null : known, checking: moved || !fresh, moved });
   }
   if (p === "/api/git/update" && req.method === "POST") { // D96 "Get newer code": a fast-forward of a clean folder only
     const b = await body(req);
@@ -1024,6 +1046,20 @@ async function api(req: Request, url: URL): Promise<Response> {
     const why = await gitc.fastForward(proj.path);
     const g = gitc.get(proj.path); if (g) gitPush(g);
     return why ? json({ error: why, git: g }, 409) : json({ ok: true, git: g });
+  }
+  if (p === "/api/backup/on" && req.method === "POST") { // D132: the one answer, for all projects
+    const b = await body(req); if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
+    try { setConfigValues(CONFIG_PATH, "project_backup", [b.on ? "yes" : "no"], "GitHub"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
+    configState.mtime = -1; pollConfig(); return json({ on: cfg.projectBackup });
+  }
+  if (p === "/api/backup/seen" && req.method === "POST") { backupDone = null; broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
+  if (p === "/api/backup" && (req.method === "GET" || req.method === "POST")) { // D132: a project's copy; POST: stop, start again, or send although something looks like a key
+    const q = req.method === "POST" ? await body(req) : null, at = req.method === "POST" ? q?.path : url.searchParams.get("path"), proj = projects.resolve(typeof at === "string" ? at : null);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    if (req.method === "GET") return json({ copy: await backups.look(proj.path) });
+    if (!["stop", "start", "send"].includes(q.do) || (q.do === "send" && !/^[0-9a-f]{40,64}$/.test(String(q.head)))) return json({ error: "do must be stop, start or send (with head)" }, 400);
+    if (!cfg.projectBackup) return json({ error: "Private copies are off (APAD menu → Settings)." }, 409);
+    const why = await backups.tell(proj.path, q.do, q.head); return why ? json({ error: why }, 409) : json({ copy: backups.view(proj.path) });
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
@@ -1633,7 +1669,7 @@ const serveOptions = {
     open(ws) { try { // D123 G7: a handler's exception is recorded and logged, the server goes on
       if (ws.data.kind === "events") {
         eventSockets.add(ws);
-        ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown }));
+        ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown, copies: backups.all() }));
         ws.send(JSON.stringify({ type: "config", info: configInfo() })); // the page asked for it before it connected: what changed in between (the look at Claude Code ended) would never reach it
         return;
       }

@@ -49,7 +49,7 @@ const NOTES = "test-owner/apad-private-notes";
 const hub = () => process.env.APAD_TEST_GITHUB_BASE!;
 /** a bare repository as GitHub keeps it: empty, or with the README auto_init writes on main */
 function bare(owner: string, name: string, readme: boolean) {
-  const d = join(hub(), owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
+  const d = join(hub(), owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); // else git tidies it in the background after a push, while a clone copies its files
   if (readme) {
     const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
     const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();

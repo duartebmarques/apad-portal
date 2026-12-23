@@ -47,4 +47,6 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 ## GitHub
 - user:
 - token:
+- project_backup:
 > token blank = use the machine's `gh`/git credentials.
+> project_backup: yes = APAD keeps a private copy of each project that has no git server of its own in your GitHub account, and keeps it current by itself. Blank = no, and APAD offers it once when it finds a GitHub sign-in.

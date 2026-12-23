@@ -1,6 +1,18 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-27
+Projects that exist only on this computer can now have private copies on GitHub that APAD keeps current by itself.
+
+### Added
+- **Private copies of your projects on GitHub, by themselves.** If you have projects whose history is only on this computer, APAD offers once to keep a private copy of each in your GitHub account. Say yes and there is nothing more to do: APAD makes the copies and sends new commits after each session's turn. Projects with a git server of their own are left alone. When something in a history looks like a key or a password file, that project waits for you, marked "not backed up" in the list of projects. A project's dialog shows how its copy stands and has a Stop; the switch for all is in APAD menu → Settings.
+
+### Fixed
+- A project that already has a history (git) was still offered one in its dialog, beside *Set it up*.
+
+### After updating
+Nothing to do.
+
 ## APAD 2026-12-26
 You now see at a glance which session is working and which one waits for you, APAD waits for a slow start instead of giving up, and private notes sync with much less work.
 

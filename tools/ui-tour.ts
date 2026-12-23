@@ -38,7 +38,8 @@ writeFileSync(join(root, "apad", "CLAUDE.md"), "# x\n"); writeFileSync(join(root
     G(tmp, "init", "-q", "--bare", up); writeFileSync(join(root, n, "README.md"), `# ${n}\n`); G(join(root, n), "init", "-q"); G(join(root, n), "config", "user.name", "Sample User"); G(join(root, n), "config", "user.email", "sample@example.invalid"); G(join(root, n), "add", "-A"); G(join(root, n), "commit", "-qm", "start");
     G(join(root, n), "remote", "add", "origin", up); G(join(root, n), "push", "-q", "-u", "origin", "HEAD:main"); G(join(root, n), "branch", "-q", "--set-upstream-to=origin/main");
     if (n === "data-tools") { G(tmp, "clone", "-q", up, other); for (const m of ["Update the README", "Add a changelog"]) { writeFileSync(join(other, "changes.txt"), m); G(other, "add", "-A"); G(other, "commit", "-qm", m); } G(other, "push", "-q"); }
-  } }
+  }
+  G(join(root, "website"), "init", "-q"); writeFileSync(join(root, "website", "index.html"), "<h1>Hello</h1>\n"); G(join(root, "website"), "add", "-A"); G(join(root, "website"), "commit", "-qm", "start"); } // D132: a history only on this computer
 mkdirSync(cfgDir, { recursive: true });
 writeFileSync(join(cfgDir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
 const fmt = (t: number, tz = "America/New_York") => {
@@ -469,6 +470,19 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await p.ev(`location.reload(); 1`); await Bun.sleep(300); need(await p.waitFor(`document.body && !document.body.classList.contains('locked') && document.querySelector('#projects .item')`, 15000), "the page did not come back"); }
   await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): two past conversations to continue or pick", (q) => proj(q), "#launch");
   await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('#launch details'))d.open=true;return 1})()`), "#launch");
+  await shoot(p, "project-dialog-not-set-up", "the dialog of a project without a history (git) that is not set up for Claude yet: Set it up, with the box for a history", async (q) => { await q.ev(closeAll); await q.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('notes-app')).click(); 1`); await q.waitFor(`document.getElementById('launch-git').getClientRects().length > 0`, 5000); }, "#launch");
+  // D132: the answers about the private copies staged (a tour never reaches GitHub): the page's own render of each state
+  const copyLine = (c: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).startsWith('/api/backup?')?Promise.resolve(new Response(JSON.stringify({copy:{path:decodeURIComponent(String(u).split('path=')[1]),...${J(c)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
+    [...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!document.getElementById('launch-copy').hidden`, 5000); await q.ev(`window.fetch=window.__realFetch; 1`); };
+  const at = new Date(); at.setHours(18, 2, 0, 0); const web = "https://github.com/sample-user/website";
+  await shoot(p, "project-dialog-copy", "a project's dialog with private copies on: its copy is up to date, with the address and Stop", copyLine({ state: "ok", at: at.getTime(), url: web, branch: "main" }), "#launch");
+  await shoot(p, "project-dialog-copy-found", "the same when the history holds what looks like a key: it waits, and why, with the way past it", copyLine({ state: "found", needs: true, head: "1a2b3c4", why: "The history holds what looks like a key or a password file: config.ini (commit 1a2b3c4). If it is a real one, a Claude session in this project can help take it out of the history." }), "#launch");
+  await shoot(p, "project-dialog-copy-waits", "the same when GitHub cannot be reached: it waits and tries again by itself", copyLine({ state: "waits", why: "GitHub could not be reached (no internet connection?)." }), "#launch");
+  await shoot(p, "project-dialog-copy-stopped", "the same after Stop: Start again", copyLine({ state: "stopped", at: at.getTime(), url: web }), "#launch");
+  await shoot(p, "project-dialog-copy-off", "the same with private copies switched off in Settings: when the last copy was made", copyLine({ state: "off", at: at.getTime(), url: web }), "#launch");
+  await shoot(p, "project-dialog-copy-signin", "the same when there is no GitHub sign-in: the button to sign in", copyLine({ state: "waits", signin: true, why: "APAD needs your GitHub sign-in for this." }), "#launch");
+  await shoot(p, "settings-copies-signin", "APAD menu → Settings, private copies switched on without a GitHub sign-in: the row says so, with the button", async (q) => { await menuAt("settings")(q); await q.waitFor(`document.getElementById('set-project_backup')`, 5000); await q.ev(`window.apad.withInfo({backupNoSignIn:true}); document.querySelector('.set-lacks').scrollIntoView({block:'center'}); 1`); });
+  await p.ev(`window.apad.withInfo({backupNoSignIn:false}); 1`);
   await shoot(p, "browse-dialog", "APAD menu → Share APAD → Browse… beside the folder field, the field holding a folder on the USB stick: the folder chooser there (the same one opens beside every folder field)", async (q) => { await menuAt("copy")(q); mkdirSync(join(tmp, "drives", "USB STICK", "Photos"), { recursive: true }); mkdirSync(join(tmp, "drives", "USB STICK", "Backups"), { recursive: true });
     await q.ev(`(()=>{document.getElementById('copy-target').value=${J(join(tmp, "drives", "USB STICK"))};document.querySelector('[data-browse=copy-target]').click();return 1})()`); await q.waitFor(`document.getElementById('browse').open && document.querySelectorAll('#browse-list li').length > 0`, 8000); }, "#browse-list");
   await shoot(p, "newproject-dialog", "the sidebar's + new: New project", async (q) => { await q.ev(closeAll); await q.ev(`document.getElementById('new-project').click(); 1`); await still(q); }, "#newproj");
@@ -564,6 +578,13 @@ async function fullTour() {
   await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
   await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
   await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
+  await shoot(p, "home-private-copies-offer", "the one offer of private copies: how many projects exist only on this computer (D132)", async (q) => { await q.ev(`window.apad.withInfo({backupOffer:3}); 0`); await q.waitFor(`/exist only on this computer/.test(document.getElementById('topnote').textContent)`, 5000); });
+  await p.ev(`window.apad.withInfo({backupOffer:0}); 0`);
+  { const held = (on: boolean) => `(()=>{const p=${J(P("website"))};window.apad.setCopy(p,${on ? `{path:p,state:'found',needs:true,why:'The history holds what looks like a key.'}` : "null"});window.apad.withInfo({backupDone:${on ? `{copied:2,held:[{name:'website',path:p}]}` : "null"}});return 1})()`;
+    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/now have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
+    const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
+    if (sizes.length) { await shoot(p, "rail-private-copy-tag", "phone: the sidebar with the tag \"not backed up\" on that project", async (q) => { await q.ev(held(true)); await q.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); document.querySelector('.copy-due').scrollIntoView({block:'center'}); 1`); }); await p.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click()`); }
+    sizes.splice(0, sizes.length, ...wide); await p.ev(held(false)); }
   if (sizes.some(([n]) => n === "phone")) { const keep = sizes.splice(0); sizes.push(...keep.filter(([n]) => n === "phone"));
     await shoot(p, "rail-open", "phone: the sidebar opened from ☰", async (pg) => { await pg.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click()`); });
     sizes.splice(0, sizes.length, ...keep); }

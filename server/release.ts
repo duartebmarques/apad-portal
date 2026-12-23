@@ -124,6 +124,8 @@ export function auth(settingsToken: string, gh: string[] | null = Bun.which("gh"
     return put(r.exitCode === 0 && /^[A-Za-z0-9_]{20,255}$/.test(t) ? { token: t, from: "gh" } : null);
   } catch { return put(null); }
 }
+/** The GitHub CLI was signed in or out just now: ask it again. */
+export const forgetSignIn = () => ghCache.clear();
 const ghCache = new Map<string, { at: number; auth: Auth | null }>();
 
 // ---------------- talking to GitHub ----------------

@@ -1192,6 +1192,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
+  await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)

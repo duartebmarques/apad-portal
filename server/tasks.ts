@@ -22,7 +22,7 @@ export const TASKS: Task[] = [
   { id: "claude-login", title: "Sign in to Claude", description: "Claude Code's own sign-in: a browser page asks you to confirm.", action: "Sign in", argv: (c) => [...c.command, "auth", "login"] },
   { id: "setup-token", title: "Create a portable sign-in token", description: "Opens Claude's sign-in page in your browser; the session then shows a token valid for one year. Copy it into Sign-in & secrets.", action: "Create the token",
     argv: (c) => [...c.command, "setup-token"] },
-  { id: "gh-login", title: "Sign in to GitHub", description: "Optional: only needed to publish projects to GitHub from a session.", action: "Sign in to GitHub", argv: () => ["gh", "auth", "login"] },
+  { id: "gh-login", title: "Sign in to GitHub", description: "Needed for private copies of your projects and your private notes on GitHub, and to publish projects from a session.", action: "Sign in to GitHub", argv: () => ["gh", "auth", "login"] },
   { id: "playbook-fetch", title: "Download the playbook", description: "Downloads the playbook that belongs to this APAD.", action: "Download it", argv: apad("playbook", "fetch") },
   { id: "doctor", title: "Health check (full report)", description: "The same checks as the Health list, with every detail, as text you can copy.", action: "Show the report", argv: apad("doctor") },
   // D77: both systems' runtime is filled in by itself; this is the "now" button of its Health line
