@@ -144,7 +144,7 @@ const inProject = (c: Ctx): GitCtx => ({ git: c.git, pre: guardOf(c, projectDir(
 const writeIfMissing = (f: string, text: string, made: string[], name: string) => { if (!existsSync(f)) { writeFileSync(f, text); made.push(name); } };
 
 // ---------------- the repository ----------------
-export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null }
+export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null; /** GitHub's branches as it named them at this contact: `p/<id>` → commit; none = not asked, or no answer */ heads?: Record<string, string> }
   | { ok: false; kind: "clone"; why: string; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string }
   | { ok: false; kind: "none" | "local" | "refused" | "account"; why: string; status?: number };
 /** Files for the repository's `main` (null = removed), and the commit's words. Asked again when another device was faster. */
@@ -184,18 +184,26 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
       if (!why) { for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"], ["core.symlinks", "false"]]) runGit(c, part, ["config", k, v]); try { renameRetry(part, reg); fresh = true; } catch (e) { why = (e as Error).message; } }
       if (why) { rmSync(part, { recursive: true, force: true }); return { ok: false, kind: "clone", why, found, a, repo, full, url }; }
     }
-    return { ok: true, found, a, repo, full, url, reg, sent: await writeMain(m, reg, a, repo, fresh, o) };
+    return { ok: true, found, a, repo, full, url, reg, ...(await writeMain(m, reg, a, repo, fresh, o)) };
   } finally { lock.release(); }
 }
 const MAIN = "refs/remotes/origin/main";
 const json = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
 const addressesOf = (s: string): string[] => { const x = json(s)?.addresses; return Array.isArray(x) ? x.filter((v) => typeof v === "string") : []; };
 export const projectEntry = (addresses: string[]) => JSON.stringify({ addresses: [...new Set(addresses)].sort() }, null, 1) + "\n";
-async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register }): Promise<{ ok: boolean; why: string } | null> {
-  const g = (...x: string[]) => runGit(c, reg, x), rev = (r: string) => g("rev-parse", "--verify", "--quiet", r).out.trim();
+async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register }): Promise<{ sent: { ok: boolean; why: string } | null; heads?: Record<string, string> }> {
+  const g = (...x: string[]) => runGit(c, reg, x), rev = (r: string) => g("rev-parse", "--verify", "--quiet", r).out.trim(); let heads: Record<string, string> | undefined;
+  const end = (sent: { ok: boolean; why: string } | null) => ({ sent, ...(heads ? { heads } : {}) }), refs = (): Record<string, string> => Object.fromEntries(g("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/remotes/origin/").out.split(/\r?\n/).filter(Boolean).map((l) => l.split(" ") as [string, string]));
   for (let round = 1; ; round++) {
-    if (!fresh || round > 1) await runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token }); // no answer: on with what is known here; the sending then says why
-    const there = rev(MAIN), mine = rev("refs/heads/main");
+    const load = () => runGitNet(c, reg, ["fetch", "-q", "origin"], { token: a.token }); // no answer: on with what is known here; the sending then says why
+    if (round > 1) await load();
+    let at = refs();
+    if (!fresh && round === 1) { // GitHub is asked once which commit each branch is at; downloaded only when one of them is not here yet
+      const ls = await runGitNet(c, reg, ["ls-remote", "--heads", "origin"], { token: a.token });
+      if (ls.code === 0) heads = Object.fromEntries(ls.out.split(/\r?\n/).flatMap((l) => { const m = l.match(/^([0-9a-f]{40,64})\trefs\/heads\/(main|p\/\S+)$/); return m ? [[m[2], m[1]]] : []; }));
+      if (heads && Object.entries(heads).some(([b, id]) => at[`refs/remotes/origin/${b}`] !== id)) { await load(); if (at[MAIN] !== heads.main) at = refs(); }
+    }
+    const there = at[MAIN] ?? "", mine = at["refs/heads/main"] ?? "";
     // registrations recorded here and never sent (a refused push, also an older APAD's): written again on GitHub's version
     const kept: Record<string, string> = {}; let base = "";
     if (there && mine && mine !== there && g("merge-base", "--is-ancestor", mine, there).code !== 0) {
@@ -203,7 +211,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
       for (const p of g(...(base ? ["diff", "--name-only", "-z", "--diff-filter=AM", base, mine] : ["ls-tree", "-r", "--name-only", "-z", mine])).out.split("\0")) if (/^projects\/[^/]+\.json$/.test(p) || p === deviceFile(deviceId())) kept[p] = g("show", `${mine}:${p}`).out;
     }
     g("symbolic-ref", "HEAD", "refs/heads/main");
-    if (there) { const r = g("reset", "-q", "--hard", MAIN); if (r.code !== 0) return { ok: false, why: r.why }; }
+    if (there) { const r = g("reset", "-q", "--hard", there); if (r.code !== 0) return end({ ok: false, why: r.why }); }
     const names = new Set<string>(), put = (files: Record<string, string | null>) => {
       for (const [rel, text] of Object.entries(files)) {
         const p = join(reg, ...rel.split("/"));
@@ -219,15 +227,15 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
     const r = o.register?.(reg);
     put({ [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n", ...(r?.files ?? {}) });
     // all in one call, also those whose text was there already: a run that was cut off may have written one and not taken it in
-    { const ad = runGit(c, reg, ["update-index", "--add", "-z", "--stdin"], { input: [...names].join("\0") + "\0" }); if (ad.code !== 0) return { ok: false, why: ad.why }; }
+    { const ad = runGit(c, reg, ["update-index", "--add", "-z", "--stdin"], { input: [...names].join("\0") + "\0" }); if (ad.code !== 0) return end({ ok: false, why: ad.why }); }
     if (g("diff", "--cached", "--quiet").code !== 0) {
       const cm = runGit(c, reg, ["commit", "-q", "-m", r?.message ?? "notes: marker"], { env: o.device ? author(o.device) : author(me(c).name, me(c).email) });
-      if (cm.code !== 0) return { ok: false, why: cm.why };
+      if (cm.code !== 0) return end({ ok: false, why: cm.why });
     }
-    const head = rev("HEAD"); if (!head || head === there) return null;
+    const head = rev("HEAD"); if (!head || head === there) return end(null);
     const pu = await runGitNet(c, reg, ["push", "-q", "origin", "HEAD:refs/heads/main"], { token: a.token });
-    if (pu.code === 0) return { ok: true, why: "" };
-    if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return { ok: false, why: pu.why };
+    if (pu.code === 0) return end({ ok: true, why: "" });
+    if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return end({ ok: false, why: pu.why });
   }
 }
 
@@ -257,7 +265,7 @@ export interface Registered { id: string; address: string; fixed: boolean }
 /** The start of a round: what GitHub's `main` says now, this device seen today, and the addresses of the projects that
  *  sync. Never makes a repository. A device that is not listed any more is listed again, by `name`. A project whose
  *  address `main` has under another id (another device knew it before its address changed) gets no second entry. */
-export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: Registered[]; day?: string }): Promise<{ ok: true; repo: string; sent: boolean } | { ok: false; trouble: Trouble }> {
+export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: Registered[]; day?: string }): Promise<{ ok: true; repo: string; sent: boolean; /** project id → the commit of its notes on GitHub, as of now */ tips?: Record<string, string> } | { ok: false; trouble: Trouble }> {
   const e = await ensureRepo({ ...c, create: false }, { register: (reg) => {
     const list = readDevices(reg), id = deviceId(), day = o.day ?? today(), prev = list.find((d) => d.id === id), was = prev ? (o.was ?? []).filter((w) => w && w !== prev.name && !prev.was.includes(w)) : [];
     const e = prev ? { entry: { ...prev, system: thisSystem(), seen: prev.seen > day ? prev.seen : day, was: [...prev.was, ...was] } } : entryFor(list, { id, system: thisSystem(), day }, { name: o.name, was: o.was }); // its own name stands, also where two devices chose the same one apart
@@ -268,7 +276,7 @@ export async function openRound(c: Ctx, o: { name: string; was?: string[]; proje
   } });
   if (!e.ok) return { ok: false, trouble: notReached(e) };
   if (e.sent?.ok === false && troubleKind(undefined, e.sent.why) !== "offline") return { ok: false, trouble: { kind: troubleKind(undefined, e.sent.why), text: e.sent.why } };
-  return { ok: true, repo: e.full, sent: e.sent?.ok !== false };
+  return { ok: true, repo: e.full, sent: e.sent?.ok !== false, ...(e.heads ? { tips: Object.fromEntries(Object.entries(e.heads).flatMap(([b, id]) => (b.startsWith("p/") ? [[b.slice(2), id]] : []))) } : {}) };
 }
 /** Take a device that is no longer used off the list: its notes and versions stay. Not this one. */
 export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devices: Device[] } | { ok: false; why: string; trouble?: Trouble }> {
@@ -518,25 +526,33 @@ export function status(c: Ctx): { ok: boolean; lines: string[]; plan?: Plan } {
 }
 
 // ---------------- sync ----------------
-type Net = { a: Auth; url: string };
-/** The last commit here with its files' tree, and GitHub's commit as last fetched ("" = none). */
-type Refs = { head: string; tree: string; remote: string };
+type Net = { a: Auth; url: string; /** GitHub's commit as it was named at the round's start */ tip?: string };
+/** The last commit here with its files' tree, and GitHub's commit as last fetched ("" = none). `read`: git read them, so they are there. */
+type Refs = { head: string; tree: string; remote: string; read?: true };
 function refsOf(m: GitCtx, M: string, branch: string): Refs {
   const mine = `refs/heads/${branch}`, theirs = `refs/remotes/origin/${branch}`, r = runGit(m, M, ["for-each-ref", "--format=%(HEAD) %(refname) %(objectname) %(tree)", mine, theirs]);
   const l = r.code === 0 ? r.out.split(/\r?\n/).flatMap((x) => { const y = x.match(/^([* ]) (\S+) ([0-9a-f]{40,64}) ([0-9a-f]*)$/); return y ? [{ now: y[1] === "*", ref: y[2], id: y[3], tree: y[4] }] : []; }) : [], h = l.find((x) => x.now && x.ref === mine);
-  if (h?.tree) return { head: h.id, tree: h.tree, remote: l.find((x) => x.ref === theirs)?.id ?? "" };
+  if (h?.tree) return { head: h.id, tree: h.tree, remote: l.find((x) => x.ref === theirs)?.id ?? "", read: true };
   const rev = (x: string) => runGit(m, M, ["rev-parse", "--verify", "--quiet", x]).out.trim(), head = rev("HEAD"); // no commit yet, or not on that branch: one by one
   return { head, tree: head ? rev(`${head}^{tree}`) : "", remote: rev(theirs) };
 }
-/** This project's branch as GitHub has it now, fetched: R = its commit ("" = none there yet); `at` = how both stand after it. */
+/** This project's branch as GitHub has it now, fetched. `n.tip`, what it was at the round's start:
+ *  where this folder has that commit already, nothing is asked. What another device sent since is not lost: git refuses to
+ *  send over it, and the next round receives it. R = its commit ("" = none there yet); `at` = how both stand after it. */
 async function reach(c: Ctx, m: GitCtx, M: string, branch: string, n: Net): Promise<{ R: string; at?: Refs } | { why: string; kind: Trouble["kind"] }> {
   const risk = await netRisk(M, undefined, undefined, guardOf(c, M)); // the folder's own settings could send the notes elsewhere: no network call in it
   if (risk) return { why: `the notes folder has a git setting APAD does not follow: ${risk}`, kind: "git" };
+  const load = () => runGitNet(m, M, ["fetch", "-q", n.url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { token: n.a.token });
+  if (n.tip) {
+    const last = read(join(M, ".git", "refs", "remotes", "origin", ...branch.split("/"))).trim(); // another commit in git's own file: certainly not that one; else git says
+    if (!last || last === n.tip) { const at = refsOf(m, M, branch); if (at.read && at.remote === n.tip) return { R: n.tip, at }; }
+    if ((await load()).code === 0) { const at = refsOf(m, M, branch); return { R: at.remote, at }; } // else asked in full: it may be gone since
+  }
   // by its address, never by the name `origin`: what was asked to be private is what is written to
   const ls = await runGitNet(m, M, ["ls-remote", "--heads", n.url, `refs/heads/${branch}`], { token: n.a.token });
   if (ls.code !== 0) return { why: `GitHub could not be reached: ${ls.why}`, kind: ls.code === 127 ? "git" : troubleKind(undefined, ls.err + ls.why) };
   if (!ls.out.trim()) return { R: "" };
-  const fe = await runGitNet(m, M, ["fetch", "-q", n.url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { token: n.a.token });
+  const fe = await load();
   if (fe.code !== 0) return { why: `the notes on GitHub could not be downloaded (${fe.why})`, kind: troubleKind(undefined, fe.err + fe.why) };
   const at = refsOf(m, M, branch); return { R: at.remote, at };
 }
@@ -602,8 +618,9 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
     return f(m, M, branch, full);
   });
 }
-/** `repo`: the repository private notes are on for; a folder set to another one is not sent. */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): Promise<Result> {
+/** `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
+ *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). */
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
@@ -618,7 +635,7 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string } = {}): 
       else if (!pv.private) { say(`notes: ${full} is no longer private, so nothing was sent. Make it private again on GitHub, then sync.`); return done(false, { trouble: { kind: "public", text: `${full} is no longer private` } }); }
       else {
         url = remoteUrl(ow, nm);
-        const n = await reach(c, m, M, branch, { a, url });
+        const n = await reach(c, m, M, branch, { a, url, ...(o.repo ? { tip: o.tip } : {}) });
         if ("why" in n) not(n.why, n.kind); else ({ R, at } = n);
       }
     }

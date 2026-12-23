@@ -245,7 +245,7 @@ export class NotesPortal {
       for (const { p, id } of yes()) {
         if (!live()) return;
         if (!this.judged(p)?.yes) continue; // stopped since
-        const r = await inFolder(p.path, { do: "sync", local, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
+        const r = await inFolder(p.path, { do: "sync", local, tip: sameRepo(open.repo, this.s.repo) ? open.tips?.[id] : undefined, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
         if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `the last sync did not work (${r.failed})` }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub

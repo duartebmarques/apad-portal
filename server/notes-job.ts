@@ -19,7 +19,7 @@ export interface Main { devices: Device[]; /** project id → its addresses */ p
 export interface Folder { path: string; id: string; repo: string; address: string }
 export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean; /** what `main` says too */ main: boolean; authors?: Main["authors"] }
   | { do: "open"; name: string; was: string[]; projects: Registered[]; owner: string; /** the last answer's: a commit's history never changes, so a branch still at that commit is not read again */ authors?: Main["authors"] }
-  | ({ do: "sync"; local: boolean } & Folder)
+  | ({ do: "sync"; local: boolean; /** GitHub's commit of it, from the round's `open` */ tip?: string } & Folder)
   | { do: "attach"; path: string; id: string; repo: string; start: boolean } | { do: "stop"; path: string }
   | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean; owner?: string; authors?: Main["authors"] } | { do: "remove"; id: string; owner: string; authors?: Main["authors"] };
 
