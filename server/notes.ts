@@ -582,10 +582,11 @@ function listedDirs(m: GitCtx, M: string, files: string[]): Set<string> | string
       const to = join(at, ...d.split("/")), list = join(M, ...d.split("/"), ".gitignore"); mkdirSync(to, { recursive: true });
       let is = false; try { is = lstatSync(list).isFile(); } catch {} if (is) writeFileSync(join(to, ".gitignore"), readFileSync(list)); // git reads no list that is a link
     }
-    r = runGit({ ...m, pre: [...(m.pre ?? []), `--work-tree=${at}`] }, at, ["check-ignore", "--no-index", "-v", "-z", "--stdin"], { input: dirs.map((d) => `${d}\0`).join("") });
+    r = runGit({ ...m, pre: [...(m.pre ?? []), `--work-tree=${at}`] }, at, ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"], { input: dirs.map((d) => `${d}\0`).join("") });
   } catch (e) { return (e as Error).message; } finally { try { rmSync(at, { recursive: true, force: true }); } catch {} }
   const v = r.out.split("\0"); if (r.code !== 0 && r.code !== 1) return r.why;
-  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3]); // the list, its line's number, the line, the folder
+  if (v.length !== dirs.length * 4 + 1) return `git check-ignore ended with code ${r.code} before it had answered for every folder`; // -n: it answers for a folder that is not listed too. A git ended from outside on Windows can have code 1
+  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3]); // the list, its line's number, the line, the folder; the first three empty = not listed
   return out;
 }
 /** The id git gives an object with this content. */

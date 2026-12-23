@@ -506,6 +506,16 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     }
     check(`a link in the place of one of APAD's own files (README.md, .gitignore, .gitattributes) at the first contact, with notes recorded before or not (${ran} ways): nothing is written through it, it is left out and named, and the notes sync`, ran >= 2 && !wrong.length, wrong.join(" || "));
   }
+  { // the git that is asked which folders are listed is ended, or ends without a full answer: that is no answer, never "none is listed"
+    const wrong: string[] = [], { x, X, id } = two("untold"), at_ = (f: string) => join(X, f); put(X, { "a.md": "a\n", "s/in.md": "in\n", "s/two.md": "two\n", "t/x.md": "x\n" }); await N.init(x, at(id)); await N.sync(x);
+    put(X, { ".gitignore": `${N.IGNORE}s/\n`, "a.md": "a2\n", "s/in.md": "changed\n" }); rmSync(at_("s/two.md")); const t = tip(id), look = () => N.lookAt(x, join(base, "untold-look.git"));
+    for (const [n, how] of [["killed", `process.kill(process.pid, "SIGKILL"); await Bun.sleep(3600_000);`], ["ended", `process.kill(process.pid, "SIGTERM"); await Bun.sleep(3600_000);`], ["silent", `process.exit(1);`], ["empty", `process.exit(0);`]]) {
+      const git = gitThat(`untold-${n}`, `if (a.includes("check-ignore")) { ${how} }`), r: any = await N.sync({ ...x, git }); if (!(!r.ok && r.state === "waiting" && r.trouble?.kind === "git" && /git check-ignore/.test(r.trouble.text) && /nothing was sent/.test(all(r)) && tip(id) === t && G(X, "rev-parse", "HEAD").out === t)) wrong.push(`${n}: ${tip(id) === t} ${s(r)}`);
+    }
+    const r: any = await N.sync(x); if (!(r.state === "synced" && there(id, "a.md") === "a2" && there(id, "s/in.md") === "in" && there(id, "s/two.md") === "two" && look().left.length === 2)) wrong.push(`then: ${s(r)}`);
+    { const git = gitThat("untold-mb", `if (a.includes("merge-tree")) { process.kill(process.pid, "SIGKILL"); await Bun.sleep(3600_000); }`), y = dev("untold-pocket"), Y = mountOf(y); await N.init(y, at(id)); put(Y, { "p.md": "p\n" }); await N.sync(y); put(X, { "d.md": "d\n" }); const q: any = await N.sync({ ...x, git }); if (q.ok || q.trouble?.kind !== "git" || q.both.length || !/ended by SIGKILL|ended with code/.test(all(q))) wrong.push(`the merge: ${s(q)}`); }
+    check("a git that is killed, ended or stops half-way while it is asked which folders of sent notes are listed has not told: nothing is recorded or sent, and the sync says so; the next one sends the rest and nothing of the listed folder", !wrong.length, wrong.join(" || "));
+  }
   { // names that are not UTF-8 text (Linux allows them; only a git used by hand can have recorded one)
     const { x, X, id } = two("bytes"), odd = (i: number) => Buffer.concat([Buffer.from(join(X, "n")), Buffer.of(i), Buffer.from(".md")]), names = () => Bun.spawnSync(["git", "-C", NB, "ls-tree", "-r", "-z", "--name-only", `p/${id}`], { stdout: "pipe", windowsHide: true } as any).stdout!.toString("latin1").split("\0").filter((f) => /^n/.test(f)).sort(), L = (f: string) => Buffer.from(f).toString("latin1"), like = "n\ufffd.md"; // how both are shown
     let can = false; try { writeFileSync(odd(0xff), "odd\n"); can = existsSync(odd(0xff)) && !existsSync(join(X, like)); } catch {}
