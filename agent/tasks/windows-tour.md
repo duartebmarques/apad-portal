@@ -17,3 +17,5 @@ Step: rebase the branch on main; read the failing run's output and pictures; rep
 Base: 9ee719e
 Report: agent/private/review/windows-tour-backend.md
 Log:
+- cause, proven: the tour's stand-in Claude Code named a fixed conversation id in its status line; on hosted Windows that line came after the sample state had marked the launch id as connected, the server followed the new id and dropped the link. Shown by the failure text on hosted Windows (the server and Claude Code's list name different ids) and by the same failure on Linux with the status line delayed; with the fix that delay passes. No product defect: the real Claude Code reports the id it was started with (inferred, not run here).
+- the fix: the stand-in reports the id it was started with; no wait, retry or state changed.

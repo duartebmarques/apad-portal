@@ -1,6 +1,6 @@
 name: pr
 # Runs by itself on every pull request and every push to main: the leak guard over the tracked files and the new
-# commits (Linux), then the selftest on Linux and Windows, and the ui-tour's coverage check (Linux). Read-only token, no secrets, never pull_request_target;
+# commits (Linux), then the selftest on Linux and Windows, the ui-tour's coverage check (Linux) and the ui-tour on Windows. Read-only token, no secrets, never pull_request_target;
 # nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
 # leak.yml stay started by hand.
 on:
@@ -212,7 +212,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   windows-suites:
-    name: windows ${{ matrix.suite }} (${{ matrix.os }})
+    name: windows ${{ matrix.suite }} (${{ matrix.os }}${{ matrix.size && format(', {0}', matrix.size) }})
     strategy:
       fail-fast: false
       matrix:
@@ -220,6 +220,9 @@ jobs:
         os: [windows-2022]
         include: # the console of Windows 11 24H2 (build 26100) treats keys differently from build 20348
           - { suite: ui-check, os: windows-2025 }
+          # the screens as Windows draws them, a size per machine
+          - { suite: ui-tour, os: windows-2022, size: desktop }
+          - { suite: ui-tour, os: windows-2022, size: phone }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -240,13 +243,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\logs" | Out-Null
-          bun "tools/${{ matrix.suite }}.ts" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\${{ matrix.suite }}.log"
+          $more = @(); if ("${{ matrix.size }}") { $more = "--only", "${{ matrix.size }}", "--out", "$env:RUNNER_TEMP\tour" }
+          bun "tools/${{ matrix.suite }}.ts" @more 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\${{ matrix.suite }}.log"
           exit $LASTEXITCODE
       - name: its log (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: pr-windows-${{ matrix.suite }}-${{ matrix.os }}
+          name: pr-windows-${{ matrix.suite }}-${{ matrix.os }}${{ matrix.size && format('-{0}', matrix.size) }}
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7

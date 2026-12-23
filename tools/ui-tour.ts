@@ -53,8 +53,10 @@ if (a.includes("--version")) { console.log("2.1.328 (Claude Code)"); process.exi
 if (a[0] === "--help") { console.log("Options:\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --remote-control [name]\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\nCommands:\\n  setup-token\\n  auth\\n"); process.exit(0); }
 if (a[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exit(0); }
 if (a[0] === "-p") { const t = require("node:fs").readFileSync(${JSON.stringify(scen)}, "utf8"); console.log(JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0, result: t })); process.exit(0); }
+// the conversation it was started with, as Claude Code reports it: an id of its own here would change the session's id whenever the status line comes
+const given = (o) => { const i = a.indexOf(o), v = i >= 0 ? a[i + 1] : undefined; return v && !v.startsWith("-") ? v : null; };
 { const i = a.indexOf("--settings"); const c = i >= 0 ? JSON.parse(a[i + 1]).statusLine?.command : null; // the session's status line → the strip's session numbers
-  if (c) Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", c] : ["sh", "-c", c], { stdin: new TextEncoder().encode(JSON.stringify({ session_id: "00000000-0000-4000-8000-000000000001", model: { display_name: "Opus" }, context_window: { used_percentage: 23 }, cost: { total_cost_usd: 1.84 } })), stdout: "ignore" }); }
+  if (c) Bun.spawnSync(process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", c] : ["sh", "-c", c], { stdin: new TextEncoder().encode(JSON.stringify({ session_id: given("--session-id") ?? given("--resume") ?? "00000000-0000-4000-8000-000000000001", model: { display_name: "Opus" }, context_window: { used_percentage: 23 }, cost: { total_cost_usd: 1.84 } })), stdout: "ignore" }); }
 // like Claude Code: redrawn for the terminal's width whenever it changes (box fitted, text wrapped at word boundaries)
 const wrap = (t, w, ind) => { const out = []; let l = ""; for (const x of t.split(" ")) { if (l && (l + " " + x).length > w) { out.push(l); l = ind + x; } else l = l ? l + " " + x : x; } out.push(l); return out; };
 let lastCols = 0;
@@ -92,6 +94,15 @@ async function startServer(state: string, more: Record<string, string> = {}, con
   return { proc, base, token, api, url: `${base}/?token=${encodeURIComponent(token)}` };
 }
 const stop = async (s: { proc: Bun.Subprocess; api: (p: string, o?: RequestInit) => Promise<any> }) => { try { await s.api("/api/stop", { method: "POST" }); } catch {} await Promise.race([s.proc.exited, Bun.sleep(6000)]); s.proc.kill("SIGKILL"); };
+
+/** The open session's Remote Control chip is lit; else a failure that says what the page shows, what the server says of the
+ *  session, and which conversation Claude Code's own list (`<login folder>/sessions`) names as connected. */
+async function chipLit(p: Page, s: { api: (p: string) => Promise<any> }, id: string, loginDir: string) {
+  if (await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`)) return;
+  const page = await p.ev(`(()=>{const c=document.getElementById('rc-chip');return JSON.stringify({hidden:c.hidden,class:c.className,title:c.title,session:document.getElementById('placeholder').hidden})})()`);
+  const x = (await s.api("/api/sessions")).sessions.find((y: any) => y.id === id), file = join(loginDir, "sessions", "4242.json");
+  throw new Error(`the Remote Control chip did not light up; the page: ${page}; the server: ${JSON.stringify(x && { state: x.state, claudeSessionId: x.claudeSessionId, rc: x.rc })}; Claude Code's list: ${existsSync(file) ? readFileSync(file, "utf8") : "no file"}`);
+}
 
 const notes: string[] = [], overflow: string[] = [];
 let cov: { missing: CovEntry[]; text: string } | null = null;
@@ -483,7 +494,7 @@ async function healthyTour() {
     must(await until(async () => (await now())?.canResume), `the closed ${name} session cannot be resumed`);
   }
   const live = (await s.api("/api/sessions", { method: "POST", body: J({ path: P("garden-planner"), label: "days until harvest", cols: 100, rows: 30 }) })).session;
-  // Remote Control connected, in Claude Code's own list; the session's id is the one its status line gives, which comes a moment after the start
+  // Remote Control connected, in Claude Code's own list, under the id the session was started with
   must(await until(async () => { const x = (await list()).find((y) => y.id === live.id); if (x?.claudeSessionId) writeFileSync(join(hCfgDir, "sessions", "4242.json"), J({ pid: 4242, sessionId: x.claudeSessionId, bridgeSessionId: "session_01Healthy" })); return x?.rc?.link; }, 0, 500), "Remote Control is not connected");
   // Health: the server's own answer; only the rows about the computer the tour runs on may differ, and they are shown as fine
   const h = await s.api("/api/health"), bad = (h.results as any[]).filter((r) => r.ok !== true && !COMPUTER_ROWS.includes(r.name));
@@ -506,7 +517,7 @@ async function healthyTour() {
   await shot("healthy-home", "a healthy day, no session open: one running, two to resume; no notice (the phone size is a front page picture)");
   await shot("healthy-health", "APAD menu → Health with every check passed", menuAt("health"), PAGES);
   await p.ev(closeAll); await p.ev(`window.apad.attachId(${J(live.id)}); 0`);
-  must(await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`), "the Remote Control chip did not light up");
+  await chipLit(p, s, live.id, hCfgDir);
   await shot("healthy-session", "a healthy day, the running session open with a short invented conversation (the desktop size is a front page picture)", async (pg) => { must(await until(async () => /for shortcuts/.test(await pg.term())), "the conversation is not in the terminal"); });
   await p.close(); await stop(s);
   if (!pictures) return;
@@ -559,7 +570,7 @@ async function fullTour() {
   { const pl = await b0.page(s.base + "/", COVERAGE_INIT + "try{localStorage.removeItem('apad.token')}catch(e){}"); await pl.waitFor(`document.body && document.body.classList.contains('locked') && !!document.getElementById('login-token') && document.getElementById('login-token').getClientRects().length > 0`, 10000);
     await shoot(pl, "login", "the page opened without its login link (another device): it asks for the password or login link"); await pl.close(); }
   mkdirSync(join(cfgDir, "sessions"), { recursive: true }); const liveNow = (await s.api("/api/sessions")).sessions.find((x: any) => x.id === live.id); writeFileSync(join(cfgDir, "sessions", "4242.json"), JSON.stringify({ pid: 4242, sessionId: liveNow?.claudeSessionId ?? live.claudeSessionId, bridgeSessionId: "session_01TourSample" }));
-  if (!(await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`, 12000))) throw new Error("the Remote Control chip did not light up");
+  await chipLit(p, s, live.id, cfgDir);
   await shoot(p, "session-rc-connected", "the same session once Remote Control is connected: the chip lit, a tap opens the session's claude.ai page (D95)");
   // D97: a second session of this APAD in the same project, and a Claude Code session on this computer that APAD did not start
   writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: P("apad"), kind: "interactive", sessionId: "terminal-one", startedAt: Date.now() - 50 * 60e3, status: "busy" }));
