@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { cutoffNote } from "./cutoff";
 import { hookFault, hookTestFault } from "./hookfault";
+import { markTurn } from "./turnmark";
 
 const EVENTS = ["PostToolUse", "UserPromptSubmit"];
 const say = (event: string, text: string): never => {
@@ -19,9 +20,10 @@ const [id = "", event = ""] = process.argv.slice(2);
 const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
 const usageDir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
 try {
-  try { await new Response(Bun.stdin.stream()).arrayBuffer(); } catch {} // the hook's JSON: not needed, read so the writer never blocks
+  let input = ""; try { input = await new Response(Bun.stdin.stream()).text(); } catch {} // the hook's JSON
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say(event, "");
   hookTestFault();
+  if (EVENTS.includes(event)) markTurn(usageDir, id, event, input); // D131: the session works
   let account: unknown = null;
   try { account = JSON.parse(readFileSync(join(dirname(usageDir), "usage-account.json"), "utf8")); } catch { say(event, ""); }
   say(event, cutoffNote(account, usageDir, id));

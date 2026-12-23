@@ -83,7 +83,8 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { transcriptPath } from "./projects";
-import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, type UsageStore } from "./usage";
+import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, type UsageStore } from "./usage";
+import { TURN_EVENTS, type Turn } from "./turnmark";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -239,6 +240,9 @@ export class Session {
 
   /** someone typed into it or dismissed it (then a quick exit is theirs, not a refused option) */
   typed = false;
+  /** D131: what it is doing, by its hooks; null = not known (an older Claude Code, a task, nothing asked yet) */
+  turn: Turn | null = null;
+  turns = false; // its hooks tell it
   /** APAD ended it (closed by the user, dismissed, server stop): its end is never a fault (D123 G6; ConPTY reports a kill as exit 1) */
   private killed = false;
   constructor(meta: Meta, private mgr: SessionManager, cols = 120, rows = 32) {
@@ -246,7 +250,7 @@ export class Session {
   }
 
   spawn(argv: string[], cfg: Config) {
-    this.argv = argv;
+    this.argv = argv; this.turns = argv.some((a) => a.includes("turnhook.ts")); // D131
     this.spare = ResizeSpare.for(argv);
     this.proc = Bun.spawn(argv, {
       cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
@@ -433,6 +437,9 @@ export class Session {
     this.typed = true;
     if (typeof data === "string" ? data.includes("\r") : data.includes(13)) this.lastEnterAt = Date.now();
     this.write(this.spare.typed(data));
+    // D131: an answered permission says nothing until its tool ends, which can take minutes, so the key that answers it does (Esc has its hook).
+    // Questions may have several steps: they end with their tool.
+    if (this.turn?.s === "ask" && this.turn.what !== "question" && /^[\r1-9]$/.test(typeof data === "string" ? data : Buffer.from(data).toString("latin1"))) { this.turn = { s: "work", at: Date.now() }; this.mgr.told(); }
   }
 
   /** every size change of the terminal goes through here */
@@ -520,6 +527,7 @@ export class Session {
     return { id: m.id, name: this.name, path: m.path, label: m.label, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
+      turn: this.running && this.turn ? { s: this.turn.s, at: this.turn.at, what: this.turn.what ?? null } : null,
       canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
@@ -622,10 +630,14 @@ export class SessionManager {
   /** Persist + notify (coalesced). */
   changed() {
     this.save();
-    if (this.changeTimer) return;
-    this.changeTimer = setTimeout(() => { this.changeTimer = null; this.onChange(); }, 30);
+    this.told();
   }
 
+  /** Tells the pages; nothing to store. */
+  told() { this.changeTimer ??= setTimeout(() => { this.changeTimer = null; this.onChange(); }, 30); }
+
+  /** D131: the installed Claude Code knows every hook event the state needs (set from the probe). */
+  turnsKnown = false;
   /** R12: what the installed Claude Code supports (set from the probe); all true until known. */
   caps: Record<string, boolean> = {};
   rejectsFlags = false;
@@ -729,6 +741,8 @@ export class SessionManager {
       ...(cutPost ? [{ matcher: "*", hooks: [{ type: "command", command: cutPost, timeout: 10 }] }] : [])];
     const h: Record<string, unknown> = { ...(done ? { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } : {}),
       ...(post.length ? { PostToolUse: post } : {}), ...(cutPrompt ? { UserPromptSubmit: [{ hooks: [{ type: "command", command: cutPrompt, timeout: 10 }] }] } : {}) };
+    // D131: waiting for an answer, stopped by the user or by an error (events an older Claude Code would warn about are left out)
+    if (this.turnsKnown) for (const [ev, matcher] of TURN_EVENTS) { const c = turnHookCommand(this.usage.file(meta.id), ev); if (c) h[ev] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: c, timeout: 10 }] }]; }
     const hooks = Object.keys(h).length ? { hooks: h } : {};
     return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { deny } });
   }
@@ -1012,6 +1026,17 @@ export class SessionManager {
     const out: { id: string; at: number }[] = [];
     for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at }); }
     return out;
+  }
+
+  /** D131: takes over what the sessions' hooks said last; the pages are told only when a state changed. */
+  pollTurns() {
+    let any = false;
+    for (const s of this.sessions.values()) {
+      if (!s.running || !s.turns) continue;
+      const t = this.usage.turn(s.id); if (!t || t.at <= (s.turn?.at ?? 0)) continue;
+      any ||= t.s !== s.turn?.s || t.what !== s.turn?.what || t.s === "done"; s.turn = t;
+    }
+    if (any) this.told();
   }
 
   /** Learn Claude's session id / transcript from the status-line capture. */

@@ -85,7 +85,7 @@ async function startServer() {
   // D95's one-time note has its own check (the migration server); here it would appear mid-test and resize the terminal
   mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
   const s = await startTestServer({ config: cfg, state, onLog: srvLog,
-    env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
+    env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_TEST_TURNS: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
   return { proc: s.proc, base: s.base, token: s.token };
 }
 const stopServer = async (s: { proc: Bun.Subprocess }) => { s.proc.kill("SIGTERM"); await Promise.race([s.proc.exited, Bun.sleep(6000)]); s.proc.kill("SIGKILL"); };
@@ -975,6 +975,38 @@ echo HELPER-STANDIN; exec cat > /dev/null
   check("Settings: done sound shows Yes by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
       dsRow?.v === "" && dsRow.shown === "Yes" && /finishes/.test(dsRow.label) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,
       JSON.stringify({ dsRow, same, got: { n: got.n, peak: got.peak }, live: !!live, p0, playedOn, dsSaved, pOff, dsBack, ctx: await p1.ev(`(()=>{try{return typeof AudioContext}catch(e){return String(e)}})()`) }));
+  }
+  // D131: what a session is doing, by the mark its hooks write: the row's word, the tab's title, a notification (a stand-in
+  // for the browser's own) only while the user is elsewhere, and a finished turn that counts until its session was seen
+  { const live = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.find((x: any) => x.state === "live" && x.mode !== "task");
+    const mark = (m: Record<string, unknown>) => writeFileSync(join(state, "usage", `${live.id}.turn`), JSON.stringify({ ...m, at: Date.now() }));
+    const row = `[...document.querySelectorAll('#sessions li.sess')].map(l=>l.textContent).join('|')`, says = (w: string, title: string) => p1.waitFor(`${row}.includes(${JSON.stringify(w)}) && document.title === ${JSON.stringify(title)}`, 5000);
+    await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
+    const fold = (word: string) => p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.more .item')].find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
+    await fold("show all"); // a session at work may be folded away; one that waits never is
+    const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return i?i.value:'none'})()`);
+    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.value='yes';i.onchange();return 0})()`);
+    mark({ s: "work" }); const w = await says("working", "APAD");
+    mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("needs your permission", "(1) APAD"); await shot(p1, "turn-ask");
+    await p1.ev(`(()=>{window.__focus=false;return 0})()`);
+    mark({ s: "done" }); const d = await says("finished", "(1) APAD"); await shot(p1, "turn-done");
+    const told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
+    await p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.sess')].find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
+    const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
+    check("Sessions: the list says working, needs your permission, finished; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
+    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.value='no';i.onchange();window.__focus=false;return 0})()`);
+    mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan for you to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
+    mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
+    check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
+    await fold("show fewer");
+    // the offer beside Sessions fits the sidebar with "clear ended" next to it, and a refusal is said in a note that closes
+    await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
+    mark({ s: "work" }); const offer = await p1.waitFor(`!document.getElementById('tell-me').hidden`, 5000), fits = await p1.ev(`(()=>{const c=document.getElementById('clear-ended'),h=c.hidden;c.hidden=false;const ok=c.getBoundingClientRect().right<=document.getElementById('rail').getBoundingClientRect().right-4;c.hidden=h;return ok})()`);
+    await p1.ev(`document.getElementById('tell-me').click(); 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(document.getElementById('topnote').textContent)`, 5000);
+    await p1.ev(`(()=>{const b=document.querySelector('#topnote .banner-act');if(b)b.click();return 0})()`); const closed = await p1.ev(`document.getElementById('topnote').hidden`), gone = await p1.ev(`document.getElementById('tell-me').hidden`);
+    check("Notify me: offered beside Sessions within the sidebar's width; a refusal by the browser is said once in a note that closes (D131)", offer && fits === true && refused && closed === true && gone === true, JSON.stringify([offer, fits, refused, closed, gone]));
+    await p1.ev(`document.getElementById('menu').showModal(); 0`);
+    await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;return 0})()`);
   }
   // D60: the menu says what a copy of the whole folder would carry (counts only, no value)
   const stmt = await p1.waitFor(`/copy this whole APAD folder yourself/.test(document.getElementById('personal-statement').textContent) && /use Claude as you/.test(document.getElementById('personal-statement').textContent)`, 5000);

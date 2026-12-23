@@ -811,6 +811,7 @@
       if (fresh) { const was = current.running; current = fresh; setCurrentTitle(); if (!fresh.running) endedBanner(fresh); if (was !== fresh.running) try { renderGetStarted(); } catch {} }
     }
     renderSessions();
+    tell.check();
     renderProjects();
     renderParallel();
   }
@@ -823,7 +824,71 @@
     } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   }
 
+  // ---- D131 what each session is doing: Claude Code's own hooks say it (server/turnmark.ts), pushed with the sessions ----
+  // A finished turn counts until its session was on screen here; what this browser has seen is kept by the browser.
+  const SEEN = "apad.turnseen";
+  const turnSeen = (() => { try { return JSON.parse(localStorage.getItem(SEEN)) || {}; } catch { return {}; } })();
+  const looking = () => !document.hidden && document.hasFocus();
+  const TURN_ASK = { permission: "needs your permission", question: "has a question for you", plan: "has a plan for you to approve" };
+  /** null, or { kind: "work" | "ask" | "done", text }: what a session's row says */
+  function turnOf(s) {
+    const t = s.running && s.turn; if (!t) return null;
+    if (t.s === "work") return { kind: "work", text: "working" };
+    if (t.s === "ask") return { kind: "ask", text: TURN_ASK[t.what] || TURN_ASK.question };
+    if (t.s === "done" && (turnSeen[s.id] || 0) < t.at) return { kind: "done", text: t.what === "error" ? "stopped by an error" : "finished" };
+    return null;
+  }
+  const waits = (s) => { const t = turnOf(s); return !!t && t.kind !== "work"; };
+  function seeTurn() {
+    const s = current && looking() && lastSessions.find((x) => x.id === current.id);
+    if (!s || !s.turn || s.turn.s !== "done" || (turnSeen[s.id] || 0) >= s.turn.at) return false;
+    for (const id of Object.keys(turnSeen)) if (!lastSessions.some((x) => x.id === id)) delete turnSeen[id];
+    turnSeen[s.id] = s.turn.at; try { localStorage.setItem(SEEN, JSON.stringify(turnSeen)); } catch {}
+    return true;
+  }
+  const seeNow = () => { if (seeTurn()) { renderSessions(); renderHome(); } };
+  addEventListener("focus", seeNow); document.addEventListener("visibilitychange", seeNow);
+  addEventListener("storage", (e) => { if (e.key !== SEEN) return; try { Object.assign(turnSeen, JSON.parse(e.newValue) || {}); } catch {} renderSessions(); renderHome(); }); // seen in another tab
+  // Notifications: this browser's own permission and its own switch. A phone's browser has no such call for a page.
+  const tell = (() => {
+    const N = () => window.Notification, KEY = "apad.tellme", told = new Map(); let first = true;
+    const on = () => { try { return !!N() && N().permission === "granted" && localStorage.getItem(KEY) === "yes"; } catch { return false; } };
+    const can = !!N() && isSecureContext && !matchMedia("(pointer: coarse)").matches;
+    const st = { can, on, shown: 0, blocked: () => can && N().permission === "denied" };
+    st.set = async (yes) => {
+      if (yes && N().permission !== "granted") await N().requestPermission();
+      try { localStorage.setItem(KEY, yes ? "yes" : "no"); } catch {}
+      return on();
+    };
+    /** offered in the rail until it was answered once, here or in Settings */
+    st.offer = () => { try { return can && N().permission === "default" && !localStorage.getItem(KEY); } catch { return false; } };
+    st.check = () => {
+      for (const s of lastSessions) {
+        const t = turnOf(s), key = t && t.kind !== "work" ? `${s.turn.s}${s.turn.what || ""}${s.turn.s === "done" ? s.turn.at : ""}` : "";
+        const was = told.get(s.id) || ""; told.set(s.id, key);
+        if (first || !key || key === was || (looking() && current && current.id === s.id)) continue;
+        if (t.kind === "ask" && info.doneSound !== false) doneSound.play(); // a finished turn has its own signal (D111)
+        if (!on()) continue;
+        try {
+          const n = new (N())(sessionTitle(s), { body: `Claude ${t.kind === "done" && t.text === "finished" ? "has finished and waits for you" : t.kind === "done" ? "was stopped by an error" : t.text}.`, tag: `apad-${s.id}`, icon: "apad.svg" });
+          n.onclick = () => { window.focus(); n.close(); const x = lastSessions.find((y) => y.id === s.id); if (x && !(current && current.id === x.id)) attach(x); };
+          st.shown++;
+        } catch {}
+      }
+      first = false;
+    };
+    return st;
+  })();
+  window.apad.tell = tell; // tests
+  $("tell-me").onclick = async () => {
+    const ok = await tell.set(true); renderSessions();
+    topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
+  };
+
   function renderSessions() {
+    seeTurn();
+    const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; noticeDot();
+    $("tell-me").hidden = !tell.offer() || !lastSessions.some((s) => s.running && s.turn);
     const ul = $("sessions"); ul.replaceChildren();
     $("clear-ended").hidden = !lastSessions.some((s) => s.state === "ended");
     if (!lastSessions.length) { const l = li("empty"); l.textContent = "none yet"; ul.append(l); return; }
@@ -831,19 +896,20 @@
     const all = [...lastSessions].sort((a, b) => order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt));
     // one scroll container (QB-10): beyond 8 entries show the first 6 (+ the focused one) and a toggle
     const COLLAPSE = 8, SHOW = 6;
-    const list = all.length > COLLAPSE && !sessionsExpanded ? all.filter((s, i) => i < SHOW || (current && current.id === s.id)) : all;
+    const list = all.length > COLLAPSE && !sessionsExpanded ? all.filter((s, i) => i < SHOW || waits(s) || (current && current.id === s.id)) : all;
     for (const s of list) {
       const l = li((current && current.id === s.id ? "active " : "") + "sess");
       const t = new Date(s.startedAt), today = t.toDateString() === new Date().toDateString();
       const when = today ? t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : t.toLocaleDateString([], { month: "short", day: "numeric" });
       const su = usage && usage.sessions[s.id];
       const mini = su && (su.ctxPct != null || su.costUsd != null) ? ` · <span class="mini" title="context used · cost (${billingNote()})">${pct(su.ctxPct)} context · ${money(su.costUsd)}</span>` : "";
-      const state = s.state === "live" ? "" : ` · <span class="st-${esc(s.state)}">${s.state === "ended" ? esc(s.endReason || "ended") : esc(s.state)}</span>`;
+      const turn = turnOf(s);
+      const state = s.state === "live" ? (turn ? ` · <span class="turn-${turn.kind}">${turn.text}</span>` : "") : ` · <span class="st-${esc(s.state)}">${s.state === "ended" ? esc(s.endReason || "ended") : esc(s.state)}</span>`;
       const sub = s.label ? `${esc(s.name)} · ` : "";
       const modeTag = s.mode && s.mode !== "new" ? ` · ${s.mode === "pick" ? "resume picker" : esc(s.mode)}` : "";
       const tip = `${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
-      const sb = btn("item", `<span class="dot ${esc(s.state)}"></span><span class="nm">${esc(sessionTitle(s))}</span><br><small>${sub}${when}${modeTag}${state}${mini}</small>`, tip, () => attach(s));
-      sb.setAttribute("aria-label", `${sessionTitle(s)} — ${s.state}`); // accessible name = label/project (QB-10)
+      const sb = btn("item", `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(sessionTitle(s))}</span><br><small>${sub}${when}${modeTag}${state}${mini}</small>`, tip, () => attach(s));
+      sb.setAttribute("aria-label", `${sessionTitle(s)} — ${turn ? turn.text : s.state}`); // accessible name = label/project (QB-10)
       l.append(sb);
       l.append(btn("act", "&#9998;&#xFE0E;", "Rename session", async () => {
         const label = prompt("Session label — leave empty and OK to clear it (shows the project name)", s.label || "");
@@ -892,15 +958,15 @@
     $("home-title").textContent = first ? "Start with your first project" : "No session open";
     $("home-lead").textContent = first ? "A project is a folder that Claude Code works in. Create one, and a session opens in it." : "Start a Claude Code session in a project, or pick one up again.";
     const order = { live: 0, interrupted: 1, ended: 2 };
-    const recent = [...lastSessions].filter((s) => s.mode !== "task").sort((a, b) => order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
+    const recent = [...lastSessions].filter((s) => s.mode !== "task").sort((a, b) => waits(b) - waits(a) || order[a.state] - order[b.state] || b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
     hs.replaceChildren();
     if (recent.length) {
       const h = document.createElement("h3"); h.textContent = "Sessions"; hs.append(h);
       for (const s of recent) {
         const row = document.createElement("div"); row.className = "home-row";
         const t = document.createElement("span"); t.className = "home-name";
-        const st = s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : s.endReason || "ended", full = `${sessionTitle(s)}, ${st}`;
-        t.innerHTML = `<span class="hn-t"><span class="dot ${esc(s.state)}"></span>${esc(sessionTitle(s))}</span> <small>${esc(st)}</small>`;
+        const turn = turnOf(s), st = turn ? turn.text : s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : s.endReason || "ended", full = `${sessionTitle(s)}, ${st}`;
+        t.innerHTML = `<span class="hn-t"><span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span>${esc(sessionTitle(s))}</span> <small${turn ? ` class="turn-${turn.kind}"` : ""}>${esc(st)}</small>`;
         t.title = full; row.setAttribute("role", "group"); row.setAttribute("aria-label", full); // the whole name, also when it is cut
         row.append(t);
         row.append(btn("home-btn" + (s.state === "live" && !first ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
@@ -2168,7 +2234,7 @@
   // ---- Settings (non-secret keys) ----
   const SETTING_UI = [ // D76: plain labels; the rare ones under "More settings"
     ["root", "Project folders (one per line)", "multi"], ["new_projects_root", "Where new projects go", "multi"], ["playbook_sync", "Collect new lessons for the playbook", "sync"], ["user", "GitHub user name (optional)", "text"],
-    ["done_sound", "Play a short sound when Claude finishes and waits for you (on this page, also on a phone; tap the page once so the browser allows sound)", "noyes"],
+    ["done_sound", "Play a short sound when Claude finishes or needs an answer (on this page, also on a phone; tap the page once so the browser allows sound)", "noyes"],
     ["remote_control", "Remote Control for new sessions (Yes: you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account; this page itself stays on this computer)", "noyes"],
     ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
     ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
@@ -2177,6 +2243,19 @@
     ["project_git_check", "When a session starts, compare the project with its git server (reads only, changes nothing)", "noyes", 1],
     ["parallel_check", "Warn about other sessions working on the same project (on this computer, and other devices through git)", "noyes", 1],
   ];
+  /** D131: a setting of this browser, not of APAD: its permission is the browser's */
+  function tellRow() {
+    const row = document.createElement("div"); row.className = "set-row";
+    const lab = document.createElement("label"); lab.htmlFor = "set-tellme"; lab.textContent = "Show a notification when a session waits for you while you are elsewhere (this browser on this computer; it asks for permission once)";
+    const inp = document.createElement("select"); inp.id = "set-tellme";
+    for (const [v, t] of [["yes", "Yes"], ["no", "No"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); }
+    inp.value = tell.on() ? "yes" : "no";
+    const ok = document.createElement("span"); ok.className = "set-ok"; ok.setAttribute("role", "status");
+    const blocked = "The browser blocks notifications from this page. Allow them with the icon beside the address, then choose Yes again.";
+    if (tell.blocked()) ok.textContent = blocked;
+    inp.onchange = async () => { const want = inp.value === "yes", is = await tell.set(want); inp.value = is ? "yes" : "no"; ok.textContent = want && !is ? (tell.blocked() ? blocked : "The browser did not allow it.") : "✓ Saved"; renderSessions(); };
+    row.append(lab, inp, ok); return row;
+  }
   async function loadSettings() {
     const box = $("settings-form"); box.replaceChildren();
     let r; try { r = await api("/api/settings"); } catch (e) { $("settings-msg").textContent = e.message; return; }
@@ -2206,6 +2285,7 @@
       if (k === "root" || k === "new_projects_root" || k === "config_dir") { const bb = btn("fix browse-btn", "Browse…", "Choose a folder on this computer", () => {}); bb.dataset.browse = inp.id; acts.append(bb); }
       acts.append(save);
       row.append(lab, inp, acts, ok); (rare ? more : box).append(row);
+      if (k === "done_sound" && tell.can) box.append(tellRow());
     }
     box.append(more);
   }
@@ -3406,7 +3486,7 @@
   function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
   // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
   function noticeDot() {
-    const due = rulesNeed(), on = warnShown || due.length > 0;
+    const due = rulesNeed(), on = warnShown || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
     $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? rulesDue(due) : "";
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");

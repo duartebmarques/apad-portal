@@ -24,6 +24,7 @@ import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } fro
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
+import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
@@ -310,6 +311,7 @@ setTimeout(() => void reprobe(), 50);
 projects.onChange = () => broadcast({ type: "projects" });
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
+if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = true;
 sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) gitAfterStart(s.meta.path); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
@@ -357,6 +359,7 @@ setInterval(async () => { // D96: the folders sessions work in, re-checked: chea
 }, Number(process.env.APAD_GIT_POLL_MS) || 5 * 60e3);
 setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
+setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
 setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
@@ -608,6 +611,7 @@ function reprobe(): Promise<void> {
       if (sessions.rcVersion !== claudeProbe.version) { sessions.rcRefused = false; sessions.rcVersion = claudeProbe.version; }
       sessions.rcKnown = claudeProbe.state === "ok" ? !!claudeProbe.caps.remoteControl : claudeProbe.state === "rejects-flags" ? false : null;
       if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
+      sessions.turnsKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version)) || testSwitch("APAD_TEST_TURNS") === "on"; // D131
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });
