@@ -20,12 +20,13 @@
 //            a publish. Every git step's exit code is checked: a failed one means no copy, said.
 // Same code on Linux and Windows (git with core.autocrlf=false and core.longpaths=true; names split on `/` only).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
 import { ensureRepo, remoteUrl } from "./notes";
 import { NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
 import { inside, key, nameProblem, plainText, real } from "./paths";
+import { writeAtomic } from "./os";
 import { testSwitch } from "./testswitch";
 import { fromError, noteFault, plainFault } from "./faults";
 import { TOOL_MATCHER } from "./usage";
@@ -542,7 +543,7 @@ export class Artifacts {
   }
   private async answer(req: string) {
     const base = req.slice(0, -".req.json".length);
-    const put = (ext: string, text: string) => { const t = `${base}.${ext}.json.tmp`; try { writeFileSync(t, JSON.stringify({ text }), { mode: 0o600 }); renameSync(t, `${base}.${ext}.json`); } catch { rmSync(t, { force: true }); } };
+    const put = (ext: string, text: string) => { try { writeAtomic(`${base}.${ext}.json`, JSON.stringify({ text })); } catch {} };
     let h: any = null; try { h = JSON.parse(readFileSync(req, "utf8")); } catch {}
     const p = readHook(h);
     const r: Result = p ? await this.copy(p, (t) => put("ack", t)) : { ok: false, text: "" };

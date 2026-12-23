@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { gitEnv } from "./integrate";
 import { inFolder, netRisk, refusal, repoGuard, type For } from "./gitsafe";
 import { maskUrls, redact } from "./redact";
-import { hasEnded, killTreeAsync } from "./os";
+import { run as runProgram } from "./os";
 import { key } from "./paths";
 
 export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy" | "unknown";
@@ -35,19 +35,7 @@ export interface GitState {
 }
 
 const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || limit(15_000); // tests: a shorter wait for a server that never answers
-export async function run(argv: string[], cwd: string, env: Record<string, string>, timeout = LIMIT_MS, input?: string, started?: (p: Bun.Subprocess) => void) {
-  try {
-    const p = Bun.spawn(argv, { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); started?.(p);
-    // R10-05: on the time limit the whole tree goes (git's transport helper keeps the pipes open otherwise, and
-    // waiting for them would never end), and the answer does not wait for the pipes
-    let t: Timer | undefined;
-    const late = new Promise<null>((res) => { t = setTimeout(() => { if (!hasEnded(p)) void killTreeAsync(p.pid); try { p.kill("SIGKILL"); } catch {} res(null); }, timeout); });
-    const r = await Promise.race([Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]), late]);
-    clearTimeout(t);
-    if (r === null) return { code: 124, out: "", err: "", killed: true };
-    return { code: p.exitCode ?? 1, out: r[0], err: r[1], killed: false };
-  } catch (e) { return { code: 127, out: "", err: (e as Error).message, killed: false }; }
-}
+const run = (argv: string[], cwd: string, env: Record<string, string>, timeout = LIMIT_MS) => runProgram(argv, { cwd, env, timeout, quiet: argv.some((a) => a === "fetch" || a === "ls-remote") }); // a silent server is an answer here (reachOf)
 
 /** git's environment for a background check: gitEnv (no prompts, no credential windows, English, no inherited git
  *  config variables, the GitHub token only as a github.com header of this process) + ssh that never asks. */

@@ -159,11 +159,32 @@ try {
   await p1.click("#launch-cancel");
   check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
 
-  // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (≤ 15 s) ----
+  // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (about half a minute; at once on focus) ----
   const order0 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
   writeFileSync(join(oldProj, "wip.txt"), "x\n");
-  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.querySelector('.br.dirty'))`, 16000);
+  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.querySelector('.br.dirty'))`, 35000);
   check("git info: new uncommitted change shown by itself, no ↻", dirtySeen);
+  { // an idle page costs little: its timer (here 150 times as fast) never makes the server look into the folders, and draws nothing that is the same
+    const pi = await b.page(url, `(()=>{const f=window.fetch,s=window.setInterval;window.__asked=[];window.fetch=(u,o)=>{window.__asked.push(String(u));return f(u,o)};window.setInterval=(g,ms,...a)=>s(g,ms>=10000&&ms<=20000?100:ms,...a)})()`);
+    const drawn = await pi.waitFor(`document.querySelectorAll('#projects li.proj .br.dirty').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
+    await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['projects','pb-info','pb-state'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+    // ten answers in a row without anything drawn: a change that really came (the checks before leave some) only makes the next ten count
+    const n = (w: string) => `window.__asked.filter((u)=>u.startsWith('${w}')).length`; let idle = { fresh: -1, drawn: -1 }, enough = false;
+    for (let i = 0; i < 20 && !(enough && idle.fresh === 0 && idle.drawn === 0); i++) {
+      await pi.ev(`window.__asked=[];window.__drawn=0;1`); enough = await pi.waitFor(`${n("/api/projects")}>=10&&${n("/api/playbook")}>=10`, 20000);
+      idle = JSON.parse(String(await pi.ev(`JSON.stringify({fresh:window.__asked.filter((u)=>/fresh=1/.test(u)).length,drawn:window.__drawn})`)));
+    }
+    await pi.ev(`window.__asked=[];window.dispatchEvent(new Event('focus'));1`); const back = await pi.waitFor(`${n("/api/projects?fresh=1")}===1&&${n("/api/playbook?fresh=1")}===1`, 5000);
+    { // whether the check for updates worked is what the server says, never a word in the notes of the version it found
+      const say = (a: object) => pi.ev(`(()=>{const f=window.__f0??=window.fetch;window.fetch=(u,o)=>String(u)==='/api/update'?Promise.resolve(new Response(${JSON.stringify(JSON.stringify(a))},{status:200,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('upd-text').textContent='';document.getElementById('upd-check').click();return 1})()`);
+      const red = async (word: string) => { await pi.waitFor(`document.getElementById('upd-text').textContent.includes(${JSON.stringify(word)})`, 5000); return pi.ev(`document.getElementById('upd-text').className`); };
+      await say({ checkout: false, ok: true, release: { state: "available", version: "9", notes: "Fixed: a copy could not be made and failed offline" }, text: "Version 9 is available." }); const good = await red("failed offline");
+      await say({ checkout: false, ok: false, release: { state: "error" }, text: "GitHub gave no answer." }); const bad = await red("no answer");
+      check("Check for updates: a version whose notes speak of failures is good news, a check that got no answer is not", good === "m-out" && bad === "m-out m-err", JSON.stringify([good, bad]));
+    }
+    await pi.close();
+    check("an idle page asks only for what the server already knows and draws nothing that did not change; coming back to it looks into the folders again", drawn && enough && idle.fresh === 0 && idle.drawn === 0 && back, JSON.stringify({ drawn, enough, idle, back }));
+  }
   // ---- QB-02: launch dialog shows the exact command line; conflicting flags refused inline ----
   await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
   await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--resume abc'; a.dispatchEvent(new Event('input'))})()`);
@@ -1194,6 +1215,8 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
+
+  await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   await (await import("./ui-check-update")).updatePageChecks({ b, tmp, check, shot });

@@ -10,7 +10,8 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { APAD_DIR, CONFIG_NAME, MANIFEST_NAME, MARKER, PERSONAL_NAME, programFiles, programList, where } from "./layout";
-import { fsTypeOf, NO_PERMISSIONS_FS, syncedFolder, WIN } from "./os";
+import { fsTypeOf, NO_PERMISSIONS_FS, run, syncedFolder, WIN } from "./os";
+import { limit, testSwitch } from "./testswitch";
 import { inside, key, real } from "./paths";
 import { parseRepoLink } from "./integrate"; // a plain import: require() of it fails where the importing graph is async (Make a copy)
 
@@ -86,6 +87,7 @@ export function makeCopy(target: string, o: CopyOpts = {}, dir = APAD_DIR): Copy
     const files = programFiles(dir, "install");
     for (const f of files) copyFile(join(dir, ...f.split("/")), join(target, ...f.split("/")));
     writeFileSync(join(target, MANIFEST_NAME), JSON.stringify(manifest(dir, target, files), null, 1) + "\n");
+    for (const hold = testSwitch("APAD_TEST_COPY_HOLD"); hold && existsSync(hold);) Bun.sleepSync(50); // tests: a slow drive
     // the program part (exactly the manifest) must be clean before anything else is added and the copy counts as made
     const lc = Bun.spawnSync([process.execPath, join(dir, "tools", "leak-check.ts"), "--tree", target], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
     if (lc.exitCode !== 0) return fail(`The copy was not made: the leak check found something that must not travel (${lc.stdout.toString().trim().split("\n").filter((l) => /RULE|P\d|R\d/.test(l)).slice(0, 3).join("; ") || "see Health"}).`);
@@ -103,6 +105,14 @@ export function makeCopy(target: string, o: CopyOpts = {}, dir = APAD_DIR): Copy
     if (o.playbook) for (const e of programList(dir).filter((x) => x.tag === "exc")) n += copyTree(join(dir, e.path), join(target, e.path), (x) => x === ".git");
     return { ok: true, warnings: c.warnings, files: n, target };
   } catch (e) { return fail(`The copy could not be made (${(e as Error).message.split("\n")[0]}).`); }
+}
+
+/** makeCopy as a program of its own: it copies and reads some hundred MB, and the server that asks for it goes on
+ *  serving its sessions meanwhile. */
+export async function copyApart(target: string): Promise<CopyResult> {
+  const r = await run([process.execPath, join(APAD_DIR, "server", "copy.ts"), target, "--bun"], { cwd: APAD_DIR, env: process.env, timeout: limit(60 * 60_000) });
+  try { return JSON.parse(r.out.trim().split("\n").pop()!); }
+  catch { return { ok: false, error: `The copy could not be made (${r.killed ? "it did not finish within an hour" : r.err.trim().split("\n").pop()?.slice(0, 200) || `its program ended with code ${r.code}`}).`, warnings: [] }; }
 }
 
 if (import.meta.main) {

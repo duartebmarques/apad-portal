@@ -3,8 +3,9 @@
 // before; the server collects the folder (server/faults.ts collectFaultDir) and removes it with the session. The
 // record format is server/faults.ts's (parseRecord checks it where it enters). Written as `.<ms>-<pid>.json.tmp` and renamed
 // to `<ms>-<pid>.json` (no file is replaced; on Windows a rename refused for a moment is tried again). Never throws.
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { renameOver } from "./atomic";
 import { framesOf } from "./fault-frames";
 import { testSwitch } from "./testswitch";
 
@@ -22,9 +23,6 @@ export function hookFault(usageDir: string, id: string, e: unknown): void {
     const dir = join(usageDir, `${id}.faults`), name = `${now}-${process.pid}.json`, tmp = join(dir, `.${name}.tmp`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 });
-    for (let i = 0; ; i++) {
-      try { renameSync(tmp, join(dir, name)); return; }
-      catch (x) { if (process.platform !== "win32" || i >= 10 || !["EPERM", "EBUSY", "EACCES"].includes((x as any)?.code)) { rmSync(tmp, { force: true }); return; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
-    }
+    try { renameOver(tmp, join(dir, name)); } catch { rmSync(tmp, { force: true }); }
   } catch {}
 }

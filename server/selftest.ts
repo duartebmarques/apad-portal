@@ -1972,18 +1972,20 @@ async function tok() {
   // D60: with --daemon the server's output IS the log on disk: shapes and current secret values never reach it
   const lgDir = join(base, "log-st"), lgCfg = join(base, "log.md"), ghV = "gh-" + "log-" + "value-" + "7890abcd";
   writeFileSync(lgCfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: nowhere-${T}-${shapedV}\n- oauth_token: ${T}\n## GitHub\n- token: ${ghV}\n`);
-  mkdirSync(lgDir, { recursive: true });
+  mkdirSync(lgDir, { recursive: true }); writeFileSync(join(lgDir, "server.log"), `the oldest line\n${`${"x".repeat(99)}\n`.repeat(30_000)}the newest old line\n`); // 3 MB of earlier runs
   const { spawnDetached } = await import(join(APAD_DIR, "server", "os.ts"));
   const lpid = spawnDetached([process.execPath, join(APAD_DIR, "server", "main.ts"), "--config", lgCfg, "--state", lgDir, "--daemon"], join(lgDir, "server.log"), { ...process.env, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NO_STATUS_WINDOW: "1", ...PB_ENV }, APAD_DIR);
   serverPids.add(lpid);
   await until(() => existsSync(join(lgDir, "url")) && readFileSync(join(lgDir, "url"), "utf8").includes("token="), 10000); // written, not only made
   const lurl = readFileSync(join(lgDir, "url"), "utf8").trim(), ltok = readFileSync(join(lgDir, "token"), "utf8").trim(), lbase = lurl.replace(/\/\?token=.*/, "");
   const lH = { authorization: `Bearer ${ltok}` };
+  await until(() => require("node:fs").statSync(join(lgDir, "server.log")).size < 2 << 20, 10000); const kept = readFileSync(join(lgDir, "server.log"), "utf8"), keptMB = Buffer.byteLength(kept) / 2 ** 20; // its own line may still come
+  check("the server's log is shortened when it starts: the newest megabyte stays, whole lines, with what this start wrote", keptMB > 0.9 && keptMB < 1.1 && !kept.includes("the oldest line") && kept.startsWith("x".repeat(99) + "\n") && kept.includes("the newest old line\n") && /command `nowhere-/.test(kept), `${keptMB.toFixed(2)} MB; ${kept.slice(-300)}`);
   require("node:fs").appendFileSync(join(lgDir, "server.log"), `a line with ${ghV} and ${T}\n`); // as an older APAD may have written it
   const apiLog = (await (await fetch(`${lbase}/api/log`, { headers: lH })).json() as any).text ?? "";
   await fetch(`${lbase}/api/stop`, { method: "POST", headers: lH }).catch(() => null);
   await until(() => !alive(lpid), 8000);
-  const disk = readFileSync(join(lgDir, "server.log"), "utf8").split("a line with")[0];
+  const disk = readFileSync(join(lgDir, "server.log"), "utf8").split("a line with")[0].split("the newest old line\n").pop()!;
   check("log-redacted-on-disk: a secret value and a secret shape in a start-up warning never reach server.log; /api/log also hides the GitHub token", /command `nowhere-…-…` not found/.test(disk) && !disk.includes(T) && !disk.includes(shapedV) && !disk.includes(ltok)
     && !apiLog.includes(ghV) && !apiLog.includes(T) && apiLog.includes("a line with"), `${disk.slice(0, 300)} | ${apiLog.slice(-200)}`);
   // health: sign-in line distinguishes portable token / API key
@@ -3239,7 +3241,7 @@ console.log(JSON.stringify(r));`;
     mkdirSync(join(X, "PERSONAL", "state"), { recursive: true }); writeFileSync(join(X, "PERSONAL", "APAD.config.md"), cfgText);
     const opener = join(base, "daily-opener.log"), gui = join(base, "daily-gui.log");
     const env = { ...process.env, HOME: H, USERPROFILE: H, XDG_CONFIG_HOME: join(H, ".config"), XDG_DATA_HOME: join(H, ".local", "share"), APPDATA: join(H, "AppData", "Roaming"), LOCALAPPDATA: join(H, "AppData", "Local"),
-      APAD_OPENER_LOG: opener, APAD_GUI_LOG: gui, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_NO_OPEN: "1" } as Record<string, string>;
+      APAD_OPENER_LOG: opener, APAD_GUI_LOG: gui, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_NO_OPEN: "1", APAD_TEST_COPY_HOLD: join(base, "copy-hold") } as Record<string, string>;
     delete env.APAD_PLAYBOOK_DIR; // a phase running alongside may have set it for its own test playbook: never this folder's
     { // QJ-14: APAD_TEST_NO_OPEN=1 alone — no browser, dialog or notification is started (PATH shims would record one); one log line each, token hidden
       const shims = join(base, "noopen-shims"), calls = join(base, "noopen-calls.log"); mkdirSync(shims, { recursive: true });
@@ -3268,13 +3270,17 @@ console.log(JSON.stringify(r));`;
       const green = await daily({ target: Y, check: true });
       // QJ-13c: a relative path is asked again as a full path (never resolved into the APAD folder); the copy route likewise
       const rel = await daily({ target: "my daily/APAD", check: true });
-      const cp = (b: any) => fetch(`${U}/api/copy`, { method: "POST", headers: Hd, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, j: await r.json() as any }));
+      const cp = (b: any) => fetch(`${U}/api/copy`, { method: "POST", headers: Hd, body: JSON.stringify(b) }).then(async (r) => (await import("../tools/test-server")).finished(r, Hd));
       const crel = await cp({ target: "rel/copy", check: true });
       check("relative target (QJ-13c): Create my daily APAD and Share APAD ask for a full folder path",
         rel.status === 400 && /full folder path/.test(rel.j.error) && crel.status === 400 && /full folder path/.test(crel.j.error), JSON.stringify([rel, crel]));
       // D77 "Share APAD without my data" from a folder that holds settings with secrets: no PERSONAL in the copy (old
       // options of the API are ignored), the runtime goes with it, and the leak check passes on the whole copy
-      const SH = join(base, "api share", "APAD"), csh = await cp({ target: SH, withPersonal: true, sessions: true, playbook: true, claude: true });
+      const SH = join(base, "api share", "APAD"), hold = env.APAD_TEST_COPY_HOLD; writeFileSync(hold, "");
+      const making = cp({ target: SH, withPersonal: true, sessions: true, playbook: true, claude: true });
+      const half = await until(() => existsSync(join(SH, "program-manifest.json"))), other = half && await Promise.race([fetch(`${U}/api/alive`).then((r) => r.ok), Bun.sleep(HANG_MS).then(() => false)]); // the copy waits half-made until the server has answered another
+      rmSync(hold); const csh = await making;
+      check("the server goes on answering while a copy of APAD is made", half && other && csh.status === 201, JSON.stringify({ half, other, status: csh.status }));
       const lk = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", SH], { stdout: "pipe", stderr: "pipe" });
       const shTxt = existsSync(SH) ? fs.readdirSync(SH).join(",") : "";
       check("Share APAD without my data (D77): the copy holds the program, the manifest and the runtime, never PERSONAL, the playbook or Claude Code; the leak check passes on it; no secret of the source in any of its files",
@@ -3435,6 +3441,19 @@ async function migration() {
     }
     } catch (e) { bad.push(`stopped: ${(e as Error).message}`); }
     return bad;
+  }
+  { // one way to replace a file: whole, for the owner only, tried again while another program holds the target (Windows), nothing left behind when it fails
+    const { writeAtomic } = await import("./atomic"), d = join(tmp, "whole files"), f = join(d, "a.json"), bad: string[] = []; mkdirSync(join(d, "folder"), { recursive: true });
+    writeAtomic(f, "one"); if (!WINS && (fs.statSync(f).mode & 0o777) !== 0o600) bad.push("a new file is not the owner's only"); fs.chmodSync(f, 0o644); writeAtomic(f, "two", 0o644);
+    if (readFileSync(f, "utf8") !== "two" || (!WINS && (fs.statSync(f).mode & 0o777) !== 0o644)) bad.push("not replaced as told");
+    let threw = false; try { writeAtomic(join(d, "folder"), "x"); } catch { threw = true; } if (!threw) bad.push("a folder in its place: no error");
+    if (WINS) { // held without sharing, let go a second later
+      const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep 1"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: f } }); spawnedPids.add(h.pid);
+      await Promise.race([h.stdout.getReader().read(), Bun.sleep(HANG_MS)]); try { writeAtomic(f, "three"); } catch (e) { bad.push(`held: ${(e as Error).message}`); } if (readFileSync(f, "utf8") !== "three") bad.push("held: not written");
+    }
+    if (fs.readdirSync(d).sort().join() !== "a.json,folder") bad.push(`left behind: ${fs.readdirSync(d)}`);
+    const own = fs.readdirSync(import.meta.dir).filter((n) => n.endsWith(".ts") && !["atomic.ts", "runtimes.ts", "selftest.ts"].includes(n)).filter((n) => /\brenameSync\((t|tmp),/.test(readFileSync(join(import.meta.dir, n), "utf8"))); // runtimes: a program that is running
+    check("a file APAD replaces is written in one step, in one way (server/atomic.ts): private, tried again while Windows holds it, nothing left behind; no part has a rename of its own", !bad.length && !own.length, JSON.stringify({ bad, own }));
   }
   const short = join(tmp, "mm"); mkdirSync(short, { recursive: true });
   let long = join(tmp, "mig long"); while (long.length < 150) long = join(long, "a-long-folder-name-ü"); mkdirSync(long, { recursive: true });
@@ -3747,6 +3766,24 @@ async function gitSafetyPhase() {
       g1.checking === true && tGit < 1500 && cr.status === 201 && tStart < 2000 && g2?.reach?.kind === "offline" && /could not reach origin/.test(g2.text), JSON.stringify({ tGit, tStart, g1, g2: g2 && { reach: g2.reach, text: g2.text } }));
     if (sess?.id) await fetch(`${s.base}/api/sessions/${sess.id}`, { method: "DELETE", headers: H });
   } finally { await stopServer(s); silent.stop(true); }
+  { // every other part that asks git: git is ended at the limit while the helper it started still holds its output pipes
+    // (a server that never answers); a program of its own, because the limits are real there
+    const mute = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {}, open() {} } }), pb = join(d, "hung playbook"), S = (f: string) => JSON.stringify(join(import.meta.dir, f));
+    mkdirSync(pb); G(pb, "init", "-q"); writeFileSync(join(pb, "README.md"), "x\n"); G(pb, "add", "-A"); G(pb, "commit", "-qm", "1"); G(pb, "remote", "add", "origin", `http://127.0.0.1:${mute.port}/x.git`);
+    const ask = join(d, "ask.ts"); writeFileSync(ask, `import { playbookState } from ${S("playbook.ts")}; import { pushRight } from ${S("suggest.ts")}; import { run } from ${S("os.ts")};
+const st = await playbookState(true, ${JSON.stringify(pb)}), right = await pushRight(${JSON.stringify(pb)}, null, { owner: "a", repo: "b", branch: "main" });
+const p = await run(["git", "-C", ${JSON.stringify(pb)}, "fetch", "origin"], { env: process.env, timeout: 1500 }), none = await run(["no-such-program-here", "/secret/place"], { env: process.env, timeout: 1500 });
+console.log(JSON.stringify({ offline: st.offline, why: st.fetchError, branch: st.branch, right: right.right, killed: p.killed, code: p.code, none: none.code })); process.exit(0);\n`);
+    const env: any = { ...process.env, APAD_TEST_LIMIT_X: "0.5", APAD_PLAYBOOK_DIR: pb }; delete env.APAD_NO_FETCH;
+    const c = Bun.spawn([process.execPath, ask], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+    const errs = new Response(c.stderr as any).text(), said = await Promise.race([new Response(c.stdout as any).text(), Bun.sleep(HANG_MS).then(() => "no end")]); (await import("./os")).killChild(c); mute.stop(true);
+    let j: any = {}; try { j = JSON.parse(said); } catch {}
+    check("a git server that never answers holds up neither the playbook's state nor the question who may push: git is ended with the helper that holds its output, and the answer comes (R10-05)",
+      j.offline === true && /timed out/.test(j.why ?? "") && !!j.branch && j.right === "no" && j.killed === true && j.code > 1, said.slice(0, 400));
+    const log = await errs;
+    check("a program that was ended at its limit or did not start is one line in the log, with its name and step only, no path and no other argument",
+      j.none === 127 && /^apad: git fetch did not end within [\d.]+ s and was ended$/m.test(log) && /^apad: git push did not end within/m.test(log) && /^apad: no-such-program-here did not start \(ENOENT\)$/m.test(log) && !log.includes(pb) && !log.includes("secret") && !log.includes("127.0.0.1"), log.slice(0, 600));
+  }
   // R10-11: programs named by the folder's own git settings never run (fsmonitor, a clean filter, a hook, a pager)
   const q = join(r, "configured"), marker = join(d, "ran"); mkdirSync(q, { recursive: true });
   const up = join(d, "up.git"); G(d, "init", "-q", "--bare", up);

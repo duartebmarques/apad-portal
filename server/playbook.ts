@@ -2,14 +2,16 @@
 // brain-change detection for the harvest ("Playbook sync") session, sync markers, add-brain.
 // No model tokens are spent here; the sync session itself is a visible portal session.
 import { limit } from "./testswitch";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { APAD_DIR, type Config } from "./config";
 import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
-import { pythonArgv, replaceFile } from "./os";
+import { checkEnv } from "./gitcheck";
+import { gitEnv } from "./integrate";
+import { pythonArgv, writeAtomic, run } from "./os";
 import { inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
 import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
@@ -18,19 +20,10 @@ export const playbookDir = () => process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR,
 const HOME = () => process.env.HOME || homedir();
 const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
 
-async function sh(argv: string[], opts: { cwd?: string; timeout?: number; input?: string; env?: Record<string, string> } = {}) {
-  const p = Bun.spawn(argv, { cwd: opts.cwd, stdin: opts.input !== undefined ? new TextEncoder().encode(opts.input) : "ignore", stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...opts.env }, windowsHide: true } as any);
-  const t = opts.timeout ? setTimeout(() => p.kill("SIGKILL"), opts.timeout) : null;
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  if (t) clearTimeout(t);
-  return { code, out, err };
-}
+const sh = (argv: string[], o: { timeout?: number; input?: string; env?: Record<string, string> } = {}) => run(argv, { input: o.input, timeout: o.timeout ?? limit(60000), env: { ...gitEnv(), ...o.env } });
 // R10-11: in a project folder, no program named by that folder's own git settings runs (the playbook's own
 // repository keeps its hooks: APAD's leak guard, D66)
 const guardFor = async (cwd: string, cmd: For) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd, undefined, undefined, undefined, cmd); };
-const FETCH_ENV = (): Record<string, string> => ({ GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
-  ...(process.env.GIT_SSH_COMMAND || process.env.GIT_SSH ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=5" }) });
 const git = async (cwd: string, ...a: string[]) => { const g = await guardFor(cwd, a), no = refusal(g); return no ? { code: 128, out: "", err: `APAD does not use git there (${no})` } : sh(inFolder("git", g, cwd, a), { timeout: limit(10000), env: literalPaths(a) }); };
 
 // ---------------- managed projects ----------------
@@ -187,8 +180,8 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
       const entry: RepointFile = { project: pr.name, file: f, changes: w.changes, status: dryRun ? "would-change" : "changed" };
       res.files.push(entry);
       const ls0 = isGit ? await git(pr.path, "ls-files", "--error-unmatch", "--", f) : null, tracked = ls0?.code === 0;
-      if (ls0 && ls0.code > 1) { entry.status = "skipped"; entry.reason = "git did not answer for this project just now — try again"; continue; } // 1 = untracked; else unknown: never edited on a guess
-      if (isGit && !tracked) { entry.reason = "untracked file — edited in place, nothing to commit"; if (!dryRun) writeAtomic(abs, w.text); continue; } // QC-06
+      if (ls0 && ls0.code !== 0 && ls0.code !== 1) { entry.status = "skipped"; entry.reason = "git did not answer for this project just now — try again"; continue; } // 1 = untracked; else unknown: never edited on a guess
+      if (isGit && !tracked) { entry.reason = "untracked file — edited in place, nothing to commit"; if (!dryRun) writeOver(abs, w.text); continue; } // QC-06
       if (isGit) {
         if (!hasId) { entry.status = "skipped"; entry.reason = "no git name/e-mail in this repo — set one in APAD menu → Health"; continue; }
         const head = await git(pr.path, "show", `HEAD:${f}`);
@@ -204,7 +197,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
         toCommit.push({ file: f, blob, mode, abs, text: w.text }); // working file written only once the commit exists
         continue;
       }
-      if (!dryRun) writeAtomic(abs, w.text);
+      if (!dryRun) writeOver(abs, w.text);
     }
     if (isGit && toCommit.length && !dryRun) {
       const idx = join(tmpdir(), `apad-repoint-${process.pid}-${Date.now()}.idx`); // throwaway index: HEAD + our files only
@@ -222,7 +215,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
       rmSync(idx, { force: true });
       if (upd.code === 0) {
         // the real index follows for exactly these paths (they had no staged changes)
-        for (const c of toCommit) { await git(pr.path, "update-index", "--cacheinfo", `${c.mode},${c.blob},${c.file}`); writeAtomic(c.abs, c.text); }
+        for (const c of toCommit) { await git(pr.path, "update-index", "--cacheinfo", `${c.mode},${c.blob},${c.file}`); writeOver(c.abs, c.text); }
         res.commits.push({ project: pr.name, commit: commit.slice(0, 9) });
       } else for (const f of res.files) if (f.project === pr.name && toCommit.some((c) => c.file === f.file)) { f.status = "skipped"; f.reason = "commit failed: " + upd.err.trim().split("\n")[0]; }
     }
@@ -230,7 +223,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
   return res;
 }
 
-function writeAtomic(abs: string, text: string) { const t = abs + ".apad-tmp"; writeFileSync(t, text, { mode: statSync(abs).mode }); renameSync(t, abs); }
+const writeOver = (abs: string, text: string) => writeAtomic(abs, text, statSync(abs).mode & 0o7777);
 
 // ---------------- playbook git state ----------------
 export interface PlaybookState { path: string; present: boolean; identity: boolean | null; branch: string | null; dirty: number; ahead: number | null; behind: number | null; offline: boolean; state: "missing" | "no-git" | "clean" | "uncommitted" | "unpushed" | "behind"; fetchedAt?: number | null;
@@ -278,7 +271,7 @@ export async function playbookState(fetch: boolean, pb = playbookDir()): Promise
     await followMove(pb); // D110: before the fetch, so a moved repository is asked at its new address
     // D84: a background fetch never opens a window: no credential prompt (Git Credential Manager on Windows answers a
     // private or missing repository with its sign-in window), no askpass program, ssh that never asks
-    const f = await sh(["git", "-c", "credential.interactive=never", "-c", "core.askPass=", "-C", pb, "fetch", "--quiet"], { timeout: limit(6000), env: FETCH_ENV() }); s.offline = f.code !== 0;
+    const f = await sh(["git", "-c", "credential.interactive=never", "-c", "core.askPass=", "-C", pb, "fetch", "--quiet"], { timeout: limit(6000), env: checkEnv() }); s.offline = f.code !== 0;
     if (!s.offline) { lastFetch = Date.now(); lastFetchError = null; } else lastFetchError = (f.err || f.out).trim().split("\n").find((l) => /\S/.test(l))?.slice(0, 200) ?? "git gave no reason";
   }
   s.fetchedAt = lastFetch; // ahead/behind are relative to the last successful fetch (QC-02: shown as "as of")
@@ -412,7 +405,7 @@ export function loadSync(state: string): SyncState {
 export function saveSync(state: string, s: SyncState) {
   checkWrite(state, "playbook sync record");
   mkdirSync(state, { recursive: true });
-  const t = syncFile(state) + ".tmp"; writeFileSync(t, JSON.stringify(s, null, 1), { mode: 0o600 }); renameSync(t, syncFile(state));
+  writeAtomic(syncFile(state), JSON.stringify(s, null, 1));
 }
 
 function brainFiles(p: string): string[] {
@@ -568,9 +561,7 @@ function mergeBlock(file: string, tplFile: string, pb: string, today: string): "
   if (!placed) { if (!endnl && out.length) out[out.length - 1] += eol; out.push(...block.map((b) => b + eol)); lastorig = false; }
   const text = out.map((l, i) => (i === out.length - 1 && !endnl && lastorig ? l : l + "\n")).join("");
   if (text === cur) return "skip";
-  const tmp = join(dirname(file), `.CLAUDE.md.${process.pid}${Date.now() % 1e6}`);
-  writeFileSync(tmp, text, { mode: statSync(file).mode & 0o777 });
-  try { replaceFile(tmp, file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  writeOver(file, text);
   return "merge";
 }
 

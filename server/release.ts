@@ -189,7 +189,6 @@ export const PAGE_ONLY = "<!-- apad:page-only -->";
  *  signature whose fix was first published in an earlier release, a pre-release, carries that release: `v1-…@<tag>`;
  *  plain = first in this release), and those its developer closed as not APAD's (or not reproducible) since the last
  *  release. */
-export const FIXES_LINE = "Fixes reports:", SUPPRESSED_LINE = "Suppressed reports:";
 const TAG = "v\\d{4}\\.\\d{2}\\.\\d{2}-[0-9a-f]{7}";
 const MACHINE_RE = new RegExp(`^(?:Fixes reports:((?: v1-[0-9a-f]{12}(?:@${TAG})?)+)|Suppressed reports:((?: v1-[0-9a-f]{12})+))\\s*$`);
 export interface Fix { sig: string; /** the first release that held the fix */ in: string }
@@ -355,12 +354,7 @@ export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promis
 }
 
 /** "Download and check": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
-let busy = false; // one download at a time: a second press would race the first one's staging folder
 export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
-  if (busy) return { ok: false, error: "APAD is already downloading the update. Wait a moment." };
-  busy = true; try { return await downloadOnce(dir, o); } finally { busy = false; }
-}
-async function downloadOnce(dir: string, o: Opts): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
   const lim = o.limits ?? LIMITS;
   const c = await checkFull(dir, o);
   if (c.state === "error") return { ok: false, error: c.text };

@@ -6,10 +6,11 @@
 // interim <same>.ack.json, else a line that the copy is still being made. A call that is not a successful publish (an
 // error answer, a shape it cannot read) writes nothing. It never fails the tool call: exit 0 in every case. No token,
 // port or portal key is known here.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readHook } from "./artifacts";
 import { limit, testSwitch } from "./testswitch";
+import { writeAtomic } from "./atomic";
 import { hookFault, hookTestFault } from "./hookfault";
 
 const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000);
@@ -32,8 +33,8 @@ try {
   if (!readHook(h)) say("");
   const dir = join(usageDir, `${id}.artifacts`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const base = join(dir, `${Date.now()}-${process.pid}`), tmp = `${base}.tmp`;
-  try { writeFileSync(tmp, raw, { mode: 0o600 }); renameSync(tmp, `${base}.req.json`); } catch { rmSync(tmp, { force: true }); say(""); }
+  const base = join(dir, `${Date.now()}-${process.pid}`);
+  try { writeAtomic(`${base}.req.json`, raw); } catch { say(""); }
   const end = Date.now() + WAIT_MS;
   while (Date.now() < end) {
     const t = textOf(`${base}.ans.json`);

@@ -16,10 +16,10 @@
 //  threshold a fault counts as repeated (ready to send) at 3 occurrences in at least 2 sessions or server runs within
 //            7 days; a crash at 2; an agent's report once 2 distinct sessions made it.
 // Same code on Linux and Windows (paths of either form are read; the rename retries on Windows: os.ts replaceFile).
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { APAD_DIR, checkWrite, covered, kind as folderKind, programList, where as whereOf } from "./layout";
-import { readSmallFile, replaceFile } from "./os";
+import { readSmallFile, writeAtomic } from "./os";
 import { framesOf } from "./fault-frames";
 export { framesOf };
 import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, mapWhere, placesAt, relTo, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
@@ -135,10 +135,7 @@ export function reportVocab(apadDir = APAD_DIR, state = whereOf(apadDir).state, 
   const text = first + vocabText(src);
   try {
     mkdirSync(join(state, "faults"), { recursive: true, mode: 0o700 });
-    const tmp = `${cache}.${process.pid}.tmp`;
-    checkWrite(tmp, "report vocabulary cache", apadDir);
-    writeFileSync(tmp, text, { mode: 0o600 });
-    try { replaceFile(tmp, cache); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+    checkWrite(cache, "report vocabulary cache", apadDir); writeAtomic(cache, text);
   } catch (e) { console.error("faults: the report vocabulary could not be cached:", (e as Error).message.split("\n")[0]); }
   return parseVocab(text);
 }
@@ -247,9 +244,7 @@ export class FaultJournal {
   }
   private save() {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    checkWrite(tmp, "fault journal");
-    try { writeFileSync(tmp, JSON.stringify(this.j) + "\n", { mode: 0o600 }); replaceFile(tmp, this.file); } catch (e) { try { rmSync(tmp, { force: true }); } catch {} throw e; }
+    writeAtomic(this.file, JSON.stringify(this.j) + "\n");
     this.dirty = false;
   }
   get bad() { return this.j.bad; }
@@ -336,8 +331,7 @@ export class RunMark {
   constructor(state: string, pid = process.pid, now = Date.now()) { this.file = join(state, "faults", "run.json"); this.run = `run-${pid}-${now}`; }
   private write(o: object) {
     mkdirSync(join(this.file, ".."), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`; checkWrite(tmp, "fault journal");
-    writeFileSync(tmp, JSON.stringify(o) + "\n", { mode: 0o600 }); replaceFile(tmp, this.file);
+    writeAtomic(this.file, JSON.stringify(o) + "\n");
   }
   /** At start: the previous run if it ended unexpectedly (its run id), then this run is marked as running. */
   start(): string | null {

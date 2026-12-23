@@ -227,7 +227,7 @@ dialog#newproj::backdrop { background: #0008; }
 #pb-info .pb-item p { margin: 0; flex-basis: 100%; color: var(--fg); line-height: 1.35; }
 #pb-info .pb-item.pb-upd p { color: var(--dim); }
 #pb-notice[hidden], #pb-info[hidden], #launch-brain[hidden], #launch #launch-git-wrap[hidden] { display: none; }
-.tag.pb-clean { color: var(--ok); } .tag.pb-uncommitted, .tag.pb-unpushed, .tag.pb-behind { color: var(--warn); } .tag.pb-missing { color: var(--bad); }
+.tag.pb-clean { color: var(--ok); } .tag.pb-uncommitted { color: var(--warn); } .tag.pb-missing { color: var(--bad); }
 #launch label.inline { display: inline; margin: 0; }
 #launch label.inline input { display: inline; width: auto; margin: 0 3px 0 6px; }
 #launch-addbrain { border: 1px solid var(--field); border-radius: 4px; padding: 2px 8px; color: var(--fg); }
@@ -470,7 +470,6 @@ dialog#menu[open] { display: flex; flex-direction: column; }
 #menu label.choice input { margin: 2px 0 0; flex: none; }
 #menu label.choice small { font-size: 12px; }
 #menu label.choice.sub { margin-left: 26px; }
-#menu label.inline-choice { display: inline-flex; margin-right: 18px; }
 #menu label.choice:has(input:disabled) { color: var(--dim); }
 #menu label.m-switch { display: flex; gap: 10px; align-items: flex-start; color: var(--fg); font-size: 13.5px; padding: 10px 0; margin: 0; border-bottom: 1px solid var(--line); }
 #menu label.m-switch input { margin: 3px 0 0; width: 16px; height: 16px; flex: none; }
@@ -507,7 +506,6 @@ dialog#task-confirm::backdrop, dialog#ask::backdrop { background: #0009; }
   #menu button, #menu .fix, #menu .m-x, #menu .m-back, #task-confirm .row button, #ask .row button { min-height: 44px; }
   #menu .m-x { width: 44px; }
   #menu details > summary { padding: 12px 0; }
-  #menu label.inline-choice { display: flex; }
   #menu label.choice, #menu label.m-switch { min-height: 32px; }
 }
 @media (pointer: coarse) { #menu button, #menu .fix, #task-confirm .row button, #ask .row button { min-height: 44px; } }
@@ -755,7 +753,6 @@ dialog#artview [hidden] { display: none !important; }
 #rail li.proj .rules-due:has(+ .rd-acts) { padding-bottom: 3px; }
 .rd-wait .rd-chip, .rd-chip.rd-wait { border-style: dashed; }
 .rd-why { color: var(--dim); }
-#rail li.proj .rules-doing { flex-basis: 100%; padding: 0 12px 5px 20px; font-size: 11.5px; color: var(--dim); font-style: italic; }
 #rail li.proj .rules-done { flex-basis: 100%; display: flex; align-items: center; gap: 2px; padding: 0 0 4px 14px; font-size: 11.5px; color: var(--dim); }
 #rail li.proj .rules-done button { color: var(--dim); padding: 2px 6px; border-radius: 4px; font-size: 11.5px; }
 #rail li.proj .rules-done button:hover { color: var(--fg); background: var(--hover); }

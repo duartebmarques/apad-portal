@@ -12,13 +12,13 @@
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { checkEnv, reachOf, run } from "./gitcheck";
+import { checkEnv, reachOf } from "./gitcheck";
 import { api, getRepo, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
 import { key } from "./paths";
 import { maskUrls, redact } from "./redact";
-import { killTreeAsync } from "./os";
+import { killTreeAsync, run } from "./os";
 import { limit } from "./testswitch";
 import type { Auth } from "./release";
 import { remoteRepo, Scanner } from "../tools/leak-check";
@@ -137,7 +137,7 @@ export class Backups {
     if (!existsSync(join(dir, ".git"))) return null;
     const env = gitVars(), args = await repoGuard(dir, env, "git", undefined, "outside"); if (refusal(args)) return null;
     const argv = (cmd: string[]) => { const [git, ...rest] = inFolder("git", args, dir, cmd); return [git, ...(cmd[0] === "push" ? ["-c", "push.followTags=false"] : []), ...rest]; };
-    const git = (e: Record<string, string>): Git => (cmd, o = {}) => run(argv(cmd), dir, { ...e, ...literalPaths(cmd) }, o.ms, o.input, o.started);
+    const git = (e: Record<string, string>): Git => (cmd, o = {}) => run(argv(cmd), { cwd: dir, env: { ...e, ...literalPaths(cmd) }, timeout: o.ms ?? limit(15_000), input: o.input, started: o.started, quiet: !!o.started });
     const g = git(env), one = async (...cmd: string[]) => (await g(cmd)).out.trim(), head = await one("rev-parse", "-q", "--verify", "HEAD"); if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
     const rm = await g(["remote"]); if (rm.code !== 0) return null;
     const own = (k: string) => one("config", "--local", "--get", k);

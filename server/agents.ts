@@ -6,12 +6,14 @@
 // Generated files in a project APAD did not just create are machine-local: their paths go into that repository's
 // `.git/info/exclude` (excludeAgents) so its status stays clean. No model tokens; both systems (generated files use LF whatever the playbook's line ends are).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { inFolder, literalPaths, repoGuard } from "./gitsafe";
 import { APAD_DIR } from "./layout";
-import { replaceFile } from "./os";
+import { gitEnv } from "./integrate";
+import { writeAtomic, run } from "./os";
 import { inside, leavesFolder, real, samePath } from "./paths";
+import { limit } from "./testswitch";
 import { isPlaybookAt, playbookDir, scanText, stamp, type ProjectPointers } from "./playbook";
 
 /** Tier → the host's model alias (the playbook names no vendor; this is the one place the map lives). */
@@ -108,9 +110,7 @@ export function writeAgents(project: string, pb: string, check = false): Result 
     if (check) continue;
     try {
       mkdirSync(dir, { recursive: true });
-      const tmp = join(dir, `.${r.role}.md.apad-tmp`);
-      writeFileSync(tmp, r.text);
-      replaceFile(tmp, abs);
+      writeAtomic(abs, r.text, 0o644);
     } catch (e) { ok = false; lines[lines.length - 1] = { role: r.role, act: "skip", file, why: `could not write: ${(e as Error).message}` }; }
   }
   if (isDir(dir)) for (const n of readdirSync(dir).sort()) {
@@ -164,9 +164,7 @@ export async function syncProjects(ptrs: ProjectPointers[]): Promise<{ project: 
 export const EXCLUDE_HEAD = "# APAD (D104): agent types generated from the playbook on this computer; APAD keeps the lines below";
 const ownLine = /^\/\.claude\/agents\/[a-z][a-z0-9-]{0,39}\.md$/;
 async function gitIn(dir: string, ...a: string[]) {
-  const p = Bun.spawn(inFolder("git", await repoGuard(dir, undefined, undefined, undefined, a), dir, a), { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...literalPaths(a) } } as any);
-  const [out] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
-  return { code: p.exitCode ?? 1, out };
+  return run(inFolder("git", await repoGuard(dir, undefined, undefined, undefined, a), dir, a), { env: { ...gitEnv(), ...literalPaths(a) }, timeout: limit(60_000) });
 }
 /** Our block of an exclude file: the header line and the own lines right after it. */
 function splitBlock(text: string): { before: string; mine: string[]; after: string } {
@@ -204,7 +202,7 @@ export async function excludeAgents(project: string): Promise<{ changed: boolean
   const block = want.length ? [EXCLUDE_HEAD, ...want].map((l) => l + "\n").join("") : "";
   const text = (before && !before.endsWith("\n") && block ? before + "\n" : before) + block + after;
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = file + ".apad-tmp"; writeFileSync(tmp, text); replaceFile(tmp, file);
+  writeAtomic(file, text, 0o644);
   return { changed: true, lines: want };
 }
 

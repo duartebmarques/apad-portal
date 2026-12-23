@@ -135,9 +135,6 @@ export function parseConfigText(text: string, notes: string[] = [], name = "conf
   return kv;
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
-export const isLoopback = (bind: string) => LOOPBACK.has(bind) || /^127\./.test(bind);
-
 /** The secrets an APAD with this state folder and settings file holds: hidden by their value in text shown from its log. */
 export function knownSecrets(state: string, config: string): string[] {
   const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } }, v = [read(join(state, "token"))];

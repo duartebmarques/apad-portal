@@ -1,8 +1,9 @@
 // D131 What a session is doing: working, waiting for an answer, or finished. Claude Code's own hooks say it, never the
 // terminal's text: each writes one small mark, <usage dir>/<id>.turn, and the server reads it (server/sessions.ts).
 // Written by cutoffhook.ts (a prompt sent, a tool done), donehook.ts (the turn ended) and turnhook.ts (the rest).
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomic } from "./atomic";
 
 /** work = Claude works · ask = it waits for an answer (what: a permission, a question, a plan) · done = its turn ended by
  *  itself (what: "error" = an error of the service ended it) · idle = the user stopped it, so nobody has to be told */
@@ -53,6 +54,5 @@ export function readTurn(file: string): Turn | null {
 export function markTurn(dir: string, id: string, event: string, stdin: string): void {
   let input: Record<string, unknown> = {}; try { const j = JSON.parse(stdin); if (j && typeof j === "object") input = j; } catch {}
   const f = turnFile(dir, id), next = nextTurn(readTurn(f), event, input, Date.now()); if (!next) return;
-  const t = `${f}.${process.pid}.tmp`;
-  try { writeFileSync(t, JSON.stringify(next)); renameSync(t, f); } catch { try { rmSync(t, { force: true }); } catch {} }
+  try { writeAtomic(f, JSON.stringify(next)); } catch {}
 }

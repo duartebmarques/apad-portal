@@ -11,11 +11,12 @@
 // One rule for every step: what a step read before it waited (an await, another process) is read again, or claimed under
 // the records' lock, at the point where it acts. `may` (the switch, the project still listed), `claim`/`own` (the
 // pending record), commitPaths' `still` (the bytes it commits) and its look at the index and HEAD are those points.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
+import { gitEnv as baseEnv } from "./integrate";
+import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
 import { guardEnv, inFolder, literalPaths, NO_HOOKS, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
@@ -168,23 +169,11 @@ export function setUpHint(dir: string): boolean {
 }
 
 // ---------------- processes ----------------
-async function run(argv: string[], o: { env: Record<string, string>; timeout?: number; input?: string }) {
-  try {
-    const p = Bun.spawn(argv, { cwd: tmpdir(), stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any);
-    let late = false;
-    const t = setTimeout(() => { late = true; try { p.kill("SIGKILL"); } catch {} }, o.timeout ?? limit(60_000));
-    const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
-    clearTimeout(t);
-    return { code: p.exitCode ?? -9, out, err: late ? `${err}\ntimed out` : err }; // no exit code: killed (the timeout, or from outside)
-  } catch (e) { return { code: 127, out: "", err: (e as Error).message }; }
-}
+const run = (argv: string[], o: { env: Record<string, string>; timeout?: number; input?: string }) => runProgram(argv, { cwd: tmpdir(), ...o, timeout: o.timeout ?? limit(60_000) });
 /** The environment of every git call here and of the tool (its own `git status`): English, no prompt, no optional
  *  locks, and no program the project's git settings name for fsmonitor or hooks. */
 function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$|^GIT_(DIR|WORK_TREE|INDEX_FILE)$/i.test(k)) env[k] = v;
-  delete env.LANGUAGE;
-  return { ...env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
+  return { ...baseEnv(), GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
     GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: NO_HOOKS, ...extra };
 }
 /** The overrides for what a folder's own git settings name (R10-11). Reading them starts git programs of its own, so one
@@ -365,14 +354,11 @@ function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
 }
 /** Write `data` over `file` in one step, its mode kept. */
 function writeOver(file: string, data: Buffer) {
-  const t = join(dirname(file), `.${basename(file)}.apad-${process.pid}.tmp`);
-  try { writeFileSync(t, data); if (!WIN) chmodSync(t, statSync(file).mode & 0o7777); replaceFile(t, file); } finally { rmSync(t, { force: true }); }
+  writeAtomic(file, data, statSync(file).mode & 0o7777);
 }
 type Manifest = { files: { path: string; existed: boolean; before: string | null; after: string | null; written: boolean }[] };
 const manifestOf = (bdir: string): Manifest | null => { try { const m = JSON.parse(readFileSync(join(bdir, "update.json"), "utf8")); return Array.isArray(m?.files) ? m : null; } catch { return null; } };
-/** Write a file of APAD's own in one step; a write that fails leaves nothing behind. */
-function writeWhole(file: string, text: string) { const t = `${file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; try { writeFileSync(t, text, { mode: 0o600 }); replaceFile(t, file); } finally { rmSync(t, { force: true }); } }
-const saveManifest = (bdir: string, m: Manifest) => writeWhole(join(bdir, "update.json"), JSON.stringify(m, null, 1) + "\n");
+const saveManifest = (bdir: string, m: Manifest) => writeAtomic(join(bdir, "update.json"), JSON.stringify(m, null, 1) + "\n");
 /** The file that holds the lock's line: the owner's file in the lock's folder, or the lock itself where an older playbook took it; null when nobody holds it. */
 export function lockFile(dir: string): string | null {
   const lk = join(dir, "agent", ".update-backup", "update.lock");
@@ -460,7 +446,7 @@ function changeRecs(file: string, f: (r: Records) => void) {
       Bun.sleepSync(10);
     }
   }
-  try { const all = loadRecs(file); f(all); writeWhole(file, JSON.stringify(all, null, 1)); }
+  try { const all = loadRecs(file); f(all); writeAtomic(file, JSON.stringify(all, null, 1)); }
   finally { try { if (readFileSync(lock, "utf8") === mine) rmSync(lock, { force: true }); } catch {} }
 }
 
@@ -659,7 +645,7 @@ export class ProjectUpdates {
       const u = await tool(pb, dir, ["--undo", q.backup], limit(120_000));
       if (u.noPython) return { state: "failed", sentence: noPython() };
       if (u.code === 3) return ran ? (clear(), { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND }) : stop("stopped", null);
-      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== -9) clear(); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
+      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== ENDED) clear(); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
       cutAt("undone");
       const was = (f: string) => man!.files.find((x) => x.path === f)?.before;
       const restored = (q.pre ?? []).filter((f) => now(f) === was(f)), last = this.record(dir).last, errs = toolErrors(u.out).filter((x) => now(x.path) !== was(x.path));
@@ -703,7 +689,7 @@ export class ProjectUpdates {
         if (u.noPython || u.code === 3) return stop("stopped", null);
         if ((u.code !== 0 && u.code !== 1) || errs.length) { // APAD's own half-made change: kept as such and tried again while that can work
           console.error(`rules update: put back in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ") || verdictOf(u.out) || u.err.trim().split("\n").pop()}`);
-          if (u.code !== -9 && !(errs.length && errs.every((x) => !/copy in the backup/.test(x.why)))) clear();
+          if (u.code !== ENDED && !(errs.length && errs.every((x) => !/copy in the backup/.test(x.why)))) clear();
           return { state: "failed", sentence: `${STOPPED(name)} APAD could not put ${errs.length ? listNames(errs.map((x) => x.path)) : "its files"} back: ${failWhy(errs[0]?.why ?? `${u.out}\n${u.err}`, errs[0]?.path)} The files as they were are in ${q.backup}.` };
         }
       }

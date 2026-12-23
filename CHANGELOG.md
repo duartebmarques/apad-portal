@@ -1,6 +1,25 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 2026-12-28
+An open APAD page now costs your computer much less while nothing happens, and long work no longer holds up your sessions.
+
+### Changed
+- **An open page is quieter.** It used to look through all your projects every few seconds. Now it does so when you come back to it, when Claude finishes a turn and after what you do yourself; a change made elsewhere shows within about half a minute.
+- **Long work goes on by itself.** Downloading an update, making a copy of APAD, sending a playbook suggestion and getting the newer playbook may take as long as they need. A page you open meanwhile shows that it runs, and then the result.
+- **Private notes: a single note on the list of what to leave out is now left out**, as a listed folder is, also when it was sent before. What was sent stays on GitHub, and the Private notes page names the note.
+- The log keeps its newest megabyte instead of growing for good.
+
+### Fixed
+- **Sessions no longer stand still while APAD makes a copy of itself** (Share APAD).
+- **A server that never answers can no longer stop APAD's checks of the playbook** until the next restart.
+- **Check for updates showed a new version in red** when its notes spoke of something that had failed.
+- A project's dialog could show the line about the private copy of the project opened before it.
+- On Windows, a virus scanner that held a file for a moment could cost a done sound or a session's state.
+
+### After updating
+Nothing to do.
+
 ## APAD 2026-12-27
 Projects that exist only on this computer can now have private copies on GitHub that APAD keeps current by itself.
 

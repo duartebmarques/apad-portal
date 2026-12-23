@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CONFIG_NAME, ensurePersonal, PERSONAL_NAME, programList, setAside, stamp, where, WRITE_EXCEPTIONS } from "./layout";
 import { parseConfigText, setConfigValues } from "./config";
-import { protectTree, renameRetry, replaceFile } from "./os";
+import { protectTree, renameRetry, writeAtomic } from "./os";
 import { inside, key, real } from "./paths";
 
 export interface Report {
@@ -57,8 +57,7 @@ export function readReport(dir: string): Report | null {
   try { return JSON.parse(readFileSync(join(dir, PERSONAL_NAME, REPORT_NAME), "utf8")); } catch { return null; }
 }
 export function writeReport(dir: string, r: Report) {
-  const f = join(dir, PERSONAL_NAME, REPORT_NAME), t = `${f}.${process.pid}.tmp`;
-  writeFileSync(t, JSON.stringify(r, null, 1) + "\n", { mode: 0o600 }); replaceFile(t, f);
+  writeAtomic(join(dir, PERSONAL_NAME, REPORT_NAME), JSON.stringify(r, null, 1) + "\n");
 }
 
 /** One migration run on the APAD folder `dir` (PERSONAL/ must exist: ensurePersonal first). Never throws for a

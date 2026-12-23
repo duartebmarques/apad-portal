@@ -341,7 +341,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
   const rel = { version: "2026-12-02 1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is" };
   await shoot(p, "menu-update-found", "APAD menu → Update in an installed APAD after Check for updates found a newer version (it can also go back to the version before)", async (pg) => {
-    await pg.ev(fake({ "/api/update": { checkout: false, release: { state: "available", ...rel }, text: `Version ${rel.version} is available.` }, "/api/update/core": { version: "2026-01-20 0a1b2c3", canUndo: true } }));
+    await pg.ev(fake({ "/api/update": { checkout: false, ok: true, release: { state: "available", ...rel }, text: `Version ${rel.version} is available.` }, "/api/update/core": { version: "2026-01-20 0a1b2c3", canUndo: true } }));
     await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 10000); }, PAGES);
   await shoot(p, "menu-update-staged", "APAD menu → Update → Advanced → Update from another APAD folder, once a newer version from there is ready", async (pg) => {
     await pg.ev(fake({ "/api/update/core": { version: "2026-01-20 0a1b2c3", staged: { version: rel.version, changed: 12, added: 2, removed: 0 } } }));

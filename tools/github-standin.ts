@@ -22,9 +22,10 @@ export function githubStandIn() {
   let commenter = { login: "someone", assoc: "NONE" };
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
-  const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+  let gate: Promise<unknown> | null = null; // a slow storage host: its answers wait for this
+  const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
-    const n = decodeURIComponent(u.pathname.slice(1)), b = blobs.get(n);
+    await gate; const n = decodeURIComponent(u.pathname.slice(1)), b = blobs.get(n);
     if (b && chunked.has(n)) return new Response(new ReadableStream({ async start(c) { for (let i = 0; i < b.length; i += 1024) { c.enqueue(b.subarray(i, i + 1024)); await Bun.sleep(0); } c.close(); } })); // no content-length: only counting while reading finds the size
     return b ? new Response(b) : new Response("Not Found", { status: 404 });
   } });
@@ -144,6 +145,8 @@ export function githubStandIn() {
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
+    /** the storage host answers only once `p` is done */
+    hold(p: Promise<unknown> | null) { gate = p; },
     /** D123 g: the account (and its association with the repository) the next comments are made as */
     setCommenter(login: string, assoc: string) { commenter = { login, assoc }; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */

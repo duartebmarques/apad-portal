@@ -31,6 +31,17 @@
   });
 
   const NOT_ANSWERING = "APAD is not answering. If it is restarting, try again in a moment.";
+  // work that can outlast one request: the server answers with its id, and this waits for the work's own answer (or its
+  // error), also over a short loss of the connection
+  const jobsSeen = new Set();
+  async function jobEnd(id) {
+    jobsSeen.add(id);
+    for (let lost = 0; ;) {
+      await new Promise((r) => setTimeout(r, 700));
+      try { const b = await api("/api/job?id=" + id); if (!b.running) return b; lost = 0; }
+      catch (e) { if (e.status || e.message === "unauthorized" || ++lost > 60) throw e; }
+    }
+  }
   async function api(path, opts = {}) {
     const r = await fetch(path, { ...opts, headers: { "authorization": "Bearer " + token, "content-type": "application/json", ...(opts.headers || {}) } })
       .catch((e) => { throw e instanceof TypeError ? new TypeError(restarting ? restartText : NOT_ANSWERING) : e; }); // the browser's own words ("Failed to fetch") are never shown
@@ -45,7 +56,7 @@
     if (document.body.classList.contains("locked")) { document.body.classList.remove("locked"); $("login").hidden = true; doFit(); }
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(body.error || r.statusText), { body, status: r.status });
-    return body;
+    return r.status === 202 && body.job ? jobEnd(body.job) : body;
   }
 
   // ---- D123 S10 (G8): this page's own errors go to APAD's local fault list (POST /api/faults; the server keeps only
@@ -555,7 +566,7 @@
   async function gitUpdate(path, confirm = false, after) {
     try {
       const r = await api("/api/git/update", { method: "POST", body: JSON.stringify({ path, confirm }) });
-      if (r.git) setGit(r.git); if (after) after(r.git); else actionTopnote("Newer code is here. " + esc(r.git ? r.git.text : ""), []);
+      if (r.git) setGit(r.git); lookAgain(); if (after) after(r.git); else actionTopnote("Newer code is here. " + esc(r.git ? r.git.text : ""), []);
     } catch (e) {
       if (e.message === "unauthorized") return;
       if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Get newer code anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
@@ -588,7 +599,7 @@
   function openCopy(p) { copyShow = true; openLaunch(p); }
   const signInGitHub = () => btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); if (info.ghCli) confirmTask("gh-login"); else openMenu("signin"); });
   function renderCopy(c) {
-    const el = $("launch-copy"); el.hidden = !c; if (!c) return; el.replaceChildren();
+    const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) return;
     const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
     const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
     el.append(`Private copy on GitHub: ${word}${c.why ? ` ${c.why}` : ""}${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
@@ -826,7 +837,10 @@
   let lastSessions = [];
   let releaseAsked = false; // D68: the release check of the portal opening, once per page
   let updateOffered = ""; const seenEnded = new Set();
+  let endsSeen = null;
   function setSessions(list) {
+    const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
+    if (endsSeen !== null && endsSeen !== ends) lookAgain(); endsSeen = ends;
     lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -844,7 +858,7 @@
     }
     renderSessions();
     tell.check();
-    renderProjects();
+    if (changed("live", list.filter((s) => s.running).map((s) => [s.path, s.name]))) renderProjects(); else renderHome(); // the rows show only how many run
     renderParallel();
   }
 
@@ -1055,14 +1069,23 @@
     }
   }
   $("filter").addEventListener("input", renderProjects);
-  // QB-01: git info stays fresh on a visible page (server re-checks "dirty" older than 5 s when asked)
-  function refreshProjects() {
-    if (document.hidden || !$("login").hidden) return;
-    api("/api/projects?fresh=1").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {});
+  // a page that shows the same as before is not drawn again: `changed(what, answer)` = is it another answer than the last one
+  const shownAs = {};
+  const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
+  function setProjects(pr) {
+    lastProjects = pr; if (!changed("projects", pr)) return; renderProjects();
+    const p = $("launch").open && launchProject, now = p && !p.git && pr.projects.find((x) => x.path === p.path); // its history was made while its dialog is open
+    if (now && now.git) { p.git = now.git; loadCopy(p); }
   }
-  setInterval(refreshProjects, 10000);
-  document.addEventListener("visibilitychange", refreshProjects);
-  window.addEventListener("focus", refreshProjects);
+  // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
+  // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
+  function lookAgain(fresh = true) {
+    if (document.hidden || !$("login").hidden) return;
+    const q = fresh ? "?fresh=1" : "";
+    api("/api/projects" + q).then(setProjects).catch(() => {}); api("/api/playbook" + q).then(setPlaybook).catch(() => {}); loadRules();
+  }
+  setInterval(() => lookAgain(false), 15000);
+  for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => lookAgain());
 
   // ---- launch options dialog ----
   let launchProject = null;
@@ -1076,7 +1099,7 @@
     $("launch-args").value = ""; $("launch-label").value = ""; $("launch-err").textContent = "";
     previewLaunch();
     renderLaunchOthers(p); // D97: who else works on this project, before a second session starts
-    renderCopy(copyOf(p)); if (p.git) loadCopy(p); // D132
+    renderCopy(copyOf(p)); loadCopy(p); // D132; asked for every project: the row may be older than its history
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
@@ -1362,11 +1385,11 @@
       fit.fit();
       const r = await api("/api/projects", { method: "POST", body: JSON.stringify({ name: $("newproj-name").value.trim(), root: $("newproj-root").value || undefined, cols: term.cols, rows: term.rows }) });
       $("newproj").close();
-      api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {});
+      api("/api/projects").then(setProjects).catch(() => {});
       attach(r.session);
     } catch (err) {
       if (err.message !== "unauthorized") $("newproj-error").textContent = err.message;
-      api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}); // the project may have been made (its session did not start)
+      api("/api/projects").then(setProjects).catch(() => {}); // the project may have been made (its session did not start)
     }
   });
 
@@ -1439,7 +1462,7 @@
   }
   async function loadInteg() {
     let r; try { r = await api("/api/integrations"); } catch { return; }
-    api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}); // a downloaded project is listed now
+    api("/api/projects").then(setProjects).catch(() => {}); // a downloaded project is listed now
     const ul = $("integ-list"); ul.replaceChildren();
     if (!r.integrations.length) { const l = li("empty"); l.textContent = "none yet"; ul.append(l); }
     for (const x of r.integrations) {
@@ -1518,9 +1541,9 @@
     if (!r || !Array.isArray(r.projects)) return;
     rulesAuto = r.auto !== false; rulesLoaded = true; rulesBy.clear();
     for (const e of r.projects) rulesBy.set(pkey(e.path), e);
-    rulesChanged();
+    if (changed("rules", [...rulesBy.values()])) rulesChanged();
   }
-  function setRule(e) { if (!e || !e.path) return; if (e.state === "not-set-up") rulesBy.delete(pkey(e.path)); else rulesBy.set(pkey(e.path), e); rulesChanged(); }
+  function setRule(e) { if (!e || !e.path) return; if (e.state === "not-set-up") rulesBy.delete(pkey(e.path)); else rulesBy.set(pkey(e.path), e); shownAs.rules = JSON.stringify([...rulesBy.values()]); rulesChanged(); }
   function rulesChanged() {
     renderProjects(); renderPbRules(); renderPbTag(); noticeDot();
     if ($("launch").open && launchProject) renderLaunchRules(launchProject);
@@ -1983,6 +2006,8 @@
   let pb = {}, warnShown = false;
   function setPlaybook(p) {
     pb = p || {};
+    const minute = pb.updated || (pb.state && pb.state.fetchedAt) ? Math.floor(Date.now() / 60000) : 0; // the ages it shows
+    if (!changed("playbook", { ...pb, at: minute })) return;
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?";
     renderPbTag();
     const pbWho = (pb.changed || []).length ? `New lessons to collect from: ${pb.changed.map((c) => c.name).join(", ")}. ` : "";
@@ -2007,7 +2032,7 @@
     const pst = pb.state || {};
     if (pb.notAuto && pst.behind) {
       if (/clash/.test(pb.notAuto)) act(covExcept("only when combining the playbook's local changes with a newer GitHub version clashed (D108)", btn("banner-act quiet", "Combine them in a session…", "Opens the playbook sync session: it combines the newer versions with your changes, with you", () => { $("menu").close(); openSpecial("/api/playbook/sync")(); })));
-      else if (pst.dirty) act(btn("banner-act quiet", "Get the newer playbook", "Takes GitHub's newer version and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", combinePlaybook));
+      else if (pst.dirty) act(btn("banner-act quiet", "Get the newer playbook", "Takes GitHub's newer version and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", () => combinePlaybook()));
     }
     // D108: local commits this computer may not push → offered as one suggestion to the playbook's maintainers
     const push = pb.push;
@@ -2053,10 +2078,10 @@
     m.scrollIntoView({ block: "nearest" });
     if (!$("menu").open) banner(text, action); // started elsewhere (no page on screen): the page's own banner
   }
-  async function combinePlaybook() {
+  async function combinePlaybook(end) {
     pbSay("Getting the newer playbook…");
     try {
-      const r = await api("/api/playbook/combine", { method: "POST", body: "{}" });
+      const r = await (end || api("/api/playbook/combine", { method: "POST", body: "{}" }));
       if (r.playbook) setPlaybook(r.playbook);
       pbSay(r.to ? `Playbook updated to ${r.to}.` : "The playbook is already up to date.");
     } catch (e) {
@@ -2133,10 +2158,6 @@
     } catch (e) { $("repoint-msg").textContent = e.message; }
   };
   $("repoint-cancel").onclick = () => $("repoint").close();
-  function refreshPlaybook() { if (!document.hidden && $("login").hidden) { api("/api/playbook?fresh=1").then(setPlaybook).catch(() => {}); loadRules(); } }
-  setInterval(refreshPlaybook, 20000); // QC-02: state + "N new" current within ~30 s on a visible page
-  document.addEventListener("visibilitychange", refreshPlaybook);
-  window.addEventListener("focus", refreshPlaybook);
   const openSpecial = (path) => async () => {
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
     catch (e) { if (e.message !== "unauthorized") alert(e.message); }
@@ -2167,8 +2188,7 @@
       : n && st === "clean" ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`
       : n && own ? `${words} After that, collect the new lessons of ${n} project${n > 1 ? "s" : ""}.` : n ? `${words} ${many} to collect.` : words;
     $("pbm-state").className = "m-state " + (st === "clean" && !n ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : "h-sum-warn");
-    const collectFirst = n && canCollect && !own;
-    $("pbm-sync").className = ""; $("pbm-open").className = ""; $("pbm-sync").hidden = !canCollect; void collectFirst; // the page's one primary is Check all now (D124)
+    $("pbm-sync").hidden = !canCollect;
     renderPbTag();
     $("pbm-hint").textContent = canCollect ? "Both open a Claude Code session you can watch." : "It opens a Claude Code session you can watch.";
     $("pbm-sync").textContent = n ? `Collect ${n} project${n > 1 ? "s'" : "'s"} new lessons` : "Collect new lessons now";
@@ -2616,7 +2636,7 @@
   }
   // files not sent: one folded line per reason, the names in it. A closed row counts them by kind; only what the user can put right stands out
   const nLeftOut = (p) => p.left.reduce((n, g) => n + (g.fix ? g.count : 0), 0);
-  const N_LEFT = { listed: (n) => (n === 1 ? "1 file is in a left-out folder" : `${n} files are in left-out folders`), repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
+  const N_LEFT = { listed: (n) => (n === 1 ? "1 file is left out" : `${n} files are left out`), repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
   const nLeftLine = (p) => { const n = nLeftOut(p); return [n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null, ...p.left.map((g) => (!g.fix && N_LEFT[g.kind] ? N_LEFT[g.kind](g.count) : null))]; };
   const nLeft = (p) => (p.left.length ? nEl("div", "notes-left", ...p.left.map((g) => { const k = `left:${p.project}:${g.kind}`;
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
@@ -3004,18 +3024,19 @@
   const lastPart = (t) => String(t).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t;
   $("copy-target").onchange = async () => { const v = $("copy-target").value.trim(); $("copy-where").textContent = ""; if (!v) return;
     try { const r = await api("/api/copy", { method: "POST", body: JSON.stringify({ target: v, check: true }) }); $("copy-where").textContent = r.warnings.join(" "); } catch (e) { $("copy-where").textContent = e.message; } };
-  $("copy-go").onclick = async () => {
-    if (!$("copy-target").value.trim()) { $("copy-msg").textContent = "Choose a folder for the copy first."; $("copy-target").focus(); return; }
+  $("copy-go").onclick = () => copyGo();
+  async function copyGo(end) {
+    if (!end && !$("copy-target").value.trim()) { $("copy-msg").textContent = "Choose a folder for the copy first."; $("copy-target").focus(); return; }
     $("copy-msg").className = "dim"; $("copy-msg").textContent = "Making the copy…"; $("copy-go").disabled = true;
     try {
-      const r = await api("/api/copy", { method: "POST", body: JSON.stringify({ target: $("copy-target").value.trim() }) });
+      const r = await (end || api("/api/copy", { method: "POST", body: JSON.stringify({ target: $("copy-target").value.trim() }) }));
       const parts = String(r.target).replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean), where2 = parts.slice(-2).join(" › ");
       $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>✓ The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
       $("copy-open").onclick = async () => { try { await api("/api/copy/open", { method: "POST" }); } catch (e) { $("copy-where").textContent = e.message; } };
       $("copy-places").hidden = true;
       $("copy-msg").title = r.target; $("copy-go").textContent = "Make another copy"; $("copy-go").className = ""; $("copy-msg").scrollIntoView({ block: "nearest" });
     } catch (e) { $("copy-msg").className = "err"; $("copy-msg").textContent = e.message; } finally { $("copy-go").disabled = false; }
-  };
+  }
   $("token-new").onclick = () => { $("token-explain").hidden = false; $("token-new").hidden = true; $("token-go").focus(); };
   $("token-cancel").onclick = () => { $("token-explain").hidden = true; copyUi(); };
   $("token-save").onclick = async () => { const v = $("token-paste").value.trim(); if (!v) { $("token-msg").textContent = "Paste the token first."; return; }
@@ -3330,12 +3351,24 @@
   $("upd-check").onclick = async () => {
     $("upd-text").hidden = false; $("upd-text").textContent = "checking…"; $("upd-release").hidden = true;
     $("upd-text").className = "m-out";
-    try { const r = await api("/api/update"); $("upd-text").textContent = String(r.checkout ? r.text : releaseText(r)).replace(/^Checking for updates…\s*/, ""); if (!/could not|failed|offline|no internet|not reach|switched off/i.test($("upd-text").textContent)) updCheckedAt = Date.now(); if (/could not|failed|offline|no internet|not reach|switched off/i.test($("upd-text").textContent)) $("upd-text").className = "m-out m-err";
+    try { const r = await api("/api/update"); $("upd-text").textContent = String(r.checkout ? r.text : releaseText(r)).replace(/^Checking for updates…\s*/, ""); if (r.ok) updCheckedAt = Date.now(); else $("upd-text").className = "m-out m-err";
       $("upd-go").hidden = !r.incoming || r.localChanges || r.diverged; $("upd-stash").hidden = !r.localChanges || r.diverged; $("upd-session").hidden = !r.diverged;
       $("upd-release").hidden = !(r.release && r.release.state === "available"); }
     catch (e) { $("upd-text").textContent = e.message; $("upd-text").className = "m-out m-err"; }
   };
   let updCheckedAt = 0;
+  // offered on the page, and what a page opened meanwhile shows
+  let releaseRuns = false;
+  async function releaseNote(end) {
+    releaseRuns = true; actionTopnote("Downloading and checking the new version…", []); // kept over a new state of the page
+    try { const x = await (end || api("/api/update/release", { method: "POST" })); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); }
+    catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); }
+    releaseRuns = false;
+  }
+  // work that was started before this page was opened (or by another one): shown until it ends, then its result
+  const JOBS = { release: releaseNote, copy: copyGo, combine: combinePlaybook,
+    suggest: (end) => { pbSay("Sending your suggestion…"); end.then((r) => pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."), (e) => pbSay((e.body && (e.body.why || e.body.error)) || e.message)); } };
+  function followJobs(list) { for (const j of list || []) if (!jobsSeen.has(j.id) && JOBS[j.kind]) JOBS[j.kind](jobEnd(j.id)); }
   async function releaseGo() {
     $("upd-text").hidden = false; $("upd-text").textContent = "Downloading and checking the new version…"; $("upd-release").disabled = true;
     try { const r = await api("/api/update/release", { method: "POST" }); $("upd-text").textContent = r.text; $("upd-release").hidden = true; await loadUpdateCore(); return r; }
@@ -3349,16 +3382,12 @@
   async function releaseAuto() {
     try {
       const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : "";
-      if (!v || v === releaseOffered || updNoteUp()) return; // asked again once the update's result is answered
+      if (!v || v === releaseOffered || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
       releaseOffered = v;
       $("nav-update").textContent = `version ${v} is available`;
       const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
       if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
-      actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download and check", run: async () => {
-        topnote("Downloading and checking the new version…");
-        try { const x = await api("/api/update/release", { method: "POST" }); actionTopnote(esc(x.text), restart); }
-        catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); }
-      } }, { label: "What is new", quiet: true, run: () => { setInfo(info); openMenu("update").then(() => $("upd-check").click()); } }]);
+      actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download and check", run: () => releaseNote() }, { label: "What is new", quiet: true, run: () => { setInfo(info); openMenu("update").then(() => $("upd-check").click()); } }]);
     } catch {}
   }
 
@@ -3371,7 +3400,7 @@
       api("/api/playbook").then(setPlaybook).catch(() => {});
       loadRules(); // D124
       $("stopped").hidden = true; // APAD was started again (double-click): the page is live again
-      lastProjects = pr;
+      setProjects(pr);
       setUsage(us);
       setSessions(se.sessions);
       if (pfResume) { pfResume = false; openMenu("computer"); } // D125: the result of a press made before this page was loaded again
@@ -3461,7 +3490,7 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
@@ -3473,7 +3502,7 @@
       else if (m.type === "playbook") setPlaybook(m.playbook);
       else if (m.type === "notes") nSet(m.notes);
       else if (m.type === "project-update") setRule(m.project); // D124: one project's rules state changed
-      else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then((pr) => { lastProjects = pr; renderProjects(); }).catch(() => {}), 200); }
+      else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then(setProjects).catch(() => {}), 200); }
     };
     sock.onclose = () => {
       if (events !== sock) return;

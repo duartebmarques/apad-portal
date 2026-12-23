@@ -6,7 +6,7 @@ import type { ServerWebSocket } from "bun";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { workDir, killTreeAsync, replaceFile, ResizeSpare, WIN } from "./os";
+import { workDir, killTreeAsync, writeAtomic, ResizeSpare, WIN } from "./os";
 import { fromError, logFault, noteFault, plainFault } from "./faults";
 import { testSwitch } from "./testswitch";
 import { apadPython } from "./python";
@@ -157,7 +157,6 @@ const NUDGE_MS = 1000; // how long a reattach nudge keeps the terminal one colum
 const quickMs = () => { const f = testSwitch("APAD_TEST_QUICK_FILE"); if (f) try { return Number(readFileSync(f, "utf8")); } catch {} return WIN ? 8000 : 4000; };
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
 export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
-export const SPECIAL = new Set<Mode>(["helper", "playbook", "sync"]);
 export type State = "live" | "ended" | "interrupted";
 export interface Meta {
   id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
@@ -614,12 +613,10 @@ export class SessionManager {
   }
 
   save() {
-    const t = this.file + ".tmp";
     try {
-      writeFileSync(t, JSON.stringify({ version: 1, sessions: [...this.sessions.values()].map((s) => s.meta) }, null, 1), { mode: 0o600 });
-      replaceFile(t, this.file);
+      writeAtomic(this.file, JSON.stringify({ version: 1, sessions: [...this.sessions.values()].map((s) => s.meta) }, null, 1));
       this.setSaveError(null);
-    } catch (e) { try { rmSync(t, { force: true }); } catch {} this.setSaveError(e); }
+    } catch (e) { this.setSaveError(e); }
   }
 
   saveScreen(s: Session) {

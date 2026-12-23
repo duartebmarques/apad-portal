@@ -45,12 +45,14 @@ const py = pythonArgv();
 const today = new Date().toISOString().slice(0, 10);
 
 let n = 0;
+/** The fixture's own repository, all committed: a git step that fails here is named, not found later as APAD's fault. */
+function made(d: string) { for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "state"]]) { const r = g(d, ...a); if (r.code !== 0) throw new Error(`the test's own git ${a[0]} failed in ${basename(d)} (exit ${r.code}): ${r.err.trim().slice(0, 300)}`); } }
 /** A project made from an age fixture (its {{PLAYBOOK}} = this playbook), committed. */
 function age(name: string, gitRepo = true): string {
   const d = join(base, "p", `${name}-${++n}`); mkdirSync(d, { recursive: true });
   const src = join(PB, "tests", "fixtures", "ages", name);
   for (const f of files(src)) { const q = join(d, f); mkdirSync(join(q, ".."), { recursive: true }); writeFileSync(q, txt(join(src, f)).split("{{PLAYBOOK}}").join(PB.split("\\").join("/")).split("{{TODAY}}").join(today)); }
-  if (gitRepo) { g(d, "init", "-q"); g(d, "add", "-A"); g(d, "commit", "-qm", "state"); }
+  if (gitRepo) made(d);
   return d;
 }
 /** A project made here (no submodule): the retired stamp lines of the first layout and a stale pointer, committed. */
@@ -58,7 +60,7 @@ function handmade(gitRepo = true): string {
   const d = join(base, "p", `hand-${++n}`); mkdirSync(join(d, "agent"), { recursive: true });
   writeFileSync(join(d, "CLAUDE.md"), "# CLAUDE.md\nBuild: `make`.\nSession start: read `agent/STATUS.md`, `agent/README.md`, `agent/TOOLS.md`, open `agent/tasks/*.md`.\nOur rule: be nice.\n");
   writeFileSync(join(d, "agent", "STATUS.md"), "# STATUS\nWorking on the parser.\n");
-  if (gitRepo) { g(d, "init", "-q"); g(d, "add", "-A"); g(d, "commit", "-qm", "state"); }
+  if (gitRepo) made(d);
   return d;
 }
 const fixture = (name: string, gitRepo = true) => (HAVE_SUB ? age(name, gitRepo) : handmade(gitRepo));

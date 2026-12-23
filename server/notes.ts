@@ -24,7 +24,7 @@ import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
-import { alive, renameRetry, replaceFile } from "./os";
+import { alive, renameRetry, writeAtomic } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
@@ -480,7 +480,7 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
 }
 
 // ---------------- upload checks ----------------
-export interface Plan { send: string[]; gone: string[]; /** the names in `gone` as git gave them, each ended by a NUL: one need not be UTF-8 */ goneBytes: Buffer; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send, from their bytes as they are here */ ids: Map<string, string>; /** files of the last commit in a folder the notes' own .gitignore lists, here or not: they stay there as they are */ listed: Set<string>; /** the names of `passedOf` that are still left out here */ past: Set<string>; /** why git could not tell which those are ("" = it did) */ bad: string }
+export interface Plan { send: string[]; gone: string[]; /** the names in `gone` as git gave them, each ended by a NUL: one need not be UTF-8 */ goneBytes: Buffer; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send, from their bytes as they are here */ ids: Map<string, string>; /** files of the last commit that the notes' own .gitignore lists, or their folder, here or not: they stay there as they are */ listed: Set<string>; /** the names of `passedOf` that are still left out here */ past: Set<string>; /** why git could not tell which those are ("" = it did) */ bad: string }
 type Entry = { mode: string; id: string };
 type Hash = "sha1" | "sha256";
 /** What a sync would send: every file git sees (not ignored), each one judged; tracked files that are gone. A link is no
@@ -537,20 +537,20 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   }
   out.goneBytes = Buffer.concat(gone); return out;
 }
-const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `in a folder the notes' .gitignore lists${SENT_STAYS}`;
+const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `the notes' .gitignore lists it, or its folder${SENT_STAYS}`;
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */
 const linkAbove = (M: string) => { const is = new Map<string, boolean>(), at = (d: string) => { if (!is.has(d)) { let l = false; try { l = lstatSync(join(M, ...d.split("/"))).isSymbolicLink(); } catch {} is.set(d, l); } return is.get(d)!; }; return (rel: string) => dirsOf(rel).find(at) ?? ""; };
 /** The folders a file is in, the outermost first. */
 const dirsOf = (rel: string) => rel.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
 /** Which of these names this device leaves out both ways, and what it is that is left out (`path`): a link, or what is under
- *  one, is named by the link; a file in a folder the notes' own lists name by itself, also a file's name where that folder
- *  is here. Read from the disk now. A string = git could not tell which folders are listed. */
+ *  one, is named by the link; a file the notes' own lists name, or its folder, by itself, also a file's name where a listed
+ *  folder is here. Read from the disk now. A string = git could not tell what is listed. */
 function leftOutOf(m: GitCtx, M: string, names: string[]): Map<string, { kind: "link" | "listed"; path: string }> | string {
   const out = new Map<string, { kind: "link" | "listed"; path: string }>(), above = linkAbove(M), at = new Map(names.map((f) => [f, stat(join(M, ...f.split("/")))])), rest: string[] = [];
   for (const f of at.keys()) { const link = above(f) || (at.get(f)?.isSymbolicLink() ? f : ""); if (link) out.set(f, { kind: "link", path: link }); else rest.push(f); }
-  const own = (f: string) => (at.get(f)?.isDirectory() ? `${f}/x` : f), off = listedDirs(m, M, rest.map(own).filter((f) => f.includes("/"))); if (typeof off === "string") return off;
-  if (off.size) for (const f of rest) if (dirsOf(own(f)).some((d) => off.has(d))) out.set(f, { kind: "listed", path: f });
+  const off = listedOf(m, M, rest, rest.filter((f) => at.get(f)?.isDirectory())); if (typeof off === "string") return off;
+  for (const f of off) out.set(f, { kind: "listed", path: f });
   return out;
 }
 const stat = (p: string) => { try { return lstatSync(p); } catch { return null; } };
@@ -562,21 +562,23 @@ const passedAt = (M: string) => join(M, ".git", "apad-notes.passed");
 function passedOf(M: string): Map<string, string> { const j = json(read(passedAt(M))); return new Map(j && typeof j === "object" && !Array.isArray(j) ? Object.entries(j).filter((e): e is [string, string] => typeof e[1] === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})?$/.test(e[1])) : []); }
 function keepPassed(M: string, of: Map<string, string>): void {
   const f = passedAt(M), t = of.size ? JSON.stringify(Object.fromEntries([...of].sort(([a], [b]) => (a < b ? -1 : 1)))) + "\n" : ""; if (read(f) === t) return;
-  if (!t) return rmSync(f, { force: true }); writeFileSync(`${f}.new`, t); replaceFile(`${f}.new`, f);
+  if (!t) return rmSync(f, { force: true }); writeAtomic(f, t);
 }
-const PLAIN_RULES = new Set(IGNORE.split("\n")), PLAIN_DIR = /\.(bundle|png|jpe?g|webp|gif|zip|pyc)$|^__pycache__$/i; // what IGNORE could list of a folder
-/** Which folders of `files` (known to git) the notes' own .gitignore files list; a string = why git could not tell. A folder
- *  is listed when git says so of the folder itself: `sub/*` and `!sub/keep.md` list files, not `sub`. Git judges a name as a
- *  folder's only where one is, so it is asked about empty folders of those names, with the notes' lists, made for the
- *  question: the answer is the same for a folder that is deleted here. Git is asked only when a line APAD did not write, or a folder's name, could list one. A single file that is listed stays a note
- *  (git's own rule), and so does what a list outside the notes names. A folder that is a file or a link now is none. */
-function listedDirs(m: GitCtx, M: string, files: string[]): Set<string> | string {
-  const out = new Set<string>(), no = new Set<string>(), dirs = [...new Set(files.flatMap(dirsOf))].sort().filter((d) => {
+const PLAIN_RULES = new Set(IGNORE.split("\n")), PLAIN_NAME = /\.(bundle|png|jpe?g|webp|gif|zip|pyc)$|^__pycache__$/i; // what IGNORE could list
+/** Never left out by a list: without them a device would not hear that the list has changed. */
+const APADS = new Set([".gitattributes", ".gitignore", "README.md", ".here"]);
+/** Which of `files` (known to git; `folders`: those of them that are folders here) the notes' own .gitignore files list, by
+ *  themselves or by a folder of theirs; a string = why git could not tell. Git judges a name as a folder's only where one is,
+ *  so it is asked beside empty folders of those names, with the notes' lists, made for the question: the answer is the same
+ *  for what is deleted here. Git is asked only when a line APAD did not write, or a name, could list one. What a list outside
+ *  the notes names stays a note. A folder that is a file or a link now lists nothing. */
+function listedOf(m: GitCtx, M: string, files: string[], folders: string[]): Set<string> | string {
+  const out = new Set<string>(), no = new Set<string>(), dirs = [...new Set([...files.flatMap(dirsOf), ...folders])].sort().filter((d) => {
     if (dirsOf(`${d}/x`).some((u) => no.has(u))) return false;
     try { if (!lstatSync(join(M, ...d.split("/"))).isDirectory()) { no.add(d); return false; } } catch {} return true; });
-  if (!dirs.length) return out;
+  files = files.filter((f) => !APADS.has(f) && !dirsOf(f).some((d) => no.has(d))); if (!files.length) return out;
   const own = ["", ...dirs].flatMap((d) => read(join(M, ...d.split("/"), ".gitignore")).split(/\r?\n/)).some((l) => l.trim() && !l.startsWith("#") && !PLAIN_RULES.has(l));
-  if (!own && !dirs.some((d) => PLAIN_DIR.test(d.slice(d.lastIndexOf("/") + 1)))) return out;
+  if (!own && !files.some((f) => f.split("/").some((s) => PLAIN_NAME.test(s)))) return out;
   const GD = join(M, ".git"), copy = /^apad-lists-(\d+)-[0-9a-f]+$/, at = join(GD, `apad-lists-${process.pid}-${randomBytes(4).toString("hex")}`); let r: ReturnType<typeof runGit>;
   try {
     for (const n of readdirSync(GD)) { const pid = copy.exec(n)?.[1]; if (pid && !alive(Number(pid))) rmSync(join(GD, n), { recursive: true, force: true }); } // left by a run that was ended
@@ -584,11 +586,11 @@ function listedDirs(m: GitCtx, M: string, files: string[]): Set<string> | string
       const to = join(at, ...d.split("/")), list = join(M, ...d.split("/"), ".gitignore"); mkdirSync(to, { recursive: true });
       let is = false; try { is = lstatSync(list).isFile(); } catch {} if (is) writeFileSync(join(to, ".gitignore"), readFileSync(list)); // git reads no list that is a link
     }
-    r = runGit({ ...m, pre: [...(m.pre ?? []), `--work-tree=${at}`] }, at, ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"], { input: dirs.map((d) => `${d}\0`).join("") });
+    r = runGit({ ...m, pre: [...(m.pre ?? []), `--work-tree=${at}`] }, at, ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"], { input: files.map((f) => `${f}\0`).join("") });
   } catch (e) { return (e as Error).message; } finally { try { rmSync(at, { recursive: true, force: true }); } catch {} }
   const v = r.out.split("\0"); if (r.code !== 0 && r.code !== 1) return r.why;
-  if (v.length !== dirs.length * 4 + 1) return `git check-ignore ended with code ${r.code} before it had answered for every folder`; // -n: it answers for a folder that is not listed too. A git ended from outside on Windows can have code 1
-  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3]); // the list, its line's number, the line, the folder; the first three empty = not listed
+  if (v.length !== files.length * 4 + 1) return `git check-ignore ended with code ${r.code} before it had answered for every file`; // -n: it answers for one that is not listed too. A git ended from outside on Windows can have code 1
+  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3]); // the list, its line's number, the line, the file; the first three empty = not listed
   return out;
 }
 /** The id git gives an object with this content. */

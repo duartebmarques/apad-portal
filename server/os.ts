@@ -7,12 +7,12 @@ import { dirname, join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
 import { checkWrite } from "./layout";
 import { limit, testSwitch } from "./testswitch";
+import { renameOver, writeAtomic as write } from "./atomic";
 
 export const WIN = process.platform === "win32";
 export const OS_NAME = WIN ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
 /** file name of the Bun runtime APAD carries for THIS system (both can sit side by side in runtime/) */
 export const BUN_NAME = WIN ? "bun.exe" : "bun";
-export const EXE = WIN ? ".exe" : "";
 
 /** same path? — Windows compares case-insensitively and with either separator */
 export function samePath(a: string, b: string): boolean {
@@ -133,15 +133,42 @@ export async function killTreeAsync(pid: number): Promise<void> {
   if (sameProcess(pid, mark)) try { process.kill(pid); } catch {}
 }
 
-/** Atomic replace (write-temp-then-rename). Windows refuses the rename while another program (a reader,
- *  the virus scanner, the search indexer) briefly holds the target open: retry for up to ~2 s, then fail. */
-export function replaceFile(tmp: string, dst: string): void {
-  checkWrite(dst, "replace file");
-  for (let i = 0; ; i++) {
-    try { renameSync(tmp, dst); return; }
-    catch (e) { const c = (e as any)?.code; if (!WIN || i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+/** A program and its step for the log ("git fetch", "bun doctor.ts"), never a path or another argument. */
+export function programName(argv: string[]): string {
+  const base = (p: string) => p.split(/[\\/]/).pop()!, name = base(argv[0] ?? "").replace(/\.exe$/i, "");
+  let i = 1; while (i < argv.length && argv[i].startsWith("-")) i += name === "git" && (argv[i] === "-c" || argv[i] === "-C") ? 2 : 1;
+  const step = base(argv[i] ?? ""); return /^[\w.-]{1,40}$/.test(step) && (name === "git" || /\.\w+$|^update-project$/.test(step)) ? `${name} ${step}` : name;
+}
+const noStart = new Set<string>();
+/** What `run` gives for a program without an exit code of its own (ended at the limit, or from outside): a failure by every
+ *  comparison, as a shell gives it. */
+export const ENDED = 137;
+export interface Ran { /** ENDED; 127: it could not be started */ code: number; out: string; err: string; /** what it printed, as bytes */ raw: Uint8Array; /** ended at the limit */ killed: boolean }
+/** Run a program to its end, or to `timeout` (ms): the one way the server does it without blocking. At the limit its
+ *  whole tree goes, and the answer does not wait for the output pipes: a program it started (git's transport helper) may
+ *  hold them open for as long as a server stays silent (R10-05). A program that was ended or did not start is one line in
+ *  the log, for the caller may see only an ordinary failure; `quiet`: where that is an answer the caller expects. */
+export async function run(argv: string[], o: { env: Record<string, string | undefined>; timeout: number; cwd?: string; input?: string | Uint8Array; started?: (p: Bun.Subprocess) => void; quiet?: boolean }): Promise<Ran> {
+  const none = new Uint8Array(0), say = (what: string) => { if (!o.quiet) console.error(`apad: ${programName(argv)} ${what}`); };
+  try {
+    const p = Bun.spawn(argv, { cwd: o.cwd, stdin: o.input === undefined ? "ignore" : Buffer.from(o.input as string), stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any); o.started?.(p);
+    let t: Timer | undefined;
+    const late = new Promise<null>((res) => { t = setTimeout(() => { if (!hasEnded(p)) void killTreeAsync(p.pid); try { p.kill("SIGKILL"); } catch {} res(null); }, o.timeout); });
+    const r = await Promise.race([Promise.all([new Response(p.stdout as any).arrayBuffer(), new Response(p.stderr as any).text(), p.exited]), late]);
+    clearTimeout(t);
+    if (r === null) { say(`did not end within ${o.timeout / 1000} s and was ended`); return { code: ENDED, out: "", err: `timed out after ${Math.round(o.timeout / 1000)} s`, raw: none, killed: true }; }
+    if (p.exitCode === null) say(`was ended from outside (${p.signalCode ?? "no exit code"})`);
+    const raw = new Uint8Array(r[0]);
+    return { code: p.exitCode ?? ENDED, out: Buffer.from(raw).toString(), err: r[1], raw, killed: false };
+  } catch (e) {
+    const name = programName(argv).split(" ")[0]; if (!noStart.has(name)) { noStart.add(name); say(`did not start (${(e as any)?.code ?? "no reason given"})`); } // once: a missing git is asked for again and again
+    return { code: 127, out: "", err: (e as Error).message, raw: none, killed: false };
   }
 }
+
+/** atomic.ts, behind the guard of the program folder (D60). */
+export function replaceFile(tmp: string, dst: string): void { checkWrite(dst, "replace file"); renameOver(tmp, dst); }
+export function writeAtomic(file: string, data: string | Uint8Array, mode?: number): void { checkWrite(file, "write file"); write(file, data, mode); }
 
 /** D123 S8: the text of a small regular file, or why not: never follows a link, never waits on a FIFO or a device
  *  (POSIX: O_NOFOLLOW | O_NONBLOCK; Windows has neither, and fstat refuses what is not a regular file), reads at most
@@ -195,6 +222,19 @@ export function workDir(p: string | undefined): string | undefined {
   const out = s && s.length < 248 && existsSync(s) ? s : homedir();
   shortCache.set(p, out); return out;
 }
+
+/** The last `max` bytes of a file, from the start of a line. */
+export function fileEnd(path: string, max: number): string {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size, from = Math.max(0, size - max), buf = Buffer.alloc(size - from); let n = 0, r = 0;
+    while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, from + n)) > 0) n += r;
+    return buf.subarray(from ? buf.indexOf(10) + 1 : 0, n).toString("utf8");
+  } finally { closeSync(fd); }
+}
+/** The server's log keeps its newest megabyte. Shortened in place: this server writes to it already (every write goes to its end). */
+export const LOG_KEPT = 1024 * 1024;
+export function trimLog(log: string): void { try { if (statSync(log).size > LOG_KEPT) { checkWrite(log, "log"); writeFileSync(log, fileEnd(log, LOG_KEPT)); } } catch {} }
 
 export function spawnDetached(argv: string[], log: string, env: Record<string, string | undefined>, cwd?: string): number {
   checkWrite(log, "log");
@@ -276,11 +316,6 @@ export type GuiKind = "info" | "error" | "question";
 export const noOpen = () => !!process.env.APAD_TEST_NO_OPEN;
 const wouldOpen = (what: string) => console.error(`apad: APAD_TEST_NO_OPEN — would open ${what.replace(/([?&#]token=)[^&\s]+/g, "$1…")}`);
 const hasDisplay = () => WIN || !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.APAD_GUI_FORCE);
-export function canAsk(): boolean {
-  if (process.env.APAD_GUI_LOG || noOpen()) return true; // tests
-  if (WIN) return true;
-  return hasDisplay() && !!(Bun.which("kdialog") || Bun.which("zenity"));
-}
 const entities = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** A Linux message box that shows `text` as it is written, whatever it holds (a line of a log): both tools read a
  *  backslash as the start of an escape; zenity reads the text as Pango markup, kdialog as rich text when it looks like it. */
@@ -703,5 +738,3 @@ export async function quietNetSelf(o: { internet?: boolean } = {}): Promise<void
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => p.kill(s));
   process.exit(await p.exited);
 }
-/** Inside the private test network without the internet (APAD_QUIET_NET=offline). */
-export const quietOffline = () => process.env.APAD_QUIET_NET === "offline";

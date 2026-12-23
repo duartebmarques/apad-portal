@@ -2,9 +2,9 @@
 // user's uncommitted work, the playbook stamp (templates/README.md contract, adopt mode) and the playbook's own
 // adoption check. APAD defines no standard here: the playbook in the APAD folder is the only definition; this
 // module only prepares the folder and runs the playbook's tools. Both systems; argv arrays, never a shell.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { pythonArgv, replaceFile, WIN } from "./os";
+import { killChild, pythonArgv, writeAtomic, run, WIN } from "./os";
 import { installPython } from "./python";
 import { nameProblem } from "./paths";
 import { stamp } from "./playbook";
@@ -61,7 +61,7 @@ export function freeDest(root: string, name: string): string | null {
  *  process — never in argv, never in the repository's config. Messages in English (LC_ALL=C, no LANGUAGE). */
 export function gitEnv(token?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$|^GIT_(DIR|WORK_TREE|INDEX_FILE)$/i.test(k)) env[k] = v;
   delete env.LANGUAGE; // git's words are matched below (cloneError): untranslated, whatever the user's language
   Object.assign(env, { LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_LFS_SKIP_SMUDGE: "1", GIT_OPTIONAL_LOCKS: "0" });
   if (token) {
@@ -103,7 +103,7 @@ export async function clone(o: { link: Link; dest: string; token?: string; git?:
   try { proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: gitEnv(o.token), windowsHide: true } as any); }
   catch { return { ok: false, ...cloneError("", !!o.token, true), detail: "" }; }
   const pump = async (st: ReadableStream<Uint8Array>) => { const dec = new TextDecoder(); for await (const c of st) { const t = redact(dec.decode(c, { stream: true }), secrets); err += t; o.onOut?.(t); } };
-  const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 30 * 60_000);
+  const timer = setTimeout(() => { try { killChild(proc); } catch {} }, 30 * 60_000); // with the helpers that hold the pipes
   await Promise.all([pump(proc.stdout as ReadableStream<Uint8Array>), pump(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);
   clearTimeout(timer);
   if (proc.exitCode === 0 && existsSync(join(o.dest, ".git"))) return { ok: true };
@@ -112,16 +112,7 @@ export async function clone(o: { link: Link; dest: string; token?: string; git?:
 }
 
 // ---------------- the user's work ----------------
-async function run(argv: string[], cwd?: string, timeout = 60_000, env: Record<string, string> = {}) {
-  try {
-    const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...gitEnv(), ...env }, windowsHide: true } as any);
-    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(timeout));
-    const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
-    clearTimeout(t);
-    return { code: p.exitCode ?? 1, out, err };
-  } catch (e) { return { code: 127, out: "", err: (e as Error).message }; }
-}
-const git = async (dir: string, ...a: string[]) => { const g = await repoGuard(dir, undefined, undefined, undefined, a), no = refusal(g); return no ? { code: 128, out: "", err: `${NO_GIT} (${no})` } : run(inFolder("git", g, dir, a), undefined, undefined, literalPaths(a)); }; // R10-11
+const git = async (dir: string, ...a: string[]) => { const g = await repoGuard(dir, undefined, undefined, undefined, a), no = refusal(g); return no ? { code: 128, out: "", err: `${NO_GIT} (${no})` } : run(inFolder("git", g, dir, a), { env: { ...gitEnv(), ...literalPaths(a) }, timeout: limit(60_000) }); }; // R10-11
 const NO_GIT = "APAD does not use git in this project";
 
 export interface WorkState { git: boolean; branch: string | null; dirty: number; busy: string | null }
@@ -242,7 +233,7 @@ export async function adoptionCheck(pb: string, dir: string, extra: string[] = [
   if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Health → Install Python does it now)" : " (install it with your system's own installer)"}.` };
   const args = await repoGuard(dir, undefined, undefined, undefined, "status"), guard = guardEnv(args); // the check runs `git status` in the folder itself (R10-11)
   if (!guard) return { line: null, code: 2, why: `The playbook's adoption check was not run: APAD does not use git in this project (${refusal(args)}).` };
-  const r = await run([...py, tool, dir, ...extra], dir, 120_000, guard);
+  const r = await run([...py, tool, dir, ...extra], { cwd: dir, env: { ...gitEnv(), ...guard }, timeout: limit(120_000) });
   const line = (r.out.split(/\r?\n/).filter((l) => l.startsWith("adoption-check:")).pop() ?? "").trim();
   return line ? { line, code: r.code } : { line: null, code: r.code, why: `The adoption check did not give a verdict${r.err.trim() ? ` (${r.err.trim().split("\n").pop()})` : ""}.` };
 }
@@ -270,8 +261,7 @@ export function loadRec(state: string, id: string): Rec | null {
 }
 export function saveRec(state: string, r: Rec) {
   mkdirSync(recDir(state), { recursive: true, mode: 0o700 });
-  const f = join(recDir(state), `${r.id}.json`), t = `${f}.tmp`;
-  writeFileSync(t, JSON.stringify(r, null, 1), { mode: 0o600 }); replaceFile(t, f);
+  writeAtomic(join(recDir(state), `${r.id}.json`), JSON.stringify(r, null, 1));
 }
 export function listRecs(state: string): Rec[] {
   let names: string[] = []; try { names = readdirSync(recDir(state)); } catch {}

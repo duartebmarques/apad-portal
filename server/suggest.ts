@@ -4,11 +4,12 @@
 // read from a name. The token goes only into the Authorization header of API calls and into the GIT_CONFIG_* env of
 // the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. The playbook's own hooks run on the
 // push (APAD's leak guard, D66). Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink } from "./integrate";
+import { run, writeAtomic } from "./os";
 import { redact } from "./redact";
 import { limit, testSwitch } from "./testswitch";
 
@@ -16,13 +17,7 @@ import { limit, testSwitch } from "./testswitch";
 export const SUGGEST_BRANCH = "apad-suggestions";
 export interface Upstream { owner: string; repo: string; branch: string }
 
-async function g(pb: string, argv: string[], env?: Record<string, string>, timeout = 15000) {
-  const p = Bun.spawn(["git", "-C", pb, ...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: env ?? { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, windowsHide: true } as any);
-  const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(timeout));
-  const [out, err, code] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text(), p.exited]);
-  clearTimeout(t);
-  return { code, out, err };
-}
+const g = (pb: string, argv: string[], env = gitEnv(), timeout = 15000) => run(["git", "-C", pb, ...argv], { env, timeout: limit(timeout) });
 
 /** The GitHub repository and branch the playbook follows (its upstream), or null when that is not on GitHub. */
 export async function upstreamOf(pb: string): Promise<Upstream | null> {
@@ -81,7 +76,7 @@ async function stillOpen(state: string, up: Upstream, a: Auth | null): Promise<s
 }
 export function forgetSent(state: string) { try { rmSync(sentFile(state), { force: true }); } catch {} }
 export function loadSent(state: string): { url: string; at: number } | null { try { const j = JSON.parse(readFileSync(sentFile(state), "utf8")); return typeof j?.url === "string" ? j : null; } catch { return null; } }
-function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); const t = sentFile(state) + ".tmp"; writeFileSync(t, JSON.stringify(v), { mode: 0o600 }); renameSync(t, sentFile(state)); }
+function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); }
 
 /** Fork (once), push the local commits to the fork's suggestion branch, open the pull request or update the open one. */
 export async function send(pb: string, a: Auth | null, state: string, text: { title: string; body: string; head?: string }): Promise<{ ok: true; url: string; updated: boolean } | { ok: false; why: string }> {

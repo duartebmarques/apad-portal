@@ -3,12 +3,14 @@
 // background (max 2 at once, 5 s timeout) and is cached — a listing never waits for git.
 import { limit as maxTime } from "./testswitch";
 import { badPathReason, inside, key, real, samePath } from "./paths";
-import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
+import { gitEnv } from "./integrate";
+import { run } from "./os";
 
 export interface Project {
   name: string; path: string; root: string;
@@ -17,7 +19,7 @@ export interface Project {
   claudeMd: boolean;
 }
 
-const DIRTY_TTL = 30_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
+const DIRTY_TTL = 25_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
 /** Never looks into a repository inside the project (a submodule): git would start there by its settings (gitsafe). */
 /** The mark for changes: a submodule at another version than recorded counts (git reads that without starting in it), unless
  *  the project ignores it (stillCounts); what is changed inside one does not, as git would have to go in for it. */
@@ -140,13 +142,8 @@ export class Projects {
   private async status(p: string): Promise<boolean | null> {
     try {
       const guard = await repoGuard(p, undefined, undefined, undefined, STATUS), ask: Run = async (cmd) => {
-        const proc = Bun.spawn(inFolder("git", guard, p, cmd), { // R10-11: no program named by the folder's own git settings
-          stdout: "pipe", stderr: "ignore", stdin: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, windowsHide: true } as any);
-        const t = setTimeout(() => proc.kill("SIGKILL"), maxTime(GIT_TIMEOUT));
-        const out = Buffer.from(await new Response(proc.stdout).arrayBuffer()).toString("latin1");
-        const code = await proc.exited;
-        clearTimeout(t);
-        return code === 0 ? out : null;
+        const r = await run(inFolder("git", guard, p, cmd), { env: gitEnv(), timeout: maxTime(GIT_TIMEOUT) }); // R10-11: no program named by the folder's own git settings
+        return r.code === 0 ? Buffer.from(r.raw).toString("latin1") : null;
       };
       const out = await ask(STATUS); return out === null ? null : await stillCounts(out, ask);
     } catch { return null; }

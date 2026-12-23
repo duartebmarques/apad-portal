@@ -3,10 +3,11 @@
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
 import { readTurn, turnFile, type Turn } from "./turnmark";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { APAD_DIR, type Config } from "./config";
+import { writeAtomic } from "./os";
 import { checkWrite } from "./layout";
 
 export const WRAPPER = join(APAD_DIR, "server", "statusline.ts");
@@ -182,7 +183,7 @@ export class UsageStore {
       if (w?.resetsAt && p?.into && p.resetsAt && Math.abs(w.resetsAt - p.resetsAt) < 10 * 60e3) w.into = p.into; // a new window's reset is hours later
     }
     this.account = a;
-    try { const t = this.accountFile + ".tmp"; writeFileSync(t, JSON.stringify(this.account)); renameSync(t, this.accountFile); } catch {}
+    try { writeAtomic(this.accountFile, JSON.stringify(this.account)); } catch {}
   }
 
   /** D71 the primary source: Claude Code's own `/usage` answer. */

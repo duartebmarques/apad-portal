@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkWrite, kind as folderKind, MANIFEST_NAME, programList, walk } from "./layout";
-import { replaceFile } from "./os";
+import { writeAtomic } from "./os";
 import { api, type Answer } from "./github";
 import { auth as authOf, movedTo, releaseManifest, tagFor, type Auth } from "./release";
 import { build, buildComment, securitySite, validate, validTitle, VERSION_RE, type Input, type Vocab } from "./report-schema";
@@ -208,9 +208,7 @@ export class Reporter {
   }
   private save() {
     mkdirSync(join(this.d.state, "faults"), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    checkWrite(tmp, "problem reports", this.d.apadDir);
-    try { writeFileSync(tmp, JSON.stringify(this.s) + "\n", { mode: 0o600 }); replaceFile(tmp, this.file); } catch (e) { try { rmSync(tmp, { force: true }); } catch {} throw e; }
+    checkWrite(this.file, "problem reports", this.d.apadDir); writeAtomic(this.file, JSON.stringify(this.s) + "\n");
   }
   get mode(): Mode { return this.s.mode; }
   get firstSendConfirmed() { return this.s.firstSendConfirmed; }

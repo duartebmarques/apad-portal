@@ -6,10 +6,9 @@
 // each project's notes folder up. A project the user stopped is kept here (a "no", by the project's id) and in its notes
 // folder (its own git config, so a stop in one APAD folder also stops the others of this computer); only the user's "Sync
 // again" takes that mark away. Each project is looked at again right before its turn; a stop ends the work on it at once.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hasEnded, killTree, replaceFile } from "./os";
+import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
@@ -49,7 +48,7 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this machine. Rename one of the two and both are sent.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this machine. Rename them and they are sent."],
   ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this machine. Make it smaller, or split it, and it is sent.", "# files are larger than 1 MB, so they are not sent; they stay on this machine. Make them smaller, or split them, and they are sent."],
   ["unreadable", "1 file could not be read, so it is not sent; it stays on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at it.", "# files could not be read, so they are not sent; they stay on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at them."],
-  ["listed", "1 file is in a folder that this project's notes are set to leave out (the folder is on the list in the notes' .gitignore file). What you change or delete there is not sent.@ To sync the folder again, also to delete something in it everywhere, ask a Claude session in this project to take it off that list.", "# files are in folders that this project's notes are set to leave out (the folders are on the list in the notes' .gitignore file). What you change or delete there is not sent.@ To sync a folder again, also to delete something in it everywhere, ask a Claude session in this project to take it off that list."],
+  ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a Claude session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a Claude session in this project to take them off that list."],
   ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this machine; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this machine; there is nothing to do."],
   ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
 ];
@@ -156,7 +155,7 @@ export class NotesPortal {
     const yes = Object.values(s.projects).filter((a) => a?.answer === "yes");
     return { ...s, on: j.on === true && !!s.repo && (!yes.length || yes.some((a) => sameRepo(a.repo, s.repo))) };
   }
-  private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); const t = `${this.file}.${process.pid}-${randomBytes(3).toString("hex")}.tmp`; writeFileSync(t, JSON.stringify(this.s, null, 1) + "\n", { mode: 0o600 }); replaceFile(t, this.file); }
+  private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); writeAtomic(this.file, JSON.stringify(this.s, null, 1) + "\n"); }
 
   // ---------------- the state ----------------
   private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this machine (${n})` : "this machine"; }

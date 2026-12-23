@@ -4,9 +4,9 @@
 // the tool's own `-L <allow-list>` to exactly that command, so the service never learns of any other port.
 // Both files live under /run: a restart of the VM removes them, and APAD puts them back at its start while the user's
 // setting is on. Every other machine: inert. Never a user-writable file in a path root runs.
-import { closeSync, constants as fsc, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsc, lstatSync, openSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ANDROID_VM, replaceFile } from "./os";
+import { ANDROID_VM, writeAtomic } from "./os";
 import { limit, inTestRun, testSwitch } from "./testswitch";
 
 const SERVICE = "linux_vm_manager";
@@ -233,7 +233,7 @@ const loadRec = (file: string) => readRec(file).rec;
 const step = (s: any): s is Step => !!s && ["on", "off", "undo"].includes(s.do) && ["asked", "files", "restart"].includes(s.at) && typeof s.boot === "string";
 function saveRec(file: string, r: Rec): void {
   const text = JSON.stringify(r) + "\n"; if (rd(file) === text) return;
-  try { writeFileSync(file + ".tmp", text, { mode: 0o600 }); replaceFile(file + ".tmp", file); }
+  try { writeAtomic(file, text); }
   catch (e) { throw new Error(`APAD could not save this setting (is the disk full?), so nothing was changed. [${(e as any)?.code ?? "error"}]`); }
 }
 /** The exposed ports with `port` added or taken out, and in words what of the record was left out by it. A record that

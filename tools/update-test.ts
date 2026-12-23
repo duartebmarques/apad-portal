@@ -28,6 +28,7 @@ const results: boolean[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { CAP_MS, OwnPids, until } from "./wait";
+import { finished } from "./test-server";
 const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
 /** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
 const whoIs = (pid: number) => !pid ? "no pid" : alive(pid) ? `pid ${pid} alive: ${JSON.stringify(SWP.commandLine(pid)?.slice(0, 200) ?? "command line not readable")}` : `pid ${pid} gone`;
@@ -84,7 +85,7 @@ const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0])
 const api = async (p: string, method = "GET", b?: unknown, ms = CAP_MS) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
   const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(ms) });
-  return { status: r.status, j: await r.json().catch(() => ({})) as any, text: "" };
+  return { ...await finished(r, { "x-apad-token": tok }), text: "" };
 };
 /** a route's answer for a failed check's detail: its status and error text (else its body) */
 const said = (r: { status: number; j: any }) => `${r.status} ${JSON.stringify(r.j?.error ?? r.j ?? null).slice(0, 300)}`;

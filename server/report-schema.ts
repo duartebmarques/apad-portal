@@ -18,7 +18,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SECRET_SHAPES } from "./redact";
 
-export const FORMAT = 1;
 export const COMPONENTS = ["apad", "playbook"] as const;
 export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report"] as const;
 export const DEFECTS = ["wrong-rule", "contradiction", "missing-route", "tool-bug", "host-bug"] as const;
@@ -64,7 +63,6 @@ export const ENGINE_WORDS = `a able about access accessed after already an and a
  *  error codes); files, places, rules: what a frame or an agent's `where` may name. */
 export interface Vocab { words: Set<string>; messages: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; sections: Map<string, string[]> }
 export const VOCAB_FILE = join(import.meta.dir, "report-vocab.txt");
-export const VOCAB_SECTIONS = ["words", "engine", "files", "messages", "playbook-words", "playbook-messages", "playbook-files", "playbook-places", "rules"] as const;
 /** The vocabulary file: `[section]` lines, then one entry per line (`#` lines are comments). */
 export function parseVocab(text: string): Vocab {
   const sections = new Map<string, string[]>(); let cur: string[] | null = null;

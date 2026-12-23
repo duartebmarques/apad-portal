@@ -327,8 +327,6 @@ export function removeOldClaude(dir = APAD_DIR): string | null {
 }
 
 /** The server's keeper: shortly after start, then every 30 minutes while something is missing or waits for a download. */
-let lastKeep: (KeepResult & { at: number }) | null = null;
-export const keeperState = () => lastKeep;
 export function startKeeper(log: (s: string) => void, dir = APAD_DIR) {
   if (process.env.APAD_RUNTIME_KEEP === "off") return;
   const delay = Number(process.env.APAD_RUNTIME_DELAY_MS ?? 4000), retry = Number(process.env.APAD_RUNTIME_RETRY_MS ?? 30 * 60000);
@@ -338,7 +336,7 @@ export function startKeeper(log: (s: string) => void, dir = APAD_DIR) {
     if (busy) return; busy = true;
     try {
       const rej0 = versions(dir).rejected ?? "";
-      const r = await keep(dir); lastKeep = { ...r, at: Date.now() };
+      const r = await keep(dir);
       if (r.changed.length) log(`apad: runtime for ${r.changed.join(" and ")} brought into this folder; it starts on Linux and Windows`);
       if (r.staged) once(`apad: Bun ${r.staged} is downloaded and checked (this APAD was tested with it); it is used from the next start, Bun ${Bun.version} stays as the way back`);
       const rej = versions(dir).rejected ?? ""; if (rej && rej !== rej0) log(`apad: Bun ${rej} did not pass APAD's check on this computer (${versions(dir)["rejected-why"] ?? ""}); staying on Bun ${Bun.version}`);

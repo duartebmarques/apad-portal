@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { WIN } from "./os";
+import { run, WIN } from "./os";
 
 /** The environment of a git call that names files: a name is that name, never a pattern (git reads `[ ] * ?` and a leading
  *  `:` as one, so `plan[12].md` also means `plan1.md`). check-ignore refuses the switch and takes names as they are; stash
@@ -90,12 +90,7 @@ export const goodRemote = (u: string) => /^(https?|ssh|file):\/\//i.test(u) || (
 
 /** What a git call printed, or null when it failed; `input` = what it reads from its standard input. */
 async function outN(argv: string[], env: Record<string, string>, input?: Uint8Array): Promise<Uint8Array | null> {
-  try {
-    const p = Bun.spawn(argv, { stdin: input ?? "ignore", stdout: "pipe", stderr: "ignore", env, windowsHide: true } as any);
-    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000));
-    const [o] = await Promise.all([new Response(p.stdout as any).arrayBuffer(), p.exited]); clearTimeout(t);
-    return p.exitCode === 0 ? new Uint8Array(o) : null;
-  } catch { return null; }
+  const r = await run(argv, { env, timeout: limit(8000), input }); return r.code === 0 ? r.raw : null;
 }
 function outSyncN(argv: string[], env: Record<string, string>, input?: Uint8Array): Uint8Array | null {
   try { const r = Bun.spawnSync(argv, { stdin: input ?? "ignore", stdout: "pipe", stderr: "ignore", env, timeout: limit(8000), windowsHide: true } as any); return r.exitCode === 0 ? r.stdout as any : null; } catch { return null; }

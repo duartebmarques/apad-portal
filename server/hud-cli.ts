@@ -10,13 +10,13 @@
 // the Claude CLI's own lines pass through. Never prints the replaced status line (it may hold a secret).
 // Test hooks: APAD_HUD_OFFLINE=1 (the download source counts as unreachable), APAD_HUD_ONLINE_URL (reachability URL),
 // APAD_HUD_ARCHIVE_URL (the no-git archive), APAD_HUD_NO_GIT=1 (behave as if git were missing).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { APAD_DIR, loadConfig } from "./config";
 import { claudeDir } from "./usage";
 import { childEnv } from "./sessions";
-import { samePath, WIN } from "./os";
+import { samePath, WIN, writeAtomic } from "./os";
 import { inside, real } from "./paths";
 import { setupProblem, launcherSource, findRuntimes, runtimesFor, nodeVersion, NODE_MIN, HUD_ID, HUD_MIN_CLAUDE, HUD_MKT, HUD_REPO, hudDir, installRecord, launcherPath, marketplaceState, noGitSource, optionFiles, probeHud, readChoice, readHudJournal, setupCommand, statusShell, type Choice } from "./hud";
 import { limit, testSwitch } from "./testswitch";
@@ -31,7 +31,7 @@ const CFG = claudeDir(cfg), H = hudDir(STATE);
 // looks for <dir>/.claude.json instead of ~/.claude.json and prints "configuration file not found … restore it by running cp …"
 const env: Record<string, string> = { ...childEnv(cfg), ...(samePath(CFG, join(process.env.USERPROFILE || process.env.HOME || homedir(), ".claude")) ? {} : { CLAUDE_CONFIG_DIR: CFG }) };
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) delete env[k]; // plugin commands need no sign-in
-const writeJson = (f: string, v: unknown, mode = 0o600) => { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); const t = `${f}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(v, null, 1) + "\n", { mode }); renameSync(t, f); };
+const writeJson = (f: string, v: unknown, mode = 0o600) => { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeAtomic(f, JSON.stringify(v, null, 1) + "\n", mode); };
 const saveChoice = (c: Choice) => writeJson(join(H, "choice.json"), c);
 interface Step { type: string; [k: string]: any }
 interface J { kind: "install" | "adjust"; at: string; steps: Step[]; absent?: string[]; newFiles?: string[]; finished?: boolean; undone?: boolean; seen?: boolean; wrote?: Record<string, string> }
@@ -62,12 +62,11 @@ export function setSettingsKey(file: string, k: string, v: unknown): void {
     if (existsSync(target)) { text = readFileSync(target, "utf8"); obj = JSON.parse(text.replace(/^\uFEFF/, "") || "{}"); }
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Claude Code's settings file is not a JSON object");
     if (v === undefined) delete obj[k]; else obj[k] = v;
-    const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600, tmp = `${target}.apad-${process.pid}.tmp`;
+    const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", { mode });
     const now = existsSync(target) ? readFileSync(target, "utf8") : "";
-    if (now !== text && attempt === 0) { rmSync(tmp, { force: true }); continue; }
-    renameSync(tmp, target); if (!WIN) try { chmodSync(target, mode); } catch {}
+    if (now !== text && attempt === 0) continue;
+    writeAtomic(target, JSON.stringify(obj, null, 2) + "\n", mode);
     return;
   }
 }

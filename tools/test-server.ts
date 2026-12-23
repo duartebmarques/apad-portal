@@ -45,6 +45,13 @@ export async function startTestServer(o: TestServerOptions): Promise<TestServer>
   throw new TestServerError(`the test server ${ended ? `ended with code ${proc.exitCode ?? proc.signalCode} before it gave its address` : "gave no address in time"} (${took}; state ${o.state}): ${log.trim().slice(-600) || "it printed nothing"}`);
 }
 
+/** An answer's own content; of work the server does apart (202 with a job's id, server/main.ts startJob): asked for until it is done. */
+export async function finished(r: Response, headers: Record<string, string>): Promise<{ status: number; j: any }> {
+  let status = r.status, j: any = await r.json().catch(() => ({})); const id = status === 202 ? j.job : "";
+  while (id && (j.job || j.running)) { await Bun.sleep(100); const q = await fetch(`${new URL(r.url).origin}/api/job?id=${id}`, { headers }); status = q.status; j = await q.json(); }
+  return { status, j };
+}
+
 /** Not through startTestServer, each with its reason. */
 const BY_HAND: Record<string, string> = {
   "launch-test.ts": "another Bun, no pipes, and a server that its stand-in window may stop at once: the window is the subject",

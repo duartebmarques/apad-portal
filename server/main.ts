@@ -21,7 +21,7 @@ import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { parsePort, PortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
-import { addUserBin, askWindow, bornMark, dirKey, killChild, killTree, machineId, openUrl, protect, pythonArgv, runningWindow, spawnDetached, stillRuns, WIN } from "./os";
+import { addUserBin, askWindow, bornMark, dirKey, fileEnd, killTree, LOG_KEPT, machineId, openUrl, protect, pythonArgv, run, runningWindow, spawnDetached, stillRuns, trimLog, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
 import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
@@ -971,9 +971,10 @@ function scanPlaybook(fetch: boolean): Promise<void> {
 setInterval(() => { if (applyDone(STATE).length) void scanPlaybook(false); }, 2000).unref?.();
 setTimeout(() => void scanPlaybook(!process.env.APAD_NO_FETCH), 300); // quiet fetch (6 s timeout) once at start
 void ensureLeakHooks(pbDir()).catch(() => null); // D60: lessons committed in the playbook pass APAD's leak guard
-let lastPbFetch = Date.now();
-setInterval(() => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); void scanPlaybook(f); },
-  Number(process.env.APAD_PB_SCAN_MS) || 60_000).unref?.(); // QC-02/03: state, "N new" and auto trigger stay current
+let lastPbFetch = Date.now(), pbAsked = 0;
+// QC-02/03: state, "N new" and the auto trigger stay current: a scan every minute, every half minute while a page asks
+const PB_SCAN = Number(process.env.APAD_PB_SCAN_MS) || 60_000;
+setInterval(() => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); if (f || Date.now() - pbAsked < PB_SCAN / 2 || Date.now() - (pbCache.at ?? 0) > PB_SCAN * 0.9) void scanPlaybook(f); }, PB_SCAN / 2).unref?.();
 
 async function openSync(cols?: unknown, rows?: unknown) {
   const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running);
@@ -1008,22 +1009,35 @@ async function openSync(cols?: unknown, rows?: unknown) {
 }
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----
-async function runCapture(argv: string[], timeout = limit(30000)) {
-  const p = Bun.spawn(argv, { cwd: APAD_DIR, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: process.env, windowsHide: true } as any);
-  // at the limit the whole tree ends (a child left holding the pipes would keep the reads open); timedOut says so on
-  // every system (Windows reports a killed program as exit 1, not as a signal)
-  let timedOut = false;
-  const t = setTimeout(() => { timedOut = true; try { killChild(p); } catch { p.kill("SIGKILL"); } }, timeout);
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  clearTimeout(t);
-  return { code, out, err, timedOut };
-}
+const runCapture = (argv: string[], timeout = limit(30000)) => run(argv, { cwd: APAD_DIR, env: process.env, timeout });
 const IDENTITY_SCOPES: Record<string, () => string[]> = {
   playbook: () => ["-C", playbookDir()], apad: () => ["-C", APAD_DIR], global: () => ["--global"],
 };
 
+// Work that can outlast one request (a download, a push, a copy to a slow drive): answered at once with the job's id (202),
+// which the page asks for until it holds the work's own answer; the hello names what is still running, so that a page
+// opened meanwhile shows it too. One of a kind at a time.
+interface Job { id: string; kind: "release" | "copy" | "suggest" | "combine"; done: { status: number; body: unknown } | null }
+const jobs = new Map<string, Job>();
+function startJob(kind: Job["kind"], work: () => Promise<Response>): Response {
+  const had = jobs.get(kind); if (had && !had.done) return json({ error: "APAD is doing this already, maybe asked by another page. Wait until it is finished." }, 409);
+  const j: Job = { id: crypto.randomUUID(), kind, done: null }; jobs.set(kind, j);
+  void work().catch(failed).then(async (r) => { j.done = { status: r.status, body: await r.json() }; });
+  return json({ job: j.id }, 202);
+}
+/** D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them */
+function failed(e: unknown): Response {
+  noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
+  const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
+  console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500);
+}
+
 async function api(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
+  if (p === "/api/job" && req.method === "GET") {
+    const j = [...jobs.values()].find((x) => x.id === url.searchParams.get("id"));
+    return !j ? json({ error: "APAD was started again before this was finished. Look whether it was done; if not, start it again." }, 404) : j.done ? json(j.done.body, j.done.status) : json({ running: true });
+  }
   if (p === "/api/projects" && req.method === "GET") return json(projects.list(url.searchParams.get("fresh") === "1"));
   if (p === "/api/git" && req.method === "GET") { // D96: the launch dialog's line (a fresh answer at most a minute old)
     const proj = projects.resolve(url.searchParams.get("path"));
@@ -1247,14 +1261,14 @@ async function api(req: Request, url: URL): Promise<Response> {
     const t0 = typeof b.target === "string" && b.target.trim() ? b.target.trim() : join(require("node:os").homedir(), "APAD");
     if (!fullPath(t0)) return json({ error: "Choose a full folder path for the daily APAD (one that starts at the drive or your home folder).", target: t0 }, 400); // QJ-13c
     const target = resolvePath(t0, APAD_DIR);
-    const { checkTarget, makeCopy } = await import("./copy");
+    const { checkTarget, copyApart } = await import("./copy");
     const c = checkTarget(target);
     if (c.error) return json({ error: c.error, target }, 400);
     if (cfg.roots.some((r) => samePath(r, target) || target.startsWith(r + sep))) return json({ error: "The daily APAD cannot be inside a project folder. Choose a folder outside them.", target }, 400);
     if ((await import("./os")).syncedFolder(target)) return json({ error: "The daily APAD cannot be in a folder that is synchronised to a cloud service: its PERSONAL folder would be uploaded.", target }, 400);
     const why = await greenProblem(); if (why) return json({ error: why, target, runTests: why === NOT_GREEN }, 409);
     if (b.check === true) return json({ ok: true, target, warnings: c.warnings });
-    const r = makeCopy(target, { bun: true });
+    const r = await copyApart(target);
     if (!r.ok) return json({ error: r.error, target }, 400);
     // the playbook stays inside each APAD folder: the daily one gets its own clone (its lessons commit and push from there)
     const pbT = join(target, "agentic-pipeline-playbook");
@@ -1306,14 +1320,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (typeof b.target !== "string") return json({ error: "target (string) is required" }, 400);
     if (!fullPath(b.target.trim())) return json({ error: "Choose a full folder path for the copy.", warnings: [], target: b.target }, 400); // QJ-13c: never resolved inside the APAD folder
     const target = resolvePath(b.target.trim(), APAD_DIR);
-    const { checkTarget, makeCopy } = await import("./copy");
+    const { checkTarget, copyApart } = await import("./copy");
     const c = checkTarget(target);
     if (b.check === true || c.error) return json({ ...c, target }, c.error ? 400 : 200); // a refused folder fills in nothing
     const R = await import("./runtimes");
     if (!R.ready()) await R.keep(); // normally done in the background already; offline the copy fills in itself later
-    const r = makeCopy(target, { bun: true });
-    if (r.ok) lastCopy = target;
-    return json(r, r.ok ? 201 : 400);
+    return startJob("copy", async () => { const r = await copyApart(target); if (r.ok) lastCopy = target; return json(r, r.ok ? 201 : 400); });
   }
   if (p === "/api/copy/open" && req.method === "POST") { // D77: the folder of the copy just made (never a path from the client)
     if (!lastCopy || !existsSync(lastCopy)) return json({ error: "No copy was made since APAD started." }, 404);
@@ -1375,9 +1387,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (TEST_FAULT === "api") testFaultThrow();
     const r = await runCapture([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", "--json", "--config", CONFIG_PATH, "--state", STATE], Number(testSwitch("APAD_TEST_HEALTH_LIMIT_MS")) || limit(20000));
     try { return json(JSON.parse(r.out.trim().split("\n").pop()!)); } catch {
-      console.error(`health check: ${r.timedOut ? "ended after 20 s" : `exit ${r.code}`}; ${(r.err.trim() || r.out.trim()).split("\n").slice(-3).join(" | ").slice(0, 600) || "no output"}`);
-      noteFault(r.timedOut ? plainFault("exception", "the health check did not finish within its time limit", "TimeoutError") : fromOutput(r.err, "exception") ?? plainFault("exception", "the health check could not run")); // D123 G9
-      return json({ error: r.timedOut ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500);
+      console.error(`health check: ${r.killed ? "ended after 20 s" : `exit ${r.code}`}; ${(r.err.trim() || r.out.trim()).split("\n").slice(-3).join(" | ").slice(0, 600) || "no output"}`);
+      noteFault(r.killed ? plainFault("exception", "the health check did not finish within its time limit", "TimeoutError") : fromOutput(r.err, "exception") ?? plainFault("exception", "the health check could not run")); // D123 G9
+      return json({ error: r.killed ? "The health check did not finish within 20 seconds (a program it checks does not answer)." : "The health check could not run." }, 500);
     }
   }
   if (p === "/api/tasks" && req.method === "GET") return json({ tasks: taskList(cfg) });
@@ -1429,16 +1441,17 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
       const R = await import("./release");
       // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
-      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
-      if (!R.installed().repo) return json({ checkout: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
+      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, ok: false, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
+      if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
-    return json({ checkout: true, incoming: states.includes("incoming") || states.includes("local-changes"), localChanges: states.includes("local-changes"), diverged: states.includes("diverged"),
+    // ok: the source of updates was asked and answered
+    return json({ checkout: true, ok: ["up-to-date", "incoming", "local-changes", "diverged"].some((s) => states.includes(s)), incoming: states.includes("incoming") || states.includes("local-changes"), localChanges: states.includes("local-changes"), diverged: states.includes("diverged"),
       text: r.out.split("\n").filter((l) => !l.startsWith("STATE:")).join("\n").trim() });
   }
   // R14 Claude HUD: state + changes (shown before anything happens); install / adjust (same plan only) / undo / leave it
@@ -1477,8 +1490,10 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/update/release" && req.method === "POST") { // D68 Download and check: the latest release → its checksum → unpacked → stage() as above
     if (existsSync(join(APAD_DIR, ".git"))) return json({ error: "This is a development folder: it is updated with git (Check for updates)." }, 409);
     if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400);
-    const r = await (await import("./release")).download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
-    return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
+    return startJob("release", async () => {
+      const r = await (await import("./release")).download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
+    });
   }
   if ((p === "/api/update/apply" || p === "/api/update/undo") && req.method === "POST") {
     const U = updateCore;
@@ -1542,12 +1557,13 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ ok: true, backup: backup ? basename(backup) : null });
   }
   if (p === "/api/log" && req.method === "GET") { // Show log: tail, secrets redacted
-    let t = ""; try { t = readFileSync(join(STATE, "server.log"), "utf8"); } catch { t = "(no log yet — the log is written when APAD runs in the background)"; }
+    let t = ""; try { t = fileEnd(join(STATE, "server.log"), LOG_KEPT); } catch { t = "(no log yet — the log is written when APAD runs in the background)"; }
     return json({ text: shownTail(t, 300, logSecrets()) }); // D60, D130: more than the log writer hides
   }
   if (p === "/api/login-link" && req.method === "GET") return json({ url: loginUrl }); // the caller already holds the token
   if (p === "/api/playbook" && req.method === "GET") {
     const fresh = url.searchParams.get("fresh") === "1" && Date.now() - (pbCache.at ?? 0) > 1000;
+    pbAsked = Date.now();
     if (applyDone(STATE).length || fresh) await scanPlaybook(false);
     return json(pbCache);
   }
@@ -1560,21 +1576,23 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/playbook/suggest" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.title !== "string" || typeof (b.body ?? "") !== "string") return json({ error: "title (string) is required" }, 400);
-    const SG = await import("./suggest"), R = await import("./release");
-    const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", head: typeof b.head === "string" ? b.head : undefined });
-    if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
-    void scanPlaybook(false);
-    return json(r, r.ok ? 200 : 409);
+    return startJob("suggest", async () => {
+      const SG = await import("./suggest"), R = await import("./release");
+      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", head: typeof b.head === "string" ? b.head : undefined });
+      if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
+      void scanPlaybook(false);
+      return json(r, r.ok ? 200 : 409);
+    });
   }
   // D108 (a): "Get the newer playbook" — the local changes, uncommitted ones too, put back on top (no model)
   if (p === "/api/playbook/combine" && req.method === "POST") {
     if ([...sessions.sessions.values()].some((x) => (x.meta.mode === "sync" || x.meta.mode === "playbook") && x.running)) return json({ error: "A playbook session is open. Close it first, so no file changes under it." }, 409);
-    const st = await playbookState(true);
-    if (!st.behind) { await scanPlaybook(false); return json({ ok: true, to: null, playbook: pbCache }); }
-    const r = await combine(st, true);
-    if (r.ok) pbUpdated = { to: r.to, at: Date.now() };
-    await scanPlaybook(false);
-    return json({ ...r, playbook: pbCache }, r.ok ? 200 : 409);
+    return startJob("combine", async () => {
+      const st = await playbookState(true), r = st.behind ? await combine(st, true) : { ok: true as const, to: null };
+      if (r.ok && r.to) pbUpdated = { to: r.to, at: Date.now() };
+      await scanPlaybook(false);
+      return json({ ...r, playbook: pbCache }, r.ok ? 200 : 409);
+    });
   }
   if (p === "/api/playbook/repoint" && req.method === "POST") {
     const b = (await body(req)) ?? {};
@@ -1627,11 +1645,13 @@ async function api(req: Request, url: URL): Promise<Response> {
   return json({ error: "not found" }, 404);
 }
 
+/** Bun closes a connection that is silent this long (s; 0 = never). A test run stretches the limits an answer has past any value this takes (D128), except where this one is the subject. */
+const IDLE_S = inTestRun() ? Number(testSwitch("APAD_TEST_IDLE_S")) || 0 : 130;
 let server: ReturnType<typeof Bun.serve<ViewerData>>;
 const serveOptions = {
   hostname: cfg.bind,
   port: cfg.port,
-  idleTimeout: inTestRun() ? 0 : 130, // also before its first byte: Bun cuts a connection silent for 10 s, and a stalled browser needs longer (`srv.timeout` below comes only with a request)
+  idleTimeout: IDLE_S, // also before its first byte: Bun cuts a connection silent for 10 s, and a stalled browser needs longer (`srv.timeout` below comes only with a request)
   async fetch(req: Request, srv: any) {
     const url = new URL(req.url);
     if (!hostOk(req)) return new Response("misdirected request (unknown Host)", { status: 421 });
@@ -1653,11 +1673,8 @@ const serveOptions = {
       portalOrigin = `${url.protocol}//${req.headers.get("host")}`; // hostOk: localhost or an IP literal
       // Bun closes a connection that is silent for 10 s. Several answers may take longer on a slow computer (the health
       // check has 20 s, a rules update 120 s): each has a limit of its own, so the connection outlasts them all
-      srv.timeout(req, inTestRun() ? 0 : 130); // a test run stretches those limits past any value this takes (D128)
-      try { return await api(req, url); } catch (e) { // D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them
-        noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
-        const m = redact(String((e as Error)?.message ?? e), logSecrets()).split("\n")[0].slice(0, 300);
-        console.error("api error:", m); return json({ error: `APAD could not do that: ${m || "an unexpected problem"}. Try again; if it keeps happening, restart APAD (APAD menu).` }, 500); }
+      srv.timeout(req, IDLE_S);
+      try { return await api(req, url); } catch (e) { return failed(e); }
     }
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405 });
     return serveStatic(url.pathname);
@@ -1669,7 +1686,7 @@ const serveOptions = {
     open(ws) { try { // D123 G7: a handler's exception is recorded and logged, the server goes on
       if (ws.data.kind === "events") {
         eventSockets.add(ws);
-        ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown, copies: backups.all() }));
+        ws.send(JSON.stringify({ type: "hello", sessions: sessions.list(), usage: usage.snapshot(), git: cfg.gitCheck ? gitc.all() : [], foreign, known: foreignKnown, copies: backups.all(), jobs: [...jobs.values()].filter((j) => !j.done).map(({ id, kind }) => ({ id, kind })) }));
         ws.send(JSON.stringify({ type: "config", info: configInfo() })); // the page asked for it before it connected: what changed in between (the look at Claude Code ended) would never reach it
         return;
       }
@@ -1725,6 +1742,7 @@ writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 });
 }
 for (const f of [PIDFILE, join(STATE, "server.log")]) try { chmodSync(f, 0o600); } catch {}
 writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
+trimLog(join(STATE, "server.log")); // here, not earlier: what waits for a start reads why it failed from the log by its place in it
 if (launchDir()) endStart(launchDir()); // D130: the start is over, also when nobody waits for it any more
 // The one place the token is printed: a terminal, once. Any other stdout (--daemon's log file, the system journal
 // of the "start with this computer" service, a test's pipe) gets the address only; the login URL is in
