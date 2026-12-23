@@ -53,7 +53,7 @@ async function run(s: Setting, j: Job): Promise<unknown> {
     }
     case "sync": { // looked at again right before: the project may have changed since
       const c2 = at(j.path), f = lookAt(c2, join(s.store, "look.git"), undefined, true); if (f.off) return { stopped: true };
-      if (!f.address || f.tracked || f.foreign || (f.attached ? f.attached !== j.id : f.address !== j.address)) return { moved: true };
+      if (!f.address || f.tracked || f.taken || f.foreign || (f.attached ? f.attached !== j.id : f.address !== j.address)) return { moved: true };
       if (!f.attached || f.repo.toLowerCase() !== j.repo.toLowerCase()) { // not set up yet, or for another repository
         if (j.local) return { later: true }; // without GitHub it is not known whether the project has another id there
         const a = await attach(c2, { id: j.id, repo: j.repo }); if (!a.ok) return a.stopped ? { stopped: true } : { why: a.why };

@@ -15,7 +15,7 @@ const base: NotesState = { available: true, on: true, signin: "settings", accoun
 const off: NotesState = { ...base, on: false, repo: null, me: { ...base.me, name: "" }, devices: [], last: null, projects: [] };
 const trouble = (kind: string, text: string): NotesState => ({ ...base, trouble: { kind, text } });
 /** private notes are on for ann, and `login` is signed in */
-export const otherAccount = (login: string): NotesState => ({ ...base, trouble: { kind: "account", text: `APAD is signed in to GitHub as ${login} now, but private notes are on for ann/apad-private-notes. Nothing is sent or received until you turn them on for ${login}, or sign in with the earlier account again.`, account: login } });
+export const otherAccount = (login: string): NotesState => ({ ...base, trouble: { kind: "account", text: `APAD is signed in to GitHub as ${login}, but private notes are on for ann, so nothing is sent or received.`, account: login } });
 export const STATES = {
   unavailable: { ...off, available: false },
   off, nosignin: { ...off, signin: "none", account: null },
@@ -25,14 +25,16 @@ export const STATES = {
   waiting: { ...base, projects: [waits("website", { others: [POCKET.id], sent: null, received: null }), ...SYNCED, ...OUT] },
   account: otherAccount("bea"),
   offline: { ...trouble("offline", "GitHub cannot be reached."), projects: [waits("apad", { notes: 6 }), ...SYNCED.slice(1)] },
-  public: trouble("public", "Syncing is stopped: your notes repository ann/apad-private-notes is public now."),
+  public: trouble("public", "Syncing is stopped for now: your notes repository ann/apad-private-notes is public now."),
   right: trouble("right", "This GitHub sign-in may not write to ann/apad-private-notes."),
   signin: trouble("signin", "GitHub did not accept the sign-in."),
   gone: trouble("gone", "The repository ann/apad-private-notes was renamed or deleted."),
   taken: trouble("taken", "ann/apad-private-notes holds something else than your notes."),
-  git: trouble("git", "The git on this machine (Desk) is too old for private notes."),
-  left: { ...base, projects: [project("website", { left: [{ kind: "secret", count: 2, fix: true, text: "2 files look like they hold a password or key. Remove it and they are sent.", names: ["keys.md, line 4", "setup/router.md, line 12"] },
-    { kind: "repository", count: 544, fix: false, text: "544 folders are git repositories of their own and are not part of the notes.", names: ["tools/a", "tools/b", "tools/c"] }] }), ...SYNCED, project("old-tools", { id: "", sent: null, received: null, group: "out", state: "cannot", text: "only on this machine: the project has no online repository" })] },
+  git: trouble("git", "A program that private notes need is too old on this machine (Desk)."),
+  left: { ...base, projects: [project("website", { left: [{ kind: "secret", count: 2, fix: true, text: "2 files look like they hold a password or key. Take the password or key out of the note and it is sent.", names: ["keys.md, line 4", "setup/router.md, line 12"] },
+    { kind: "repository", count: 544, fix: false, text: "544 folders are projects of their own and are not part of the notes.", names: ["tools/a", "tools/b", "tools/c"] }] }), ...SYNCED, project("old-tools", { id: "", sent: null, received: null, group: "out", state: "cannot", text: "only on this machine: the project has no online repository" })] },
+  cannot: { ...base, projects: [...SYNCED, project("shared-notes", { group: "out", state: "cannot", sent: null, received: null, text: "only on this machine: its notes folder is a link or a file, not a folder of its own" }),
+    project("open-notes", { group: "out", state: "cannot", sent: null, received: null, text: "not sent: the project's own rules would take these notes into the project" })] },
   many: { ...base, projects: [project(LONG, { notes: 4 }), project("mobile-client", { notes: 5 }), ...SYNCED, ...["billing-service", "design-system", "infra-scripts", "docs-site", "chat-bot", "photo-sorter", "home-dashboard"].map((n, i) => project(n, { notes: i + 1, sent: iso((i + 1) * D) })), project(`${LONG}-2`, { notes: 4 }), ...OUT, project("old-experiments", { group: "out", state: "out", notes: 1 })] },
   twins: { ...base, devices: [DESK, POCKET, { ...TOWER, name: "Pocket" }] },
 } satisfies Record<string, NotesState>;

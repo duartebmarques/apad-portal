@@ -2284,9 +2284,9 @@
   // object (GET /api/notes, and `notes` messages); this page draws it and keeps only what is open. Project, note and
   // device names come from other computers: they are only ever set as text, never as HTML. Each redraw puts the focus
   // back on the control that had it (`data-k`) ----
-  let notes = null, nSeq = 0;
+  let notes = null, nSeq = 0, nLost = false; // nLost: the page could not be loaded, so nothing of an earlier state is shown
   // open: the open row · list, devices: the folded parts that are open · left: the open lines of files not sent
-  // err: { k, text } beside the control it came from · busy: the control at work · clash: the name is another device's
+  // err: { k, text } beside the control it came from · busy: the control at work · clash: { id, name } the name asked for is that other device's
   const N_CLOSED = () => ({ view: "main", open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Set(), every: null });
   const nUi = { ...N_CLOSED(), busy: null };
   const nReset = () => { Object.assign(nUi, N_CLOSED()); $("notes-say").textContent = ""; nDraw(); };
@@ -2321,18 +2321,20 @@
     const seq = nSeq;
     try {
       const r = await api(nav ? "/api/notes?nav=1" : "/api/notes"); if (nav && menuPage === "notes") return;
-      $("notes-err").hidden = true; if (seq !== nSeq) return;
-      if (nav && !r.on) { notes = null; $("nav-notes-go").hidden = !r.available; $("nav-notes").textContent = "off"; $("nav-notes").className = ""; } else nSet(r);
+      if (seq !== nSeq) return;
+      if (nav && !r.on) { nFound(); notes = null; $("nav-notes-go").hidden = !r.available; $("nav-notes").textContent = "off"; $("nav-notes").className = ""; } else nSet(r);
     } catch (e) {
-      if (e.message === "unauthorized" || (nav && menuPage === "notes")) return;
-      if (e.status === 404) { notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
-      $("notes-err-text").textContent = `The page could not be loaded. ${artWhy(e)}`; $("notes-err").hidden = false;
+      if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq) return;
+      if (e.status === 404) { nFound(); notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
+      $("notes-err-text").textContent = `The page could not be loaded. ${artWhy(e)}`; $("notes-err").hidden = false; nLost = true; nDraw();
     }
   }
   $("notes-retry").onclick = () => loadNotes();
+  const nFound = () => { const was = nLost; nLost = false; $("notes-err").hidden = true; return was; };
   function nSet(s) {
     nSeq++;
-    if (!s || !Array.isArray(s.projects) || JSON.stringify(s) === JSON.stringify(notes)) return;
+    if (!s || !Array.isArray(s.projects)) return;
+    if (!nFound() && JSON.stringify(s) === JSON.stringify(notes)) return;
     const was = notes; notes = s;
     const t = s.trouble && s.trouble.text, onPage = menuPage === "notes" && $("menu").open;
     if (onPage && t && !(was && was.trouble && was.trouble.text === t)) nSay(t);
@@ -2352,11 +2354,14 @@
     if (failed) await failed(bad); else nDraw(k);
   }
 
+  const N_STOPPED = "stopped for now", nHalted = () => !!notes.trouble && notes.trouble.kind !== "offline"; // a trouble that stops everything
   function nNav() {
-    const on = !!(notes && notes.available), s = $("nav-notes"); $("nav-notes-go").hidden = !on;
+    const on = !!(notes && notes.available), s = $("nav-notes");
+    if (nLost) { s.textContent = "could not be loaded"; s.className = ""; return; }
+    $("nav-notes-go").hidden = !on;
     if (!on) return;
     const t = notes.on && notes.trouble;
-    s.textContent = !notes.on ? "off" : !t ? "on" : t.kind === "offline" ? "waiting for GitHub" : "stopped";
+    s.textContent = !notes.on ? "off" : !t ? "on" : t.kind === "offline" ? "waiting for GitHub" : N_STOPPED;
     s.className = !t ? "" : t.kind === "offline" ? "notes-warn" : "notes-bad";
   }
   /** Draws the page; `focus` = the control to go to, else the focus stays where it was. */
@@ -2369,7 +2374,7 @@
     nComposing = false;
     const box = $("notes-body"), pages = document.querySelector("#menu .m-pages"), a = document.activeElement, had = box.contains(a), k = focus || (had && a.dataset.k), y = pages.scrollTop;
     const at = had && !focus && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
-    const next = (!notes ? [nEl("p", "dim", "Loading…")] : !notes.available ? [nEl("p", "dim", "Private notes are not part of this APAD yet.")] : !notes.on ? nOff() : nMain()).filter(Boolean), i = next.indexOf(nEveryRow);
+    const next = (nLost ? [] : !notes ? [nEl("p", "dim", "Loading…")] : !notes.available ? [nEl("p", "dim", "Private notes are not part of this APAD yet.")] : !notes.on ? nOff() : nMain()).filter(Boolean), i = next.indexOf(nEveryRow);
     // the "Sync by itself" row stays where it is: taken out and put back, its open list would close under the user's finger
     if (i >= 0 && nEveryRow.parentNode === box) { for (const c of [...box.childNodes]) if (c !== nEveryRow) c.remove(); nEveryRow.before(...next.slice(0, i)); nEveryRow.after(...next.slice(i + 1)); } else box.replaceChildren(...next);
     pages.scrollTop = y;
@@ -2378,7 +2383,7 @@
     if (e) { e.focus({ preventScroll: !focus }); if (at && e.setSelectionRange) e.setSelectionRange(at[0], at[1]); if (focus) e.scrollIntoView({ block: "nearest" }); }
   }
   const nTop = (e) => { e.tabIndex = -1; return nKey(e, "top"); };
-  const nSignin = (k, main) => nBtn("Open Sign-in & secrets", { k, main }, () => { menuGo("signin"); const b = document.querySelector('#menu .m-go[data-page="signin"]'); (b.getClientRects().length ? b : $("menu-back")).focus(); });
+  const nSignin = (k, main, cls) => nBtn("Open Sign-in & secrets", { k, main, cls }, () => { menuGo("signin"); const b = document.querySelector('#menu .m-go[data-page="signin"]'); (b.getClientRects().length ? b : $("menu-back")).focus(); });
 
   // ---- off, and turning on ----
   function nNameField(k, value, changed, enter) {
@@ -2390,38 +2395,36 @@
   // turning on, from the control `k`. It carries the account the page names: signed in as another one meanwhile, the
   // server refuses, and the page shows the new account and asks again
   const N_REPO = "apad-private-notes", nMyName = () => nUi.name ?? ((notes.me && notes.me.name) || notes.suggest || "");
-  function nTurnOn(k, account, sameAs) {
-    const n = nMyName().trim(); if (!n) { nUi.err = { k: "name", text: "Give this machine a name." }; nSay(nUi.err.text); return nDraw("name"); }
-    nPost("on", { on: true, name: n, account: account || "", ...(sameAs ? { sameAs } : {}) }, k, () => { nReset(); nSay("Private notes are on."); nDraw("top"); }, async (e) => {
-      const other = e.status === 409 && e.body && typeof e.body.account === "string"; nUi.clash = e.status === 409 && !other ? { id: e.body && e.body.sameAs } : null;
-      if (other) await loadNotes();
-      if (nUi.clash) { nUi.name = n; nUi.err.k = "name"; }
+  function nTurnOn(k, account, same) {
+    const n = same ? same.name : nMyName().trim(); if (!n) { nUi.err = { k: "name", text: "Give this machine a name." }; nSay(nUi.err.text); return nDraw("name"); }
+    nPost("on", { on: true, name: n, account: account || "", ...(same ? { sameAs: same.id } : {}) }, k, () => { nReset(); nSay("Private notes are on."); nDraw("top"); }, async (e) => {
+      const other = e.status === 409 && e.body && typeof e.body.account === "string", clash = e.status === 409 && !other ? { id: e.body && e.body.sameAs, name: n } : null;
+      if (other || clash) await loadNotes(); // where the notes would go now, or a name that is free
+      nUi.clash = clash; if (clash) { nUi.name = notes.suggest || n; nUi.err = { k: "clash", text: artWhy(e) }; }
       nDraw(nUi.clash ? "name" : k);
     });
   }
-  const nName = (k, account) => [nNameField("name", nMyName(), (v) => { nUi.name = v; }, () => nTurnOn(k, account)), nErr("name"),
-    nUi.clash && nUi.clash.id ? nRow(nBtn("It is the same machine, set up again", { k: "same", post: true }, () => nTurnOn(k, account, nUi.clash.id)), nEl("span", "dim", "or type another name and turn it on")) : null];
+  const nName = (k, account) => [nErr("clash"), nUi.clash ? nEl("p", "", "A name that is free is filled in. You can change it.") : null, nNameField("name", nMyName(), (v) => { nUi.name = v; }, () => nTurnOn(k, account)), nErr("name")];
+  const nSame = (k, account) => (nUi.clash && nUi.clash.id ? nBtn("It is the same machine, set up again", { k: "same", post: true }, () => nTurnOn(k, account, nUi.clash)) : null);
   function nOff() {
     const lead = nTop(nEl("p", "m-lead", N_LEAD));
     if (notes.signin === "none") return [lead, nBox("", nEl("p", "", `To turn this on, APAD needs a GitHub sign-in, and there is none on ${nMe()}. Add a GitHub token in Sign-in & secrets, then come back here.`), nRow(nSignin("signin", true)))];
     if (nUi.view !== "on") return [lead, nRow(nBtn("Turn on private notes", { k: "on", main: true }, () => { nUi.view = "on"; nDraw("on-top"); }))];
     const head = nEl("h4", "", "Turn on private notes"); head.tabIndex = -1; nKey(head, "on-top");
-    const acc = notes.account, who = acc ? ` (${acc})` : "", from = notes.signin === "cli" ? `the GitHub account signed in on this machine${who}` : `the GitHub account in Sign-in & secrets${who}`;
+    const acc = notes.account, repo = notes.repo ? notes.repo.name : acc ? `${acc}/${N_REPO}` : N_REPO;
     const stopped = notes.projects.filter((p) => p.state === "out").map((p) => p.name);
     return [lead, head,
-      nEl("p", "", `APAD uses ${from} and keeps the notes in ${acc ? `the private repository ${notes.repo ? notes.repo.name : `${acc}/${N_REPO}`}` : `its private repository ${N_REPO}`}, which it creates if you have none. This machine's name and its kind of system are saved there too.`),
-      nEl("p", "", nEl("b", "", "This covers every project on this machine, now and later: the notes in each project's folder agent/private are sent there, and those of your other devices are brought in.")),
-      nEl("p", "", "You can stop a single project at any time. Files that look like they hold a password or key are left out. Anyone you give access to the repository can read the notes."),
-      nEl("p", "", "So that the notes never get into a project itself, APAD adds one line to that project's own ignore list on this machine; that list is not shared. Claude sessions you start from now on are told to keep working notes in that folder."),
+      nEl("p", "", nEl("b", "", `The working notes of every project on this machine, now and later, are sent to the private GitHub repository ${repo} of ${acc ? `the account ${acc}` : "your account"}.`)),
+      nEl("p", "", "Only you and people you give access to it can read them there. Files that look like they hold a password or key are left out. You can stop any single project at any time."),
       stopped.length ? nEl("p", "", `Still stopped, as you chose: ${nNames(stopped.slice(0, 3), stopped.length)}.`) : null,
       ...nName("on-yes", acc), nErr("on-yes"),
-      nRow(nBtn("Turn on", { k: "on-yes", main: true, post: true, wait: "Turning on…" }, () => nTurnOn("on-yes", acc)), nBtn("Cancel", { k: "on-no" }, () => { nReset(); nDraw("on"); }))];
+      nRow(nBtn("Turn on", { k: "on-yes", main: true, post: true, wait: "Turning on…" }, () => nTurnOn("on-yes", acc)), nSame("on-yes", acc), nBtn("Cancel", { k: "on-no" }, () => { nReset(); nDraw("on"); }))];
   }
 
   // ---- on: one line that says how it stands, and the projects in a folded list ----
   const N_HELP = {
-    account: (t) => `If you turn them on for ${t.account}, the notes of every project on ${nMe()}, now and later, are sent to the private repository ${t.account}/${N_REPO}, which APAD creates if there is none. Projects you stopped stay stopped, and ${notes.repo ? notes.repo.name : "the earlier repository"} is not changed. Anyone with access to the repository can read the notes.`,
-    offline: () => `Your notes are safe on ${nMe()}. Changes wait here and are sent when GitHub answers again; APAD keeps trying. Check the internet connection if this stays.`,
+    account: (t) => `Turned on for ${t.account}, the notes of every project on ${nMe()}, now and later, go to the private repository ${t.account}/${N_REPO}.`,
+    offline: () => `Changes wait on ${nMe()} and are sent when GitHub answers again; APAD keeps trying. Check the internet connection if this stays.`,
     public: () => "Nothing is being sent. Notes already in it can be read by anyone until you make it private again. On GitHub, open the repository's Settings, then \"Change visibility\", and choose Private. Then check again here.",
     right: () => "Nothing is being sent; your notes stay where they are. Sign-in & secrets says which rights the GitHub token needs.",
     signin: () => "Nothing is being sent; your notes stay where they are. Add a GitHub token that works in Sign-in & secrets.",
@@ -2434,7 +2437,7 @@
     const again = (text, main) => nBtn(text, { k: "again", main, post: true, wait: "Checking…" }, () => nPost("sync", {}, "again", () => { nSay(notes.trouble ? notes.trouble.text : "Syncing goes on."); nDraw(notes.trouble ? "again" : "top"); }));
     const kids = [nEl("p", "", nEl("b", "", t.text)), N_HELP[t.kind] ? nEl("p", "", N_HELP[t.kind](t)) : null, nErr("again")];
     if (t.kind === "offline") kids.push(nRow(again("Try again")));
-    else if (t.kind === "account") kids.push(...(nUi.clash ? nName("on-other", t.account) : []), nErr("on-other"), nRow(nBtn(`Turn on for ${t.account}`, { k: "on-other", main: true, post: true, wait: "Turning on…" }, () => nTurnOn("on-other", t.account)), nSignin("t-signin"), again("Check again")));
+    else if (t.kind === "account") kids.push(...(nUi.clash ? nName("on-other", t.account) : []), nErr("on-other"), nRow(again("Check again", true), nBtn(`Turn on for ${t.account}`, { k: "on-other", post: true, wait: "Turning on…" }, () => nTurnOn("on-other", t.account)), nSame("on-other", t.account), nSignin("t-signin", false, "notes-link")));
     else if (t.kind === "right" || t.kind === "signin") kids.push(nRow(nSignin("t-signin", true), again("Check again")));
     else if (t.kind === "gone") kids.push(nErr("make"), nRow(again("Check again", true), nBtn("Make a new private repository", { k: "make", post: true, wait: "Making it…" }, () => nPost("on", { on: true, name: notes.me.name, account: notes.account || "" }, "make", () => nDraw("top"), async (e) => { if (e.body && typeof e.body.account === "string") await loadNotes(); nDraw("make"); }))));
     else if (t.kind === "git") kids.push(nRow(nBtn("Open Health", { k: "health", main: true }, () => { menuGo("health"); $("health-recheck").focus(); }), again("Check again")));
@@ -2445,12 +2448,19 @@
     if (!notes.repo || !/^https:\/\//.test(notes.repo.url || "")) return null;
     const a = document.createElement("a"); a.href = notes.repo.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; a.className = `notes-a ${cls || ""}`.trim(); return nKey(a, "github");
   }
+  const nIs = (n) => (n === 1 ? "is" : "are");
+  /** How the notes stand, in one line that is true for every project. */
+  function nLine() {
+    const all = notes.projects, inn = all.filter((p) => p.group === "in"), waits = inn.filter((p) => p.state === "waiting").length, same = inn.length - waits, out = all.length - inn.length, left = inn.reduce((n, p) => n + nLeftOut(p), 0);
+    if (!all.length) return "No project has notes yet.";
+    if (!waits && !out && !left) return "All notes are the same here and on GitHub.";
+    let named = false; const some = (n) => { const t = named ? `${n}` : nCount(n, "project"); named = true; return t; }; // "project" is said once
+    return [same ? `${some(same)} ${nIs(same)} in sync.` : "", waits ? `Changes of ${some(waits)} wait to be sent.` : "", out ? `${some(out)} ${nIs(out)} not sent from this machine.` : "", left ? `${nCount(left, "file")} ${nIs(left)} not sent; the list of projects says why.` : ""].filter(Boolean).join(" ");
+  }
   function nHead() {
-    const t = notes.trouble, inn = notes.projects.filter((p) => p.group === "in"), left = inn.reduce((n, p) => n + nLeftOut(p), 0);
-    const line = notes.running ? "Syncing…" : t ? "" : !notes.projects.length ? "On. No project has notes yet." : !inn.length ? "On. No project syncs." : inn.some((p) => p.state === "waiting") ? "On. Some changes wait to be sent."
-      : left ? `On. ${nCount(left, "file")} ${left === 1 ? "is" : "are"} not sent; the list of projects says why.` : "On. Your notes are safe: the same here and on GitHub.";
+    const t = notes.trouble, runs = notes.running || nUi.busy === "sync", line = nHalted() ? "" : runs ? "Syncing…" : t ? "" : nLine();
     return nEl("div", "notes-top", nTop(nEl("p", "", line, nEl("small", "", notes.last ? `Last sync: ${artWhen(notes.last)}` : "Not synced yet"))),
-      t ? null : nBtn("Sync now", { k: "sync", main: true, post: true, wait: "Syncing…" }, () => nPost("sync", {}, "sync", () => { nSay(notes.trouble ? notes.trouble.text : notes.running ? "Syncing." : "Synced."); nDraw("sync"); })));
+      t || runs ? null : nBtn("Sync now", { k: "sync", cls: "notes-small", post: true }, () => nPost("sync", {}, "sync", () => { nSay(notes.trouble ? notes.trouble.text : notes.running ? "Syncing." : "Synced."); nDraw("sync"); })));
   }
   let nEveryRow = null;
   function nEvery() {
@@ -2465,7 +2475,7 @@
   }
   // files not sent: one folded line per reason, the names in it. A closed row counts only what the user can put right
   const nLeftOut = (p) => p.left.reduce((n, g) => n + (g.fix ? g.count : 0), 0);
-  const nLeftLine = (p) => { const n = nLeftOut(p); return n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${n === 1 ? "is" : "are"} not sent`) : null; };
+  const nLeftLine = (p) => { const n = nLeftOut(p); return n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null; };
   const nLeft = (p) => (p.left.length ? nEl("div", "notes-left", ...p.left.map((g) => { const k = `left:${p.project}:${g.kind}`;
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
   /** A folded part that a redraw leaves as the user has it. */
@@ -2482,27 +2492,28 @@
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
     b.append(nEl("span", "notes-l", nEl("span", "notes-n", p.name), meta), chev); b.setAttribute("aria-expanded", String(open)); l.append(b);
     if (!open) return l;
+    const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
-        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent.`)), nEl("span", "dim", `Nothing more is sent from ${nMe()}. The notes stay here and in the repository.`))])));
+      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
+        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent.`)), nEl("span", "dim", `Stops sending this project's notes from ${nMe()}. The notes stay here.`))])));
     return l;
   }
   function nProjects() {
     const all = notes.projects; if (!all.length) return nBox("notes-good", nEl("p", "", nEl("b", "", "No project has notes yet.")), nEl("p", "", "There is nothing to do: when a Claude session writes a first private note in a project, it syncs by itself."));
-    const q = all.length > 8 ? nUi.q.trim().toLowerCase() : "", hit = all.filter((p) => p.name.toLowerCase().includes(q)), of = (l, g) => l.filter((p) => p.group === g), stopped = notes.trouble && notes.trouble.kind !== "offline";
+    const q = all.length > 8 ? nUi.q.trim().toLowerCase() : "", hit = all.filter((p) => p.name.toLowerCase().includes(q)), of = (l, g) => l.filter((p) => p.group === g), stopped = nHalted();
     const group = (title, list) => (list.length ? [nEl("h4", "notes-g", `${title} (${list.length})`), nEl("ul", "notes-list", ...list.map(nProject))] : []);
     let find = null;
     if (all.length > 8) { find = document.createElement("input"); find.type = "search"; find.id = "notes-find"; find.placeholder = "find a project"; find.setAttribute("aria-label", "find a project"); find.value = nUi.q; find.oninput = () => { nUi.q = find.value; nDraw(); }; nKey(find, "find"); }
-    const inn = of(all, "in").length, out = all.length - inn, sum = [inn ? `${inn} ${stopped ? "stopped for now" : "syncing"}` : "", out ? `${out} not syncing` : ""].filter(Boolean).join(", ");
+    const inn = of(all, "in").length, out = all.length - inn, sum = [inn ? `${inn} ${stopped ? N_STOPPED : "syncing"}` : "", out ? `${out} not syncing` : ""].filter(Boolean).join(", ");
     return nFold("list", `Projects (${all.length}): ${sum}`, "adv", nUi.list, (open) => { nUi.list = open; }, find, ...group(stopped ? "Stopped for now" : "Syncing", of(hit, "in")), ...group("Not syncing", of(hit, "out")), hit.length ? null : nEl("p", "dim", "No project has that in its name."));
   }
   function nMain() {
-    return [nEl("p", "m-lead", `Working notes per project that stay out of the project, the same on all your devices.`), nTrouble(), nHead(), nErr("sync"), nEvery(), nErr("every"), nProjects(),
-      nDevices(), nEl("div", "notes-end", nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
+    return [nEl("p", "m-lead", `Working notes per project that stay out of the project, the same on all your devices.`), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
+      nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}? The notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
-        }), nEl("span", "dim", `The notes stay on ${nMe()}.`)))];
+        }), nEl("span", "dim", `Stops sending and receiving notes on ${nMe()}. The notes stay here.`)))];
   }
   function nDevices() {
     const d = nFold("devices", `Your devices (${notes.devices.length})`, "adv", nUi.devices, (open) => { nUi.devices = open; });

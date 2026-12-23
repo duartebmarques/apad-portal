@@ -109,6 +109,11 @@ export const clashWords = (d: Device) => `${d.name} is already the name of anoth
 /** The first of these that can be a name: this device's entry, the settings' name, a notes folder's `.here`, the
  *  computer's own name. */
 export const suggestName = (candidates: (string | undefined)[]) => candidates.map((x) => (x ?? "").trim()).find((x) => x && !nameIssue(x)) ?? "";
+/** `name`, or where another device has it "Desk 2", "Desk 3" and so on: the first that is free. */
+export function freeName(devices: Device[], me: string, name: string): string {
+  for (let n = 1; name; n++) { const end = n === 1 ? "" : ` ${n}`, x = [...name].slice(0, NAME_MAX - end.length).join("").trim() + end; if (!namedAs(devices, x, [me])) return x; }
+  return "";
+}
 /** The name as a part of a file name on every system (a new folder's `.here`, so `handoff/<name>.md`). */
 export function fileSafe(name: string): string {
   const s = name.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "").slice(0, 64).replace(/[-._]+$/, "");

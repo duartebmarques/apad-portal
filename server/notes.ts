@@ -277,7 +277,7 @@ export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devi
 // ---------------- a project as it stands, setting its folder up, and stopping it ----------------
 export interface Facts {
   own: boolean; /** its git origin, as `address` and the id made from it */ address: string; id: string;
-  /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; /** a repository APAD did not make */ foreign: boolean; /** `agent/private` is a link or a file */ link: boolean; tracked: boolean; here: string;
+  /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; /** a repository APAD did not make */ foreign: boolean; /** `agent/private` is a link or a file */ link: boolean; tracked: boolean; /** the project's own rules undo APAD's ignore line */ taken: boolean; here: string;
   has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
@@ -293,7 +293,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
-  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
+  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
   if (!folder) { f.link = notAFolder(P); f.has = f.link && isThere(M); return f; }
   const repo = existsSync(join(M, ".git")) && !begun(M), m = repo ? inMount(c) : null;
   if (m) {
@@ -301,6 +301,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
     f.foreign = !isDir(join(M, ".git")) || refusedBy(m) || (!f.attached && (!ours(m, M) || runGit(m, M, ["rev-parse", "--verify", "--quiet", "HEAD"]).code === 0 || runGit(m, M, ["for-each-ref"]).out !== ""));
     if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
+  f.taken = own && runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 1 && hasLine(excludeOf(pg, P)); // 1 = git says "not ignored"; anything else is a failure
   f.here = hereName(M); if (brief) return f; // not its files
   const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}`;
   if (prev?.sig === f.sig) return { ...f, notes: prev.notes, bytes: prev.bytes, left: prev.left };
@@ -329,14 +330,17 @@ function makeRepo(c: Ctx, M: string): string | null {
 }
 /** `agent` or `agent/private` is there and is no folder (a link, a file): nothing is written through it. */
 const notAFolder = (P: string) => [join(P, "agent"), join(P, "agent", "private")].some((d) => { try { return !lstatSync(d).isDirectory(); } catch { return false; } });
+/** The project's git ignores the notes folder · its local ignore list, and whether APAD's line is in it. */
+const keptOut = (pg: GitCtx, P: string) => runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 0;
+const excludeOf = (pg: GitCtx, P: string) => resolve(P, runGit(pg, P, ["rev-parse", "--git-path", "info/exclude"]).out.trim() || ".git/info/exclude");
+const LINE = "/agent/private/", hasLine = (f: string) => read(f).split(/\r?\n/).includes(LINE);
 /** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already
  *  and it is not there yet. "" = they are ignored now; `rules`: the project's own rules undo that line. */
 function keepOut(c: Ctx): { why: string; rules?: true } {
-  const P = projectDir(c), pg = inProject(c), ignored = () => runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 0;
-  if (ignored()) return { why: "" };
-  const f = resolve(P, runGit(pg, P, ["rev-parse", "--git-path", "info/exclude"]).out.trim() || ".git/info/exclude");
-  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!t.split(/\r?\n/).includes("/agent/private/")) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}/agent/private/\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
-  return ignored() ? { why: "" } : { why: "The project's own rules would take the notes into the project, so they cannot sync.", rules: true };
+  const P = projectDir(c), pg = inProject(c); if (keptOut(pg, P)) return { why: "" };
+  const f = excludeOf(pg, P);
+  try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!hasLine(f)) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}${LINE}\n`); } catch (e) { return { why: `The project's own ignore list could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
+  return keptOut(pg, P) ? { why: "" } : { why: "The project's own rules would take the notes into the project, so they cannot sync.", rules: true };
 }
 /** Set a project's notes folder up for a repository, the part on this computer: kept out of the project's git first, then
  *  the folder a repository of its own, set to that repository (also when it was set to another one). Nothing is sent; no

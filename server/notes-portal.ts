@@ -14,7 +14,7 @@ import { NOTES_REPO } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
-import { clashWords, deviceId, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
+import { clashWords, deviceId, freeName, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
 import { limit, testSwitch } from "./testswitch";
 
 export const EVERY = [0, 5, 15, 60];
@@ -44,12 +44,12 @@ const sameRepo = (a: string | null | undefined, b: string | null | undefined) =>
  *  put right; a repository or a link is no note. `names` = the first three (of a secret with its line, never the value). */
 export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
 const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
-  ["secret", "1 file looks like it holds a password or key. Remove it and the file is sent.", "# files look like they hold a password or key. Remove it and they are sent."],
+  ["secret", "1 file looks like it holds a password or key. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key. Take the password or key out of the note and it is sent."],
   ["name", "1 file has a name that does not work on Windows. Rename it and it is sent.", "# files have names that do not work on Windows. Rename them and they are sent."],
   ["case", "1 file's name differs from another's only in capital letters. Rename one of them.", "# files have names that differ from others only in capital letters. Rename them."],
   ["big", "1 file is larger than 1 MB.", "# files are larger than 1 MB."],
   ["unreadable", "1 file could not be read.", "# files could not be read."],
-  ["repository", "1 folder is a git repository of its own and is not part of the notes.", "# folders are git repositories of their own and are not part of the notes."],
+  ["repository", "1 folder is a project of its own and is not part of the notes.", "# folders are projects of their own and are not part of the notes."],
   ["link", "1 link to another place is not part of the notes.", "# links to other places are not part of the notes."],
 ];
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
@@ -57,10 +57,10 @@ export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, on
   return [{ kind, count: of.length, fix: kind !== "repository" && kind !== "link", text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
-  const text = { account: `APAD is signed in to GitHub as ${t.text} now, but private notes are on for ${o.repo}. Nothing is sent or received until you turn them on for ${t.text}, or sign in with the earlier account again.`,
-    offline: "GitHub cannot be reached.", public: `Syncing is stopped: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
+  const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
+    offline: "GitHub cannot be reached.", public: `Syncing is stopped for now: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
     signin: /^no GitHub sign-in/i.test(t.text) ? `APAD has no GitHub sign-in on ${o.machine}.` : "GitHub did not accept the sign-in.", gone: `The repository ${o.repo} was renamed or deleted.`, taken: `${o.repo} holds something else than your notes.`,
-    git: t.text === "missing" ? `There is no git on ${o.machine}.` : t.text === "old" ? `The git on ${o.machine} is too old for private notes.` : `Git could not do its work on ${o.machine}: ${t.text}` }[t.kind];
+    git: t.text === "missing" ? `A program that private notes need is missing on ${o.machine}.` : t.text === "old" ? `A program that private notes need is too old on ${o.machine}.` : `Syncing did not work on ${o.machine} (${t.text}).` }[t.kind];
   return { kind: t.kind, text, ...(t.kind === "account" ? { account: t.text } : {}) };
 }
 
@@ -76,6 +76,7 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (f.link) return out("cannot", "only on this machine: its notes folder is a link or a file, not a folder of its own");
   if (f.foreign) return out("cannot", "not sent: its notes folder already belongs to something else, which APAD leaves alone");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
+  if (f.taken) return out("cannot", "not sent: the project's own rules would take these notes into the project");
   if (!f.address) return out("cannot", "only on this machine: the project has no online repository");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
@@ -145,7 +146,8 @@ export class NotesPortal {
   // ---------------- the state ----------------
   private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this machine (${n})` : "this machine"; }
   private me = (): Device | undefined => this.main.devices.find((d) => d.id === deviceId());
-  private suggest() { return suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host]); }
+  /** A name for this machine that no other device has. */
+  private suggest() { return freeName(this.main.devices, deviceId(), suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host])); }
   private judged(p: Listed) { return judge(p, this.facts[p.path], this.s, this.main); }
   state(): NotesState {
     const id = deviceId(), { account, repo } = this.shown(), me = this.me(), list: ProjectState[] = [];
@@ -236,7 +238,7 @@ export class NotesPortal {
         if (!this.judged(p)?.yes) continue; // stopped since
         const r = await inFolder(p.path, { do: "sync", local, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
-        if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `Git could not do its work: ${r.failed}` }); continue; }
+        if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `the last sync did not work (${r.failed})` }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
         this.took(p.path, id, r); const t = (r as Outcome).trouble;
         this.changed();
@@ -253,7 +255,7 @@ export class NotesPortal {
   /** What the engine did in a project's folder. */
   private took(path: string, id: string, o: Outcome) {
     const now = new Date().toISOString(), t = o.trouble;
-    this.result(path, id, { state: o.state, unsent: o.unsent, held: o.held, back: o.back, why: t?.kind === "git" ? `Git could not do its work: ${t.text}` : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}) });
+    this.result(path, id, { state: o.state, unsent: o.unsent, held: o.held, back: o.back, why: t?.kind === "git" ? `the last sync did not work (${t.text})` : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}) });
   }
 
   // ---------------- the page's calls ----------------
