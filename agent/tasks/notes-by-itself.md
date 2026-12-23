@@ -1,7 +1,7 @@
 # Task: private notes work by themselves (D101, amended)
 Goal: once private notes are on, every project's notes sync without a question; the page shows a state, not a list of things to answer.
 Owner: coordinator
-State: in progress
+State: done
 User outcome: someone who turned private notes on never has to answer anything per project. The Private notes page says in one line that the notes are safe, and offers only: sync now, stop one project, turn off.
 Constraints:
 - One yes, when turning on: its text names the account and the repository and says that it covers every project on this machine, now and later.
@@ -63,3 +63,5 @@ Log:
 - hardened: the ignore line is written once; joined ignore lists keep an allow-list working; the stored repository stands; a repository APAD did not make is never taken over (`apad.notes-made`); second files are written first; `cannot` says why in plain words, a linked notes folder included. New checks in `tools/notes-test.ts` and `tools/notes-portal-test.ts`. Open: Windows, uicheck and the tour with the new texts, the page's status line.
 - the page: the status line counts every project; a page that did not load shows the error only; a shorter turn-on text; a free name proposed after a clash (`suggest`); a project whose own rules would take the notes in is `cannot`. Pictures: `agent/evidence/notes-by-itself/`. Open: Windows, the stages.
 - settled: kept yeses that all name another repository than the stored one load private notes as off; no session is told to keep notes where the project's own rules would take them in; the page's texts (counts once, the other account, name clash, reasons, turning on); the changelog says first what an install that already had them on sends. Open: Windows, the stages.
+- stages passed: reviewer (three looks), qa (two devices with the stand-in GitHub: the journey and every probe), ux (two looks), product, docs. Fixed on the way: a user's own repository in the notes folder is left alone; an allow-list ignore file survives a join; the two files of a clash are written so that an interrupted round completes them; kept answers that name another repository load private notes as off; the page's line counts every project. Left as a known issue: an update from v2026.12.23 with no kept yes and a moved repository.
+- proof: Linux selftest 1272/1272, uicheck 189/189, the tour; hosted checks green on both systems; the short Windows 10 check passed. Not run: the real GitHub, two physical computers.
