@@ -41,7 +41,7 @@ export interface NotesState { available: boolean; on: boolean; signin: "settings
 const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes the user can
- *  put right; a repository or a link is no note. `names` = the first three (of a secret with its line, never the value). */
+ *  put right; a repository or a link is no note, and what the notes' own list leaves out is the user's choice. `names` = the first three (of a secret with its line, never the value). */
 export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
 const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["secret", "1 file looks like it holds a password or key. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key. Take the password or key out of the note and it is sent."],
@@ -49,12 +49,13 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["case", "1 file's name differs from another's only in capital letters. Rename one of them.", "# files have names that differ from others only in capital letters. Rename them."],
   ["big", "1 file is larger than 1 MB.", "# files are larger than 1 MB."],
   ["unreadable", "1 file could not be read.", "# files could not be read."],
+  ["listed", "1 file is in a folder that this project's notes leave out (.gitignore), so changes to it are not sent. The version sent before stays on GitHub.", "# files are in folders that this project's notes leave out (.gitignore), so changes to them are not sent. The versions sent before stay on GitHub."],
   ["repository", "1 folder is a project of its own and is not part of the notes.", "# folders are projects of their own and are not part of the notes."],
   ["link", "1 link to another place is not part of the notes.", "# links to other places are not part of the notes."],
 ];
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
   const of = left.filter((l) => l.kind === kind); if (!of.length) return [];
-  return [{ kind, count: of.length, fix: kind !== "repository" && kind !== "link", text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
+  return [{ kind, count: of.length, fix: !["listed", "repository", "link"].includes(kind), text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
