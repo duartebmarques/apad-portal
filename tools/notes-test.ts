@@ -9,11 +9,14 @@
 // no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request; the engine's guards
 // (engineChecks); the devices and their names (deviceChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
 // this one work in the same folders and the same repository (olderChecks). One line per check.
+// The parts `both` and `ended` make each world (a GitHub folder, two devices, their stores) once per set of first notes and
+// give every check a full copy of it (copyWorld); a prepared world that a check wrote into fails the part (treeHash).
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gitTrace } from "./git-trace";
 import { githubStandIn } from "./github-standin";
 import { bornMark, quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -36,19 +39,17 @@ delete process.env.APAD_NO_FETCH;
 const TOKEN = `${"gh" + "o_"}fake${randomBytes(16).toString("hex")}`;
 writeFileSync(join(base, "fake-gh.ts"), `console.log(${JSON.stringify(TOKEN)});`);
 const GH = [process.execPath, join(base, "fake-gh.ts")];
-const REC = join(base, "git-argv.jsonl");
-writeFileSync(join(base, "git-rec.ts"), `require("node:fs").appendFileSync(${JSON.stringify(REC)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-const r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
-process.exit(r.exitCode ?? 1);`);
-const GITREC = [process.execPath, join(base, "git-rec.ts")];
 process.env.APAD_TEST_LEAK_LOCAL = "1"; // the upload checks search this folder's own secrets on CI too (rule R7)
 const N = await import("../server/notes");
 const GHM = await import("../server/github");
 
 const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
+const NOTES = "test-owner/apad-private-notes";
+/** the folder that stands for GitHub's git side now: the part's own, or that of the pair of devices at work (bothChecks) */
+const hub = () => process.env.APAD_TEST_GITHUB_BASE!;
 /** a bare repository as GitHub keeps it: empty, or with the README auto_init writes on main */
 function bare(owner: string, name: string, readme: boolean) {
-  const d = join(GB, owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
+  const d = join(hub(), owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
   if (readme) {
     const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
     const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();
@@ -59,12 +60,12 @@ function bare(owner: string, name: string, readme: boolean) {
 }
 gh.onCreate((r) => bare(r.owner.login, r.name, true));
 gh.contents((o, n, p) => {
-  const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null;
+  const d = join(hub(), o, `${n}.git`); if (!existsSync(d)) return null;
   if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
   const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
 });
 const outputs: string[] = [];
-const dev = (name: string, rec = false) => { const apad = join(base, name); mkdirSync(join(apad, "agent", "private"), { recursive: true }); return { apad, gh: GH, git: rec ? GITREC : undefined, out: (s: string) => outputs.push(s) }; };
+const dev = (name: string) => { const apad = join(base, name); mkdirSync(join(apad, "agent", "private"), { recursive: true }); return { apad, gh: GH, out: (s: string) => outputs.push(s) }; };
 const mountOf = (c: { apad: string }) => join(c.apad, "agent", "private");
 const ID = "test-owner--apad", BR = `p/${ID}`, NB = join(GB, "test-owner", "apad-private-notes.git");
 const snap = (d: string) => { const o: Record<string, string> = {}; const w = (x: string, r: string) => { for (const n of readdirSync(x)) { if (n === ".git") continue; const p = join(x, n), rel = r ? `${r}/${n}` : n; const st = lstatSync(p); if (st.isDirectory()) w(p, rel); else o[rel] = readFileSync(p).toString("base64"); } }; w(d, ""); return o; };
@@ -80,7 +81,8 @@ try {
   if (PART === "ended") await bothChecks(true);
   if (PART === "sync") {
   // ---- init on a folder that already holds notes ----
-  const A1 = dev("A1", true), M1 = mountOf(A1);
+  const trace = gitTrace(join(base, "git-trace")); // the arguments of every git from here on
+  const A1 = dev("A1"), M1 = mountOf(A1);
   mkdirSync(join(M1, "handoff"), { recursive: true });
   writeFileSync(join(M1, "log.md"), "one\n"); writeFileSync(join(M1, "handoff", "dev.md"), "in flight\n"); writeFileSync(join(M1, "crlf.md"), "a\r\nb\r\n"); writeFileSync(join(M1, "README.md"), "my own readme\n");
   const before = snap(M1);
@@ -204,10 +206,10 @@ try {
   check("401, 403, no answer → the notes stay on this computer, said in one plain line", /^true 1 .*did not accept/.test(one["401"]) && /^true 1 .*refused/.test(one["403"]) && /^true 1 .*could not be reached/.test(one.offline) && Object.values(one).every((x) => /this computer only/.test(x)), JSON.stringify(one));
 
   // ---- the token ----
-  const argvs = read(REC), configs = [join(M1, ".git", "config"), join(M2, ".git", "config"), join(A1.apad, "PERSONAL", "notes", "main", ".git", "config"), join(A2.apad, "PERSONAL", "notes", "main", ".git", "config")].map(read).join("\n");
+  const argvs = trace.end(), configs = [join(M1, ".git", "config"), join(M2, ".git", "config"), join(A1.apad, "PERSONAL", "notes", "main", ".git", "config"), join(A2.apad, "PERSONAL", "notes", "main", ".git", "config")].map(read).join("\n");
   const apiAuth = gh.seen.filter((s) => s.host === "api" && s.auth);
-  check("token: in no git argv, no repository config, no output; GitHub's API got it only as the Authorization header", argvs.length > 0 && !argvs.includes(TOKEN) && !configs.includes(TOKEN) && configs.includes("apad-private-notes") && !outputs.join("\n").includes(TOKEN)
-    && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.length} ${apiAuth.length}`);
+  check("token: in no git argv, no repository config, no output; GitHub's API got it only as the Authorization header", argvs.seen && ["fetch", "push", "ls-remote", "clone"].every((w) => argvs.of(w) > 0) && !argvs.has(TOKEN) && !configs.includes(TOKEN) && configs.includes("apad-private-notes") && !outputs.join("\n").includes(TOKEN)
+    && apiAuth.length > 0 && apiAuth.every((s) => s.auth === `Bearer ${TOKEN}`), `${argvs.seen} ${argvs.starts} ${apiAuth.length}`);
   // ---- the shared repository layer: the settings' token is the sign-in when given (no GitHub CLI needed) ----
   {
     gh.setLogin("test-owner");
@@ -287,7 +289,7 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     { // a git that APAD ended while it held git's own lock; and a git of someone else at work in the folder meanwhile
       const hung = gitThat("hung", `if (a.includes("ls-remote")) { require("node:fs").writeFileSync(${JSON.stringify(join(X, ".git", "index.lock"))}, ""); await Bun.sleep(3600_000); }`);
       const other = Bun.spawn(["git", "-C", X, "cat-file", "--batch"], { stdin: "pipe", stdout: "pipe", windowsHide: true } as any) as any; other.stdin.write("HEAD\n"); other.stdin.flush(); await other.stdout.getReader().read(); // it runs
-      process.env.APAD_TEST_NOTES_STALL_S = "15"; const h: any = await N.sync({ ...x, git: hung }); delete process.env.APAD_TEST_NOTES_STALL_S;
+      put(X, { "a.md": "to record\n" }); process.env.APAD_TEST_NOTES_STALL_S = "15"; const h: any = await N.sync({ ...x, git: hung }); delete process.env.APAD_TEST_NOTES_STALL_S;
       put(X, { "a.md": "a3\n" }); const w: any = await N.sync(x), stays = existsSync(join(X, ".git", "index.lock")); other.stdin.end(); await other.exited; longAgo(); const g: any = await N.sync(x);
       check("what a git ended by APAD left locked is freed at the next sync, but never while another git works in the folder", !h.ok && !w.ok && stays && g.ok && there(id, "a.md") === "a3" && !existsSync(join(X, ".git", "index.lock")), `${s(h)} || ${s(w)} ${stays} || ${s(g)}`);
     }
@@ -342,6 +344,207 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     check("a setting there that would send the notes to another address stops the sending; the notes are recorded here", r2.state === "waiting" && r2.trouble?.kind === "git" && !G(AB, "for-each-ref").out && tip(id) === t0 && G(X, "show", "HEAD:a.md").out === "a2", s(r2));
     G(X, "config", "--unset", `url.${away}.insteadOf`); G(X, "remote", "set-url", "origin", AB); const r3: any = await N.sync(x);
     check("the notes go to the repository that was asked to be private, whatever address the folder names as its origin", r3.ok && there(id, "a.md") === "a2" && !G(AB, "for-each-ref").out, s(r3));
+  }
+  { // the same settings, written between two uses of one kept reading (the portal's worker keeps it for a round)
+    const { Guards } = await import("../server/gitsafe"), { x, X, id } = two("late"), P = x.apad, guards = new Guards(), c: any = { ...x, guards }, ran = join(base, "late-ran"), prog = join(base, "late.ts"), slash = (p: string) => p.replaceAll("\\", "/"), wrong: string[] = [], look = () => N.lookAt(c, join(base, "late-look.git"));
+    writeFileSync(prog, `require("node:fs").writeFileSync(${J(ran)}, "x"); process.stdout.write(require("node:fs").readFileSync(0));`); G(P, "init", "-q"); G(P, "remote", "add", "origin", "https://github.com/ann/late-1.git"); put(X, { "a.md": "a\n" }); await N.init(x, at(id));
+    const cfg = join(X, ".git", "config"), extra = join(base, "late-extra"), filter = `[filter "x"]\n\tclean = "\\"${slash(process.execPath)}\\" \\"${slash(prog)}\\""\n`; G(X, "config", "include.path", slash(extra)); put(X, { ".git/info/attributes": "*.md filter=x\n" });
+    /** a sync with the kept reading: what a use of an old one would do is seen */
+    const go = async (what: string, n: string, sent = true) => { put(X, { "a.md": `${n}\n` }); const r: any = await N.sync(c); if (existsSync(ran) || (there(id, "a.md") === n) !== sent || (sent ? r.state !== "synced" : r.trouble?.kind !== "git")) wrong.push(`${what}: ran ${existsSync(ran)} there ${there(id, "a.md")} ${s(r)}`); rmSync(ran, { force: true }); };
+    await go("before", "one"); const same = guards.of(X) === guards.of(X); // it is kept
+    writeFileSync(extra, filter); await go("a file it includes, not there before", "two"); rmSync(extra); await go("gone again", "three");
+    const t = read(cfg); writeFileSync(cfg, t + filter); await go("a program", "four"); writeFileSync(cfg, t);
+    { // the same length and time: only the bytes tell
+      const pad = "[user]\n\tname = 00000000\n", name = pad.replace("[user]\n\tname = 00000000", "[http]\n\tproxy = 0000000"), then = new Date("2001-01-01"); writeFileSync(cfg, t + pad); utimesSync(cfg, then, then); await go("a harmless one", "five");
+      writeFileSync(cfg, t + name); utimesSync(cfg, then, then); if (pad.length !== name.length) wrong.push("not the same length"); await go("where it sends, the same length and time", "six", false); writeFileSync(cfg, t); }
+    const a1 = look().address; G(P, "remote", "set-url", "origin", "https://github.com/ann/late-2.git"); const a2 = look().address, o1 = look().off; G(X, "config", "apad.notes-off", "1"); const o2 = look().off, stopped: any = await N.sync(c);
+    G(X, "config", "--unset", "apad.notes-off"); look(); G(X, "config", "apad.notes-repo", "bea/elsewhere"); const set: any = await N.sync(c, { repo: "test-owner/apad-private-notes" }); G(X, "config", "apad.notes-repo", "test-owner/apad-private-notes"); if (set.state !== "stopped" || !/set to bea\/elsewhere/.test(set.trouble?.text)) wrong.push(`another repository: ${s(set)}`);
+    { const held = { ...c, git: gitThat("late-stop", `if (a.includes("push")) require("node:fs").writeFileSync(${J(join(base, "late-pushed"))}, ""); if (a.includes("commit-tree")) Bun.spawnSync(["git", "-C", ${J(X)}, "config", "apad.notes-off", "1"], { windowsHide: true });`) }; put(X, { "a.md": "stopped meanwhile\n" }); look(); const r: any = await N.sync(held); G(X, "config", "--unset", "apad.notes-off");
+      if (r.state !== "stopped" || !r.unsent || existsSync(join(base, "late-pushed")) || there(id, "a.md") === "stopped meanwhile") wrong.push(`a stop just before the sending: ${s(r)}`); } G(X, "config", "credential.helper", ""); const user = guards.of(X) !== guards.of(X); G(X, "config", "--unset", "credential.helper"); G(X, "config", "include.path", "%(prefix)/x"); const unread = guards.of(X) !== guards.of(X) && guards.of(X).unread.length > 0;
+    check("a git setting written between two uses of one kept reading counts at the next use: a program, an included file that was not there, where it sends (also with the same length and time), the project's address, the repository the folder is set to, a stop, also one just before the sending; settings that cannot all be read, or that need the user's own, are never kept",
+      same && !wrong.length && a1 === "ann/late-1" && a2 === "ann/late-2" && !o1 && o2 && stopped.state === "stopped" && user && unread, `${J([same, a1, a2, o1, o2, stopped.state, user, unread])} ${wrong.join(" || ")}`);
+  }
+  { // where git has no short answer
+    const { x, X, id } = two("odd"), R = "test-owner/apad-private-notes", wrong: string[] = [], is = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${s(r)} ${tree()}`); }, tree = () => G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n").filter((f) => /^[a-z]/.test(f)).join();
+    G(x.apad, "init", "-q"); const at0 = await N.attach(x, { id, repo: R }), none = G(X, "rev-parse", "--verify", "--quiet", "HEAD").code !== 0; for (const f of readdirSync(X)) if (f !== ".git") rmSync(join(X, f)); const e: any = await N.sync(x); is("no note and no commit yet", at0.ok && none && e.ok && e.state === "synced" && !e.here && !e.unsent && !tip(id), e);
+    put(X, { "a.md": "a\n", "b.md": "b\n", "d/e.md": "e\n" }); const l: any = await N.sync({ ...x, gh: null }); is("the first commit, without GitHub", l.ok && l.state === "waiting" && l.unsent && !!l.here && !tip(id), l);
+    const f: any = await N.sync(x); is("the first sending", f.ok && f.state === "synced" && !f.unsent && tree() === "a.md,b.md,d/e.md" && tip(id) === l.here, f);
+    rmSync(join(X, "a.md")); put(X, { "a.md/in.md": "a folder now\n" }); rmSync(join(X, "d"), { recursive: true }); put(X, { "d": "a file now\n" }); await N.sync(x); rmSync(join(X, "b.md")); const k: any = await N.sync(x); is("a file that became a folder, a folder that became a file, then one gone", k.ok && k.state === "synced" && tree() === "a.md/in.md,d", k);
+    const t0 = tip(id); put(X, { "c.md": "c\n" }); for (const [what, ...how] of [["another branch", "symbolic-ref", "HEAD", "refs/heads/elsewhere"], ["no branch", "update-ref", "--no-deref", "HEAD", t0]]) { G(X, ...how); const r: any = await N.sync(x); is(what, !r.ok && r.state === "stopped" && /not on the branch of its notes/.test(r.trouble?.text) && tip(id) === t0, r); G(X, "symbolic-ref", "HEAD", `refs/heads/p/${id}`); }
+    put(X, { ".lfsconfig": "[lfs]\n\turl = https://elsewhere.example/x\n" }); const m: any = await N.sync(x); is("an .lfsconfig that names another server", m.state === "waiting" && m.trouble?.kind === "git" && /lfs\.url/.test(m.trouble.text) && tip(id) === t0, m);
+    put(X, { ".lfsconfig": "[lfs]\n\tfetchexclude = x\n" }); const o: any = await N.sync(x); is("a harmless one", o.state === "synced" && there(id, "c.md") === "c", o); G(X, "pack-refs", "--all"); rmSync(join(X, ".lfsconfig")); put(X, { "c.md": "c2\n" }); const q: any = await N.sync(x); is("packed branches", q.state === "synced" && there(id, "c.md") === "c2" && q.sent === 2, q);
+    check("a notes folder without a commit, on another branch or on none, with packed branches, with files and folders that took each other's place, or with an .lfsconfig, risky or not: each is recorded, sent or refused as what it is", !wrong.length, wrong.join(" || "));
+  }
+  { // a name that was a folder is a note now, or the reverse, and in the same sync another note is gone
+    const wrong: string[] = [], tree = (id: string) => G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n").filter((f) => /^[a-z]/.test(f)).join();
+    for (const [n, from, to, want] of [["placef", { "d/in.md": "in\n", "d/two.md": "two\n" }, { "d": "a note now\n" }, "a.md,d"], ["placed", { "d": "a note\n" }, { "d/in.md": "a folder now\n" }, "a.md,d/in.md"]] as [string, Record<string, string>, Record<string, string>, string][]) {
+      const { x, X, id } = two(n); put(X, { "a.md": "a\n", "b.md": "b\n", ...from }); await N.init(x, at(id)); await N.sync(x); rmSync(join(X, "d"), { recursive: true }); rmSync(join(X, "b.md")); put(X, to);
+      const r: any = await N.sync(x); if (r.state !== "synced" || r.unsent || tree(id) !== want || G(X, "rev-parse", "HEAD").out !== tip(id)) wrong.push(`${n}: ${tree(id)} ${s(r)}`);
+    }
+    { const { x, X, id } = two("placeg"); put(X, { "a.md": "a\n", "b.md": "b\n" }); await N.init(x, at(id)); await N.sync(x); const t0 = tip(id); rmSync(join(X, "b.md"));
+      const r: any = await N.sync({ ...x, git: gitThat("noremove", `if (a.includes("--force-remove")) { console.error("fatal: no"); process.exit(128); }`) }), r2: any = await N.sync(x); if (r.ok || r.state !== "waiting" || r.trouble?.kind !== "git" || r2.state !== "synced" || tree(id) !== "a.md" || G(NB, "rev-parse", `p/${id}~1`).out !== t0) wrong.push(`a git that cannot take it out: ${tree(id)} ${s(r)} || ${s(r2)}`); }
+    check("a folder that became a note of the same name, or a note that became a folder, while another note is deleted: after that one sync GitHub has exactly what is here; a git that cannot record a deletion stops the sync", !wrong.length, wrong.join(" || "));
+  }
+  { // "nothing changed" is told from the notes' bytes: every case ends with the tree a plain git makes of the folder, and is skipped only where nothing is to record
+    const { x, X, id } = two("still"), wrong: string[] = [], KEY = ["sk", "ant", "oat01", "S4".repeat(24)].join("-"), then = new Date("2001-01-01"), ix = join(base, "still-index"), git = (...a: string[]) => { const r = Bun.spawnSync(["git", `--git-dir=${join(X, ".git")}`, `--work-tree=${X}`, "-c", "core.hooksPath=", ...a], { cwd: X, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_INDEX_FILE: ix }, windowsHide: true } as any); return r.stdout.toString().trim(); };
+    const old = (f: string) => utimesSync(join(X, f), then, then), inX = (f: string) => join(X, f), base0 = { "a.md": "aaaa\n", "b.md": "b\n", "sub/c.md": "c\n", "sub.md": "1\n", "sub-x.md": "2\n", "crlf.md": "x\r\ny\r\n", "\u00e9 [1].md": "e\n" }; let n = 0;
+    /** `skip`: is the recording skipped; `left`: the files the sync leaves out, which plain git would take */
+    const go = async (what: string, skip: boolean, change: () => void, o: { left?: string[]; count?: number } = {}) => {
+      change(); rmSync(ix, { force: true }); git("read-tree", "HEAD"); git("add", "-A", "--", ".", ...(o.left ?? []).map((f) => `:(exclude)${f}`)); const want = git("write-tree"), before = tip(id), t = join(base, `still-${++n}`); mkdirSync(t);
+      process.env.GIT_TRACE2_EVENT = t; let r: any; try { r = await N.sync(x); } finally { delete process.env.GIT_TRACE2_EVENT; } const full = readdirSync(t).some((f) => /"argv":\[[^\]]*"read-tree"/.test(read(join(t, f))));
+      const got = G(NB, "rev-parse", `p/${id}^{tree}`).out; if (r.state !== "synced" || r.unsent || full === skip || got !== want || (skip && tip(id) !== before) || r.left.length !== (o.count ?? o.left?.length ?? 0)) wrong.push(`${what}: full ${full} got ${got} want ${want} ${s(r)}`);
+    };
+    put(X, base0); await N.init(x, at(id)); await N.sync(x); G(X, "config", "core.checkStat", "minimal"); G(X, "config", "core.trustctime", "false"); old("a.md"); await go("nothing", true, () => {}); await go("only a time", true, () => utimesSync(inX("b.md"), then, then));
+    await go("the same size and time", false, () => { put(X, { "a.md": "bbbb\n" }); old("a.md"); }); await go("changed and changed back", true, () => { put(X, { "a.md": "other\n" }); put(X, { "a.md": "bbbb\n" }); });
+    await go("renamed", false, () => { rmSync(inX("a.md")); put(X, { "a2.md": "bbbb\n" }); }); await go("two that swapped their texts", false, () => { put(X, { "b.md": "c\n", "sub/c.md": "b\n" }); });
+    await go("a note became a folder", false, () => { rmSync(inX("b.md")); put(X, { "b.md/in.md": "in\n" }); }, { count: 1 /* the note's old name is listed as a folder of its own, once */ }); await go("and back", false, () => { rmSync(inX("b.md"), { recursive: true }); put(X, { "b.md": "b\n" }); }); await go("an empty folder", true, () => mkdirSync(inX("empty")));
+    await go("the ignore file", false, () => put(X, { ".gitignore": N.IGNORE + "x-*.md\nsub/new.md\nsub/c.md\n", "x-1.md": "not sent\n", "sub/new.md": "nor this\n" })); await go("a tracked note that is ignored now", false, () => put(X, { "sub/c.md": "still sent\n" })); await go("what is ignored, unchanged", true, () => {});
+    { const ex = join(X, ".git", "info", "exclude"); await go("ignored by the folder's own list", true, () => put(X, { ".git/info/exclude": "y.md\n", "y.md": "y\n" })); await go("and no more", false, () => rmSync(ex)); }
+    await go("an index that lost a note which is ignored and changed", false, () => { G(X, "rm", "-q", "--cached", "sub/c.md"); put(X, { "sub/c.md": "sent all the same\n" }); }); await go("an index with a file of someone's own in it", false, () => G(X, "add", "-f", "x-1.md"));
+    await go("no index", false, () => rmSync(join(X, ".git", "index"))); await go("no index, and a new note", false, () => { rmSync(join(X, ".git", "index")); put(X, { "n1.md": "n\n" }); }); await go("an index that cannot be read", false, () => { writeFileSync(join(X, ".git", "index"), "nothing of git's"); put(X, { "n2.md": "n\n" }); });
+    await go("a deleted note git was told to skip", false, () => { G(X, "update-index", "--skip-worktree", "n1.md"); rmSync(inX("n1.md")); }); await go("a note git was told not to look at", false, () => { G(X, "update-index", "--assume-unchanged", "n2.md"); put(X, { "n2.md": "m\n" }); });
+    { const d = inX("sub2"); await go("a folder", false, () => put(X, { "sub2/a.md": "a\n" })); await go("a new note where git kept a list of folders and the folder's time is the old one", false, () => { G(X, "config", "core.untrackedCache", "true"); utimesSync(d, then, then); G(X, "status"); G(X, "status"); put(X, { "sub2/b.md": "b\n" }); utimesSync(d, then, then); }); G(X, "config", "--unset", "core.untrackedCache"); }
+    await go("a new note that is left out", true, () => put(X, { "key.md": `${KEY}\n` }), { left: ["key.md"] }); await go("a note that has a key now", false, () => put(X, { "a2.md": `${KEY}\n` }), { left: ["key.md", "a2.md"] }); await go("both without", false, () => { rmSync(inX("key.md")); put(X, { "a2.md": "bbbb\n", "k.md": "k\n" }); });
+    if (!WIN) { await go("a program's mark, not looked at", true, () => chmodSync(inX("k.md"), 0o755)); await go("and looked at", false, () => G(X, "config", "core.fileMode", "true")); G(X, "config", "core.fileMode", "false"); }
+    { const info = join(X, ".git", "info", "attributes"), ways: [string, string][] = [["crlf.md text\n", "a conversion from outside the notes"], ["*.md ident\n", "an id put in"], ["*.md filter=zz\n", "a filter"], ["*.md working-tree-encoding=UTF-16\n", "another encoding, taken back"]];
+      for (const [line, what] of ways) { if (/UTF-16/.test(line)) { put(X, { ".git/info/attributes": line }); const r: any = await N.sync(x); if (r.state === "synced") wrong.push(`${what}: ${s(r)}`); rmSync(info); continue; } await go(what, false, () => put(X, { ".git/info/attributes": line })); rmSync(info); await go(`${what}, gone`, line.startsWith("crlf") ? false : true, () => {}); } }
+    await go("text=auto with CRLF", false, () => put(X, { ".gitattributes": "* text=auto\n", "crlf2.md": "p\r\nq\r\n" })); await go("text=auto, nothing changed", false, () => {}); await go("the notes' own attributes again", false, () => put(X, { ".gitattributes": N.ATTRIBUTES })); await go("nothing, at the end", true, () => {});
+    { const h0 = G(X, "rev-parse", "HEAD").out, l1: any = await N.sync({ ...x, gh: null }); put(X, { "k.md": "kk\n" }); const l2: any = await N.sync({ ...x, gh: null }), l3: any = await N.sync({ ...x, gh: null }); if (l1.unsent || l1.here !== h0 || !l2.unsent || l2.here === h0 || !l3.unsent || l3.here !== l2.here || tip(id) !== h0) wrong.push(`without GitHub: ${s(l1)} || ${s(l2)} || ${s(l3)}`); await go("sent later", false, () => {}); }
+    { // a commit without any file, and an index git cannot read: its empty answer is no list
+      const { x, X, id } = two("still-none"); put(X, { "a.md": "a\n" }); await N.init(x, at(id)); await N.sync(x); rmSync(join(X, "a.md")); await N.sync(x); for (const f of readdirSync(X)) if (f !== ".git") rmSync(join(X, f)); await N.sync(x); const none = G(NB, "ls-tree", "-r", `p/${id}`).out;
+      writeFileSync(join(X, ".git", "index"), "nothing of git's"); put(X, { "n.md": "n\n" }); const r: any = await N.sync(x); if (none || r.state !== "synced" || there(id, "n.md") !== "n") wrong.push(`no file in the commit: ${none} ${s(r)}`); }
+    check(`a sync skips recording only where the notes' bytes are the last commit's (${n} cases: nothing, a time alone, changed and changed back; the same size and time, renamed, swapped, a note and a folder in each other's place, ignore lists, git's index lost, foreign, unreadable or told to look away, files left out, executable, conversions), and GitHub always has the tree a plain git makes of the folder`, !wrong.length, wrong.join(" || "));
+  }
+  { // a folder of notes that were sent, listed in the notes' .gitignore: the project goes on syncing, this device sends nothing more of that folder, and nothing of it is lost anywhere
+    const wrong: string[] = [], lists = N.IGNORE, on = (f: string) => "listed:" + f, left = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}`).sort().join(), want = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${left(r)} ${s(r)}`); };
+    const { x, y, X, Y, id } = two("listed"), sync = (c: any, more: any = {}): Promise<any> => N.sync({ ...c, ...more }), both = `${on("sub/a.md")},${on("sub/in/b.md")}`, KEY = ["sk", "ant", "oat01", "L7".repeat(24)].join("-");
+    put(X, { "a.md": "a\n", "sub/a.md": "sent\n", "sub/in/b.md": "b\n", "more/in/c.md": "c\n", "more/d.md": "d\n" }); await N.init(x, at(id)); await sync(x); await N.init(y, at(id)); await sync(y);
+    put(X, { ".gitignore": `${lists}sub/\n`, "a.md": "a2\n", "sub/a.md": `mine\n${KEY}\n`, "sub/new.md": "new\n" });
+    { const r = await sync(x); want("listed, and changed", r.state === "synced" && !r.unsent && left(r) === both && there(id, "a.md") === "a2" && there(id, "sub/a.md") === "sent" && there(id, "sub/in/b.md") === "b" && !there(id, "sub/new.md") && there(id, ".gitignore").endsWith("sub/") && read(join(X, "sub/a.md")).startsWith("mine\n") && !all(r).includes(KEY), r); }
+    { const t0 = tip(id), r = await sync(x), l = N.lookAt(x, join(base, "listed-look.git")); want("again", r.state === "synced" && !r.unsent && tip(id) === t0 && left(r) === both && left(l) === both && l.notes === r.notes, r); }
+    { const r = await sync(y); put(Y, { "sub/in/b.md": "pocket's\n", "a.md": "a3\n" }); const r2 = await sync(y), r3 = await sync(x); want("the other device takes the list over", r.state === "synced" && r2.state === "synced" && left(r2) === both && read(join(Y, "sub/a.md")) === "sent\n" && there(id, "sub/in/b.md") === "b" && r3.state === "synced" && read(join(X, "a.md")) === "a3\n" && read(join(X, "sub/a.md")).startsWith("mine\n"), r3); }
+    { rmSync(join(X, "sub"), { recursive: true }); put(X, { "a.md": "a4\n" }); const r = await sync(x); want("deleted here", r.state === "synced" && left(r) === both && there(id, "a.md") === "a4" && there(id, "sub/a.md") === "sent" && there(id, "sub/in/b.md") === "b" && !existsSync(join(X, "sub")), r); }
+    { put(X, { "sub/a.md": "sent\n" }); for (const f of ["a.md", "more"]) rmSync(join(X, f), { recursive: true }); const r = await sync(x); want("all other notes gone", r.state === "synced" && r.back === 3 && read(join(X, "a.md")) === "a4\n" && there(id, "a.md") === "a4" && there(id, "more/in/c.md") === "c", r); }
+    { // a device that does not know the list yet (here: git by hand) sends the folder: that stays on GitHub, the files here stay as they are
+      const o = join(base, "listed-other"), send = (f: string, t: string) => { put(o, { [f]: t }); G(o, "add", "-f", f); G(o, "commit", "-q", "-m", "o"); G(o, "push", "-q", "origin", `HEAD:p/${id}`); }; G(base, "clone", "-q", "-b", `p/${id}`, NB, o); send("sub/a.md", "from there\n");
+      const r = await sync(x); want("changed elsewhere", r.state === "synced" && read(join(X, "sub/a.md")) === "sent\n" && left(r) === both && r.left.filter((l: any) => l.elsewhere).map((l: any) => l.path).join() === "sub/a.md", r); put(X, { "sub/a.md": "changed here\n" }); send("sub/a.md", "from there 2\n"); const r2 = await sync(x); want("and here too", r2.state === "synced" && !r2.held.length && read(join(X, "sub/a.md")) === "changed here\n" && there(id, "sub/a.md") === "from there 2", r2);
+      send("sub/a.md", "sent\n"); const r3 = await sync(x); want("and as it was: said no more", r3.state === "synced" && read(join(X, "sub/a.md")) === "changed here\n" && there(id, "sub/a.md") === "sent" && r3.left.length === 2 && !r3.left.some((l: any) => l.elsewhere), r3); }
+    { put(X, { ".gitignore": lists, "sub/a.md": "sent again\n" }); rmSync(join(X, "sub/in"), { recursive: true, force: true }); const r = await sync(x); want("off the list", r.state === "synced" && !left(r) && there(id, "sub/a.md") === "sent again" && !there(id, "sub/in/b.md"), r); }
+    { put(X, { "more/.gitignore": "in/\n", "more/in/c.md": "c2\n", "more/d.md": "d2\n" }); const r = await sync(x); want("a list inside a folder", r.state === "synced" && left(r) === on("more/in/c.md") && there(id, "more/in/c.md") === "c" && there(id, "more/d.md") === "d2", r); put(X, { "more/.gitignore": "in/\n!in/\n" }); const r2 = await sync(x); want("taken in again by a later line", r2.state === "synced" && !left(r2) && there(id, "more/in/c.md") === "c2", r2); }
+    { put(X, { ".gitignore": `${lists}more\n`, "more/d.md": "d3\n" }); const t0 = tip(id), r = await sync(x, { git: gitThat("nolist", `if (a.includes("check-ignore")) { console.error("fatal: no"); process.exit(128); }`) }); want("a git that cannot tell", r.state === "waiting" && r.trouble?.kind === "git" && tip(id) === t0, r); rmSync(join(X, "more"), { recursive: true }); put(X, { "more": "a note now\n", ".gitignore": `${lists}more/\n` }); const r2 = await sync(x); want("the folder became a note", r2.state === "synced" && there(id, "more") === "a note now" && !left(r2), r2); }
+    { put(X, { ".gitignore": lists, ".git/info/exclude": "sub/\n", "sub/a.md": "still sent\n" }); const r = await sync(x); want("a list that is not the notes' own", r.state === "synced" && !left(r) && there(id, "sub/a.md") === "still sent", r); }
+    check("a folder of sent notes that is listed in the notes' .gitignore: the project goes on syncing; what is changed, added or deleted in that folder here is not sent, the version sent before stays on GitHub and on the other device, each such note is named with the reason; what another device changes in it stays on GitHub and is not written here, changed here or not; off the list it is sent again; a git that cannot tell what is listed stops the sync", !wrong.length, wrong.join(" || "));
+  }
+  { // a link among the notes, also where sent ones were: it is no part of them, so nothing behind it is read, sent or written, and what was sent under its name stays
+    const wrong: string[] = [], { x, y, X, Y, id } = two("linked"), out = join(base, "linked-out"), at_ = join(X, "sub"), left = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}`).sort().join(), KEY = ["sk", "ant", "oat01", "L8".repeat(24)].join("-");
+    const want = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${left(r)} ${s(r).replaceAll(KEY, "<key>")}`); }, look = () => N.lookAt(x, join(base, "linked-look.git")), unlink = (p: string) => { try { unlinkSync(p); } catch { rmdirSync(p); } }, sentStays = () => there(id, "sub/c.md") === "c" && there(id, "sub/in/d.md") === "d";
+    put(X, { "a.md": "a\n", "one.md": "one\n", "sub/c.md": "c\n", "sub/in/d.md": "d\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id)); await N.sync(y); const t0 = tip(id);
+    renameSync(at_, out); symlinkSync(out, at_, "junction"); // on Windows a kind of link that needs no right; elsewhere an ordinary one
+    { const r: any = await N.sync(x), l = look(); want("the same files behind it", r.state === "synced" && !r.unsent && tip(id) === t0 && left(r) === "link:sub" && left(l) === "link:sub" && l.notes === 2 && r.notes === 2, r); }
+    put(out, { "c.md": `changed\n${KEY}\n`, "new.md": "new\n" }); rmSync(join(out, "in", "d.md")); put(X, { "a.md": "a2\n" });
+    { const r: any = await N.sync(x), l = look(); want("other files behind it", r.state === "synced" && left(r) === "link:sub" && left(l) === "link:sub" && there(id, "a.md") === "a2" && sentStays() && !there(id, "sub/new.md"), r); }
+    for (const line of ["sub", "sub/", "sub/*"]) { const ig = read(join(X, ".gitignore")); put(X, { ".gitignore": `${ig}${line}\n` }); const r: any = await N.sync(x); want(`listed as ${line}`, r.state === "synced" && left(r) === "link:sub" && sentStays(), r); put(X, { ".gitignore": ig }); await N.sync(x); }
+    { await N.sync(y); put(Y, { "sub/in/d.md": "pocket's\n" }); const r0: any = await N.sync(y), r: any = await N.sync(x); want("a newer version from elsewhere", r0.state === "synced" && r.state === "synced" && left(r) === "link:sub" && r.left[0].elsewhere && there(id, "sub/in/d.md") === "pocket's" && !existsSync(join(out, "in", "d.md")) && lstatSync(at_).isSymbolicLink() && read(join(out, "c.md")).startsWith("changed\n"), r); put(Y, { "sub/in/d.md": "d\n" }); await N.sync(y); }
+    renameSync(out, `${out}-2`); { const r: any = await N.sync(x); want("a link to nowhere", r.state === "synced" && left(r) === "link:sub" && sentStays(), r); }
+    unlink(at_); renameSync(`${out}-2`, at_); put(X, { "sub/c.md": "back\n" }); { const r: any = await N.sync(x); want("the folder again", r.state === "synced" && !left(r) && there(id, "sub/c.md") === "back" && there(id, "sub/new.md") === "new" && !there(id, "sub/in/d.md"), r); }
+    let file = false; try { renameSync(join(X, "one.md"), join(base, "linked-one.md")); symlinkSync(join(base, "linked-one.md"), join(X, "one.md")); file = true; } catch { renameSync(join(base, "linked-one.md"), join(X, "one.md")); }
+    if (file) { writeFileSync(join(base, "linked-one.md"), "changed\n"); const r: any = await N.sync(x); want("one note", r.state === "synced" && left(r) === "link:one.md" && there(id, "one.md") === "one", r); }
+    check(`a link among the notes where sent ones were (a folder${file ? ", a single note" : ""}): the project goes on syncing, the link is named once as left out, nothing behind it is read or sent, no deletion either, and what was sent before stays on GitHub; a newer version from another device is not written through it; the folder back in its place is sent again`, !wrong.length, wrong.join(" || "));
+  }
+  // what a device leaves out is left out both ways: another device's change of it stops nothing, and is not taken over until the name is left out no more
+  for (const kind of ["listed", "link"] as const) {
+    const wrong: string[] = [], n = `pass${kind.length}`, { x, y, X, Y, id } = two(n), out = join(base, `${n}-out`), inX = (f: string) => join(X, f), lists = N.IGNORE, link = kind === "link", at_ = inX("s"), here = (f: string) => read(join(link ? out : at_, f)), J_ = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}${l.elsewhere ? "!" : ""}`).sort().join();
+    const sn = (d: string) => J(Object.entries(snap(d)).sort().map(([f, t]) => [f, Buffer.from(t, "base64").toString()])), want = (what: string, ok: boolean, ...r: any[]) => { if (!ok) wrong.push(`${what}: ${r.map((q) => `${J_(q)} held ${q.held} ${q.lines ? s(q) : ""}`).join(" || ")} ${G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.replaceAll("\n", ",")}`); }, unlink = (p: string) => { try { unlinkSync(p); } catch { rmdirSync(p); } }, both = async (): Promise<any[]> => { const a = await N.sync(y), b = await N.sync(x), c = await N.sync(y); return [a, b, c]; };
+    put(X, { "keep.md": "keep\n", "s/edit.md": "sent\n", "s/same.md": "same\n", "s/gone.md": "gone\n", "s/log.md": "one\n", "s/both.md": "both\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id)); await N.sync(y);
+    // this device leaves the folder out, and has a changed file in it
+    if (link) { renameSync(at_, out); symlinkSync(out, at_, "junction"); } else put(X, { ".gitignore": `${lists}s/\n` });
+    const dir = link ? out : at_; put(dir, { "edit.md": "desk's\n", "same.md": "same\n", "log.md": "one\ndesk\n", "own.md": "never sent\n" });
+    put(Y, { "s/edit.md": "pocket's\n", "s/both.md": "pocket's\n", "s/new.md": "new\n", "s/own.md": "pocket's own\n", "s/log.md": "one\npocket\n" }); rmSync(join(Y, "s", "gone.md")); await N.sync(y); const files = sn(dir);
+    put(Y, { "p-later.md": "p\n" }); put(X, { "d-later.md": "d\n" });
+    // the list of this device goes out now, and the other one keeps its own version of the folder
+    { const r = await both(), t = tip(id), again: any = await N.sync(x), l = N.lookAt(x, join(base, `${n}-look.git`));
+      want("the rest goes both ways", r.every((q) => q.state === "synced" && !q.held.length) && read(inX("p-later.md")) === "p\n" && read(join(Y, "d-later.md")) === "d\n" && there(id, "d-later.md") === "d", ...r);
+      want("the files here stay, GitHub has the other device's", sn(dir) === files && there(id, "s/edit.md") === "pocket's" && there(id, "s/new.md") === "new" && !there(id, "s/gone.md") && there(id, "s/own.md") === "pocket's own" && (!link || lstatSync(at_).isSymbolicLink()), ...r);
+      want("named", (link ? J_(again) === "link:s!" : ["edit", "new", "gone", "own", "both"].every((f) => J_(again).includes(`listed:s/${f}.md!`)) && !J_(again).includes("same.md!")) && J(l.left) === J(again.left) && J(r[1].left) === J(l.left), again, l);
+      want("a round where nothing changed", again.state === "synced" && !again.unsent && !again.wrote && tip(id) === t, again); }
+    if (!link) { put(Y, { "s/new.md": "pocket's 2\n", "p-later.md": "p2\n" }); const r = await both(); want("the other device leaves it out too, once it has the list", r.every((q) => q.state === "synced") && read(join(Y, ".gitignore")).endsWith("s/\n") && there(id, "s/new.md") === "new" && read(inX("p-later.md")) === "p2\n" && sn(dir) === files, ...r); }
+    { put(X, { "keep.md": "keep 2\n" }); put(dir, { "edit.md": "desk's 2\n" }); const r: any = await N.sync(x); want("another note changed", r.state === "synced" && there(id, "keep.md") === "keep 2" && there(id, "s/edit.md") === "pocket's" && here("edit.md") === "desk's 2\n", r); }
+    // left out no more: a note changed on both devices is two files, one changed on one of them is that version
+    if (link) { unlink(at_); renameSync(out, at_); } else put(X, { ".gitignore": lists });
+    { const r: any = await N.sync(x), at1 = (f: string) => read(join(at_, f)), t = tip(id), r2: any = await N.sync(x), t2 = tip(id);
+      want("left out no more", r.state === "synced" && !J_(r) && at1("edit.md") === "pocket's\n" && at1("edit (from desk).md") === "desk's 2\n" && at1("own.md") === "pocket's own\n" && at1("own (from desk).md") === "never sent\n" && at1("new.md") === "new\n" && at1("same.md") === "same\n" && at1("both.md") === "pocket's\n" && !existsSync(join(at_, "gone.md")) && /desk/.test(at1("log.md")) && /pocket/.test(at1("log.md")) && !existsSync(join(at_, "log (from desk).md")), r);
+      const last = await both(); want("and is an ordinary note again", r2.state === "synced" && t2 === t && !existsSync(join(X, ".git", "apad-notes.passed")) && last.every((q) => q.state === "synced") && sn(join(Y, "s")) === sn(at_) && at1("new.md") === (link ? "new\n" : "pocket's 2\n"), r2, ...last); if (wrong.length) wrong.push(sn(at_));
+      put(X, { "s/edit.md": "desk again\n" }); const r3: any = await N.sync(x); want("changed later", r3.state === "synced" && there(id, "s/edit.md") === "desk again" && !r3.both.length, r3); }
+    check(`${kind}: a name this device leaves out is left out both ways: another device's changes under it stay on GitHub, no file here is touched or gone, both devices' other notes go on both ways in the same round, and the name is told as changed elsewhere; left out no more, a note changed on both devices is kept as two files, one changed on one is that version`, !wrong.length, wrong.join(" || "));
+  }
+  { // the same where the names are in each other's way
+    const wrong: string[] = [], lists = N.IGNORE, J_ = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}${l.elsewhere ? "!" : ""}`).sort().join(), want = (what: string, ok: boolean, ...r: any[]) => { if (!ok) wrong.push(`${what}: ${r.map((q) => `${J_(q)} held ${q.held} ${s(q)}`).join(" || ")}`); };
+    { // links to a folder outside: at a name the other device then uses, for a note and for a folder, one of them ignored here; and a link inside a folder that becomes a note there
+      const { x, y, X, Y, id } = two("passlink"), out = join(base, "passlink-out"), at_ = (f: string) => join(X, f); put(out, { "mine.md": "mine\n" }); put(X, { "a.md": "a\n", "f/in.md": "in\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id)); await N.sync(y);
+      for (const l of ["to", "dir", "quiet"]) symlinkSync(out, at_(l), "junction"); put(X, { ".gitignore": `${lists}quiet\n` }); put(Y, { "to": "a note\n", "dir/new.md": "new\n", "quiet/new.md": "new\n", "b.md": "b\n" }); await N.sync(y);
+      const r: any = await N.sync(x), r2: any = await N.sync(x); want("a new note where a link is", r.state === "synced" && r2.state === "synced" && J_(r) === "link:dir!,link:quiet!,link:to!" && J_(r2) === J_(r) && J(snap(out)) === J({ "mine.md": Buffer.from("mine\n").toString("base64") }) && lstatSync(at_("to")).isSymbolicLink() && read(at_("b.md")) === "b\n" && there(id, "to") === "a note" && there(id, "quiet/new.md") === "new", r, r2);
+      for (const l of ["to", "dir"]) try { unlinkSync(at_(l)); } catch { rmdirSync(at_(l)); } const r3: any = await N.sync({ ...x, gh: null }), r4: any = await N.sync(x); want("the links gone, first without GitHub", r3.state === "waiting" && !r3.unsent && read(at_("to")) === "a note\n" && read(at_("dir/new.md")) === "new\n" && r4.state === "synced" && J_(r4) === "link:quiet!" && there(id, "dir/new.md") === "new", r3, r4);
+      symlinkSync(out, at_("f/l"), "junction"); await N.sync(y); rmSync(join(Y, "f"), { recursive: true }); put(Y, { "f": "a note now\n" }); await N.sync(y); const r5: any = await N.sync(x); want("a folder that holds a link", r5.state === "held" && String(r5.held) === "f" && lstatSync(at_("f/l")).isSymbolicLink() && read(at_("f/in.md")) === "in\n" && J(snap(out)) === J({ "mine.md": Buffer.from("mine\n").toString("base64") }), r5); }
+    { // a listed folder that becomes a note there, and is taken off the list
+      const { x, y, X, Y, id } = two("passplace"); put(X, { "a.md": "a\n", "s/in.md": "in\n" }); await N.init(x, at(id)); await N.sync(x); await N.init(y, at(id)); await N.sync(y);
+      rmSync(join(Y, "s"), { recursive: true }); put(Y, { "s": "a note now\n", "b.md": "b\n" }); await N.sync(y); put(X, { ".gitignore": `${lists}s/\n`, "s/in.md": "changed\n" });
+      const r: any = await N.sync(x), r2: any = await N.sync(x); want("a listed folder became a note", r.state === "synced" && r2.state === "synced" && read(join(X, "b.md")) === "b\n" && read(join(X, "s/in.md")) === "changed\n" && there(id, "s") === "a note now" && /listed:s!/.test(J_(r2)) && !/repository/.test(J_(r2)), r, r2);
+      put(X, { ".gitignore": lists }); const r3: any = await N.sync(x), t = tip(id), r4: any = await N.sync(x), files = G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n").filter((f) => /^s/.test(f)); want(`and off the list: ${files}`, r3.state === "synced" && r4.state === "synced" && !J_(r4) && tip(id) === t && read(join(X, "s/in.md")) === "changed\n" && files.length === 2 && files.some((f) => f !== "s/in.md" && there(id, f) === "a note now") && files.every((f) => existsSync(join(X, f))), r3, r4); }
+    { // first contact: a folder this device's own list names is there already
+      const { x, y, X, Y, id } = two("passfirst"); put(X, { "a.md": "a\n", "s/in.md": "desk\n" }); await N.init(x, at(id)); await N.sync(x); put(Y, { ".gitignore": `${lists}s/\n`, "s/in.md": "pocket\n", "b.md": "b\n" });
+      const i: any = await N.init(y, at(id)), r: any = await N.sync(y); want("first contact", i.ok && r.state === "synced" && read(join(Y, "s/in.md")) === "pocket\n" && read(join(Y, "a.md")) === "a\n" && there(id, "s/in.md") === "desk" && there(id, "b.md") === "b" && J_(r) === "listed:s/in.md!", i, r); }
+    check("left out both ways also where the other device makes a note or a folder at a link's name, turns a listed folder into a note, or knew the folder before this device's first contact; a folder with a link in it that became a note there stops the sync, and the link, what is behind it and the notes beside it stay", !wrong.length, wrong.join(" || "));
+  }
+  { // APAD's own files where one of their names is a link: to nowhere, to a file that holds APAD's text, to a folder
+    const wrong: string[] = [], KINDS = ["nowhere", "template", "folder"] as const, T: Record<string, string> = { ".gitattributes": N.ATTRIBUTES, ".gitignore": N.IGNORE, "README.md": N.README }; let ran = 0;
+    for (const kind of KINDS) for (const recorded of [false, true]) {
+      const { x, y, X, Y, id } = two(`own${kind}${recorded ? 2 : ""}`), out = join(base, `own-${kind}${recorded ? 2 : ""}`), names = Object.keys(T), state = () => J(names.map((f) => { try { return lstatSync(join(out, f)).isDirectory() ? readdirSync(join(out, f)) : read(join(out, f)); } catch { return null; } })); mkdirSync(out);
+      put(X, { "a.md": "a\n", ".gitattributes": `${N.ATTRIBUTES}*.x -text\n`, ".gitignore": `${N.IGNORE}*.x\n`, "README.md": "desk's words\n" }); await N.init(x, at(id)); await N.sync(x); if (recorded) { put(Y, { "b.md": "b\n" }); await N.init({ ...y, gh: null }, at(id)); await N.sync({ ...y, gh: null }); }
+      let can = true; for (const f of names) { if (kind === "template") writeFileSync(join(out, f), T[f]); if (kind === "folder") mkdirSync(join(out, f)); rmSync(join(Y, f), { force: true }); try { symlinkSync(join(out, f), join(Y, f), kind === "folder" ? "junction" : "file"); } catch { can = false; } } if (!can) continue; ran++; // on Windows a link to a file needs a right
+      const before = state(), i: any = await N.init(y, at(id)), r: any = await N.sync(y), r2: any = await N.sync(y); // init joins, or the sync does
+      if (!(state() === before && names.every((f) => lstatSync(join(Y, f)).isSymbolicLink()) && i.ok && [r, r2].every((q) => q.state === "synced") && names.every((f) => r2.left.some((l: any) => l.kind === "link" && l.path === f)) && read(join(Y, "a.md")) === "a\n" && there(id, "README.md") === "desk's words" && (!recorded || there(id, "b.md") === "b"))) wrong.push(`${kind} ${recorded}: ${before} then ${state()} ${s(i)} || ${s(r)} ${J(r2.left)}`);
+    }
+    check(`a link in the place of one of APAD's own files (README.md, .gitignore, .gitattributes) at the first contact, with notes recorded before or not (${ran} ways): nothing is written through it, it is left out and named, and the notes sync`, ran >= 2 && !wrong.length, wrong.join(" || "));
+  }
+  { // the git that is asked which folders are listed is ended, or ends without a full answer: that is no answer, never "none is listed"
+    const wrong: string[] = [], { x, X, id } = two("untold"), at_ = (f: string) => join(X, f); put(X, { "a.md": "a\n", "s/in.md": "in\n", "s/two.md": "two\n", "t/x.md": "x\n" }); await N.init(x, at(id)); await N.sync(x);
+    put(X, { ".gitignore": `${N.IGNORE}s/\n`, "a.md": "a2\n", "s/in.md": "changed\n" }); rmSync(at_("s/two.md")); const t = tip(id), look = () => N.lookAt(x, join(base, "untold-look.git"));
+    for (const [n, how] of [["killed", `process.kill(process.pid, "SIGKILL"); await Bun.sleep(3600_000);`], ["ended", `process.kill(process.pid, "SIGTERM"); await Bun.sleep(3600_000);`], ["silent", `process.exit(1);`], ["empty", `process.exit(0);`]]) {
+      const git = gitThat(`untold-${n}`, `if (a.includes("check-ignore")) { ${how} }`), r: any = await N.sync({ ...x, git }); if (!(!r.ok && r.state === "waiting" && r.trouble?.kind === "git" && /git check-ignore/.test(r.trouble.text) && /nothing was sent/.test(all(r)) && tip(id) === t && G(X, "rev-parse", "HEAD").out === t)) wrong.push(`${n}: ${tip(id) === t} ${s(r)}`);
+    }
+    const r: any = await N.sync(x); if (!(r.state === "synced" && there(id, "a.md") === "a2" && there(id, "s/in.md") === "in" && there(id, "s/two.md") === "two" && look().left.length === 2)) wrong.push(`then: ${s(r)}`);
+    { const git = gitThat("untold-mb", `if (a.includes("merge-tree")) { process.kill(process.pid, "SIGKILL"); await Bun.sleep(3600_000); }`), y = dev("untold-pocket"), Y = mountOf(y); await N.init(y, at(id)); put(Y, { "p.md": "p\n" }); await N.sync(y); put(X, { "d.md": "d\n" }); const q: any = await N.sync({ ...x, git }); if (q.ok || q.trouble?.kind !== "git" || q.both.length || !/ended by SIGKILL|ended with code/.test(all(q))) wrong.push(`the merge: ${s(q)}`); }
+    check("a git that is killed, ended or stops half-way while it is asked which folders of sent notes are listed has not told: nothing is recorded or sent, and the sync says so; the next one sends the rest and nothing of the listed folder", !wrong.length, wrong.join(" || "));
+  }
+  { // names that are not UTF-8 text (Linux allows them; only a git used by hand can have recorded one)
+    const { x, X, id } = two("bytes"), odd = (i: number) => Buffer.concat([Buffer.from(join(X, "n")), Buffer.of(i), Buffer.from(".md")]), names = () => Bun.spawnSync(["git", "-C", NB, "ls-tree", "-r", "-z", "--name-only", `p/${id}`], { stdout: "pipe", windowsHide: true } as any).stdout!.toString("latin1").split("\0").filter((f) => /^n/.test(f)).sort(), L = (f: string) => Buffer.from(f).toString("latin1"), like = "n\ufffd.md"; // how both are shown
+    let can = false; try { writeFileSync(odd(0xff), "odd\n"); can = existsSync(odd(0xff)) && !existsSync(join(X, like)); } catch {}
+    if (!can) console.log("notes-test: not run: a note whose name is not UTF-8 text (this disk does not keep such a name)");
+    else {
+      const wrong: string[] = [], left = (r: any) => (r.left ?? []).map((l: any) => `${l.kind}:${l.path}`).join(), want = (what: string, ok: boolean, r: any) => { if (!ok) wrong.push(`${what}: ${left(r)} ${J(names())} ${s(r)}`); };
+      put(X, { "a.md": "a\n", [like]: "a name of its own\n" }); await N.init(x, at(id)); { const r: any = await N.sync(x); want("new", r.state === "synced" && left(r) === `name:${like}` && J(names()) === J([L(like)]), r); }
+      writeFileSync(odd(0xfe), "odd 2\n"); G(X, "add", "-A"); G(X, "commit", "-q", "-m", "by hand"); { const r: any = await N.sync(x); want("recorded by hand", r.state === "synced" && left(r) === `name:${like},name:${like}` && J(names()) === J([L(like), "n\xfe.md", "n\xff.md"]), r); }
+      unlinkSync(odd(0xff)); { const r: any = await N.sync(x); want("one deleted", r.state === "synced" && left(r) === `name:${like}` && J(names()) === J([L(like), "n\xfe.md"]) && there(id, like) === "a name of its own", r); }
+      for (const f of readdirSync(X, { encoding: "buffer" }) as any as Buffer[]) if (f.toString() !== ".git") rmSync(Buffer.concat([Buffer.from(`${X}/`), f]) as any, { force: true }); { const r: any = await N.sync(x); want("all gone", r.state === "synced" && r.back === 3 && readFileSync(odd(0xfe), "utf8") === "odd 2\n" && names().length === 2, r); }
+      check("a note whose name is not UTF-8 text is left out and named; once recorded by hand, its deletion is sent, by its own name and never as that of a note that is shown the same; it comes back with the others when all were gone", !wrong.length, wrong.join(" || "));
+    }
+  }
+  { // which files of a project's own lists are "in a listed folder": git is the judge, for each tracked file by itself
+    const { x, X, id } = two("which"), F = ["sub/keep.md", "sub/x.md", "sub/in/k.md", "sub/in/keep.md", "subway/s.md", "top.md", "deep/sub/d.md"], wrong: string[] = [], out: string[] = [], base0 = Object.fromEntries(F.map((f) => [f, `${f}\n`]));
+    const rows: [string, Record<string, string>][] = [["sub/", { ".gitignore": "sub/\n" }], ["sub/* and a note taken in again", { ".gitignore": "sub/*\n!sub/keep.md\n" }], ["a list inside, and a note taken in again", { "sub/.gitignore": "*\n!keep.md\n" }], ["sub*", { ".gitignore": "sub*\n" }], ["a note taken in again under a listed folder", { ".gitignore": "sub/\n!sub/keep.md\n" }],
+      ["sub/**", { ".gitignore": "sub/**\n" }], ["/sub", { ".gitignore": "/sub\n" }], ["a folder inside", { ".gitignore": "sub/in\n" }], ["a folder inside, from its parent's list", { "sub/.gitignore": "in/\n" }], ["a folder taken in again", { ".gitignore": "sub*\n!sub/\n" }], ["all but some", { ".gitignore": "*\n!*/\n!keep.md\n" }], ["single notes", { ".gitignore": "x.md\n*.md\n" }], ["names with signs", { ".gitignore": "s[tu]b/\n" }], ["a list outside the notes", { ".git/info/exclude": "sub/\n" }]];
+    put(X, { ...base0, ".gitignore": N.IGNORE }); await N.init(x, at(id)); await N.sync(x); rmSync(join(X, ".git", "info", "exclude"), { force: true });
+    const listedOf = (r: any) => r.left.filter((l: any) => l.kind === "listed").map((l: any) => l.path).sort().join();
+    const listed = () => N.lookAt(x, join(base, "which-look.git")).left.filter((l) => l.kind === "listed").map((l) => l.path).sort().join(), refused = () => F.filter((f) => G(X, "add", "--dry-run", "--", f).code !== 0).sort().join();
+    for (const [what, lists] of rows) {
+      put(X, lists); const outside = Object.keys(lists)[0].startsWith(".git/"), says = refused(), want = outside ? "" : says, got = listed(); if (outside && !says) wrong.push(`${what}: git reads no such list`); // D101 (e): only the notes' own lists leave sent notes out
+      const aside = join(base, "which-aside"); renameSync(join(X, "sub"), aside); if (lists["sub/.gitignore"]) mkdirSync(join(X, "sub")), put(X, { "sub/.gitignore": lists["sub/.gitignore"] }); const gone = listed(); rmSync(join(X, "sub"), { recursive: true, force: true }); renameSync(aside, join(X, "sub"));
+      if (got !== want || gone !== want) wrong.push(`${what}: ${got} deleted here: ${gone} git: ${want}`); if (want) out.push(what);
+      for (const f of Object.keys(lists)) rmSync(join(X, f)); put(X, { ".gitignore": N.IGNORE });
+    }
+    put(X, { ".gitignore": "sub/*\n!sub/keep.md\n", "sub/keep.md": "kept and changed\n" }); const r: any = await N.sync(x); if (r.state !== "synced" || there(id, "sub/keep.md") !== "kept and changed" || listedOf(r) !== "sub/in/k.md,sub/in/keep.md") wrong.push(`the note taken in again: ${listedOf(r)} ${s(r)}`);
+    { const old = join(X, ".git", "apad-lists-999999999-ab"); mkdirSync(old); listed(); if (readdirSync(join(X, ".git")).some((n) => n.startsWith("apad-lists"))) wrong.push(`left: ${readdirSync(join(X, ".git"))}`); }
+    check(`sent notes left out because their folder is listed are exactly those git itself refuses to take in, also when the folder is deleted here (${rows.length} lists; one outside the notes leaves none out); a note taken in again is sent`, !wrong.length && out.length === 11, `${out.length} ${wrong.join(" || ")}`);
   }
   { // an ordinary project beside APAD, signed in with the settings' token
     const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");
@@ -426,21 +629,51 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
 }
 /** A note changed on both sides: both versions on both devices after one sync each, GitHub's under the note's name and the
  *  other device's beside it, both in the history; also when the program is ended after any step (`ended`: those checks
- *  alone). Two computers = two machine ids: "Attic" sends first, "Cellar" meets the clash. */
+ *  alone). Two computers = two machine ids: "Attic" sends first, "Cellar" meets the clash. Each check has a GitHub folder,
+ *  two devices and their stores of its own: a full copy of a world made once per set of first notes and never used itself. */
 async function bothChecks(ended: boolean) {
+  const worlds = new Map<string, World>();
+  try { await bothCases(ended, worlds); } finally { process.env.APAD_TEST_GITHUB_BASE = GB; }
+  for (const w of worlds.values()) if (treeHash(w.dir) !== w.hash) check("a prepared world is as it was made: no check writes into it", false, w.dir);
+}
+interface World { dir: string; id: string; repo: any; /** of every file, when it was made */ hash: string }
+/** Every file, folder and link under a folder, with what is in it. */
+function treeHash(dir: string): string {
+  const h = createHash("sha256"), w = (d: string, rel: string) => { for (const n of readdirSync(d).sort()) { const p = join(d, n), at = `${rel}/${n}`, st = lstatSync(p); if (st.isDirectory()) { h.update(`d ${at}\0`); w(p, at); } else { const b = st.isSymbolicLink() ? Buffer.from(readlinkSync(p)) : readFileSync(p); h.update(`f ${at}\0${b.length}\0`).update(b); } } };
+  w(dir, ""); return h.digest("hex");
+}
+/** A full copy of a prepared world. Its git settings name the folder that stands for GitHub: the copy's own from now on. */
+function copyWorld(from: string, to: string) {
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+  const plain = (t: string) => t.replace(/\\+/g, "/").toLowerCase(), forms = (d: string) => [d.replaceAll("\\", "\\\\"), d, d.replaceAll("\\", "/")]; // as git writes a path on Windows, as it is, with slashes
+  for (const f of [["x", "agent", "private"], ["y", "agent", "private"], ["x-store", "main"], ["y-store", "main"]].map((d) => join(to, ...d, ".git", "config"))) {
+    let t = readFileSync(f, "utf8"); for (const [i, a] of forms(from).entries()) t = t.replaceAll(a, forms(to)[i]);
+    if (plain(t).includes(plain(from)) || !plain(t).includes(plain(join(to, "github")))) throw new Error(`a copied world still names the one it was made from: ${f}`);
+    writeFileSync(f, t);
+  }
+}
+async function bothCases(ended: boolean, worlds: Map<string, World>) {
   const J = JSON.stringify, on = async <T>(machine: string, f: () => Promise<T>): Promise<T> => { const was = process.env.APAD_TEST_MACHINE; process.env.APAD_TEST_MACHINE = machine; try { return await f(); } finally { if (was === undefined) delete process.env.APAD_TEST_MACHINE; else process.env.APAD_TEST_MACHINE = was; } };
   type Files = Record<string, string | Buffer | null>;
   const put = (d: string, files: Files) => { for (const [f, t] of Object.entries(files)) { if (t === null) { rmSync(join(d, f), { recursive: true, force: true }); continue; } mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
   const notes = (d: string) => { const s = snap(d); for (const f of [".here", ".gitattributes", ".gitignore", "README.md"]) delete s[f]; return Object.fromEntries(Object.entries(s).sort().map(([k, v]) => [k, Buffer.from(v, "base64").toString("latin1")])); };
   const same = (a: Record<string, string>, b: Record<string, string>) => J(Object.entries(a).sort()) === J(Object.entries(b).sort());
-  const MX = `raw-both-${randomBytes(8).toString("hex")}`, MY = `raw-both-${randomBytes(8).toString("hex")}`, sx = join(base, "both-x"), sy = join(base, "both-y"), B = await import("../server/notes-both");
+  const MX = `raw-both-${randomBytes(8).toString("hex")}`, MY = `raw-both-${randomBytes(8).toString("hex")}`, B = await import("../server/notes-both");
   let n = 0;
-  /** two devices with the notes `from`, the same on both */
+  const devices = (dir: string) => { const at = (n: string) => ({ ...dev(join(dir, n)), store: join(base, dir, `${n}-store`) }), x = at("x"), y = at("y"); return { x, y, X: mountOf(x), Y: mountOf(y) }; };
+  /** two devices with the notes `from`, the same on both, in a GitHub folder of their own */
+  const prepare = async (from: Files): Promise<World> => {
+    const name = `prepared-${worlds.size + 1}`, dir = join(base, name), id = `ann--both${worlds.size + 1}`, at = { id, addresses: [id.replace("--", "/")] }, { x, y, X } = devices(name);
+    process.env.APAD_TEST_GITHUB_BASE = join(dir, "github"); gh.repos.delete(NOTES); await on(MX, () => N.keepDevice(x, { name: "Attic" })); await on(MY, () => N.keepDevice(y, { name: "Cellar" }));
+    put(X, from); const made: { ok: boolean }[] = []; await on(MX, async () => { made.push(await N.init(x, at), await N.sync(x)); }); await on(MY, async () => { made.push(await N.init(y, at), await N.sync(y)); });
+    if (!made.every((r) => r.ok)) throw new Error(`a world could not be prepared: ${J(made)}`);
+    const w = { dir, id, repo: { ...gh.repos.get(NOTES)! }, hash: treeHash(dir) }; worlds.set(J(from), w); return w;
+  };
   const pair = async (from: Files) => {
-    const k = ++n, x = { ...dev(`both${k}-x`), store: sx }, y = { ...dev(`both${k}-y`), store: sy }, X = mountOf(x), Y = mountOf(y), id = `ann--both${k}`, at = { id, addresses: [`ann/both${k}`] };
-    if (k === 1) { await on(MX, () => N.keepDevice(x, { name: "Attic" })); await on(MY, () => N.keepDevice(y, { name: "Cellar" })); }
-    put(X, from); await on(MX, async () => { await N.init(x, at); await N.sync(x); }); await on(MY, async () => { await N.init(y, at); await N.sync(y); });
-    return { x, y, X, Y, id, attic: () => on(MX, () => N.sync(x)), cellar: () => on(MY, () => N.sync(y)), history: () => G(NB, "log", "-m", "-p", "--text", "--format=", `p/${id}`).out, sent: () => G(NB, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n") };
+    const w = worlds.get(J(from)) ?? await prepare(from), name = `pair-${++n}`, dir = join(base, name), id = w.id, github = join(dir, "github"), bare = join(github, "test-owner", "apad-private-notes.git");
+    copyWorld(w.dir, dir); process.env.APAD_TEST_GITHUB_BASE = github; gh.repos.set(NOTES, { ...w.repo }); // until the next pair
+    const { x, y, X, Y } = devices(name);
+    return { x, y, X, Y, id, attic: () => on(MX, () => N.sync(x)), cellar: () => on(MY, () => N.sync(y)), history: () => G(bare, "log", "-m", "-p", "--text", "--format=", `p/${id}`).out, sent: () => G(bare, "ls-tree", "-r", "--name-only", `p/${id}`).out.split("\n") };
   };
   /** Attic's change is on GitHub, Cellar's is not */
   const apart = async (from: Files, here: Files, there: Files) => { const p = await pair(from); put(p.X, there); await p.attic(); put(p.Y, here); return p; };
@@ -449,14 +682,27 @@ async function bothChecks(ended: boolean) {
   const FROM = { "plan/next.md": "one\n", "rest.md": "r\n" }, HERE = { "plan/next.md": "cellar's\n", "mine.md": "m\n" }, THERE = { "plan/next.md": "attic's\n", "rest.md": "r2\n" }, SECOND = "plan/next (from Cellar).md";
   if (ended) { // ended after each step, as if killed; then an ordinary sync
     const got: string[] = [];
+    /** Cellar's sync as the portal's worker, ended after a step as if killed */
+    const cutAt = async (k: Awaited<ReturnType<typeof pair>>, step: string) => {
+      if (!existsSync(join(k.y.apad, ".git"))) { G(k.y.apad, "init", "-q"); G(k.y.apad, "remote", "add", "origin", `https://github.com/ann/${k.id.slice(5)}.git`); }
+      const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: k.y.store, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
+      const [said, err] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]); return { said, err, cut: said === "" };
+    };
     for (const step of ["recorded", "merged", "second", "written", "moved", "sent"]) {
-      const k = await apart(FROM, HERE, THERE); put(k.Y, { "late.md": "late\n" }); G(k.y.apad, "init", "-q"); G(k.y.apad, "remote", "add", "origin", `https://github.com/ann/${k.id.slice(5)}.git`);
-      const job = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "notes-job.ts")], { stdin: Buffer.from(`${J({ apad: k.y.apad, store: sy, token: TOKEN, gh: null })}\n${J({ do: "sync", path: k.y.apad, id: k.id, repo: "test-owner/apad-private-notes", addresses: [], local: false })}\n`), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: MY, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in GitHub answers from this process
-      const [said, err] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]), cut = said === "", has = (w: string) => Object.values(notes(k.Y)).some((t) => t.includes(w)) || G(k.Y, "log", "-m", "-p", "--format=", "HEAD", `refs/remotes/origin/p/${k.id}`).out.includes(w), lost = ["cellar's", "attic's", "late"].filter((w) => !has(w));
+      const k = await apart(FROM, HERE, THERE); put(k.Y, { "late.md": "late\n" });
+      const { said, err, cut } = await cutAt(k, step), has = (w: string) => Object.values(notes(k.Y)).some((t) => t.includes(w)) || G(k.Y, "log", "-m", "-p", "--format=", "HEAD", `refs/remotes/origin/p/${k.id}`).out.includes(w), lost = ["cellar's", "attic's", "late"].filter((w) => !has(w));
       const r = await once(k), again = await once(k), want = { "late.md": "late\n", "mine.md": "m\n", [SECOND]: "cellar's\n", "plan/next.md": "attic's\n", "rest.md": "r2\n" };
       if (!(cut && !lost.length && r.ok && again.ok && same(r.f, want) && same(again.f, want) && ["cellar's", "attic's"].every((w) => k.history().includes(w)) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) got.push(`${step}: ended ${cut} ${said} ${err} lost ${lost} ${r.show} || again ${again.show} ${readdirSync(join(k.Y, ".git"))}`);
     }
     check("both kept: ended after each step (recorded, merged, the second file written, all written, moved, sent), no text is lost, and the next sync gives both devices the same two files, once", !got.length, got.join(" || "));
+    { // a folder Cellar leaves out that Attic changes, ended after each step of not taking it over, and of taking it over later
+      const wrong: string[] = [], LIST = (await import("../server/notes")).IGNORE, all4 = { "plan/new.md": "new\n", "plan/next.md": "attic's\n", [SECOND]: "cellar's\n", "rest.md": "r2\n" };
+      for (const [one, two] of [["merged", "second"], ["written", "taken"], ["moved", "recorded"], ["sent", "sent"]]) {
+        const k = await apart(FROM, { ".gitignore": `${LIST}plan/\n`, "plan/next.md": "cellar's\n" }, { ...THERE, "plan/new.md": "new\n" }), c1 = await cutAt(k, one), here = notes(k.Y), r: any = await k.cellar(), now = notes(k.Y), sent = k.sent();
+        if (!(c1.cut && [here, now].every((f) => f["plan/next.md"] === "cellar's\n" && !("plan/new.md" in f)) && now["rest.md"] === "r2\n" && r.state === "synced" && r.left.filter((l: any) => l.elsewhere).length === 2 && sent.includes("plan/new.md") && !k.history().includes("cellar's"))) wrong.push(`${one}: ${c1.cut} ${c1.said} ${c1.err} ${J(here)} ${J(now)} ${all(r)}`);
+        put(k.Y, { ".gitignore": LIST }); const c2 = await cutAt(k, two), last = await once(k), again = await once(k); if (!(c2.cut && last.ok && again.ok && same(last.f, all4) && same(again.f, all4) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) wrong.push(`${two}, taken over: ${c2.cut} ${c2.said} ${c2.err} ${last.show} || again ${again.show} ${readdirSync(join(k.Y, ".git"))}`);
+      }
+      check("a folder left out here that another device changes: ended after any step, the next sync leaves the files here as they are; left out no more, and ended after any step of taking it over, both versions are there as two files, once", !wrong.length, wrong.join(" || ")); }
     { // git ended between two files: "todo" is written before "todo (from Cellar)" (the order of git's list)
       const cut = join(base, "git-cut.ts"); writeFileSync(cut, `const a = process.argv.slice(2), fs = require("node:fs"), i = a.indexOf("read-tree"), git = (...x) => Bun.spawnSync(["git", ...a.slice(0, i), ...x], { stdout: "pipe", stderr: "inherit", windowsHide: true }).stdout;
 if (i > 0 && a.includes("-u") && !a.includes("-n")) { const M = a.find((x) => x.startsWith("--work-tree=")).slice(12);

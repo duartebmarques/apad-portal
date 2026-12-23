@@ -10,7 +10,7 @@ import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
 import { pythonArgv, replaceFile } from "./os";
-import { literalPaths, repoGuard } from "./gitsafe";
+import { inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
 import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
 
@@ -28,10 +28,10 @@ async function sh(argv: string[], opts: { cwd?: string; timeout?: number; input?
 }
 // R10-11: in a project folder, no program named by that folder's own git settings runs (the playbook's own
 // repository keeps its hooks: APAD's leak guard, D66)
-const guardFor = async (cwd: string) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd); };
+const guardFor = async (cwd: string, cmd: For) => { const pb = real(playbookDir()), c = real(cwd); return pb && c && pb === c ? [] : await repoGuard(cwd, undefined, undefined, undefined, cmd); };
 const FETCH_ENV = (): Record<string, string> => ({ GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
   ...(process.env.GIT_SSH_COMMAND || process.env.GIT_SSH ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=5" }) });
-const git = async (cwd: string, ...a: string[]) => sh(["git", ...(await guardFor(cwd)), "-C", cwd, ...a], { timeout: limit(10000), env: literalPaths(a) });
+const git = async (cwd: string, ...a: string[]) => { const g = await guardFor(cwd, a), no = refusal(g); return no ? { code: 128, out: "", err: `APAD does not use git there (${no})` } : sh(inFolder("git", g, cwd, a), { timeout: limit(10000), env: literalPaths(a) }); };
 
 // ---------------- managed projects ----------------
 export interface Proj { name: string; path: string }
@@ -200,7 +200,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
         if (dryRun) continue;
         const ls = await git(pr.path, "ls-files", "-s", "--", f);
         const mode = ls.out.split(/\s/)[0] || "100644";
-        const blob = (await sh(["git", ...(await guardFor(pr.path)), "-C", pr.path, "hash-object", "-w", "--stdin"], { input: h.text })).out.trim();
+        const blob = (await sh(inFolder("git", await guardFor(pr.path, "outside"), pr.path, ["hash-object", "-w", "--stdin"]), { input: h.text })).out.trim();
         toCommit.push({ file: f, blob, mode, abs, text: w.text }); // working file written only once the commit exists
         continue;
       }
@@ -209,13 +209,13 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
     if (isGit && toCommit.length && !dryRun) {
       const idx = join(tmpdir(), `apad-repoint-${process.pid}-${Date.now()}.idx`); // throwaway index: HEAD + our files only
       const env = { GIT_INDEX_FILE: idx };
-      const guard = await guardFor(pr.path), g = (...a: string[]) => sh(["git", ...guard, "-C", pr.path, ...a], { env, timeout: limit(10000) });
+      const guard = await guardFor(pr.path, "outside"), g = (...a: string[]) => sh(inFolder("git", guard, pr.path, a), { env, timeout: limit(10000) });
       const head = (await git(pr.path, "rev-parse", "HEAD")).out.trim();
       await g("read-tree", "HEAD");
       for (const c of toCommit) await g("update-index", "--cacheinfo", `${c.mode},${c.blob},${c.file}`);
       const tree = (await g("write-tree")).out.trim();
       const msg = `chore: repoint playbook path to ${preferredPath(pb)}\n\nUpdated by APAD's playbook repoint (only these files): ${toCommit.map((c) => c.file).join(", ")}`;
-      const ct = await sh(["git", ...guard, "-C", pr.path, "commit-tree", tree, "-p", head, "-m", msg]);
+      const ct = await sh(inFolder("git", guard, pr.path, ["commit-tree", tree, "-p", head, "-m", msg]));
       const commit = ct.out.trim();
       const upd = commit ? await git(pr.path, "update-ref", "-m", "apad playbook repoint", "HEAD", commit, head)
         : { code: 1, out: "", err: /identity|tell me who you are/i.test(ct.err) ? "no git name/e-mail configured — set one in APAD menu → Health" : ct.err };

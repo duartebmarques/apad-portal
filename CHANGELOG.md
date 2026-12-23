@@ -2,15 +2,24 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-26
-APAD now waits for a slow start instead of reporting an error, and when a start really fails it tells you the reason if there is one.
+APAD waits for a slow start and says why a failed one failed, and syncing private notes takes much less work and no longer trips over linked, deleted and left-out notes.
+
+### Changed
+- **Syncing private notes does much less work.** When nothing has changed, a sync starts at most a third of the programs it started before; this counts most with many projects on a slow computer.
+- **The Private notes page says more exactly how things stand**: what is left out, why, and what you can do.
 
 ### Fixed
-- **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits up to 2 minutes, tells you after a few seconds that APAD is starting, and then opens your browser. If APAD is not ready by then, it says so and goes on starting; the next double-click waits for that same start.
-- **Restarting on a slow computer or drive.** Restart APAD could give up after 10 seconds and leave the browser on an error page. Every open APAD page now stays, says that APAD is restarting, and comes back by itself when APAD answers. If the restart changes APAD's address, you may still need to load the page again.
-- **A failed start says why.** When APAD cannot start or restart, or an update does not go in because the new version does not start, the message includes the reason when there is one and what to do next. Passwords, keys and sign-in links that APAD recognizes are hidden there and in the log it shows you; when in doubt it hides a word too many.
+- **Starting on a slow computer or drive.** A double-click could say "APAD could not start" while APAD was still starting. It now waits up to 2 minutes, tells you that APAD is starting, and then opens your browser.
+- **Restarting on a slow computer or drive** no longer leaves the browser on an error page. Every open APAD page says that APAD is restarting and comes back by itself.
+- **A failed start says why**, when there is a reason to give, and what to do next. Passwords, keys and sign-in links that APAD recognizes are hidden there.
+- **A link in place of a folder could delete its notes on GitHub**, and then on your other devices, when the place it led to was gone. Now nothing behind a link is read, sent or deleted. Earlier versions of deleted notes stay in the history of your notes repository on GitHub.
+- **Leaving out a folder of notes that were already sent stopped the project's sync.** Now the rest syncs; what was sent stays on GitHub, and your files here are not touched.
+- **Two rare slips with deleted notes:** one could stay on GitHub for one more sync, and on Linux deleting a note with an unreadable name could delete a note whose name looked the same.
+- **Projects from someone else can no longer start their own programs through git.** APAD switches off the programs that a project names in its git settings before it looks into the project. It missed some that were written in unusual ways or stood in a repository inside the project; this took a project prepared that way. Such a program is now switched off, or APAD does not use git for that step and names the setting.
+- **Your own git sign-in could be missed** in a project with sign-in settings of its own. APAD now takes yours exactly as git does.
 
 ### After updating
-- Nothing to do.
+- Nothing to do, unless you had put a link in place of a folder of notes: then check that its notes are still there.
 
 ## APAD 2026-12-25
 Private notes need one yes, and then they work by themselves for every project; if you already had them on, this update also sends the notes of projects you had not said yes to, so to keep one out, stop it or turn private notes off before you update.

@@ -77,6 +77,16 @@ export function joinLines(other: Uint8Array, here: Uint8Array): Buffer {
 /** Files as `git update-index --index-info -z` takes them. */
 export const indexLines = (of: [string, string][]) => of.map(([p, id]) => `100644 ${id}\t${p}\0`).join("");
 
+/** The files of `rev` with these set to other versions ("" = not there), as a tree. */
+export function treeFrom(m: GitCtx, M: string, rev: string, of: [string, string][]): { tree: string } | { why: string } {
+  const idx = join(M, ".git", "apad-notes.index"), clean = () => { for (const f of [idx, `${idx}.lock`]) rmSync(f, { force: true }); }; clean();
+  try {
+    let r = { code: 0, out: "", why: "" };
+    for (const [args, input] of [[["read-tree", rev]], [["update-index", "-z", "--index-info"], [...of.filter(([, id]) => !id).map(([p]) => `0 ${"0".repeat(rev.length)}\t${p}\0`), indexLines(of.filter(([, id]) => id))].join("")], [["write-tree"]]] as [string[], string?][]) { r = runGit(m, M, args, { env: { GIT_INDEX_FILE: idx }, ...(input === undefined ? {} : { input }) }); if (r.code !== 0) return { why: r.why }; }
+    return { tree: r.out.trim() };
+  } finally { clean(); }
+}
+
 /** The merged notes (`tree`, as git left them, with the notes it could not merge) with every clash settled. `both` = the
  *  second notes made, `second` = their paths and git's ids. One side deleted the note: the changed
  *  one stays. A file against a folder: the file gets its device's name (`mine`, or `theirs` of that note). */

@@ -17,7 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { bornMark, pythonArgv, replaceFile, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
-import { guardEnv, literalPaths, NO_HOOKS, parseZ, REFUSE, repoGuardBasis, sameBasis } from "./gitsafe";
+import { guardEnv, inFolder, literalPaths, NO_HOOKS, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
@@ -98,7 +98,7 @@ const opWait = (op: string, name: string, by: By) => `${op} is in progress in ${
 /** waits the change key cannot see ending: checked again on a timer */
 const UNSEEN = new Set<Cause | null>(["lock", "turn", "identity", "stopped", "history"]);
 const NO_ANSWER = "the playbook's tool gave no answer";
-const UNREAD = "its own git settings could not all be read";
+const UNREAD = "APAD starts no git there: ";
 const LOCK_WAIT = `Another update of this project's rules files is running, or one was stopped a moment ago. ${AGAIN}`;
 const LOCK_HAND = "Another update of this project's rules files is running, or one was stopped a moment ago. Try again in a minute.";
 const STOPPED = (name: string) => `An update of ${name}'s rules files was stopped part-way.`;
@@ -189,16 +189,18 @@ function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
 }
 /** The overrides for what a folder's own git settings name (R10-11). Reading them starts git programs of its own, so one
  *  answer serves the calls of one operation, each time only while every settings file it was read from still holds the
- *  same bytes (a new or changed one is read again at once); a refusal is never kept. */
-const guards = new Map<string, Promise<{ args: string[]; same: () => boolean }>>();
-async function guardOf(dir: string): Promise<string[]> {
+ *  same bytes (a new or changed one is read again at once); a refusal is never kept. `all`: for a program that may start
+ *  git in a repository inside the folder (a submodule), whose settings are then read too, each time. */
+const guards = new Map<string, Promise<{ args: string[]; all: () => Promise<string[]>; same: () => boolean }>>();
+async function guardOf(dir: string, all = false): Promise<string[]> {
   const had = guards.get(dir);
-  if (had) { const g = await had; if (!g.args.includes(REFUSE) && g.same()) return g.args; }
-  if (guards.get(dir) !== had) return guardOf(dir); // another call asks already
-  const ask = repoGuardBasis(dir).then(({ args, basis }) => ({ args, same: () => sameBasis(basis) })); guards.set(dir, ask);
-  return (await ask).args;
+  if (had) { const g = await had; if (!g.args.includes(REFUSE) && g.same()) return all ? g.all() : g.args; }
+  if (guards.get(dir) !== had) return guardOf(dir, all); // another call asks already
+  const ask = repoGuardBasis(dir).then(({ args, all, basis }) => ({ args, all, same: () => sameBasis(basis) })); guards.set(dir, ask);
+  return all ? (await ask).all() : (await ask).args;
 }
-async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(["git", ...(await guardOf(dir)), "-C", dir, ...args], { env: gitEnv({ ...literalPaths(args), ...extra }), timeout: limit(30_000), input }); }
+/** Only commands that stay out of the repositories inside the folder (gitsafe.inFolder refuses any other). */
+async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(inFolder("git", await guardOf(dir), dir, args), { env: gitEnv({ ...literalPaths(args), ...extra }), timeout: limit(30_000), input }); }
 /** Paths for git's standard input (`-z --stdin`), and its answer of that form. */
 const zIn = (paths: string[]) => paths.map((p) => `${p}\0`).join(""), zOut = (out: string) => out.split("\0").filter(Boolean);
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
@@ -207,8 +209,8 @@ const noPython = () => `Checking a project's rules files needs Python 3, which i
 async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { code: -1, out: "", err: "", noPython: true };
-  const guard = guardEnv(await guardOf(dir));
-  if (!guard) return { code: 2, out: JSON.stringify({ tool: "update-project", state: "error", error: UNREAD }), err: UNREAD, noPython: false };
+  const over = await guardOf(dir, true), guard = guardEnv(over), no = `${UNREAD}${refusal(over)}`;
+  if (!guard) return { code: 2, out: JSON.stringify({ tool: "update-project", state: "error", error: no }), err: no, noPython: false };
   stats.spawns++;
   return { ...(await run([...py, join(pb, "bin", "update-project"), dir, ...args], { env: gitEnv({ ...guard, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" }), timeout })), noPython: false };
 }
@@ -421,7 +423,7 @@ function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
       : s?.isDirectory() ? `its ${file} is a folder, not a file. Rename or remove that folder, ${again}` : s && s.size > 2_000_000 ? `its ${file} is larger than 2 MB. Move most of its text into other files, ${again}`
       : `APAD is not allowed to read its ${file}. Give your user the right to read that file, ${again}` };
   }
-  if (err === UNREAD) return { cause: "git-read", why: `its own git settings name a file or a setting APAD cannot check, so APAD starts no git there. Ask a session in ${p.name} to look at the include lines of its .git/config, ${again}` };
+  if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}. Ask a session in ${p.name} to look at that, ${again}` };
   if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it. Make your user the owner of the folder, ${again}` : `git could not read the project's state. Ask a session in ${p.name} to run a git status and mend what it reports, ${again}` };
   if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of the playbook itself is missing. Get the newer playbook on the Playbook page, or update APAD, ${again}` };
   if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check now to try again.` };
@@ -640,7 +642,7 @@ export class ProjectUpdates {
     const isGit = gitDir(dir) !== null;
     /** `rels` whose bytes the current commit holds */
     const inHead = async (rels: string[]) => { if (!isGit || !rels.length) return new Set<string>();
-      const has = new Set(zOut((await git(dir, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...rels])).out)), d = await git(dir, ["diff", "--name-only", "-z", "--no-renames", "--relative", "HEAD", "--", ...rels]), other = new Set(zOut(d.out));
+      const has = new Set(zOut((await git(dir, ["ls-tree", "-z", "--name-only", "HEAD", "--", ...rels])).out)), d = await git(dir, ["diff", "--name-only", "-z", "--ignore-submodules=dirty", "--no-renames", "--relative", "HEAD", "--", ...rels]), other = new Set(zOut(d.out));
       return new Set(d.code === 0 ? rels.filter((f) => has.has(f) && !other.has(f)) : []); };
     /** the commit of a run that was cut off after it and before its record */
     const found = async (msg: string) => { const want = msg.split("\n")[0]; for (const l of (await git(dir, ["log", "-20", "--format=%H %ct %s"])).out.split("\n")) { const m = l.match(/^(\S+) (\d+) (.*)$/); if (m && m[3] === want && Number(m[2]) >= Math.floor(Date.parse(q.at) / 1000)) return m[1]; } return null; };

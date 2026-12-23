@@ -10,7 +10,7 @@ import { nameProblem } from "./paths";
 import { stamp } from "./playbook";
 import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
-import { guardEnv, literalPaths, repoGuard } from "./gitsafe";
+import { guardEnv, inFolder, literalPaths, refusal, repoGuard } from "./gitsafe";
 import { limit, testSwitch } from "./testswitch";
 import type { ProjectUpdates } from "./projectupdate";
 
@@ -121,7 +121,8 @@ async function run(argv: string[], cwd?: string, timeout = 60_000, env: Record<s
     return { code: p.exitCode ?? 1, out, err };
   } catch (e) { return { code: 127, out: "", err: (e as Error).message }; }
 }
-const git = async (dir: string, ...a: string[]) => run(["git", ...(await repoGuard(dir)), "-C", dir, ...a], undefined, undefined, literalPaths(a)); // R10-11
+const git = async (dir: string, ...a: string[]) => { const g = await repoGuard(dir, undefined, undefined, undefined, a), no = refusal(g); return no ? { code: 128, out: "", err: `${NO_GIT} (${no})` } : run(inFolder("git", g, dir, a), undefined, undefined, literalPaths(a)); }; // R10-11
+const NO_GIT = "APAD does not use git in this project";
 
 export interface WorkState { git: boolean; branch: string | null; dirty: number; busy: string | null }
 /** Version control, branch, uncommitted entries, and an operation in progress (merge, rebase, …). */
@@ -132,7 +133,7 @@ export async function workState(dir: string): Promise<WorkState> {
   const gd = (await git(dir, "rev-parse", "--absolute-git-dir")).out.trim();
   const busy = ([["MERGE_HEAD", "a merge"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["CHERRY_PICK_HEAD", "a cherry-pick"], ["REVERT_HEAD", "a revert"], ["BISECT_LOG", "a bisect"]] as const)
     .find(([f]) => gd && existsSync(join(gd, f)))?.[1] ?? null;
-  const st = await git(dir, "status", "--porcelain", "--untracked-files=normal");
+  const st = await git(dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty");
   const branch = (await git(dir, "symbolic-ref", "--short", "-q", "HEAD")).out.trim() || null;
   return { git: true, branch, dirty: st.out.split("\n").filter(Boolean).length, busy };
 }
@@ -208,7 +209,7 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean, update
   const paths = ["CLAUDE.md", "agent"];
   try { const root = realpathSync(dir); for (const p of ["CLAUDE.md", "agent"]) { const rel = relative(root, realpathSync(join(dir, p))).split(sep).join("/"); if (rel && !rel.startsWith("..") && !paths.includes(rel)) paths.push(rel); } } catch {}
   const a = await git(dir, "add", "--", ...paths);
-  if (a.code !== 0) return { ok: true, out: r.out, committed: false, note: "The stamped files are not committed (git refused to add them; they may be ignored in this project)." };
+  if (a.code !== 0) return { ok: true, out: r.out, committed: false, note: a.err.startsWith(NO_GIT) ? `The stamped files are not committed: ${a.err}.` : "The stamped files are not committed (git refused to add them; they may be ignored in this project)." };
   // the generated agent files go into the same commit when the project's git takes them (a project may ignore .claude/)
   for (const l of ag) if ((await git(dir, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
   const c = await git(dir, "commit", "-q", "--no-verify", "-m", "chore: stamp the playbook files (new-project --adopt)", "--", ...paths);
@@ -239,8 +240,8 @@ export async function adoptionCheck(pb: string, dir: string, extra: string[] = [
   if (!existsSync(tool)) return { line: null, code: 2, why: "The playbook in the APAD folder has no adoption check." };
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Health → Install Python does it now)" : " (install it with your system's own installer)"}.` };
-  const guard = guardEnv(await repoGuard(dir)); // the check runs git in the folder itself (R10-11)
-  if (!guard) return { line: null, code: 2, why: "The playbook's adoption check was not run: this project's own git settings name a file or a setting APAD cannot check." };
+  const args = await repoGuard(dir, undefined, undefined, undefined, "status"), guard = guardEnv(args); // the check runs `git status` in the folder itself (R10-11)
+  if (!guard) return { line: null, code: 2, why: `The playbook's adoption check was not run: APAD does not use git in this project (${refusal(args)}).` };
   const r = await run([...py, tool, dir, ...extra], dir, 120_000, guard);
   const line = (r.out.split(/\r?\n/).filter((l) => l.startsWith("adoption-check:")).pop() ?? "").trim();
   return line ? { line, code: r.code } : { line: null, code: r.code, why: `The adoption check did not give a verdict${r.err.trim() ? ` (${r.err.trim().split("\n").pop()})` : ""}.` };

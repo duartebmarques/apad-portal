@@ -7,7 +7,7 @@ import { limit } from "./testswitch";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gitEnv } from "./integrate";
-import { netRisk, repoGuard } from "./gitsafe";
+import { inFolder, netRisk, refusal, repoGuard, type For } from "./gitsafe";
 import { maskUrls, redact } from "./redact";
 import { hasEnded, killTreeAsync } from "./os";
 import { key } from "./paths";
@@ -23,6 +23,8 @@ export interface GitState {
   /** the server could not be asked this time (then the counts are as of the last successful fetch) */
   reach: null | { kind: "offline" | "auth" | "notfound" | "blocked" | "unsafe" | "other"; detail: string };
   fetchedAt: number | null;
+  /** why git was not started in the sub-folders (a setting of theirs, gitsafe (d)): then `submodules` says nothing */
+  unasked?: string;
   submodules: string[]; // sub-folders (submodules) not at the version the project records, or not set up
   canUpdate: boolean; busy: string | null;
   /** the server branch's commit as last fetched, and the folder's git directory (D98) */
@@ -80,7 +82,7 @@ export function words(s: GitState): { text: string; short: string } {
     : s.reach.kind === "unsafe" ? `APAD did not ask ${rem}: this folder's own git settings (${s.reach.detail}) could send the request elsewhere, so APAD leaves its server alone, for safety.`
     : s.reach.kind === "offline" ? `APAD could not reach ${rem} just now (offline?).` : `APAD could not ask ${rem} just now (APAD menu → Show log has git's own words).`;
   const lead = why ? `${why} ${s.fetchedAt ? `As of the last time it answered (${ago(s.fetchedAt)}):` : "As of what this folder last knew of it:"} ` : "";
-  const sub = s.submodules.length ? ` The sub-folder${s.submodules.length === 1 ? "" : "s"} ${s.submodules.join(", ")} (a submodule) ${s.submodules.length === 1 ? "is" : "are"} not at the version this project records.` : "";
+  const sub = s.submodules.length ? ` The sub-folder${s.submodules.length === 1 ? "" : "s"} ${s.submodules.join(", ")} (a submodule) ${s.submodules.length === 1 ? "is" : "are"} not at the version this project records.` : s.unasked ? ` APAD did not look at the sub-folders (submodules): ${s.unasked}.` : "";
   const latest = s.latest ? ` — the newest: "${s.latest.subject}" by ${s.latest.author}, ${ago(s.latest.at)}` : "";
   const moved = s.movedElsewhere ? ` While this session was open, ${up} moved: ${plural(s.movedElsewhere.count, "new commit")} by ${s.movedElsewhere.author} (${ago(s.movedElsewhere.at)}), not pushed from this computer — another device or person is working on this project.` : "";
   switch (s.state) {
@@ -123,7 +125,7 @@ export class GitChecker {
   async markMoved(st: GitState, from: string): Promise<GitState> {
     if (!st.tip || st.tip === from || !st.behind || pushedFromHere(st.gitDir, st.upstream ?? "", st.tip)) return st;
     const env = checkEnv(); // local only: no token
-    const guard = await repoGuard(st.path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", st.path, ...a], st.path, env, this.limit);
+    const guard = await repoGuard(st.path, env, this.git, undefined, "outside"), g = (...a: string[]) => run(inFolder(this.git, guard, st.path, a), st.path, env, this.limit);
     const n = Number((await g("rev-list", "--count", `${from}..${st.tip}`)).out.trim()) || 0;
     const l = (await g("log", "-1", "--format=%an%x00%s%x00%ct", st.tip)).out.trim().split("\0");
     if (!n || l.length !== 3) return st;
@@ -134,7 +136,7 @@ export class GitChecker {
 
   private async run(path: string, fetch: boolean): Promise<GitState> {
     const risk = await netRisk(path, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined); // (c): no token, no network
-    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env, this.limit);
+    const guard = await repoGuard(path, env, this.git, undefined, "outside"), g = (...a: string[]) => run(inFolder(this.git, guard, path, a), path, env, this.limit);
     const s: GitState = { path, at: Date.now(), state: "not-git", branch: null, upstream: null, ahead: 0, behind: 0, dirty: 0, latest: null, reach: null, fetchedAt: null, submodules: [], canUpdate: false, busy: null, tip: null, gitDir: "", text: "", short: "" };
     if (this.git === "git" && !Bun.which("git")) { s.state = "no-git"; return s; }
     const top = await g("rev-parse", "--show-toplevel", "--absolute-git-dir");
@@ -150,7 +152,7 @@ export class GitChecker {
       .find(([f]) => gd && existsSync(join(gd, f)))?.[1] ?? null;
     s.dirty = (await g("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")).out.split("\n").filter(Boolean).length;
     if (existsSync(join(path, ".gitmodules"))) {
-      const sm = await g("submodule", "status");
+      const sm = await this.subStatus(path, env); if (sm.refused) s.unasked = sm.refused;
       if (sm.code === 0) s.submodules = sm.out.split("\n").filter((l) => /^[+-]/.test(l)).map((l) => l.slice(1).trim().split(/\s+/)[1]).filter(Boolean);
     }
     if (s.busy) { s.state = "busy"; return s; }
@@ -168,11 +170,11 @@ export class GitChecker {
     const k = key(path);
     if (fetch && risk) s.reach = { kind: "unsafe", detail: risk };
     else if (fetch) {
-      const f = await g("fetch", "--quiet", "--no-recurse-submodules", "--no-tags", "--no-write-fetch-head", remote);
+      const f = await g("fetch", "--quiet", "--no-recurse-submodules", "--no-tags", "--no-write-fetch-head", "--", remote);
       if (f.code === 0) {
         this.fetchedAt.set(k, Date.now());
         // R10-03: a branch deleted on the server stays in this folder's records until pruned: ask the server
-        const lr = await g("ls-remote", "--heads", remote, `refs/heads/${s.upstream.slice(remote.length + 1)}`);
+        const lr = await g("ls-remote", "--heads", "--", remote, `refs/heads/${s.upstream.slice(remote.length + 1)}`);
         if (lr.code === 0 && !lr.out.trim()) { s.state = "gone"; s.fetchedAt = this.fetchedAt.get(k) ?? null; return s; }
       } else { s.reach = reachOf(f.err, f.killed); console.error(`apad: git check of a project could not ask ${remote}: ${maskUrls(redact(s.reach.detail))}`); }
     }
@@ -193,12 +195,12 @@ export class GitChecker {
   /** The branch's tip on the server, without fetching (ls-remote: writes nothing, takes no lock). null = unknown. */
   async remoteTip(path: string): Promise<{ tip: string | null; local: string | null; reach: GitState["reach"] }> {
     const risk = await netRisk(path, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined);
-    const guard = await repoGuard(path, env, this.git), g = (...a: string[]) => run([this.git, ...guard, "-C", path, ...a], path, env, this.limit);
+    const guard = await repoGuard(path, env, this.git, undefined, "outside"), g = (...a: string[]) => run(inFolder(this.git, guard, path, a), path, env, this.limit);
     const st = this.get(path);
     if (!st?.upstream || !st.branch) return { tip: null, local: null, reach: null };
     const [remote, ...rest] = st.upstream.split("/"), rbranch = rest.join("/");
     if (risk) return { tip: null, local: (await g("rev-parse", "-q", "--verify", `refs/remotes/${st.upstream}`)).out.trim() || null, reach: { kind: "unsafe", detail: risk } };
-    const r = await g("ls-remote", "--heads", remote, `refs/heads/${rbranch}`);
+    const r = await g("ls-remote", "--heads", "--", remote, `refs/heads/${rbranch}`);
     const local = (await g("rev-parse", "-q", "--verify", `refs/remotes/${st.upstream}`)).out.trim() || null;
     if (r.code !== 0) return { tip: null, local, reach: reachOf(r.err, r.killed) };
     return { tip: r.out.trim().split(/\s+/)[0] || null, local, reach: null };
@@ -210,17 +212,23 @@ export class GitChecker {
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
     if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. Commit them (or ask Claude to), then try again.`;
     const env = checkEnv(); // a fast-forward is local: no token
-    const guard = await repoGuard(path, env, this.git), inSync = await this.subs(path, env, guard, " ");
-    const m = await run([this.git, ...guard, "-C", path, "merge", "--ff-only", "--quiet", "@{u}"], path, env, 60_000);
-    if (m.code === 0) for (const sub of await this.subs(path, env, guard, "+")) if (inSync.includes(sub)) await this.followSub(path, sub, guard);
+    const guard = await repoGuard(path, env, this.git, undefined, "outside"), inSync = await this.subs(path, env, " ");
+    const m = await run(inFolder(this.git, guard, path, ["merge", "--ff-only", "--quiet", "@{u}"]), path, env, 60_000);
+    if (m.code === 0) for (const sub of await this.subs(path, env, "+")) if (inSync.includes(sub)) await this.followSub(path, sub, guard);
     await this.check(path);
     return m.code === 0 ? null : `git did not bring it up to date: ${maskUrls(redact((m.err || m.out).trim().split("\n")[0].slice(0, 200))) || "no reason given"}`;
   }
 
+  /** `git submodule status`, which starts git in each submodule: only where the settings of all of them are safe. */
+  private async subStatus(path: string, env: Record<string, string>) {
+    const cmd: For = ["submodule", "status"], guard = await repoGuard(path, env, this.git, undefined, cmd), refused = refusal(guard);
+    return refused ? { code: 128, out: "", refused } : { ...await run(inFolder(this.git, guard, path, cmd), path, env, this.limit), refused: null };
+  }
+
   /** The submodules whose `git submodule status` line starts with `mark` (" " at the recorded version, "+" elsewhere). */
-  private async subs(path: string, env: Record<string, string>, guard: string[], mark: " " | "+"): Promise<string[]> {
+  private async subs(path: string, env: Record<string, string>, mark: " " | "+"): Promise<string[]> {
     if (!existsSync(join(path, ".gitmodules"))) return [];
-    const r = await run([this.git, ...guard, "-C", path, "submodule", "status"], path, env);
+    const r = await this.subStatus(path, env);
     return r.code !== 0 ? [] : r.out.split("\n").filter((l) => l.startsWith(mark)).map((l) => l.slice(1).trim().split(/\s+/)[1]).filter(Boolean);
   }
 
@@ -228,12 +236,12 @@ export class GitChecker {
    *  update` would, but keeps its branch: a fast-forward of a clean sub-folder (fetched first when the commit is not
    *  there yet), else nothing. Whatever is left is said by the check ("not at the version this project records"). */
   private async followSub(path: string, sub: string, guard: string[]): Promise<void> {
-    const want = (await run([this.git, ...guard, "-C", path, "rev-parse", `HEAD:${sub}`], path, checkEnv())).out.trim();
+    const want = (await run(inFolder(this.git, guard, path, ["rev-parse", `HEAD:${sub}`]), path, checkEnv())).out.trim();
     const dir = join(path, sub);
     if (!/^[0-9a-f]{40,64}$/.test(want) || !existsSync(dir)) return;
     const risk = await netRisk(dir, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined);
-    const sg = await repoGuard(dir, env, this.git), g = (...a: string[]) => run([this.git, ...sg, "-C", dir, ...a], dir, env, 60_000);
-    if ((await g("status", "--porcelain", "--untracked-files=no")).out.trim()) return; // changes there: never risked
+    const sg = await repoGuard(dir, env, this.git, undefined, "outside"), g = (...a: string[]) => run(inFolder(this.git, sg, dir, a), dir, env, 60_000);
+    if ((await g("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty")).out.trim()) return; // changes there: never risked
     if ((await g("cat-file", "-e", `${want}^{commit}`)).code !== 0) {
       if (risk) return;
       await g("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin");

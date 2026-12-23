@@ -41,20 +41,30 @@ export interface NotesState { available: boolean; on: boolean; signin: "settings
 const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes the user can
- *  put right; a repository or a link is no note. `names` = the first three (of a secret with its line, never the value). */
+ *  put right; a repository or a link is no note, and what the notes' own list leaves out is the user's choice. `names` = the first three (of a secret with its line, never the value). */
 export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
-const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
-  ["secret", "1 file looks like it holds a password or key. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key. Take the password or key out of the note and it is sent."],
-  ["name", "1 file has a name that does not work on Windows. Rename it and it is sent.", "# files have names that do not work on Windows. Rename them and they are sent."],
-  ["case", "1 file's name differs from another's only in capital letters. Rename one of them.", "# files have names that differ from others only in capital letters. Rename them."],
-  ["big", "1 file is larger than 1 MB.", "# files are larger than 1 MB."],
-  ["unreadable", "1 file could not be read.", "# files could not be read."],
-  ["repository", "1 folder is a project of its own and is not part of the notes.", "# folders are projects of their own and are not part of the notes."],
-  ["link", "1 link to another place is not part of the notes.", "# links to other places are not part of the notes."],
+const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown; each says what happened, that nothing is lost, and what to do. @ = KEPT, or what another device did
+  ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this machine. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key, so they are not sent; they stay on this machine. Take the password or key out of the note and it is sent."],
+  ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this machine. Rename it and it is sent.", "# files have names that do not work on Windows, so they are not sent; they stay on this machine. Rename them and they are sent."],
+  ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this machine. Rename one of the two and both are sent.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this machine. Rename them and they are sent."],
+  ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this machine. Make it smaller, or split it, and it is sent.", "# files are larger than 1 MB, so they are not sent; they stay on this machine. Make them smaller, or split them, and they are sent."],
+  ["unreadable", "1 file could not be read, so it is not sent; it stays on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at it.", "# files could not be read, so they are not sent; they stay on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at them."],
+  ["listed", "1 file is in a folder that this project's notes are set to leave out (the folder is on the list in the notes' .gitignore file). What you change or delete there is not sent.@ To sync the folder again, also to delete something in it everywhere, ask a Claude session in this project to take it off that list.", "# files are in folders that this project's notes are set to leave out (the folders are on the list in the notes' .gitignore file). What you change or delete there is not sent.@ To sync a folder again, also to delete something in it everywhere, ask a Claude session in this project to take it off that list."],
+  ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this machine; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this machine; there is nothing to do."],
+  ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
 ];
+const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
+/** Names in a sentence, quoted: at most three, and how many more. */
+const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"${n.replace(/\/$/, "")}"`), all = names.length > 3 ? [...l, `${names.length - 3} more`] : l; return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`; };
+/** Instead of KEPT where another device changed what this machine leaves out. The engine does not say which it was: an addition, a change or a deletion. */
+const elsewhere = (of: Left[]) => (of.length ? ` Another device has added, changed or deleted something there (${quoted(of.map((l) => l.path))}). Nothing is lost: that is on GitHub, and what you have here stays as it is.` : KEPT);
+/** A sync that failed: the plain words first, git's or the system's own message last. */
+const failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. If this stays, ask a Claude session in this project to look at it. The message was: ${message}`;
+/** Another device's version of something this machine has and does not send: the engine then moves nothing of the project. */
+const heldWords = (names: string[]) => { const one = names.length === 1; return `Nothing of this project syncs for now, in either direction. Another device has added, changed or deleted ${quoted(names)}, and what you have here under ${one ? "that name" : "those names"} is left out, or holds something that is, so APAD does not overwrite it. Nothing is lost. Rename ${one ? "it" : "them"} here, or move ${one ? "it" : "them"} out of the notes, and the next sync goes on.`; };
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
   const of = left.filter((l) => l.kind === kind); if (!of.length) return [];
-  return [{ kind, count: of.length, fix: kind !== "repository" && kind !== "link", text: of.length === 1 ? one : several.replace("#", String(of.length)), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
+  return [{ kind, count: of.length, fix: !["listed", "repository", "link"].includes(kind), text: (of.length === 1 ? one : several.replace("#", String(of.length))).replace("@", () => elsewhere(of.filter((l) => l.elsewhere))), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
@@ -73,11 +83,11 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
   if (!f.has && !f.attached && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
-  if (f.link) return out("cannot", "only on this machine: its notes folder is not an ordinary folder");
-  if (f.foreign) return out("cannot", "not sent: its notes folder already belongs to something else, which APAD leaves alone");
+  if (f.link) return out("cannot", "only on this machine: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
+  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a Claude session in this project can say what they are");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
-  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself");
-  if (!f.address) return out("cannot", "only on this machine: the project has no online repository");
+  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself; a Claude session in this project can change that");
+  if (!f.address) return out("cannot", "only on this machine: the project has no online repository; once it has one, its notes sync");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
 }
@@ -106,9 +116,11 @@ class Worker {
     try {
       this.p.stdin.write(JSON.stringify(j) + "\n"); this.p.stdin.flush();
       const parts: Uint8Array[] = []; // a line may come in pieces, cut inside a character
-      for (;;) { const r = await this.rd.read(); if (r.done) return { ended: true }; parts.push(r.value); if (r.value.includes(10)) return JSON.parse(dec.decode(Buffer.concat(parts))); }
-    } catch { return { ended: true }; }
+      for (;;) { const r = await this.rd.read(); if (r.done) { this.dead = true; return { ended: true }; } parts.push(r.value); if (r.value.includes(10)) return JSON.parse(dec.decode(Buffer.concat(parts))); }
+    } catch { this.dead = true; return { ended: true }; }
   }
+  /** It ended, or was told to. */
+  get gone() { return this.dead; }
   /** Nothing more to do: it ends by itself. */
   close() { this.dead = true; try { this.p?.stdin.end(); } catch {} }
   /** End it now, with every git it started. */
@@ -160,9 +172,9 @@ export class NotesPortal {
       let text = j.text, state: ProjectState["state"] = j.state;
       if (j.yes) {
         if (!r) { state = "waiting"; text = "waiting to be sent"; }
-        else if (r.held.length) { state = "waiting"; text = `${r.held.map((n) => `"${n}"`).join(", ")} also changed on another device. The other version waits, because the one here is not sent.`; }
-        else if (r.state === "held") { state = "waiting"; text = "a note changed while it synced; the next sync goes on"; }
-        else if (r.state === "busy") { state = "waiting"; text = "another APAD works in this folder right now"; }
+        else if (r.held.length) { state = "waiting"; text = heldWords(r.held); }
+        else if (r.state === "held") { state = "waiting"; text = "a note changed while it synced, so nothing was overwritten or sent; the next sync tries again"; }
+        else if (r.state === "busy") { state = "waiting"; text = "another APAD works in this folder right now; the next sync tries again"; }
         else if (r.why) { state = "waiting"; text = r.why; }
         else if (r.state === "stopped") { state = "waiting"; text = "the last sync did nothing in its notes folder; the next one tries again"; }
         else if (r.unsent || !sameRepo(f.repo, this.s.repo)) { state = "waiting"; text = "waiting to be sent"; }
@@ -200,14 +212,16 @@ export class NotesPortal {
   /** End what is at work in a project's notes folder (`path`; none = in any), now, with its git: the round's worker or one of its own. */
   private async endWork(path?: string) { await Promise.all([...this.works].filter(([, p]) => (path === undefined ? p : p === path)).map(([w]) => w.kill())); }
   private take(r: any) { if (r?.main) this.main = r.main; }
-  /** Read the projects' folders again (`only`: this one). GitHub is asked only who is signed in, and only while off. */
-  private look(only?: Listed): Promise<void> {
+  /** Read the projects' folders again (`only`: this one). GitHub is asked only who is signed in, and only while off.
+   *  `round`: in the round's worker; with `done`, at its end: only the projects it has no newer answer of. */
+  private look(only?: Listed, round?: { w: Worker; done?: Set<string>; main?: boolean }): Promise<void> {
     const go = async () => {
-      const list = only ? [only] : this.o.projects();
-      const r = await this.once({ do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on });
+      const done = round?.done, main = !done || !!round?.main, list = only ? [only] : this.o.projects().filter((p) => !done?.has(p.path)); if (done && !main && !list.length) return;
+      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on, main, authors: this.main.authors };
+      let r = round ? await round.w.ask(j) : await this.once(j); if (r.ended && round && this.s.on) r = await this.once(j); // the round's worker is gone, and no turning off ended it
       if (!r.facts) return;
       this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.seenRepo = r.repo; }
-      this.facts = only ? { ...this.facts, ...r.facts } : r.facts; if (!only) this.lookedAt = Date.now();
+      this.facts = only || done ? { ...this.facts, ...r.facts } : r.facts; if (!only && !done) this.lookedAt = Date.now(); // after a round the page reads anew as long after its start's look
     };
     const j = (this.looking ?? Promise.resolve()).then(go, go).finally(() => { if (this.looking === j) this.looking = null; }); this.looking = j; return j;
   }
@@ -220,35 +234,41 @@ export class NotesPortal {
     this.round_ = go().catch((e) => { console.error(`apad: private notes: ${(e as Error).message}`); }).finally(() => { this.round_ = null; this.clock.ended = Date.now(); this.changed(); });
     this.changed(); return this.round_;
   }
+  /** All in one worker: its start's look, the turns, and at the end a look at the projects whose turn did not already say how they stand. */
   private async oneRound() {
-    await this.look(); if (!this.s.on || this.stopping) return;
     const fresh = () => { const n = new Worker(this.setting); this.works.set(n, ""); return (this.worker = n); };
-    let w = fresh(); const live = () => this.s.on && !this.stopping;
+    let w = fresh(), begun = false, main = true; const live = () => this.s.on && !this.stopping, done = new Set<string>();
     /** a job in a project's folder; ended by a stop: a new worker goes on with the others */
     const inFolder = async (path: string, j: Job): Promise<any> => { this.works.set(w, path); let r: any; try { r = await w.ask(j); } finally { this.works.set(w, ""); } if (r.ended && live()) { this.works.delete(w); w = fresh(); } return r; };
     try {
+      await this.look(undefined, { w }); if (!live()) return; begun = true;
+      if (w.gone) { this.works.delete(w); w = fresh(); }
       // a stop that is kept here only (given before its folder was set up, by an earlier version): marked in the folder
       // too, so that another APAD folder of this computer, or a changed address, does not undo it
       for (const p of this.o.projects()) { const f = this.facts[p.path]; if (this.judged(p)?.state !== "out" || f.off || f.attached || !f.has || this.answering.has(p.path)) continue; await inFolder(p.path, { do: "stop", path: p.path }); if (!live()) return; }
       const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
-      const open = await this.o.exclusive(() => w.ask({ do: "open", name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
+      const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
-      this.take(open); let local = false;
+      this.take(open); main = !open.main; let local = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
       else this.trouble = null;
       for (const { p, id } of yes()) {
         if (!live()) return;
         if (!this.judged(p)?.yes) continue; // stopped since
-        const r = await inFolder(p.path, { do: "sync", local, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
+        const r = await inFolder(p.path, { do: "sync", local, tip: sameRepo(open.repo, this.s.repo) ? open.tips?.[id] : undefined, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
-        if (r.failed || r.why) { this.result(p.path, id, { why: r.why ?? `the last sync did not work (${r.failed})` }); continue; }
+        if (r.failed || r.why) { this.result(p.path, id, { why: failedWords(r.why ?? r.failed) }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
+        if (r.facts) { this.facts = { ...this.facts, [p.path]: r.facts }; done.add(p.path); }
         this.took(p.path, id, r); const t = (r as Outcome).trouble;
         this.changed();
         if (t && t.kind !== "git") { this.trouble = t; if (t.kind !== "offline") return; local = true; }
       }
       if (!local) { this.s.last = new Date().toISOString(); this.save(); }
-    } finally { w.close(); this.works.delete(w); if (this.worker === w) this.worker = null; if (!this.stopping) await this.look(); }
+    } finally {
+      if (this.worker === w) this.worker = null;
+      try { if (begun && !this.stopping) await (this.s.on ? this.look(undefined, { w, done, main }) : this.look()); } finally { w.close(); this.works.delete(w); }
+    }
   }
   private heres = () => [...new Set(Object.values(this.facts).filter((f) => f.attached).map((f) => f.here).filter(Boolean))];
   private last(path: string, id: string): Last {
@@ -258,7 +278,7 @@ export class NotesPortal {
   /** What the engine did in a project's folder. */
   private took(path: string, id: string, o: Outcome) {
     const now = new Date().toISOString(), t = o.trouble;
-    this.result(path, id, { state: o.state, unsent: o.unsent, held: o.held, back: o.back, why: t?.kind === "git" ? `the last sync did not work (${t.text})` : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}) });
+    this.result(path, id, { state: o.state, unsent: o.unsent, held: o.held, back: o.back, why: t?.kind === "git" ? failedWords(t.text) : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}) });
   }
 
   // ---------------- the page's calls ----------------
@@ -291,7 +311,7 @@ export class NotesPortal {
    *  the page shows where the notes would go now. */
   private async turnOn(b: any): Promise<Reply> {
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
     if (!r.ok) return this.failed(r);
     if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
@@ -311,10 +331,10 @@ export class NotesPortal {
   private async device(b: any): Promise<Reply> {
     if (typeof b.remove === "string") {
       if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This device is not in the list any more.");
-      const r = await this.o.exclusive(() => this.once({ do: "remove", id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
+      const r = await this.o.exclusive(() => this.once({ do: "remove", authors: this.main.authors, id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
     }
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
     if (!r.ok) return this.failed(r);
     this.s.name = name; this.save(); return this.ok();
   }

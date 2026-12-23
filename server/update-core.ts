@@ -15,7 +15,7 @@ import { APAD_DIR, kind, MANIFEST_NAME, programFiles, where } from "./layout";
 import { manifest } from "./copy";
 import { spawnDetached, WIN } from "./os";
 import { leavesFolder, inside, key, real } from "./paths";
-import { repoGuardSync } from "./gitsafe";
+import { inFolder, repoGuardSync } from "./gitsafe";
 import { fromError, noteFault, plainFault } from "./faults";
 import type { Journal } from "../tools/swap";
 import { limit, testSwitch } from "./testswitch";
@@ -53,9 +53,9 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
   if (inside(r, d) || inside(d, r)) return "Choose an APAD folder outside this one.";
   if (existsSync(join(src, ".git"))) {
     if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version of that folder is tested.";
-    const guard = repoGuardSync(src); // R10-11: that folder's own git settings name no program that runs here
-    const g = (...a: string[]) => { const x = Bun.spawnSync(["git", ...guard, "-C", src, ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.stdout.toString().trim(); };
-    if (g("status", "--porcelain", "--untracked-files=normal")) return "That development folder has changes that are not committed. Commit them and run the tests there, then try again.";
+    const guard = repoGuardSync(src, undefined, undefined, "outside"); // R10-11: that folder's own git settings name no program that runs here
+    const g = (...a: string[]) => { const x = Bun.spawnSync(inFolder("git", guard, src, a), { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.stdout.toString().trim(); };
+    if (g("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")) return "That development folder has changes that are not committed. Commit them and run the tests there, then try again.";
     let green = ""; try { green = readFileSync(resolve(src, g("rev-parse", "--git-dir"), "apad-green"), "utf8").trim(); } catch {}
     if (!green || green !== g("rev-parse", "HEAD^{tree}")) return "That version has not passed the tests yet. Run the tests in that development folder, then try again.";
   }

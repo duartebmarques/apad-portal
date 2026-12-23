@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { literalPaths, repoGuard } from "./gitsafe";
+import { inFolder, literalPaths, repoGuard } from "./gitsafe";
 import { APAD_DIR } from "./layout";
 import { replaceFile } from "./os";
 import { inside, leavesFolder, real, samePath } from "./paths";
@@ -164,7 +164,7 @@ export async function syncProjects(ptrs: ProjectPointers[]): Promise<{ project: 
 export const EXCLUDE_HEAD = "# APAD (D104): agent types generated from the playbook on this computer; APAD keeps the lines below";
 const ownLine = /^\/\.claude\/agents\/[a-z][a-z0-9-]{0,39}\.md$/;
 async function gitIn(dir: string, ...a: string[]) {
-  const p = Bun.spawn(["git", ...(await repoGuard(dir)), "-C", dir, ...a], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...literalPaths(a) } } as any);
+  const p = Bun.spawn(inFolder("git", await repoGuard(dir, undefined, undefined, undefined, a), dir, a), { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...literalPaths(a) } } as any);
   const [out] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
   return { code: p.exitCode ?? 1, out };
 }

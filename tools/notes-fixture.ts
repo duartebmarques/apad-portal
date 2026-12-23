@@ -35,7 +35,8 @@ export function notesFixture(base: string) {
     for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "PLAYBOOK_FAULT_DIR", "APAD_PLAYBOOK_DIR"]) delete env[k];
     const d: Dev = { name, root, machine, cfg, state, store: join(personal, "notes"), s: null as any,
       call: async (route, body) => { const r = await fetch(`${d.s.base}/api/notes${route ? `/${route}` : ""}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body === undefined ? {} : { body: J(body) }), signal: AbortSignal.timeout(CAP_MS) }), t = await r.text(); answers.push(t); return { status: r.status, j: JSON.parse(t) }; },
-      start: async (extra = {}) => { d.s = await startTestServer({ config: cfg, state, env: { ...env, ...extra }, onProc: (p) => procs.push(p) }); },
+      // git's trace as it is set now, not as it was when the device was made: gitTrace() (tools/git-trace.ts) sees the servers started after it
+      start: async (extra = {}) => { const trace = Object.fromEntries(["GIT_TRACE2_EVENT", "GIT_TRACE2_REDACT"].map((k) => [k, process.env[k]])); d.s = await startTestServer({ config: cfg, state, env: { ...env, ...trace, ...extra }, onProc: (p) => procs.push(p) }); },
       stop: async () => { d.s.proc.kill("SIGTERM"); await d.s.proc.exited; } };
     return d;
   }

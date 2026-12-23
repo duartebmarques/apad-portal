@@ -8,7 +8,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
-import { repoGuard } from "./gitsafe";
+import { inFolder, repoGuard } from "./gitsafe";
 
 export interface Project {
   name: string; path: string; root: string;
@@ -18,6 +18,29 @@ export interface Project {
 }
 
 const DIRTY_TTL = 30_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
+/** Never looks into a repository inside the project (a submodule): git would start there by its settings (gitsafe). */
+/** The mark for changes: a submodule at another version than recorded counts (git reads that without starting in it), unless
+ *  the project ignores it (stillCounts); what is changed inside one does not, as git would have to go in for it. */
+export const STATUS = ["status", "--porcelain=v2", "-z", "--ignore-submodules=dirty"];
+type Run = (cmd: string[]) => Promise<string | null>;
+/** Does an answer of STATUS hold a change that a plain `git status` would show? The option outranks a project's own
+ *  `submodule.<name>.ignore = all`, so for a submodule that only differs from what is staged the value is taken as git takes
+ *  it (2.55, submodule.c and submodule-config.c): the path gives the name in .gitmodules (the file, else the staged one,
+ *  else the last commit's); then git's settings for that name, the last one said, over .gitmodules, over
+ *  diff.ignoreSubmodules. A staged version always counts, as for git. What cannot be read counts as changed. `ask`: a git
+ *  call in the folder, its answer one character per byte, so a name of any bytes is compared as it is; null = failed. */
+export async function stillCounts(out: string, ask: Run): Promise<boolean> {
+  const moved: string[] = [];
+  for (const e of out.split("\0").filter(Boolean)) { const m = e.match(/^1 \.[MD] S\S* \d+ 160000 (?:160000|000000) \S+ \S+ ([^]+)$/); if (!m) return true; moved.push(m[1]); }
+  if (!moved.length) return false;
+  const pairs = (o: string | null) => o?.split("\0").filter(Boolean).map((r) => { const i = r.indexOf("\n"); return i < 0 ? [r, ""] : [r.slice(0, i), r.slice(i + 1)]; }) ?? null;
+  const up = await ask(["rev-parse", "--show-cdup"]), all = pairs(await ask(["config", "--list", "-z"])); if (up === null || !all) return true;
+  const list = ["config", "--no-includes", "-z", "--list"], own = pairs(await ask([...list, "--file", `${up.replace(/\r?\n$/, "")}.gitmodules`]) ?? await ask([...list, "--blob", ":.gitmodules"]) ?? await ask([...list, "--blob", "HEAD:.gitmodules"])) ?? [];
+  const name = new Map<string, string>(), ignore = new Map<string, string>(); let rest = "";
+  for (const [k, v] of own) { const m = k.match(/^submodule\.([^]*)\.(path|ignore)$/); if (m && !/(^|[\\/])\.\.([\\/]|$)/.test(m[1])) { if (m[2] === "path") name.set(v, m[1]); else if (/^(untracked|dirty|all|none)$/.test(v)) ignore.set(m[1], v); } }
+  for (const [k, v] of all) { const m = k.match(/^submodule\.([^]*)\.ignore$/); if (m) ignore.set(m[1], v); else if (k === "diff.ignoresubmodules") rest = v; }
+  return moved.some((p) => (ignore.get(name.get(p) ?? "\0") ?? rest) !== "all");
+}
 
 export class Projects {
   private dirty = new Map<string, { value: boolean | null; at: number }>();
@@ -116,13 +139,16 @@ export class Projects {
 
   private async status(p: string): Promise<boolean | null> {
     try {
-      const proc = Bun.spawn(["git", "--no-optional-locks", ...(await repoGuard(p)), "-C", p, "status", "--porcelain"], { // R10-11: no program named by the folder's own git settings
-        stdout: "pipe", stderr: "ignore", stdin: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, windowsHide: true } as any);
-      const t = setTimeout(() => proc.kill("SIGKILL"), maxTime(GIT_TIMEOUT));
-      const out = await new Response(proc.stdout).text();
-      const code = await proc.exited;
-      clearTimeout(t);
-      return code === 0 ? out.trim().length > 0 : null;
+      const guard = await repoGuard(p, undefined, undefined, undefined, STATUS), ask: Run = async (cmd) => {
+        const proc = Bun.spawn(inFolder("git", guard, p, cmd), { // R10-11: no program named by the folder's own git settings
+          stdout: "pipe", stderr: "ignore", stdin: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, windowsHide: true } as any);
+        const t = setTimeout(() => proc.kill("SIGKILL"), maxTime(GIT_TIMEOUT));
+        const out = Buffer.from(await new Response(proc.stdout).arrayBuffer()).toString("latin1");
+        const code = await proc.exited;
+        clearTimeout(t);
+        return code === 0 ? out : null;
+      };
+      const out = await ask(STATUS); return out === null ? null : await stillCounts(out, ask);
     } catch { return null; }
   }
 

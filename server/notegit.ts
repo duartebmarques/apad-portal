@@ -2,7 +2,7 @@
 // hooks, a file name never read as a pattern (gitsafe.literalPaths), the token only as a github.com header in this one
 // process's environment (gitEnv), never in argv or a repository's config; every call has an end. Same code on Linux and Windows.
 import { gitEnv, SAFE_GIT } from "./integrate";
-import { literalPaths } from "./gitsafe";
+import { literalPaths, mayRun } from "./gitsafe";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -10,15 +10,16 @@ import { alive, bornMark, killChild, runQuiet, stillRuns, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
-export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard) */ pre?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
-export interface G { code: number; out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
+export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard, for calls that stay out of a repository inside it: gitsafe.mayRun) */ pre?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
+export interface G { code: number; /* a local git that was ended (a signal, the time limit) has 128, git's own number for a failure: 1 is an answer of several commands */ out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
 /** Every git call has an end. Local calls: LOCAL_MAX_MS. Network calls (ls-remote, fetch, push, clone; any transport,
  *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
  *  none for the stall limit (NET_STALL_S, the test switch APAD_TEST_NOTES_STALL_S), and at NET_MAX_MS in any case; http and
  *  ssh also end a dead connection themselves after that long (http.lowSpeedTime, ssh keep-alive), in their own words. */
 export const NET_STALL_S = 60, NET_MAX_MS = 30 * 60_000, LOCAL_MAX_MS = 120_000;
 const stallS = () => Number(testSwitch("APAD_TEST_NOTES_STALL_S")) || NET_STALL_S;
-function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string> }, net: boolean) {
+function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string>; files?: boolean }, net: boolean) {
+  if (c.pre) mayRun(null, args, o.files);
   const env = gitEnv(o.token);
   if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=${Math.ceil(NET_STALL_S / 15)}`;
   Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...literalPaths(args), ...(o.env ?? {}) });
@@ -28,12 +29,12 @@ function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; en
 }
 const silentWhy = (cmd: string, code: number, s: number, signal?: string | null) => signal ? `git ${cmd} was ended by ${signal} after ${s} s`
   : `git ${cmd} ended with code ${code}${code > 255 || code < 0 ? ` (0x${(code >>> 0).toString(16)})` : ""} after ${s} s without saying why`;
-export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string> } = {}): G {
+export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string>; /** every name given is a file's */ files?: boolean } = {}): G {
   const { argv, env } = gitArgv(c, cwd, args, o, false), t0 = Date.now();
   try {
     const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: limit(LOCAL_MAX_MS), windowsHide: true } as any) as any;
-    const code = r.exitCode ?? 1, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
-    if (r.exitCode === null || r.exitedDueToTimeout) c.ended?.();
+    const cut = r.exitCode === null || !!r.exitedDueToTimeout || !!r.signalCode, code = cut ? 128 : r.exitCode, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
+    if (cut) c.ended?.();
     const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= LOCAL_MAX_MS) ? `git ${args[0]} did not finish within ${LOCAL_MAX_MS / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
     return { code, out: r.stdout.toString(), err, why, raw: r.stdout };
   } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
