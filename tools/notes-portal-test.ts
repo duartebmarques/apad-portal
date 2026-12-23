@@ -252,7 +252,7 @@ try {
       === J(["synced ann--x true", "synced ann--old true", "out ann--x false", "out ann--no false", "cannot ann--no false", "cannot  false", null, "synced ann--x true", "synced ann--first true"]); })());
   }
   if (PART === "work" || PART === "ends") {
-  const trace = PART === "work" ? gitTrace(join(base, "git-trace")) : null; // the arguments of every git: of both servers, and of the portals here
+  const trace = PART === "work" ? gitTrace(join(base, "git-trace")) : null; // the arguments of every git: of both servers, which start after this, and of the portals here
   await ready();
   await desk.stop(); await pocket.stop();
   // ---- a round at work: the server goes on, and a stop ends it at once ----
@@ -268,7 +268,7 @@ try {
     writeFileSync(held + ".open", ""); holding = false; const q3 = await q.call("project", { project: web, sync: true }); const on = await until(() => there("ann--website", "next.md") === "never sent"); await q.round();
     check("what an ended round left is taken up once it is started again", q3.status === 200 && on && one("website").state === "synced", J(one("website")));
     await q.stop(); const argvs = trace!.end(), all = [...answers, read(join(desk.store, "portal.json")), read(join(base, "third", "portal.json")), J(q.state()), desk.s.log(), pocket.s.log(), ...[web, web2, web3].map((p) => read(join(notesOf(p), ".git", "config"))), ...["Desk", "Pocket"].map((n) => read(join(base, n, "personal", "notes", "main", ".git", "config")))];
-    check("the token is in no program's arguments, no answer, no kept answer, no log and no repository's settings", argvs.seen && argvs.of("push") > 0 && argvs.of("fetch") > 0 && [TOKEN, Buffer.from(`x-access-token:${TOKEN}`).toString("base64")].every((x) => !argvs.has(x) && all.every((t) => !t.includes(x))), `${argvs.seen} ${argvs.starts} ${argvs.of("push")} ${argvs.has(TOKEN)} ${all.findIndex((t) => t.includes(TOKEN))}`);
+    check("the token is in no program's arguments, no answer, no kept answer, no log and no repository's settings", argvs.seen && [desk, pocket].every((d) => argvs.at(d.store) > 0) && argvs.of("push") > 0 && argvs.of("fetch") > 0 && [TOKEN, Buffer.from(`x-access-token:${TOKEN}`).toString("base64")].every((x) => !argvs.has(x) && all.every((t) => !t.includes(x))), `${argvs.seen} ${argvs.starts} of the servers ${[desk, pocket].map((d) => argvs.at(d.store))} ${argvs.of("push")} ${argvs.has(TOKEN)} ${all.findIndex((t) => t.includes(TOKEN))}`);
     } else {
     await q.call("project", { project: web, sync: true }); await q.round(); writeFileSync(held + ".open", "");
     // ---- a stop, off and the server's end stop the work on a note changed on both ----
