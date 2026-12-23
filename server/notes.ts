@@ -198,18 +198,18 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
     const there = rev(MAIN), mine = rev("refs/heads/main");
     // registrations recorded here and never sent (a refused push, also an older APAD's): written again on GitHub's version
     const kept: Record<string, string> = {}; let base = "";
-    if (there && mine && g("merge-base", "--is-ancestor", mine, there).code !== 0) {
+    if (there && mine && mine !== there && g("merge-base", "--is-ancestor", mine, there).code !== 0) {
       base = g("merge-base", mine, there).out.trim();
       for (const p of g(...(base ? ["diff", "--name-only", "-z", "--diff-filter=AM", base, mine] : ["ls-tree", "-r", "--name-only", "-z", mine])).out.split("\0")) if (/^projects\/[^/]+\.json$/.test(p) || p === deviceFile(deviceId())) kept[p] = g("show", `${mine}:${p}`).out;
     }
     g("symbolic-ref", "HEAD", "refs/heads/main");
     if (there) { const r = g("reset", "-q", "--hard", MAIN); if (r.code !== 0) return { ok: false, why: r.why }; }
-    const put = (files: Record<string, string | null>) => {
+    const names = new Set<string>(), put = (files: Record<string, string | null>) => {
       for (const [rel, text] of Object.entries(files)) {
         const p = join(reg, ...rel.split("/"));
-        if (text === null) { rmSync(p, { force: true }); g("rm", "-q", "--cached", "--ignore-unmatch", "--", rel); continue; }
+        if (text === null) { names.delete(rel); rmSync(p, { force: true }); g("rm", "-q", "--cached", "--ignore-unmatch", "--", rel); continue; }
         mkdirSync(dirname(p), { recursive: true }); if (!existsSync(p) || read(p) !== text) writeFileSync(p, text);
-        g("add", "--", rel);
+        names.add(rel);
       }
     };
     put(Object.fromEntries(Object.entries(kept).flatMap(([rel, t]): [string, string | null][] => { const now = read(join(reg, ...rel.split("/"))); 
@@ -218,6 +218,8 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
       return [[rel, addressesOf(t).every((x) => addressesOf(now).includes(x)) && now ? now : projectEntry([...addressesOf(now), ...addressesOf(t)])]]; })));
     const r = o.register?.(reg);
     put({ [MARKER]: JSON.stringify({ apad_private_notes: 1, repo_id: repo.id }) + "\n", ...(r?.files ?? {}) });
+    // all in one call, also those whose text was there already: a run that was cut off may have written one and not taken it in
+    { const ad = runGit(c, reg, ["update-index", "--add", "-z", "--stdin"], { input: [...names].join("\0") + "\0" }); if (ad.code !== 0) return { ok: false, why: ad.why }; }
     if (g("diff", "--cached", "--quiet").code !== 0) {
       const cm = runGit(c, reg, ["commit", "-q", "-m", r?.message ?? "notes: marker"], { env: o.device ? author(o.device) : author(me(c).name, me(c).email) });
       if (cm.code !== 0) return { ok: false, why: cm.why };

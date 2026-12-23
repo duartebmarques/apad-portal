@@ -207,7 +207,7 @@ export class NotesPortal {
   private look(only?: Listed, round?: { w: Worker; done?: Set<string>; main?: boolean }): Promise<void> {
     const go = async () => {
       const done = round?.done, main = !done || !!round?.main, list = only ? [only] : this.o.projects().filter((p) => !done?.has(p.path)); if (done && !main && !list.length) return;
-      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on, main };
+      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on, main, authors: this.main.authors };
       let r = round ? await round.w.ask(j) : await this.once(j); if (r.ended && round && this.s.on) r = await this.once(j); // the round's worker is gone, and no turning off ended it
       if (!r.facts) return;
       this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.seenRepo = r.repo; }
@@ -237,7 +237,7 @@ export class NotesPortal {
       // too, so that another APAD folder of this computer, or a changed address, does not undo it
       for (const p of this.o.projects()) { const f = this.facts[p.path]; if (this.judged(p)?.state !== "out" || f.off || f.attached || !f.has || this.answering.has(p.path)) continue; await inFolder(p.path, { do: "stop", path: p.path }); if (!live()) return; }
       const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
-      const open = await this.o.exclusive(() => w.ask({ do: "open", name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
+      const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
@@ -301,7 +301,7 @@ export class NotesPortal {
    *  the page shows where the notes would go now. */
   private async turnOn(b: any): Promise<Reply> {
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
     if (!r.ok) return this.failed(r);
     if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
@@ -321,10 +321,10 @@ export class NotesPortal {
   private async device(b: any): Promise<Reply> {
     if (typeof b.remove === "string") {
       if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This device is not in the list any more.");
-      const r = await this.o.exclusive(() => this.once({ do: "remove", id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
+      const r = await this.o.exclusive(() => this.once({ do: "remove", authors: this.main.authors, id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
     }
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
     if (!r.ok) return this.failed(r);
     this.s.name = name; this.save(); return this.ok();
   }

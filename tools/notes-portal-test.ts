@@ -288,7 +288,7 @@ try {
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {
     /** what a round may start: per project where nothing changed, where one note changed here, where one is received; and once per round */
-    const MOST = { same: 22, changed: 30, received: 32, round: 17 };
+    const MOST = { same: 19, changed: 27, received: 30, round: 15 };
     let n = 0; const at = join(base, "Starts"), make = (i: number) => { const p = project(at, `p${i}`, `https://github.com/ann/p${i}.git`); put(notesOf(p), { "a.md": "a\n", "b.md": "b\n", "sub/c.md": "c\n" }); return { path: p, name: `p${i}` }; }, of = [make(1)];
     const far = project(join(base, "Far"), "p1", "https://github.com/ann/p1.git"), q = other("starts", undefined, true, undefined, of), away = other("away", undefined, true, undefined, [{ path: far, name: "p1" }]);
     /** the page's figures as they are after a round, and as a portal that knows nothing yet reads them */
@@ -331,6 +331,24 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       check("a stop while the round's first look runs: the project is stopped and marked, nothing of it is sent, the others sync", n1.status === 200 && st1 === "out" && m1 === "1" && k1 === "not after the stop" && s.state().projects.filter((p) => p.state === "synced").length === 2 && !!s.state().last, J([n1.status, st1, m1, k1, s.state().projects.map((p) => p.state)]));
       await s.call("project", { project: p1, sync: true }); await s.round(); put(M, { "a.md": "off while looking\n" }); const h2 = heldAt(); await until(did); const pid = Number(read(DID)), off = await s.call("on", { on: false }); await h2; const gone = await until(() => !alive(pid)); gits.end(); rmSync(hold, { force: true });
       check("turned off while the round's first look runs: that ends at once, with its git, and nothing is sent", off.status === 200 && !s.state().on && !s.state().running && gone && there("ann--p1", "a.md") === "looked at", J([off.status, gone, there("ann--p1", "a.md")])); await s.stop();
+    }
+    { // what is known of a branch is kept by its commit; the devices' names are not
+      const far1 = "the notes of p1", at1 = join(base, "Starts"), id2 = D.deviceId("raw-slate"), logs = async () => (await starts()).filter((l) => l.startsWith("log ")).length, others = () => row({ j: q.state() }, "p1")?.others as string[], names = () => q.state().devices.map((d) => d.name).sort().join(), before = others(), saw: any[] = [];
+      /** the second device: the same folder as the received note's, on another computer */
+      const as2 = async <T>(f: () => Promise<T>) => { process.env.APAD_TEST_MACHINE = "raw-slate"; try { return await f(); } finally { process.env.APAD_TEST_MACHINE = desk.machine; } }, slate = other("slate", undefined, true, undefined, [{ path: far, name: "p1" }]);
+      await q.round(); await q.round(); await as2(async () => { await slate.call("on", { on: true, name: "Slate" }); await slate.round(); put(notesOf(far), { "slate.md": `${far1}\n` }); await slate.round(); }); const l1 = await logs(); saw.push(l1, others(), names());
+      saw.push(await logs()); // nothing moved: no branch is read again
+      // a version recorded under a name only, one no device has yet; then the device takes that name and no branch moves
+      { const w = join(base, "by-name"); Bun.spawnSync(["git", "clone", "-q", "-b", "p/ann--p2", NB, w], { windowsHide: true } as any); G(w, "commit", "-q", "--allow-empty", "--author=Ledger <apad-notes@invalid>", "-m", "x"); G(w, "push", "-q", "origin", "HEAD:p/ann--p2"); }
+      await logs(); const p2 = () => row({ j: q.state() }, "p2")?.others as string[], unknown = p2(); await logs(); await as2(() => slate.call("device", { name: "Ledger" })); const l3 = await logs(); saw.push(unknown, l3, p2(), names());
+      check("a note from a new device shows in the next round, and so does a renamed device, also for notes recorded under its name alone; a branch that did not move is not read again", J(before) === "[]" && J(saw) === J([1, [id2], "Desk,Slate", 0, [], 0, [id2], "Desk,Ledger"]) && read(join(at1, "p1", "agent", "private", "slate.md")) === `${far1}\n`, J([before, saw]));
+    }
+    { // `main`: a file a run that was cut off had written, and a git that cannot take the files in
+      const store = join(base, "starts"), on = (id: string) => G(NB, "show", `main:projects/${id}.json`).out, c = { apad: base, store, token: TOKEN, gh: null }, round = (id: string, git?: string[]) => N.openRound({ ...c, git }, { name: "Desk", projects: [{ id, address: id.replace("--", "/"), fixed: false }] }), t0 = G(NB, "rev-parse", "main").out;
+      put(join(store, "main"), { "projects/ann--left.json": N.projectEntry(["ann/left"]) }); const r1 = await round("ann--left"), left = on("ann--left"), t1 = G(NB, "rev-parse", "main").out;
+      const bad = join(base, "git-no-add.ts"); writeFileSync(bad, `const a = process.argv.slice(2); if (a.includes("update-index")) { console.error("fatal: not now"); process.exit(128); }\nconst r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }); process.exit(r.exitCode ?? 1);`);
+      const r2 = await round("ann--later", [process.execPath, bad]), t2 = G(NB, "rev-parse", "main").out, r3 = await round("ann--later");
+      check("`main`: an entry a run that was cut off had written and not recorded is sent by the next one; a git that cannot take the entries in is told as not sent, and the next round sends them", r1.ok && r1.sent && t1 !== t0 && left.includes("ann/left") && r2.ok && !r2.sent && t2 === t1 && r3.ok && r3.sent && on("ann--later").includes("ann/later"), J([r1, left, r2, t1 === t2, r3]));
     }
     (Bun as any).spawn = spawn;
   }
