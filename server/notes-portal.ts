@@ -61,7 +61,7 @@ export function troubleWords(t: Trouble, o: { repo: string; machine: string }): 
     offline: "GitHub cannot be reached.", public: `Syncing is stopped: your notes repository ${o.repo} is public now.`, right: `This GitHub sign-in may not write to ${o.repo}.`,
     signin: /^no GitHub sign-in/i.test(t.text) ? `APAD has no GitHub sign-in on ${o.machine}.` : "GitHub did not accept the sign-in.", gone: `The repository ${o.repo} was renamed or deleted.`, taken: `${o.repo} holds something else than your notes.`,
     git: t.text === "missing" ? `There is no git on ${o.machine}.` : t.text === "old" ? `The git on ${o.machine} is too old for private notes.` : `Git could not do its work on ${o.machine}: ${t.text}` }[t.kind];
-  return { kind: t.kind, text };
+  return { kind: t.kind, text, ...(t.kind === "account" ? { account: t.text } : {}) };
 }
 
 export interface Listed { path: string; name: string }
@@ -284,13 +284,22 @@ export class NotesPortal {
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }
   private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this machine a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
+  /** `account`: the one the page named ("" = it could name none). Signed in as another one, nothing is made or sent, and
+   *  the page shows where the notes would go now. */
   private async turnOn(b: any): Promise<Reply> {
     const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true })); this.take(r);
+    const r = await this.o.exclusive(() => this.once({ do: "name", name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
+    if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
     if (!r.ok) return this.failed(r);
     if (!sameRepo(this.s.repo, r.repo)) { this.s.results = {}; for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes") delete this.s.projects[id]; } // another account: what was sent, and an earlier version's yeses, were for the other one; what the user stopped stays stopped
     Object.assign(this.s, { on: true, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.seenRepo = r.repo; this.trouble = null; this.save();
     void this.round(); return this.ok();
+  }
+  private async otherAccount(login: string): Promise<Reply> {
+    if (this.s.on && ownerOf(this.s.repo!).toLowerCase() === login.toLowerCase()) { this.trouble = null; void this.round(); } // back with the account private notes are on for
+    else if (this.s.on) this.trouble = { kind: "account", text: login };
+    else { this.seenAccount = login; this.seenRepo = null; await this.look(); }
+    this.changed(); return no(409, `APAD is signed in to GitHub as ${login} now. Read once more where the notes go.`, { account: login });
   }
   private async turnOff(): Promise<Reply> { this.s.on = false; this.save(); await this.endRound(); return this.ok(); }
   /** End the round at work, and a folder that is being set up, now. Every step of the engine leaves files or commits, so the next one goes on from there. */

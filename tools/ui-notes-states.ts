@@ -12,16 +12,18 @@ const waits = (name: string, o: NotesState = {}) => project(name, { state: "wait
 const SYNCED = [project("apad", { notes: 6 }), project("data-tools", { notes: 3, sent: iso(2 * D) })];
 const OUT = [project("notes-app", { group: "out", state: "out", notes: 1, sent: null, received: null })];
 const base: NotesState = { available: true, on: true, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), trouble: null, projects: [...SYNCED, ...OUT] };
-const off: NotesState = { ...base, on: false, me: { ...base.me, name: "" }, devices: [], last: null, projects: [] };
+const off: NotesState = { ...base, on: false, repo: null, me: { ...base.me, name: "" }, devices: [], last: null, projects: [] };
 const trouble = (kind: string, text: string): NotesState => ({ ...base, trouble: { kind, text } });
+/** private notes are on for ann, and `login` is signed in */
+export const otherAccount = (login: string): NotesState => ({ ...base, trouble: { kind: "account", text: `APAD is signed in to GitHub as ${login} now, but private notes are on for ann/apad-private-notes. Nothing is sent or received until you turn them on for ${login}, or sign in with the earlier account again.`, account: login } });
 export const STATES = {
   unavailable: { ...off, available: false },
-  off, nosignin: { ...off, signin: "none", account: null, repo: null },
+  off, nosignin: { ...off, signin: "none", account: null },
   offagain: { ...base, on: false },
   on: base,
   empty: { ...base, projects: [], devices: [DESK] },
   waiting: { ...base, projects: [waits("website", { others: [POCKET.id], sent: null, received: null }), ...SYNCED, ...OUT] },
-  account: trouble("account", "APAD is signed in to GitHub as bea now, but private notes are on for ann/apad-private-notes. Nothing is sent or received until you turn them on for bea, or sign in with the earlier account again."),
+  account: otherAccount("bea"),
   offline: { ...trouble("offline", "GitHub cannot be reached."), projects: [waits("apad", { notes: 6 }), ...SYNCED.slice(1)] },
   public: trouble("public", "Syncing is stopped: your notes repository ann/apad-private-notes is public now."),
   right: trouble("right", "This GitHub sign-in may not write to ann/apad-private-notes."),

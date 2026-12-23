@@ -13,7 +13,7 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { LONG, stage, STATES, unstage, VERSIONS, type NotesState } from "./ui-notes-states";
+import { LONG, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -266,36 +266,36 @@ async function notesTour(p: Page) {
     await pg.ev(closeAll); await pg.ev(stage(st, o)); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await menuAt("notes")(pg);
     for (const k of press) { await pg.waitFor(`${byKey(k)}`); await pg.ev(`(()=>{${byKey(k)}.click();return 1})()`); await still(pg); }
   };
-  const W = "/sample/website", cmp = `cmp:${W}:next-steps.md`, menu = "APAD menu → Private notes";
+  const W = "/sample/website", menu = "APAD menu → Private notes";
   const shots: [string, string, (pg: Page) => Promise<void>][] = [
     ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
     ["nosignin", "off, with no GitHub sign-in on this machine: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
     ["turnon", "turning on: what happens, the name of this machine (filled in), Turn on", at(STATES.off, ["on"])],
-    ["clash", "turning on with a name another device has: the reason, It is the same machine, or another name", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, body: { error: "Pocket is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
-    ["offagain", "turned off after use: which projects sync again when it is turned on", at(STATES.offagain)],
-    ["on", "on: two projects sync, one is left out", at(STATES.on)],
-    ["on-open", "a syncing project opened: when it was sent and received, Stop syncing", at(STATES.on, ["row:/sample/apad"])],
+    ["clash", "turning on with a name another device has: the reason, It is the same machine, or another name", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["offagain", "turned off after use", at(STATES.offagain)],
+    ["turnon-again", "turning on again: also which project stays stopped", at(STATES.offagain, ["on"])],
+    ["on", "on: one line says that the notes are safe; the list of projects is folded", at(STATES.on)],
+    ["syncing", "a sync is at work", at({ ...STATES.on, running: true })],
+    ["on-list", "the list of projects opened: two sync, one is stopped", at(STATES.on, ["list"])],
+    ["on-open", "a syncing project opened: when it was sent and received, Stop syncing", at(STATES.on, ["list", "row:/sample/apad"])],
+    ["out-open", "a stopped project opened: Sync again", at(STATES.on, ["list", "row:/sample/notes-app"])],
     ["empty", "on, no project has notes yet", at(STATES.empty)],
-    ["ask", "a project waits for the user's answer", at(STATES.ask)],
-    ["consent", "Read and answer: what would be sent, from which machine, to where; Yes or Leave it out", at(STATES.ask, [`ask:${W}`])],
-    ["out-open", "a project left out, opened: Sync these notes", at(STATES.on, ["row:/sample/notes-app"])],
-    ["out-again", "Sync these notes of a project left out: the same question again, with Cancel", at(STATES.on, ["row:/sample/notes-app", "again:/sample/notes-app"])],
-    ["moved", "a project's address changed: are these still the same notes?", at(STATES.moved)],
-    ["choose", "the same note changed on two devices: the project needs a choice", at(STATES.choose)],
-    ["compare", "both versions of the note side by side (a phone: one below the other), the lines that differ marked; keep one or both", at(STATES.choose, [cmp])],
-    ["compare-deleted", "a note deleted on one device and changed on the other: Keep the note or Delete it", at(STATES.choose, [cmp], { versions: VERSIONS.deleted })],
-    ["compare-binary", "a note that is not text: size and date instead of the text", at(STATES.choose, [cmp], { versions: VERSIONS.binary })],
-    ["compare-again", "a choice taken back: both versions once more, the note stays as it is until the new choice", at(STATES.choose, [cmp], { versions: VERSIONS.again })],
-    ["compare-error", "the two versions cannot be loaded: why, and Try again", at(STATES.choose, [cmp], { on: { versions: { status: 502, body: { error: "GitHub did not answer." } } } })],
-    ["undo", "after a choice, the project opened: the last choice and Undo", at(STATES.undo, [`row:${W}`])],
+    ["waiting", "a change waits to be sent, the list opened", at(STATES.waiting, ["list"])],
+    ["account", "signed in to GitHub as another account: nothing is sent; what turning on for it means, or the way to Sign-in & secrets", at(STATES.account)],
+    ["account-clash", "turning on for the other account, where another device has this machine's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
     ["offline", "GitHub cannot be reached: the notes are safe, Try again", at(STATES.offline)],
     ["public", "the repository is public: everything stopped, what to do", at(STATES.public)],
     ["right", "the sign-in may not write to the repository", at(STATES.right)],
+    ["signin", "GitHub did not accept the sign-in", at(STATES.signin)],
     ["gone", "the repository was renamed or deleted", at(STATES.gone)],
+    ["taken", "the repository of that name holds something else", at(STATES.taken)],
     ["git", "the git on this machine is too old", at(STATES.git)],
-    ["left", "a note not sent because a line looks like a password, and a project that cannot sync with its reason", at(STATES.left, [`row:${W}`])],
-    ["many", "14 projects, two with a very long name, with a search field", at(STATES.many)],
-    ["many-consent", "the question for the project with a very long name", at(STATES.many, [`ask:/sample/${LONG}`])],
+    ["left", "two files are not sent: the line says so, the list is folded", at(STATES.left)],
+    ["left-open", "the project opened: one folded line per reason (2 files a user can put right, 544 folders that are no notes); a project that cannot sync with its reason", at(STATES.left, ["list", `row:${W}`])],
+    ["left-names", "both reasons opened: at most three names and how many more", at(STATES.left, ["list", `row:${W}`, `left:${W}:secret`, `left:${W}:repository`])],
+    ["many", "14 projects: a summary, no project's name", at(STATES.many)],
+    ["many-list", "the list of 14 projects opened, two with a very long name, with a search field", at(STATES.many, ["list"])],
+    ["many-open", "a project with a very long name opened", at(STATES.many, ["list", `row:/sample/${LONG}`])],
     ["devices", "Your devices opened: Rename on this machine, Remove on the others", at(STATES.on, ["devices"])],
     ["rename", "Rename on this machine; two of the other devices share a name", at(STATES.twins, ["devices", "rename"])],
     ["error", "APAD does not answer while the page loads", async (pg) => { await at(STATES.on)(pg); await pg.ev(`(()=>{window.__notes.fail=true;document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(`!document.getElementById('notes-err').hidden`); }],

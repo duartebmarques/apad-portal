@@ -34,7 +34,9 @@ Role: backend, two commits. Design note: decisions 2 to 4, then 7, and "Step 2",
 Done-when: with private notes on, the first note of a new project is on the second device without a call to `project`; no state holds more than seven `left` entries per project; the whole selftest passes.
 
 ## Step 3: the page shows a state
-Role: frontend. Design note: "The page, word for word" and "Step 3".
+Role: frontend. Design note: "The page, word for word" and "Step 3", without the one-time yes and the menu's "one question"; the state's shape: the step 2 report in the private notes.
+Screens: APAD menu → Private notes (off, turning on, on, empty, waiting, each trouble with the new kind `account`, files not sent, 14 projects, a pair of two versions) and the menu's Private notes line.
+Sizes: desktop and phone, as the tour takes them.
 Done-when: with 14 projects the page shows no question and no project name until the list is opened; a project with 544 files not sent shows one line per reason; selftest, uicheck and the tour pass.
 
 ## Step 4: proof on both systems
@@ -42,3 +44,5 @@ Role: qa. Design note: "Step 4".
 
 Log:
 - design settled: one yes for the install kept as `all` in `portal.json`; a note changed on two devices is kept as two files, GitHub's under its name; the question flows are removed. Branch work/notes-by-itself.
+- step 1 built (53fb6d6): the engine keeps both versions; the choosing, its routes and its test phase are gone. Selftest 1249/1249 on Linux.
+- step 2 built (f070fe8, c61d45d): on covers every project; files not sent come grouped by reason. Another GitHub account is a trouble of its own (`account`): nothing is written to its repository. Selftest 1261/1261 on Linux. Open: Windows, uicheck and the tour (step 3).

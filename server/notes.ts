@@ -63,7 +63,7 @@ export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
 export interface Left { path: string; why: string; kind: LeftKind; line?: number }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
-export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string };
+export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `account`, in the page's words: the one signed in now */ account?: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
  *  state: synced = the same on GitHub · waiting = recorded here, not sent (trouble says why; null = asked not to, or
  *  nothing attached) · held = a file here is in the way of a received one, or
@@ -160,7 +160,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   if (!a) return { ok: false, kind: "none", why: "no GitHub sign-in on this computer" };
   const me = await whoami(a);
   if (!me.ok) return { ok: false, kind: "local", why: me.why, status: me.status };
-  if (c.owner && me.login.toLowerCase() !== c.owner.toLowerCase()) return { ok: false, kind: "account", why: me.login };
+  if (c.owner !== undefined && me.login.toLowerCase() !== c.owner.toLowerCase()) return { ok: false, kind: "account", why: me.login };
   const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false);
   if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
