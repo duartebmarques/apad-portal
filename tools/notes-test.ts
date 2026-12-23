@@ -441,7 +441,7 @@ async function engineChecks(apadDir: string, ownSecret: string) {
     { const r: any = await N.sync(x), l = look(); want("the same files behind it", r.state === "synced" && !r.unsent && tip(id) === t0 && left(r) === "link:sub" && left(l) === "link:sub" && l.notes === 2 && r.notes === 2, r); }
     put(out, { "c.md": `changed\n${KEY}\n`, "new.md": "new\n" }); rmSync(join(out, "in", "d.md")); put(X, { "a.md": "a2\n" });
     { const r: any = await N.sync(x), l = look(); want("other files behind it", r.state === "synced" && left(r) === "link:sub" && left(l) === "link:sub" && there(id, "a.md") === "a2" && sentStays() && !there(id, "sub/new.md"), r); }
-    { const ig = read(join(X, ".gitignore")); put(X, { ".gitignore": `${ig}sub\n` }); const r: any = await N.sync(x); want("on the notes' own list", r.state === "synced" && left(r) === "link:sub" && sentStays(), r); put(X, { ".gitignore": ig }); await N.sync(x); }
+    for (const line of ["sub", "sub/", "sub/*"]) { const ig = read(join(X, ".gitignore")); put(X, { ".gitignore": `${ig}${line}\n` }); const r: any = await N.sync(x); want(`listed as ${line}`, r.state === "synced" && left(r) === "link:sub" && sentStays(), r); put(X, { ".gitignore": ig }); await N.sync(x); }
     { await N.sync(y); put(Y, { "sub/in/d.md": "pocket's\n" }); const r0: any = await N.sync(y), r: any = await N.sync(x); want("a newer version from elsewhere", r0.state === "synced" && r.state === "held" && String(r.held) === "sub" && !existsSync(join(out, "in", "d.md")) && lstatSync(at_).isSymbolicLink() && read(join(out, "c.md")).startsWith("changed\n"), r); put(Y, { "sub/in/d.md": "d\n" }); await N.sync(y); }
     renameSync(out, `${out}-2`); { const r: any = await N.sync(x); want("a link to nowhere", r.state === "synced" && left(r) === "link:sub" && sentStays(), r); }
     unlink(at_); renameSync(`${out}-2`, at_); put(X, { "sub/c.md": "back\n" }); { const r: any = await N.sync(x); want("the folder again", r.state === "synced" && !left(r) && there(id, "sub/c.md") === "back" && there(id, "sub/new.md") === "new" && !there(id, "sub/in/d.md"), r); }
@@ -461,6 +461,23 @@ async function engineChecks(apadDir: string, ownSecret: string) {
       for (const f of readdirSync(X, { encoding: "buffer" }) as any as Buffer[]) if (f.toString() !== ".git") rmSync(Buffer.concat([Buffer.from(`${X}/`), f]) as any, { force: true }); { const r: any = await N.sync(x); want("all gone", r.state === "synced" && r.back === 3 && readFileSync(odd(0xfe), "utf8") === "odd 2\n" && names().length === 2, r); }
       check("a note whose name is not UTF-8 text is left out and named; once recorded by hand, its deletion is sent, by its own name and never as that of a note that is shown the same; it comes back with the others when all were gone", !wrong.length, wrong.join(" || "));
     }
+  }
+  { // which files of a project's own lists are "in a listed folder": git is the judge, for each tracked file by itself
+    const { x, X, id } = two("which"), F = ["sub/keep.md", "sub/x.md", "sub/in/k.md", "sub/in/keep.md", "subway/s.md", "top.md", "deep/sub/d.md"], wrong: string[] = [], out: string[] = [], base0 = Object.fromEntries(F.map((f) => [f, `${f}\n`]));
+    const rows: [string, Record<string, string>][] = [["sub/", { ".gitignore": "sub/\n" }], ["sub/* and a note taken in again", { ".gitignore": "sub/*\n!sub/keep.md\n" }], ["a list inside, and a note taken in again", { "sub/.gitignore": "*\n!keep.md\n" }], ["sub*", { ".gitignore": "sub*\n" }], ["a note taken in again under a listed folder", { ".gitignore": "sub/\n!sub/keep.md\n" }],
+      ["sub/**", { ".gitignore": "sub/**\n" }], ["/sub", { ".gitignore": "/sub\n" }], ["a folder inside", { ".gitignore": "sub/in\n" }], ["a folder inside, from its parent's list", { "sub/.gitignore": "in/\n" }], ["a folder taken in again", { ".gitignore": "sub*\n!sub/\n" }], ["all but some", { ".gitignore": "*\n!*/\n!keep.md\n" }], ["single notes", { ".gitignore": "x.md\n*.md\n" }], ["names with signs", { ".gitignore": "s[tu]b/\n" }], ["a list outside the notes", { ".git/info/exclude": "sub/\n" }]];
+    put(X, { ...base0, ".gitignore": N.IGNORE }); await N.init(x, at(id)); await N.sync(x); rmSync(join(X, ".git", "info", "exclude"), { force: true });
+    const listedOf = (r: any) => r.left.filter((l: any) => l.kind === "listed").map((l: any) => l.path).sort().join();
+    const listed = () => N.lookAt(x, join(base, "which-look.git")).left.filter((l) => l.kind === "listed").map((l) => l.path).sort().join(), refused = () => F.filter((f) => G(X, "add", "--dry-run", "--", f).code !== 0).sort().join();
+    for (const [what, lists] of rows) {
+      put(X, lists); const outside = Object.keys(lists)[0].startsWith(".git/"), says = refused(), want = outside ? "" : says, got = listed(); if (outside && !says) wrong.push(`${what}: git reads no such list`); // D101 (e): only the notes' own lists leave sent notes out
+      const aside = join(base, "which-aside"); renameSync(join(X, "sub"), aside); if (lists["sub/.gitignore"]) mkdirSync(join(X, "sub")), put(X, { "sub/.gitignore": lists["sub/.gitignore"] }); const gone = listed(); rmSync(join(X, "sub"), { recursive: true, force: true }); renameSync(aside, join(X, "sub"));
+      if (got !== want || gone !== want) wrong.push(`${what}: ${got} deleted here: ${gone} git: ${want}`); if (want) out.push(what);
+      for (const f of Object.keys(lists)) rmSync(join(X, f)); put(X, { ".gitignore": N.IGNORE });
+    }
+    put(X, { ".gitignore": "sub/*\n!sub/keep.md\n", "sub/keep.md": "kept and changed\n" }); const r: any = await N.sync(x); if (r.state !== "synced" || there(id, "sub/keep.md") !== "kept and changed" || listedOf(r) !== "sub/in/k.md,sub/in/keep.md") wrong.push(`the note taken in again: ${listedOf(r)} ${s(r)}`);
+    { const old = join(X, ".git", "apad-lists-999999999-ab"); mkdirSync(old); listed(); if (readdirSync(join(X, ".git")).some((n) => n.startsWith("apad-lists"))) wrong.push(`left: ${readdirSync(join(X, ".git"))}`); }
+    check(`sent notes left out because their folder is listed are exactly those git itself refuses to take in, also when the folder is deleted here (${rows.length} lists; one outside the notes leaves none out); a note taken in again is sent`, !wrong.length && out.length === 11, `${out.length} ${wrong.join(" || ")}`);
   }
   { // an ordinary project beside APAD, signed in with the settings' token
     const project = join(base, "engine-website"), token = `${"gh" + "p_"}engine${randomBytes(12).toString("hex")}`, id = "ann--website", M = join(project, "agent", "private");

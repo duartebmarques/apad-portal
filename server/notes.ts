@@ -17,14 +17,14 @@
 // in argv or a repository's config; no prompts, no hooks, windowsHide). Same code on Linux and Windows.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeWith, type Author, type Clash } from "./notes-both";
-import { renameRetry } from "./os";
+import { alive, renameRetry } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
@@ -538,8 +538,10 @@ const linkAbove = (M: string) => { const is = new Map<string, boolean>(), at = (
 /** The folders a file is in, the outermost first. */
 const dirsOf = (rel: string) => rel.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
 const PLAIN_RULES = new Set(IGNORE.split("\n")), PLAIN_DIR = /\.(bundle|png|jpe?g|webp|gif|zip|pyc)$|^__pycache__$/i; // what IGNORE could list of a folder
-/** Which folders of `files` (known to git) the notes' own .gitignore files list; a string = why git could not tell. Git is
- *  asked only when a line APAD did not write, or a folder's name, could list one. A single file that is listed stays a note
+/** Which folders of `files` (known to git) the notes' own .gitignore files list; a string = why git could not tell. A folder
+ *  is listed when git says so of the folder itself: `sub/*` and `!sub/keep.md` list files, not `sub`. Git judges a name as a
+ *  folder's only where one is, so it is asked about empty folders of those names, with the notes' lists, made for the
+ *  question: the answer is the same for a folder that is deleted here. Git is asked only when a line APAD did not write, or a folder's name, could list one. A single file that is listed stays a note
  *  (git's own rule), and so does what a list outside the notes names. A folder that is a file or a link now is none. */
 function listedDirs(m: GitCtx, M: string, files: string[]): Set<string> | string {
   const out = new Set<string>(), no = new Set<string>(), dirs = [...new Set(files.flatMap(dirsOf))].sort().filter((d) => {
@@ -548,9 +550,17 @@ function listedDirs(m: GitCtx, M: string, files: string[]): Set<string> | string
   if (!dirs.length) return out;
   const own = ["", ...dirs].flatMap((d) => read(join(M, ...d.split("/"), ".gitignore")).split(/\r?\n/)).some((l) => l.trim() && !l.startsWith("#") && !PLAIN_RULES.has(l));
   if (!own && !dirs.some((d) => PLAIN_DIR.test(d.slice(d.lastIndexOf("/") + 1)))) return out;
-  const r = runGit(m, M, ["check-ignore", "--no-index", "-v", "-z", "--stdin"], { input: dirs.map((d) => `${d}/\0`).join("") }), v = r.out.split("\0");
-  if (r.code !== 0 && r.code !== 1) return r.why;
-  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3].replace(/\/$/, "")); // the list, its line's number, the line, the folder
+  const GD = join(M, ".git"), copy = /^apad-lists-(\d+)-[0-9a-f]+$/, at = join(GD, `apad-lists-${process.pid}-${randomBytes(4).toString("hex")}`); let r: ReturnType<typeof runGit>;
+  try {
+    for (const n of readdirSync(GD)) { const pid = copy.exec(n)?.[1]; if (pid && !alive(Number(pid))) rmSync(join(GD, n), { recursive: true, force: true }); } // left by a run that was ended
+    for (const d of ["", ...dirs]) {
+      const to = join(at, ...d.split("/")), list = join(M, ...d.split("/"), ".gitignore"); mkdirSync(to, { recursive: true });
+      let is = false; try { is = lstatSync(list).isFile(); } catch {} if (is) writeFileSync(join(to, ".gitignore"), readFileSync(list)); // git reads no list that is a link
+    }
+    r = runGit({ ...m, pre: [...(m.pre ?? []), `--work-tree=${at}`] }, at, ["check-ignore", "--no-index", "-v", "-z", "--stdin"], { input: dirs.map((d) => `${d}\0`).join("") });
+  } catch (e) { return (e as Error).message; } finally { try { rmSync(at, { recursive: true, force: true }); } catch {} }
+  const v = r.out.split("\0"); if (r.code !== 0 && r.code !== 1) return r.why;
+  for (let i = 0; i + 3 < v.length; i += 4) if (/(^|\/)\.gitignore$/.test(v[i]) && !isAbsolute(v[i]) && !v[i + 2].startsWith("!")) out.add(v[i + 3]); // the list, its line's number, the line, the folder
   return out;
 }
 /** The id git gives an object with this content. */
