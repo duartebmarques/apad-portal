@@ -172,7 +172,7 @@ const confirmOf = (page: string, click: string, adv = false) => async (pg: Page)
 // staged in the list's answer (a test run never reaches GitHub)
 async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   const { Artifacts } = await import("../server/artifacts");
-  const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
+  const store = new Artifacts({ on: () => true, apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
   const page = (h: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h}</title><style>body{font:16px system-ui,sans-serif;margin:0;color:#1d2430;background:#f6f4ef}header{background:#1d2430;color:#fff;padding:22px 24px}h1{margin:0;font-size:24px}main{padding:16px 24px;max-width:46em}li{margin:6px 0}</style></head><body><header><h1>${h}</h1></header><main>${body}</main></body></html>\n`;
   const titles = ["Release notes for the team", "Quarterly usage dashboard", "Onboarding checklist for new contributors to the data-tools project and its documentation site", "Sign-up form prototype", "Decision record: storage format", "Weekly status", "Bug triage board", "Design review notes"];
   let first: any = null;

@@ -24,7 +24,7 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 > Repeat `- root:` for every folder that holds projects. Each direct sub-folder is listed as a project.
 > project_git_check blank = yes: when a session starts, APAD compares the project with its git server (reads only; it never changes your files by itself). no = never ask the server.
 > parallel_check blank = yes: APAD warns when another Claude Code session on this computer, or another device through the project's git server, is working on the same project.
-> project_gate: yes = also the projects you already have get guardrails: a commit with a key or password in it is refused, and the main branch takes only code that passed the project's self-test. new = only projects made with APAD, which have them from the start (blank = the same, and APAD offers the others once). no = in no project: APAD switches them off wherever they are on. A project with commit checks of its own is left alone, and each project's dialog switches them off or on.
+> project_gate: yes = also the projects you already have get guardrails: a commit with a key or password in it is refused, and the main branch takes only code that passed the project's self-test. new = only projects made with APAD, which have them from the start (blank = the same, and the start page asks once about the others). no = in no project: APAD switches them off wherever they are on. A project with commit checks of its own is left alone, and each project's dialog switches them off or on.
 
 ## Claude
 - command: claude
@@ -56,5 +56,8 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 - user:
 - token:
 - project_backup:
+- artifact_copies:
 > token blank = use the machine's `gh`/git credentials.
-> project_backup: yes = APAD keeps a private copy of each project that has no git server of its own in your GitHub account, and keeps it current by itself. Blank = no, and APAD offers it once when it finds a GitHub sign-in.
+> project_backup: yes = APAD keeps a private copy of each project that has no git server of its own in your GitHub account, and keeps it current by itself. Blank = no, and the start page asks once.
+> artifact_copies: yes = the pages Claude publishes (artifacts) are also copied to your private repository apad-private-notes on GitHub. no = their copies stay on this computer. Blank = no, and the start page asks once; where such copies were sent before this setting existed, that goes on.
+> Both have their switch in APAD menu → Keep my work safe, as project_gate has.

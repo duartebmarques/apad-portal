@@ -32,7 +32,7 @@ export class GitHubAccount {
   private met = { cli: "", until: 0 }; private retry: Timer | undefined;
   /** `cli`: the plain sign-in, not compared yet, or null. `before`: accounts that hold copies made before the account was noted.
    *  `told`: something to say, or another sign-in counts now. */
-  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; again?: number }) {}
+  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; /** it became known whose the saved token is */ named?: () => void; again?: number }) {}
   private keep(k: Kept) { try { writeAtomic(join(this.o.state, "github-account.json"), JSON.stringify(k) + "\n"); } catch (e) { console.error(`apad: could not note which GitHub account is used: ${(e as Error).message}`); } }
   /** The account is this one now, with this sign-in of the CLI's; what was asked about another one counts no more, so that one is
    *  asked about again when it comes back. */
@@ -61,7 +61,15 @@ export class GitHubAccount {
     })().finally(() => { this.meeting = null; this.o.told(); });
   }
   /** Before something the user asked for: the comparison, where one is due, is waited for. */
-  async ready() { const c = this.token() ? null : this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c); }
+  async ready() {
+    const t = this.token(); if (t) { if (!this.login()) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) this.known(t, m.login); } return; }
+    const c = this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c);
+  }
+  /** The account in use, by name; "" = there is no sign-in, one that waits for the user's yes, or it is not known yet whose it is. */
+  login(): string {
+    const t = this.token(); if (t) return this.mine(t)?.login ?? "";
+    const c = this.o.cli(); return c && compared(this.o.state)(c) ? read(this.o.state).login ?? "" : "";
+  }
   /** The sign-in that waits for the user's yes, also after a "Not now"; null = none. */
   waits(): { was: string; now: string } | null { const n = this.current(); return n && ["ask", "switch", "unsure"].includes(n.kind) ? { was: n.was, now: n.now } : null; }
   /** what is so for the sign-in as it is now */
@@ -73,7 +81,7 @@ export class GitHubAccount {
   /** GitHub said whose the saved token is (while it works): saving it was the choice of that account. */
   known(token: string, login: string) {
     if (!token || token !== this.token()) return; const k = read(this.o.state); if (k.saved?.id === id(token) && k.saved.login === login && k.login === login) return;
-    this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) });
+    this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) }); this.o.named?.();
   }
   /** GitHub refused the saved token (`signedIn` false), or the user has just signed in: which of the two counts, and what the page says. */
   async look(token: string, signedIn = false): Promise<void> {

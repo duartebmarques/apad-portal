@@ -11,6 +11,7 @@
 //            tree): recorded here first, then fetch, the unsent commits replayed on GitHub's tip (the newest publish
 //            wins a clash; index.json merged), push. Pushed commits are never rewritten, never a force push; the
 //            repository is checked to be private before every push.
+//  switch    D138: without the user's yes (`on`) a copy is recorded here and GitHub is asked nothing; the yes sends what waited.
 //  view      `/v/<key>/<path>` in the portal (server/main.ts): a key (HMAC under a secret made at each start) names one
 //            folder of one commit for one hour; served read-only with a CSP sandbox (opaque origin, no portal access).
 //  checks    publish_files paths: full local paths (no UNC), regular files with one name (no link, no hard link), outside
@@ -157,6 +158,7 @@ class GitFailed extends Error {}
 export interface Ctx extends GitCtx {
   apad: string;                      // the APAD folder (its secrets are searched for by value)
   store: string;                     // the personal folder's notes/ (clones: main/, artifacts/)
+  on: () => boolean;                 // may copies be sent? (the setting artifact_copies)
   token: () => string;               // the settings' GitHub token (APAD menu → Sign-in & secrets), "" = none
   gh?: string[] | null;              // the GitHub CLI (tests: none or a stand-in); undefined = the real one
   deny: () => string[];              // folders a publish_files path may not lie in
@@ -166,7 +168,7 @@ interface Entry { folder: string; title: string; kind: "artifact" | "doc"; url: 
 type Index = Record<string, Entry>;
 /** `detail`: git's own reason when a send failed (for the server log and the tests; never in the session's text). */
 export interface Result { ok: boolean; text: string; commit?: string; folder?: string; sent?: boolean; detail?: string }
-type Sent = { sent: true; full: string; owner: string; name: string } | { sent: false; why: string; owner?: string; name?: string; detail?: string };
+type Sent = { sent: true; full: string; owner: string; name: string } | { sent: false; why: string; /** the switch is off */ off?: true; owner?: string; name?: string; detail?: string };
 
 const ENV = { GIT_AUTHOR_NAME: "APAD", GIT_AUTHOR_EMAIL: "apad-artifacts@invalid", GIT_COMMITTER_NAME: "APAD", GIT_COMMITTER_EMAIL: "apad-artifacts@invalid" };
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
@@ -323,6 +325,12 @@ export class Artifacts {
   /** Send what is recorded here: sign-in → the repository (found or created, private) → fetch → unsent commits
    *  replayed on GitHub's tip → push. Never a force push; pushed commits are never rewritten. */
   async send(): Promise<Sent> {
+    const s = await this.sending(); this.failed = s.sent || s.off ? null : { text: s.why, offline: /could not be reached|did not answer in time/.test(s.why) }; return s;
+  }
+  /** Why the last send did not work; null = it did, or none was tried. */
+  failed: { text: string; offline: boolean } | null = null;
+  private async sending(): Promise<Sent> {
+    if (!this.c.on()) return { ...OFF };
     const known = this.repo ? { owner: this.repo.owner, name: this.repo.name } : {};
     if (offline()) return { sent: false, why: "Talking to GitHub is switched off on this computer (a test run), so no copy was sent to GitHub. It is kept on this computer.", ...known };
     const a: Auth | null = signIn(this.c.token(), this.c.gh);
@@ -341,6 +349,7 @@ export class Artifacts {
     if (!pv.ok) { this.repo = null; return { sent: false, why: signInText(pv.why, pv.status), ...at }; }
     if (!pv.private) return { sent: false, why: publicText(), ...at };
     const url = remoteUrl(owner, name);
+    if (!this.c.on()) return { ...OFF }; // switched off meanwhile
     this.setOrigin(url);
     for (let round = 0; round < 2; round++) {
       const ls = await runGitNet(this.c, this.dir, ["ls-remote", "--heads", "origin", BRANCH], { token: a.token });
@@ -364,6 +373,7 @@ export class Artifacts {
       } else if (R && !L) N = R;
       if (N !== L) this.g(["update-ref", `refs/heads/${BRANCH}`, N, ...(L ? [L] : [])]);
       if (!N || N === R) return { sent: true, full, ...at };
+      if (!this.c.on()) return { ...OFF };
       const pu = await runGitNet(this.c, this.dir, ["push", "-q", "origin", `${N}:refs/heads/${BRANCH}`], { token: a.token });
       if (pu.code === 0) { this.g(["update-ref", `refs/remotes/origin/${BRANCH}`, N]); return { sent: true, full, ...at }; }
       if (!/rejected|non-fast-forward|fetch first/i.test(pu.err + pu.why)) return { sent: false, why: netText(pu.err + pu.why), detail: `git push: ${pu.why}`, ...at };
@@ -372,6 +382,12 @@ export class Artifacts {
   }
   /** Copies recorded here and not yet on GitHub. */
   unsent(): boolean { const L = this.tip(); return !!L && L !== this.remoteTip(); }
+  /** Did this computer send copies before? Then its branch and the one seen on GitHub are one line; a branch that was only
+   *  fetched for a view shares nothing with copies that never left. */
+  sentBefore(): boolean {
+    const L = this.tip(), R = this.remoteTip(), within = (x: string, y: string) => this.g(["merge-base", "--is-ancestor", x, y]).code === 0;
+    return !!L && !!R && (within(R, L) || within(L, R));
+  }
 
   /** Run `f` in this queue: for others that work in the clone of `main` (the private notes, D101). */
   exclusive<T>(f: () => Promise<T>): Promise<T> { return this.serial(f); }
@@ -380,10 +396,11 @@ export class Artifacts {
   copy(p: Pub, ack?: (text: string) => void): Promise<Result> {
     return this.serial(async (): Promise<Result> => {
       let r = this.record(p);
-      if (!r.ok && p.kind === "edit" && !offline()) { await this.send(); r = this.record(p); } // the version edited may have come from another computer
+      if (!r.ok && p.kind === "edit" && this.c.on() && !offline()) { await this.send(); r = this.record(p); } // the version edited may have come from another computer
       if (!r.ok) return r;
       const folder = r.folder!, entry = this.entry(r.commit!, folder);
       // the interim link names the copy's newest version, not this commit: sending may replay it as another commit
+      if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: sending copies to GitHub is off (APAD menu → Keep my work safe). Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)} (opens in APAD on this computer).` };
       ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)}`);
       const s = await this.send();
       const commit = this.tip(), portal = this.portalLink(commit, folder);
@@ -393,8 +410,8 @@ export class Artifacts {
       return { ok: true, sent: false, commit, folder, detail: s.detail, text: `${s.why}${s.owner && s.name ? ` Once sent it is at ${treeLink({ owner: s.owner, name: s.name }, folder)}.` : ""} Rendered copy in the APAD portal: ${portal} (opens in APAD on this computer).` };
     }).catch((e) => ({ ok: false, text: `APAD made no copy of this ${what(p)}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}.` }));
   }
-  /** Send what an earlier run recorded and could not send (server start). */
-  retry(): Promise<unknown> { return this.serial(async () => { if (this.unsent()) await this.send(); }).catch(() => {}); }
+  /** Send what was recorded and could not be sent, or waited for the yes. */
+  retry(): Promise<unknown> { return this.serial(async () => { if (this.c.on() && this.unsent()) await this.send(); }).catch(() => {}); }
 
   /** The file a link opens: index.html, else doc.md, else the first file. */
   entry(commit: string, folder: string): string {
@@ -556,6 +573,7 @@ export class Artifacts {
 const what = (p: Pub): "artifact" | "doc" => (p.kind === "doc" ? "doc" : "artifact");
 const blobLink = (r: { owner: string; name: string }, commit: string, folder: string, entry: string) => `https://github.com/${r.owner}/${r.name}/blob/${commit}/${enc(folder)}/${enc(entry)}`;
 const treeLink = (r: { owner: string; name: string }, folder: string) => `https://github.com/${r.owner}/${r.name}/tree/${BRANCH}/${enc(folder)}`;
+const OFF = { sent: false as const, off: true as const, why: "No copy was sent to GitHub: that is switched off (APAD menu → Keep my work safe). It is kept on this computer." };
 const publicText = () => `Your ${NOTES_REPO} repository on GitHub is public, so APAD sent nothing. Make it private again on GitHub (the repository's Settings page).`;
 function signInText(why: string, status?: number): string {
   if (status === 401) return `No copy was sent to GitHub: GitHub did not accept APAD's GitHub sign-in. Check the GitHub token in the APAD portal (${PLACE}), or choose Use the sign-in instead there; copies kept on this computer are sent with the next one.`;

@@ -55,7 +55,7 @@ gh.contents((o, n, p) => {
 const APAD = join(base, "apad"), LOGIN = join(base, "claude-login"), WORK = join(base, "work");
 for (const d of [join(APAD, "PERSONAL"), LOGIN, WORK]) mkdirSync(d, { recursive: true });
 const ORIGIN = "http://127.0.0.1:7777";
-let tokenNow = TOKEN;
+let tokenNow = TOKEN, yes = true;
 // git that fails one subcommand (exit 1, nothing written): every step's exit code must be read
 writeFileSync(join(base, "git-fail.ts"), `const a = process.argv.slice(2), fail = (process.env.APAD_TEST_GIT_FAIL || "").split(",");
 let i = 0; while (i < a.length && a[i].startsWith("-")) i += a[i] === "-C" || a[i] === "-c" ? 2 : 1;
@@ -63,12 +63,12 @@ if (fail.includes(a[i] ?? "")) process.exit(1);
 const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
 process.exit(r.exitCode ?? 1);`);
 const GITFAIL = [process.execPath, join(base, "git-fail.ts")];
-const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
+const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ on: () => yes, apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
   deny: () => [APAD, LOGIN], origin: () => ORIGIN });
 const RB = (owner = "test-owner") => join(GB, owner, "apad-private-notes.git");
 const remote = (owner = "test-owner") => G(RB(owner), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out;
 const show = (path: string, owner = "test-owner") => G(RB(owner), "show", `artifacts:${path}`).out;
-const FORBIDDEN = /`|\bgh |\.\/apad|\bgit /;
+const J5 = JSON.stringify, FORBIDDEN = /`|\bgh |\.\/apad|\bgit /;
 const answers: string[] = [];
 const run = async (d: InstanceType<typeof A.Artifacts>, h: any) => { const p = A.readHook(h); if (!p) return { ok: false, text: "(not read)" } as any; const r = await d.copy(p); answers.push(r.text); return r; };
 const tips: string[] = []; const keepTip = () => { const t = remote(); if (t && tips[tips.length - 1] !== t) tips.push(t); };
@@ -290,6 +290,20 @@ try {
   check("a repository of that name with other content, fetched for a view first → the next publish is still refused, the repository untouched",
     !r12v.sent && /already exists on your GitHub account and holds other content/.test(r12v.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12v.text);
   check("a repository of that name with other content → refused, untouched, nothing sent", !r12.sent && /already exists on your GitHub account and holds other content/.test(r12.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12.text);
+
+  // ---- the switch (D138): nothing leaves without the yes ----
+  { gh.setLogin("quiet"); yes = false; const Q = device("quiet"), n = gh.seen.length, a: string[] = [], first = A.readHook(fixture("publish_version-create"))!, r = await Q.copy(first, (t) => a.push(t)); answers.push(r.text); await Q.retry();
+    const badEdit = fixture("edit_version"); badEdit.tool_input.edits = [{ old_text: "<p>not there</p>", new_text: "x" }]; const e = await run(Q, badEdit), silent = gh.seen.length === n && !gh.repos.has("quiet/apad-private-notes") && !existsSync(RB("quiet"));
+    check("off: a publish is kept on this computer and shown in the portal, the answer says that sending is off and where the switch is, and GitHub is asked nothing, also for an edit that does not fit and at a retry",
+      r.ok && r.sent === false && !!Q.tip() && Q.unsent() && !a.length && /on this computer only: sending copies to GitHub is off \(APAD menu → Keep my work safe\)/.test(r.text) && r.text.includes(`#artifact=latest:${FA}`) && !e.ok && silent && !Q.failed && !Q.sentBefore(), `${r.text} ${gh.seen.length - n} ${e.text}`);
+    yes = true; await Q.retry(); const sent = !Q.unsent() && show(`${FA}/index.html`, "quiet").includes("<p>one</p>"), before = Q.sentBefore(), made1 = gh.bodies.length;
+    yes = false; const m = gh.seen.length, tip1 = remote("quiet"), r2 = await run(Q, fixture("publish_version-republish")), still = remote("quiet") === tip1 && gh.seen.length === m;
+    yes = true; await Q.retry(); const again = show(`${FA}/index.html`, "quiet").includes("<p>two</p>") && gh.bodies.length === made1 && device("quiet").sentBefore();
+    check("the yes sends what waited; off again nothing goes; on again what was made meanwhile goes to the same repository, and the computer is known as one that sends", sent && before && r2.ok && still && again, J5({ sent, before, still, again }));
+    let calls = 0; const half = new A.Artifacts({ on: () => ++calls < 3, apad: APAD, store: join(base, "half", "notes"), token: () => tokenNow, gh: null, deny: () => [], origin: () => ORIGIN }); gh.setLogin("half"); const h = await run(half, fixture("publish_version-create"));
+    check("switched off while a copy is on its way: it is not pushed", h.ok && h.sent === false && !remote("half") && half.unsent(), `${h.text} ${calls}`);
+    gh.setLogin("quiet"); yes = false; const V = device("viewer"), p = fixture("publish_version-create"); { const t = JSON.parse(p.tool_response[0].text); t.slug = "44444444-0000-4000-8000-000000000012"; p.tool_response[0].text = JSON.stringify(t); } await run(V, p); await V.latest("artifacts/no-such--12345678");
+    check("a computer that only looked at another's copies counts as one that never sent", !V.sentBefore() && V.unsent(), ""); yes = true; gh.setLogin("test-owner"); }
 
   // ---- the token; the words ----
   const argvs = readFileSync(REC, "utf8"), cfgs = ["dev1", "dev2"].flatMap((d) => [join(base, d, "notes", "artifacts", "config"), join(base, d, "notes", "main", ".git", "config")]).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");

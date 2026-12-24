@@ -48,10 +48,10 @@ const known = (dir: string) => /^\s*\[gate\][^[]*?^\s*state\s*=\s*(\w+)/m.exec(r
 type Mark = "put" | "paused" | "chosen";
 const marked = (dir: string, m: Mark) => new RegExp(`^\\s*gate-${m}\\s*=`, "m").test(read(join(dir, ".git", "config")));
 
-export interface GateDeps { pb: () => string; /** the setting: in all projects, only in those made with APAD, in none; null = never answered */ on: () => "yes" | "new" | "no" | null; projects: () => string[]; ending: () => boolean; /** how many projects a yes would cover, and how many have hooks of their own */ offer: (n: number, own: number) => void }
+export interface GateDeps { pb: () => string; /** the setting: in all projects, only in those made with APAD, in none; null = never answered */ on: () => "yes" | "new" | "no" | null; projects: () => string[]; ending: () => boolean }
 export class Gates {
   private line: Promise<unknown> = Promise.resolve(); // one at a time: two at once would meet at the project's git settings
-  private left = new Map<string, "none" | "own">(); // asked once: projects without it
+  private own = new Set<string>(); // asked once: projects with hooks of their own
   constructor(private d: GateDeps) {}
 
   private script(dir: string, what: What): Promise<Said | null> {
@@ -77,28 +77,26 @@ export class Gates {
   }
   /** Does the setting want it in this project? yes: in all; new, or not answered: in those made with APAD; no: in none. */
   private wanted(dir: string): boolean { const on = this.d.on(); return on === "yes" || (on !== "no" && !marked(dir, "put") && (known(dir) === "on" || marked(dir, "paused"))); }
-  /** Every project as the setting says; without an answer the ones a yes would add are counted. What the user switched on
+  /** Every project as the setting says. What the user switched on
    *  or off in one project stays. */
   async round(): Promise<void> {
-    const on = this.d.on(); let n = 0, own = 0;
+    const on = this.d.on();
     if (existsSync(gateScript(this.d.pb()))) for (const p of this.d.projects()) {
       if (this.d.ending() || this.d.on() !== on) return;
       if (!ownHistory(p)) continue; const k = key(p), is = known(p), want = this.wanted(p);
       if (is === "off" || marked(p, "chosen") || (is === "on" && want)) continue;
       if (is === "on") { if (await this.script(p, "remove")) { await this.mark(p, "paused", true); await this.note(p, "gate.state", null); } continue; }
-      if (want ? this.left.get(k) !== "own" : on === null && !this.left.has(k)) {
-        const s = (await this.script(p, want ? "install" : "status"))?.state; if (s === "none" || s === "own") this.left.set(k, s);
-        if (want && (s === "on" || s === "partly")) { if (marked(p, "paused")) await this.mark(p, "paused", false); else await this.mark(p, "put", true); }
+      if (want && !this.own.has(k)) {
+        const s = (await this.script(p, "install"))?.state; if (s === "own") this.own.add(k);
+        if (s === "on" || s === "partly") { if (marked(p, "paused")) await this.mark(p, "paused", false); else await this.mark(p, "put", true); }
       }
-      if (this.left.get(k) === "none") n++; else if (this.left.get(k) === "own") own++;
     }
-    this.d.offer(on === null ? n : 0, own);
   }
   /** A session opens there: where it is on, the copy becomes the playbook's of now. */
   async refresh(dir: string): Promise<void> { if (ownHistory(dir) && known(dir)) await this.script(dir, "refresh"); }
   /** The switch in the project's dialog; why not, or null. */
   async tell(dir: string, on: boolean): Promise<string | null> {
-    const r = await this.script(dir, on ? "install" : "remove"), s = r?.state; this.left.delete(key(dir));
+    const r = await this.script(dir, on ? "install" : "remove"), s = r?.state; this.own.delete(key(dir));
     if (!on) await this.mark(dir, "chosen", false); else if (s === "on" || s === "partly") { await this.mark(dir, "paused", false); if (!this.wanted(dir)) await this.mark(dir, "chosen", true); }
     if (on && r?.why) return `APAD could not switch the guardrails on: ${r.why}.`;
     return (on ? s === "on" || s === "partly" : s === "off") ? null : s === "own" ? "This project has commit checks of its own, so APAD leaves them as they are." : "APAD could not change that in the project. Try again (APAD menu → Show log has the reason).";

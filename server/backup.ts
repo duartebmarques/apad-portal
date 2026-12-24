@@ -1,5 +1,5 @@
 // D132: a private copy of each project on the user's own GitHub, kept by APAD itself. One switch for all projects
-// (`project_backup`), offered once; without that yes nothing is asked of GitHub. While it is on, a project whose history is
+// (`project_backup`), part of the one yes (D138); without that yes nothing is asked of GitHub. While it is on, a project whose history is
 // nowhere but on this computer gets a private repository and its history; one whose remote is a copy made here (marked in its
 // own git settings: `apad.backup = <repository id> <owner>/<name>`) gets its current branch's new commits. When the
 // history was rewritten here (an amended commit), its old version is first kept there as `<branch>-before-<time>`, and only
@@ -44,17 +44,21 @@ type View = Omit<CopyView, "path">;
 export interface BackupDeps {
   apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null; /** why the sign-in there is is not used ("" = there is none) */ unused?: () => string;
   /** the switch: null = never answered */ on: () => boolean | null; projects: () => string[]; ending: () => boolean; /** at least this long between two pushes of one project after turns */ gap?: number; now?: () => number;
-  /** a line changed (view null = none); how many projects a yes would cover; a project's server is new or got commits */
-  say: (path: string, view: CopyView | null) => void; offer: (n: number) => void; changed: (path: string) => void;
+  /** a line changed (view null = none); a project's server is new or got commits */
+  say: (path: string, view: CopyView | null) => void; changed: (path: string) => void;
   /** the first round after the yes is over: how many projects have a copy, which ones need the user */ done: (copied: number, held: string[]) => void; /** start a look at this project now */ kick: (path: string) => void;
 }
 
 /** Whose the private copies of these projects are, as each project's own git settings note it (`apad.backup`). */
 export function copyOwners(dirs: string[]): string[] {
   const out = new Map<string, string>();
-  for (const d of dirs) { const g = findGitDir(d); let t = ""; try { t = g ? readFileSync(join(g, "config"), "utf8") : ""; } catch {} const o = /^\s*backup = \d+ ([A-Za-z0-9-]+)\//m.exec(t.split(/^\[apad\]/m)[1]?.split(/^\[/m)[0] ?? "")?.[1]; if (o) out.set(o.toLowerCase(), o); }
+  for (const d of dirs) { const o = /^\s*backup = \d+ ([A-Za-z0-9-]+)\//m.exec(noted(d))?.[1]; if (o) out.set(o.toLowerCase(), o); }
   return [...out.values()];
 }
+/** What APAD noted in a project's git settings, read without a program. */
+function noted(dir: string): string { const g = findGitDir(dir); let t = ""; try { t = g ? readFileSync(join(g, "config"), "utf8") : ""; } catch {} return t.split(/^\[apad\]/m)[1]?.split(/^\[/m)[0] ?? ""; }
+/** Did the user stop this project's copy? */
+export const copyStopped = (dir: string) => /^\s*backup-off = \S/m.test(noted(dir));
 
 /** A folder's name as GitHub takes one for a repository: letters without accents, digits, `.`, `_` and `-`. */
 export const repoName = (folder: string) => folder.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").replace(/\.git$/i, "").slice(0, 80) || "project";
@@ -89,7 +93,7 @@ export class Backups {
   /** The line for a dialog that opens: what is so now. A commit made since the last look starts the sending. */
   async look(dir: string): Promise<CopyView | null> {
     const r = await this.ready(dir), url = r && await this.ours(r); if (!r || url === null) return null; const rest = { path: dir, at: r.at || undefined, url: url || undefined, branch: r.branch };
-    if (!this.d.on()) return r.at && url ? { ...rest, state: "off" } : null;
+    if (!this.d.on()) return (r.at && url) || (url === "" && this.d.on() === false) ? { ...rest, state: "off" } : null; // a No: the line says that it is only here
     if (r.off) return { ...rest, state: "stopped" };
     const v = this.view(dir); if (v && (v.state !== "ok" || await this.same(r))) return v;
     if (v) this.set(dir, { state: "working", url: v.url }); this.d.kick(dir); return this.view(dir);
@@ -102,17 +106,15 @@ export class Backups {
     return !repo || r.remotes.length > 1 || !at || (at !== remoteUrl(o, n) && remoteRepo(at) !== repo.toLowerCase()) ? null : `https://github.com/${repo}`;
   }
   private same = async (r: Ready) => r.remotes.length > 0 && (await r.git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${r.branch}`])).out.trim() === r.head;
-  /** A look at every project (or these), one after the other; the switch not answered yet: only how many a yes would cover. */
+  /** A look at every project (or these), one after the other; the switch off: nothing. */
   async round(paths?: string[]): Promise<void> {
     const on = this.d.on();
-    if (!on) { this.halt(); this.first = false; for (const v of this.views.values()) this.d.say(v.path, null); this.views.clear(); this.todo.clear(); this.held.clear(); if (!paths) this.d.offer(on === null && signIn(this.d.token(), this.d.gh) ? await this.alone() : 0); return; }
-    if (!paths) this.d.offer(0);
+    if (!on) { this.halt(); this.first = false; for (const v of this.views.values()) this.d.say(v.path, null); this.views.clear(); this.todo.clear(); this.held.clear(); return; }
     for (const p of paths ?? this.d.projects()) this.todo.add(p);
     if (this.working) return; this.working = true; this.me = null;
     try { for (const p of this.todo) { this.todo.delete(p); if (this.d.ending() || !this.d.on()) break; await this.one(p); } } finally { this.working = false; }
     if (this.first && !this.d.ending() && this.d.on()) { this.first = false; const v = this.all(); this.d.done(v.filter((x) => x.state === "ok").length, v.filter((x) => x.needs).map((x) => x.path)); }
   }
-  private async alone(): Promise<number> { let n = 0; for (const p of this.d.projects()) { const r = await this.ready(p); if (r && !r.remotes.length && !r.off) n++; } return n; }
 
   /** The user's word for one project: stop, start again, or send although something looks like a key. It is noted in the
    *  project, and the work goes on by itself: nobody waits for it. */
