@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.0.0 (2026-12-24)
 Your projects can now guard themselves against keys and broken code, mockups that Claude makes can appear in your Penpot by themselves, and an open APAD page costs your computer much less while nothing happens.
 
 ### Added
