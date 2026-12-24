@@ -1,6 +1,7 @@
 // D135 for ./apad uicheck, also alone (`bun tools/ui-check-penpot.ts [--shots DIR]`, ~15 s): the mockups in Penpot as their
 // user sees them, against a real server and a stand-in Penpot: the token entered once in Sign-in & secrets, which says what
 // it opens and where the mockups go; then the project's line by itself, its way to Penpot, and why one waits.
+import { NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MOCKUPS } from "../server/penpot";
@@ -15,7 +16,7 @@ export async function penpotPageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const { b, check, shot } = o, S = join(o.tmp, "penpot"), home = join(S, "home"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), at = join(root, "garden", ...MOCKUPS.split("/")), TOKEN = ["fake", "penpot", "page", "0123456789"].join("-"), pen = penpotStandIn(TOKEN);
   for (const d of [home, at, join(root, "plain")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(at, "beds.html"), `<!DOCTYPE html><meta charset="utf-8"><main id="stage"><h1>Beds</h1></main>`);
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${home}\n## Penpot\n- penpot_url: ${pen.url}\n`);
   let proc: Bun.Subprocess | null = null, p: Page | null = null;
   try {

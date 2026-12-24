@@ -2,10 +2,12 @@
 // on saved log excerpts (server/fixtures/ci-ledger/); the repeat loop (tools/repeat-run.ts) on a stand-in selftest; the
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
+import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRun, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { quietNetSelf, waitExit } from "../server/os";
+import { until } from "./wait";
 import { keepTree } from "./keep-tree";
 import { handMadeServerStarts, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
@@ -14,9 +16,8 @@ import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, rerunS
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} ci-tools: ${name}${!ok || verbose ? ` — ${detail.replace(/\s+/g, " ").slice(0, 900)}` : ""}`); };
+const check = checker("ci-tools", results);
 const base = mkdtempSync(join(tmpdir(), "apad-citools-"));
 try {
   // ---- the failure ledger ----
@@ -162,6 +163,19 @@ setTimeout(() => {}, 3600_000);`);
     late.s?.base === "http://127.0.0.1:9" && late.s.token === "a b" && ends.err instanceof TestServerError && /ended with code 4 .*planted: cannot listen/s.test(ends.err.message) && may.s?.up === false
     && never.err instanceof TestServerError && /gave no address in time /.test(never.err.message) && await waitExit(never.pid, 10000) && stalled.s?.up === true,
     JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message]));
+  // ---- what the suites share (tools/suite.ts) ----
+  const thrown = (f: () => unknown) => { try { f(); return ""; } catch (e) { return (e as Error).message; } }, R = join(base, "git repo"), G = (...a: string[]) => testGit(["-C", R, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a]);
+  mkdirSync(R); G("init", "-q"); const none = G("rev-parse", "--verify", "HEAD").out; writeFileSync(join(R, "a.txt"), "a\n"); G("add", "-A"); G("commit", "-qm", "one");
+  const absent = [none, G("rev-parse", "--verify", "--quiet", "nope").out, G("show", "HEAD:nope.txt").out, G("config", "--get", "no.key").out]; writeFileSync(join(R, ".git", "HEAD"), "damaged\n");
+  const broken = thrown(() => G("log", "-1", "--format=%s").out), cut = thrown(() => new GitAnswer("show x", -1, new Uint8Array(), " (ended by SIGKILL)").out);
+  check("a test's own git: what git says is not there reads as empty; a read that failed is an error with git's reason, never an empty text", absent.every((x) => x === "") && /git -C .* log -1 --format=%s` failed \(exit 128\): fatal: not a git repository/.test(broken) && /ended by SIGKILL/.test(cut), JSON.stringify([absent, broken, cut]));
+  const long = checkLine("x", false, `${"a".repeat(9000)}\nend`, "l"); check("a failed check's detail is one line and whole, whatever its length", long === `FAIL l: x — ${"a".repeat(9000)}\\nend`, long.slice(-60));
+  const hang = join(base, "hangs.ts"), pidFile = join(base, "hang-child"); writeFileSync(hang, `const c = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3600000)"], { stdout: "inherit" }); console.log("ok   l: first"); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 3600_000);`);
+  const hr = await suiteRun(hang, [], process.env, until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "")); check("a suite that hangs is ended with the programs it started, what it said is kept, and the reason is named", /^it hung/.test(hr.hung) && /ok   l: first/.test(hr.out) && existsSync(pidFile) && await waitExit(Number(readFileSync(pidFile, "utf8")), 10000), JSON.stringify(hr));
+  const mark = basename(base), stays = join(base, "stays.ts"); writeFileSync(stays, "setInterval(() => {}, 1000);\n");
+  const run1 = Bun.spawn([process.execPath, stays], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any); await until(() => programsNaming(mark).some((p) => p.pid === run1.pid));
+  const named = await endLeftPrograms(mark, async (f) => f()), ended = await waitExit(run1.pid, 10000), none2 = await endLeftPrograms(mark, async (f) => f()), alone = await endLeftPrograms(`${mark}-of-nobody`, async (f) => f());
+  check("a program still running from a run's temp folder is named and ended; without one nothing is named", named.length === 1 && named[0].startsWith(`${run1.pid}: `) && named[0].includes("stays.ts") && ended && !none2.length && !alone.length, JSON.stringify([named, ended, none2, alone]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 rmSync(base, { recursive: true, force: true });
 const bad = results.filter((x) => !x).length;

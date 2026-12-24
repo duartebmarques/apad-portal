@@ -4,6 +4,7 @@
 // state and without ever being started by APAD; the one yes for the projects that were there before; hooks of a
 // project's own; then a real server (the offer, the answer, a session that opens, the switch).
 // One line per check; selftest phase `project-gate` reads them.
+import { checker, NO_AGENTS, testGit } from "./suite";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,15 +16,15 @@ import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
-const verbose = process.argv.includes("-v"), results: boolean[] = [], J = JSON.stringify;
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} project-gate: ${name}${!ok || verbose ? ` — ${(typeof detail === "string" ? detail : J(detail)).replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const results: boolean[] = [], J = JSON.stringify;
+const check = checker("project-gate", results);
 const APAD = join(import.meta.dir, ".."), REAL = join(APAD, "agentic-pipeline-playbook"), PB = existsSync(join(REAL, "bin", "gate")) ? REAL : join(APAD, "server", "fixtures", "playbook");
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-gate-test-"))), root = join(base, "my prójects"), home = join(base, "home"), KEY = ["gh", "p_", "A1b2C3d4E5".repeat(4)].join(""); // built here: no line of this file is one
 for (const d of [root, home]) mkdirSync(d, { recursive: true });
 writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Sample User\n\temail = sample@example.invalid\n[init]\n\tdefaultBranch = trunk\n[core]\n\tautocrlf = false\n");
 for (const k of Object.keys(process.env)) if (/^GIT_|^GH_|^CLAUDE_CONFIG_DIR$/.test(k)) delete process.env[k];
 Object.assign(process.env, { HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, ".gitconfig"), APAD_TEST: "1" });
-const git = (d: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", d, ...a], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env as any, windowsHide: true } as any); return { code: r.exitCode, out: r.stdout!.toString().trim(), err: r.stderr!.toString().trim() }; };
+const git = (d: string, ...a: string[]) => testGit(["-C", d, ...a], { env: process.env });
 const put = (d: string, f: string, text: string) => { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), text); };
 const commit = (d: string, m = "work") => { git(d, "add", "-A"); return git(d, "commit", "-qm", m); };
 /** A self-test that fails while a.js says "broken", and leaves a mark outside each time it runs. */
@@ -109,7 +110,7 @@ try {
   }
   { // the server
     const sroot = join(base, "served"), cfg = join(base, "settings.md"), state = join(base, "state"), prog = join(base, "prog.ts"); mkdirSync(sroot); const novel = join(sroot, "novel"), poems = join(sroot, "poems"); for (const p of [novel, poems]) { mkdirSync(p); git(p, "init", "-q"); put(p, "a.js", "1\n"); commit(p); }
-    writeFileSync(prog, "setInterval(() => {}, 1000);\n"); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${sroot}\n- new_projects_root: ${sroot}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${home}\n`);
+    writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${sroot}\n- new_projects_root: ${sroot}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${home}\n`);
     srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_PLAYBOOK_DIR: PB, APAD_TEST_GATE_MS: "200", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const api = async (path: string, body?: unknown) => { const r = await fetch(`${srv!.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${srv!.token}`, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }); return { status: r.status, ...await r.json() as any }; };
     const info = () => api("/api/info"), see = async (p: string) => (await api(`/api/gate?path=${encodeURIComponent(p)}`)).gate, offer = await until(async () => (await info()).gateOffer === 2, 20_000), before = (await see(novel))?.state, yes = await api("/api/gate/all", { on: true }), all = await until(async () => (await see(novel))?.state === "on" && (await see(poems))?.state === "on", 30_000);

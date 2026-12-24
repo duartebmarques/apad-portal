@@ -84,9 +84,10 @@ export function shownPath(project: string, pb: string) {
   return pb;
 }
 
-/** Bring `.claude/agents/` of `project` up to the role profiles of `pb`. `check` = report only. */
-export function writeAgents(project: string, pb: string, check = false): Result {
-  const rs = isPlaybookAt(pb) ? roles(pb, shownPath(project, pb)) : null;
+/** Bring `.claude/agents/` of `project` up to the role profiles of `pb`. `check` = report only. `from`: read them there (a
+ *  copy of one of its versions), still naming `pb`. */
+export function writeAgents(project: string, pb: string, check = false, from = pb): Result {
+  const rs = isPlaybookAt(from) ? roles(from, shownPath(project, pb)) : null;
   if (!rs) return { ok: true, lines: [], note: "the playbook has no role folders (agents/<role>/PROFILE.md): nothing to do" };
   const via = leavesFolder(project, `${AGENTS_DIR}/x.md`);
   if (via) return { ok: false, lines: [], note: `${via} is a link that leads outside the project: nothing written` };

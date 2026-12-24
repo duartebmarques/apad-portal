@@ -1,4 +1,4 @@
-// startTestServer(o) — the one way a test tool starts APAD's server (server/main.ts) and learns its address. It waits for
+// startTestServer(o) — the one way a test, the selftest too, starts APAD's server (server/main.ts) and learns its address. It waits for
 // the login address in the state folder's `url` file, and gives it, or throws TestServerError naming why: the server
 // ended (its code and last lines), or no address in time. The time limit leaves out the time this process itself was
 // stalled (a loaded hosted Windows runner freezes it for tens of seconds): such a stall says nothing about the server.
@@ -20,6 +20,8 @@ export interface TestServerOptions {
   config: string; state: string; env: Record<string, string | undefined>; args?: string[];
   /** the APAD folder whose server starts (default: this one) */
   apad?: string; cwd?: string; mayEnd?: boolean;
+  /** the file mode mask it starts with (not on Windows) */
+  umask?: string;
   /** the limit, stalls left out (default 45 s on Windows, 20 s elsewhere) */
   ms?: number;
   /** told the process as soon as it exists (a caller's clean-up list), and every piece of its output */
@@ -28,7 +30,8 @@ export interface TestServerOptions {
 export async function startTestServer(o: TestServerOptions): Promise<TestServer> {
   const file = join(o.state, "url"), ms = o.ms ?? (process.platform === "win32" ? 45000 : 20000);
   rmSync(file, { force: true }); // an earlier server's address is not this one's
-  const proc = Bun.spawn([process.execPath, join(o.apad ?? APAD_DIR, "server", "main.ts"), "--config", o.config, "--state", o.state, ...(o.args ?? [])],
+  const argv = [process.execPath, join(o.apad ?? APAD_DIR, "server", "main.ts"), "--config", o.config, "--state", o.state, ...(o.args ?? [])];
+  const proc = Bun.spawn(o.umask ? ["sh", "-c", `umask ${o.umask}; exec "$@"`, "sh", ...argv] : argv,
     { env: o.env, ...(o.cwd ? { cwd: o.cwd } : {}), stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
   o.onProc?.(proc);
   let log = "";

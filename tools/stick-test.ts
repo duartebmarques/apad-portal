@@ -23,7 +23,7 @@ try {
   const { makeCopy } = await import(join(SRC, "server", "copy.ts"));
   const r = makeCopy(C, { bun: true });
   const lk = Bun.spawnSync([process.execPath, join(SRC, "tools", "leak-check.ts"), "--tree", C], { stdout: "pipe", stderr: "pipe" });
-  check("Share APAD without my data (D77): program, manifest and the runtime as this folder has it; no PERSONAL, no playbook; the leak check passes on it", r.ok && existsSync(join(C, "runtime", bunName)) && existsSync(join(C, "runtime", "versions.json")) && existsSync(join(C, "program-manifest.json")) && !existsSync(join(C, "PERSONAL")) && !existsSync(join(C, "agentic-pipeline-playbook")) && lk.exitCode === 0, JSON.stringify(r) + lk.stdout.toString().slice(-200));
+  check("Share APAD without my data (D77): program, manifest and the runtime as this folder has it; no PERSONAL, no playbook; the leak check passes on it", r.ok && existsSync(join(C, "runtime", bunName)) && existsSync(join(C, "runtime", "versions.json")) && existsSync(join(C, "program-manifest.json")) && !existsSync(join(C, "PERSONAL")) && !existsSync(join(C, "agentic-pipeline-playbook")) && lk.exitCode === 0, JSON.stringify(r) + lk.stdout.toString());
   const port = (() => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; })();
   mkdirSync(join(C, "PERSONAL"), { recursive: true });
   writeFileSync(join(C, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n## Projects\n- root: ${join(H, "Projects")}\n`);
@@ -33,7 +33,7 @@ try {
   let ui = 0, projects = "";
   try { ui = (await fetch(`http://127.0.0.1:${port}/`)).status; projects = await (await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { authorization: `Bearer ${tok}` } })).text(); } catch {}
   check("UI served from the copy", ui === 200, String(ui));
-  check("API with the copy's own token lists the other home's projects", /"name":"demo"/.test(projects), projects.slice(0, 160));
+  check("API with the copy's own token lists the other home's projects", /"name":"demo"/.test(projects), projects);
   const sp = cli("stop");
   check("stopped, nothing left", sp.code === 0 && /stopped|not running/.test(sp.out), sp.out);
   // D77: a hand copy (the whole folder, PERSONAL included) with only this system's runtime starts and fills in the

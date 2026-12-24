@@ -9,12 +9,14 @@
 // to the API (never to the storage host, in argv, answers or files); `gh auth token` as the fallback sign-in; the
 // release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync, inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { recordGreen } from "./commit-gate";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
@@ -26,9 +28,8 @@ process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} release: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const check = checker("release", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 /** D119 test-side zip reader (independent of tools/zip.ts): the central directory's entries, inflated. */
 function unzipEntries(z: Uint8Array): { name: string; data: Uint8Array; unix: boolean; exec: boolean }[] {
@@ -271,10 +272,12 @@ try {
 
   // ---- the release tool: a development checkout of its own (a copy of these program files, committed, "pushed") ----
   const T = join(base, "dev"), O = join(base, "remote", "test-owner", "APAD.git"), hooks = join(base, "no-hooks"); mkdirSync(hooks);
-  const env: Record<string, string> = { ...process.env as any, APAD_RELEASE_USAGE_CHECK: "off", APAD_NO_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  const env: Record<string, string> = { ...process.env as any, APAD_RELEASE_USAGE_CHECK: "off", APAD_RELEASE_SCREENS_CHECK: "off", APAD_NO_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "APAD_TEST_GITHUB_API"]) delete env[k];
-  const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() + r.stderr.toString() }; };
+  const g = (cwd: string, ...a: string[]) => testGit(["-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env });
   for (const f of programFiles(APAD_DIR, "dev")) { const d = join(T, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, readFileSync(join(APAD_DIR, ...f.split("/")))); if (!WIN && (statSync(join(APAD_DIR, ...f.split("/"))).mode & 0o111)) chmodSync(d, 0o755); }
+  // stand-ins for the two checks of the real Claude Code: each says that it ran, and fails when told to
+  for (const f of ["real-usage-check", "real-claude-test"]) writeFileSync(join(T, "tools", `${f}.ts`), `console.log("stand-in ${f} ran"); process.exit(process.env.STAND_IN_FAILS === "${f}" ? 1 : 0);\n`);
   // its own newest section is the unreleased one: right after a release this checkout has none
   writeFileSync(join(T, "CHANGELOG.md"), read(join(T, "CHANGELOG.md")).replace(/^## APAD .*$/m, "## APAD next"));
   { // D123: its playbook (the stand-in of tools/report-fixture.ts, a repository of its own) is what the report vocabulary is made from
@@ -294,11 +297,22 @@ try {
   mkdirSync(dirname(O), { recursive: true }); g(base, "init", "-q", "--bare", O); g(T, "remote", "add", "origin", O); g(T, "push", "-q", "origin", "HEAD:refs/heads/main"); g(T, "fetch", "-q", "origin");
   g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");
   const n2 = rel("--dry-run", "--out", join(base, "n2"));
-  const gd = resolve(T, g(T, "rev-parse", "--git-dir").out.split("\n")[0]), tree = g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0];
-  writeFileSync(join(gd, "apad-green"), tree + "\n"); writeFileSync(join(T, "README.md"), read(join(T, "README.md")) + "not committed\n");
+  const treeAt = (d: string) => g(d, "rev-parse", "HEAD^{tree}").out.split("\n")[0];
+  { // the selftest ran in another checkout of the repository: first on another tree, then on this very one
+    const wt = join(base, "green-wt"); g(T, "worktree", "add", "-q", "--detach", wt); writeFileSync(join(wt, "README.md"), "other\n"); g(wt, "commit", "-qam", "other"); recordGreen(wt, treeAt(wt));
+    const other = rel("--dry-run", "--out", join(base, "n2b")); recordGreen(wt, treeAt(T)); const same = rel("--dry-run", "--out", join(base, "n2c"));
+    check("release tool: a selftest passed in another worktree counts for exactly the tree it ran on", treeAt(wt) !== treeAt(T) && other.code === 1 && /green record/.test(other.j.error) && same.code === 0, JSON.stringify([other.j, same.j, same.err]));
+    g(T, "worktree", "remove", "--force", wt); }
+  writeFileSync(join(T, "README.md"), read(join(T, "README.md")) + "not committed\n");
   const n3 = rel("--dry-run", "--out", join(base, "n3")); g(T, "checkout", "--", "README.md");
   check("release tool: refuses a HEAD not on origin, one without the green record, and a tree that is not clean", n1.code === 1 && /not on origin/.test(n1.j.error) && n2.code === 1 && /green record/.test(n2.j.error) && n3.code === 1 && /not clean/.test(n3.j.error), JSON.stringify([n1.j, n2.j, n3.j]));
   const out = join(base, "release-out"), dr = rel("--dry-run", "--out", out), head = g(T, "rev-parse", "HEAD").out.split("\n")[0];
+  { const U = "APAD_RELEASE_USAGE_CHECK", C = "APAD_RELEASE_SCREENS_CHECK", go = (o: Record<string, string>, name: string) => { const was = { ...env }; delete env[U]; delete env[C]; Object.assign(env, o); const r = rel("--dry-run", "--out", join(base, name)); for (const k of [U, C, "STAND_IN_FAILS"]) delete env[k]; Object.assign(env, was); return r; };
+    const ran = (e: string) => ["real-usage-check", "real-claude-test"].map((f) => e.includes(`stand-in ${f} ran`)).join(), skip = (e: string) => [U, C].map((k) => new RegExp(`^release: skipped: the .+ \\(${k}=off\\)$`, "m").test(e)).join();
+    const all = go({}, "chk-1"), noUsage = go({ [U]: "off" }, "chk-2"), noScreens = go({ [C]: "off" }, "chk-3"), bad = go({ [U]: "off", STAND_IN_FAILS: "real-claude-test" }, "chk-4");
+    check("release tool: the two checks of the real Claude Code have a switch each, and each one skipped is named; a failed one stops the release, naming its own switch",
+      all.code === 0 && ran(all.err) === "true,true" && skip(all.err) === "false,false" && noUsage.code === 0 && ran(noUsage.err) === "false,true" && skip(noUsage.err) === "true,false" && noScreens.code === 0 && ran(noScreens.err) === "true,false" && skip(noScreens.err) === "false,true"
+        && ran(dr.err) === "false,false" && skip(dr.err) === "true,true" && bad.code === 1 && /first-run screens failed \(APAD_RELEASE_SCREENS_CHECK=off skips it/.test(bad.j.error ?? ""), JSON.stringify([all, noUsage, noScreens, bad, dr])); }
   const u2 = dr.code === 0 ? R.unpack(new Uint8Array(readFileSync(dr.j.package)), join(base, "dry-unpacked")) : { ok: false, error: dr.err };
   const set = u2.ok ? Object.keys(u2.manifest.files).sort() : [], want = [...programFiles(T, "install"), "server/report-vocab.txt"].sort();
   const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", join(base, "dry-unpacked")], { stdout: "pipe", stderr: "pipe" });
@@ -317,7 +331,7 @@ try {
     check("release tool (D123): the package carries server/report-vocab.txt, generated from HEAD's files and the playbook at its pointer (same bytes as a fresh generation), in its manifest with its sha256, never tracked; without the playbook the release is refused, nothing written",
       !!vocab && vocab === fresh && /\[rules\]\nCO1\nTE4\nTE9\n/.test(vocab) && mf?.sha256 === createHash("sha256").update(vocab).digest("hex") && !tracked
         && np.code === 1 && /playbook .*is not here/.test(np.j.error ?? "") && !existsSync(join(base, "release-out-nopb", "SHA256SUMS")),
-      JSON.stringify({ vocab: vocab.length, same: vocab === fresh, mf, tracked, np: np.j }).slice(0, 600));
+      JSON.stringify({ vocab: vocab.length, same: vocab === fresh, mf, tracked, np: np.j }));
   }
   { // an unknown argument (--help, a typo) refuses before anything runs, nothing published or written
     const hOut = join(base, "release-out-help"), h1 = rel("--help", "--out", hOut), h2 = rel("--dry-run", "--notes");
@@ -336,12 +350,12 @@ try {
     check("release tool (D119): APAD-<tag>.zip holds the package's files and its manifest under APAD/ (same bytes, exec bits for Linux), its own SHA256SUMS line; a folder unpacked from it names the release repository and version; the same commit gives the same zip",
       dr.code === 0 && dr.j.zip.endsWith(`APAD-${dr.j.tag}.zip`) && JSON.stringify(names) === JSON.stringify(wantNames) && same && modes && lines.length === 2 && lines[1] === `${zh}  APAD-${dr.j.tag}.zip` && dr.j.zipSha256 === zh
         && inst?.repo === "test-owner/APAD" && inst?.commit === head && inst?.version === dr.j.version && again.code === 0 && again.j.zipSha256 === zh,
-      JSON.stringify({ zip: dr.j?.zip, n: names.length, want: wantNames.length, same, modes, lines, inst, again: again.j?.zipSha256 }).slice(0, 600));
+      JSON.stringify({ zip: dr.j?.zip, n: names.length, want: wantNames.length, same, modes, lines, inst, again: again.j?.zipSha256 }));
   }
   { // D103: the hosted checks are asked before publishing; an answer that is not a green HEAD refuses the release
     const prev = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; env.GH_TOKEN = "fake-token"; // nothing listens: GitHub cannot be asked (a token: the stand-in gh records publishing only)
     const wr = rel("--out", join(base, "release-out-wf")); if (prev === undefined) delete env.APAD_TEST_GITHUB_API; else env.APAD_TEST_GITHUB_API = prev; delete env.GH_TOKEN;
-    check("release tool (D103): when the hosted checks of HEAD cannot be confirmed green, nothing is published and the reason is named", wr.code === 1 && /hosted checks are not ready/.test(wr.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(wr.j).slice(0, 400));
+    check("release tool (D103): when the hosted checks of HEAD cannot be confirmed green, nothing is published and the reason is named", wr.code === 1 && /hosted checks are not ready/.test(wr.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(wr.j));
   }
   const notes = join(base, "notes.txt"); writeFileSync(notes, "What is new in short.\n\n### After updating\n- Nothing to do.\n");
   // a real release asks GitHub: the stand-in, with green hosted runs of HEAD before it; `onList` = once the tags were read for the number
@@ -418,7 +432,7 @@ try {
         e.length === 1 && e[0].startsWith("CHANGELOG.md line 3: the notes are empty") && at.length === 0 && over.length === 1 && over[0].includes(`${R.NOTES_MAX + 1} characters`), JSON.stringify([e, at, over])); }
     // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
     const cl0 = read(join(T, "CHANGELOG.md"));
-    const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); writeFileSync(join(gd, "apad-green"), g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0] + "\n"); };
+    const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); recordGreen(T, treeAt(T)); };
     writeFileSync(join(T, "CHANGELOG.md"), cl0.slice(0, cl0.indexOf("\n## ") + 1)); push("no section");
     const m1 = rel("--dry-run", "--out", join(base, "notes-m1")), m2 = rel("--dry-run", "--prerelease", "--out", join(base, "notes-m2")), m2n = read(m2.j.notes ?? "");
     check("release tool (D122): a regular release whose CHANGELOG.md has no section is refused, saying notes are needed and where; nothing written. A pre-release is made with its one line and the hint",

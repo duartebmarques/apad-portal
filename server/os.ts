@@ -30,18 +30,18 @@ export function throughShim(argv: string[], env: Record<string, string | undefin
 const CMD_SIGNS = /["%&|<>^\r\n]/;
 /** The Claude command as it can be started here. Windows, where it stays a script (somebody's own `.cmd`): its arguments must hold
  *  nothing cmd.exe acts on, and nothing is escaped for it. `words` (the first message's place in argv) become one plain line,
- *  or are left out (`unsaid`); the settings go as a file (`put`); a script in a folder with spaces is named by its short name, since
+ *  or are left out (`unsaid`); the settings go as a file (`put`; `drop` when the start is refused after all); a script in a folder with spaces is named by its short name, since
  *  cmd.exe starts nothing when both it and an argument have spaces. What is left over is refused with the reason and what to do. */
-export function startable(argv: string[], env: Record<string, string | undefined> = process.env, o: { words?: number; put?: (json: string) => string; win?: boolean; short?: (p: string) => string } = {}): { argv: string[]; unsaid?: boolean } {
+export function startable(argv: string[], env: Record<string, string | undefined> = process.env, o: { words?: number; put?: (json: string) => string; drop?: (file: string) => void; win?: boolean; short?: (p: string) => string } = {}): { argv: string[]; unsaid?: boolean } {
   const win = o.win ?? WIN, a = throughShim(argv, env, win); if (!win || a !== argv || !argv.length) return { argv: a };
   const f = Bun.which(argv[0], { PATH: env[Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH"] ?? "" }) ?? argv[0]; if (!/\.(cmd|bat)$/i.test(f)) return { argv };
-  const no = (why: string) => Object.assign(new Error(`The Claude command is a script (${basename(f)}), and ${why}. Choose Claude Code's own program, claude.exe, in APAD menu → Settings → More settings → Claude Code command.`), { status: 409 });
+  let file = ""; const no = (why: string) => (file && o.drop?.(file), Object.assign(new Error(`The Claude command is a script (${basename(f)}), and ${why}. Choose Claude Code's own program, claude.exe, in APAD menu → Settings → More settings → Claude Code command.`), { status: 409 }));
   const out: string[] = []; let unsaid = false;
   for (let i = 1; i < argv.length; i++) {
     const x = argv[i], last = argv[i - 1];
     if (!CMD_SIGNS.test(x)) out.push(x);
     else if (i === o.words && !x.startsWith("-")) { const w = x.replace(/\s+/g, " ").replace(/"/g, "'").trim(); if (CMD_SIGNS.test(w)) unsaid = true; else out.push(w); }
-    else if (last === "--settings" && o.put && /^\s*\{/.test(x)) { const p = o.put(x); if (CMD_SIGNS.test(p)) throw no("Windows cannot give a script the path of APAD's folder, which has a sign in it that means something there"); out.push(p); }
+    else if (last === "--settings" && o.put && /^\s*\{/.test(x)) { const p = file = o.put(x); if (CMD_SIGNS.test(p)) throw no("Windows cannot give a script the path of APAD's folder, which has a sign in it that means something there"); out.push(p); }
     else if (last === "--remote-control") out.push(x.replace(new RegExp(CMD_SIGNS, "g"), " ").replace(/\s+/g, " ").trim());
     else throw no(`Windows cannot give a script an option with ${/["]/.test(x) ? "quotes" : `the sign ${x.match(CMD_SIGNS)![0].trim() || "of a new line"}`} in it (${x.length > 60 ? `${x.slice(0, 59)}…` : x})`);
   }

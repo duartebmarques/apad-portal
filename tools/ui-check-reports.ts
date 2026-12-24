@@ -11,6 +11,7 @@
 //           not the menu; Not this one; Stop reporting asks, then turns them off.
 //  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
 //           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
+import { NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ export async function reportsPageChecks(o: { b: Awaited<ReturnType<typeof launch
   if (!v) { check("problem reports page: this checkout has a report vocabulary", false, "none"); return; }
   const gh = githubStandIn(); gh.setLogin(repo.split("/")[0]);
   const TOKEN = ["fake", "reports", "page", "token", "0123456789abcdef"].join("-");
-  writeFileSync(fake, `const a = process.argv.slice(2);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
 setInterval(() => {}, 1000);

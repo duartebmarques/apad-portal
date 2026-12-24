@@ -12,10 +12,10 @@ import { readmeForUsers, textProblems } from "./text-rules";
  *  are Markdown the program uses, so they are code; so is agent/guards.json, which the command check reads. */
 export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && path !== "agent/guards.json") || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 /** The documents docProblems judges. */
-export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/];
+export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/, /^docs\/SPEC\.md$/, /^docs\/spec\/D\d+\.md$/];
 
-export const RULES_CAP = 2000, PRIVATE_RULES_CAP = 1000, TOOL_LINE_CAP = 400;
-export const RULES = "agent/RULES.md", PRIVATE_RULES = "agent/private/RULES.md", TOOLS = "agent/TOOLS.md";
+export const RULES_CAP = 2000, PRIVATE_RULES_CAP = 1000, TOOL_LINE_CAP = 400, SPEC_LINE_CAP = 1500;
+export const RULES = "agent/RULES.md", PRIVATE_RULES = "agent/private/RULES.md", TOOLS = "agent/TOOLS.md", SPEC = "docs/SPEC.md", SPEC_DIR = "docs/spec";
 
 /** One line per problem, naming the file and what to do; never quotes a private line. */
 export function docProblems(read: (rel: string) => string | null): string[] {
@@ -40,6 +40,18 @@ export function docProblems(read: (rel: string) => string | null): string[] {
   // the front page: no command for users, no old place of personal files, its pictures with their texts, and the headings the download hint names
   const readme = text("README.md"); if (readme === null) out.push("README.md is missing");
   else { out.push(...textProblems("README.md", readmeForUsers(readme).split("\n")), ...pictureTextProblems(readme)); for (const h of missingHeadings(readme)) out.push(`README.md has no heading "${h}", which the release page names`); }
+  // the spec: a line a search can print, each decision once, and a long one's file under the title its line gives
+  const ids = new Map<string, number>();
+  (text(SPEC) ?? "").split("\n").forEach((l, i) => {
+    const n = [...l].length, d = l.match(/^- (D\d+) (.*)$/), at = `${SPEC}:${i + 1}`;
+    if (n > SPEC_LINE_CAP) out.push(`${at} has ${n} characters, the limit is ${SPEC_LINE_CAP}: a longer decision gets its own file (${SPEC_DIR}/D<number>.md, one sentence per line) and one line here with its title and the link`);
+    if (!d) return;
+    if (ids.has(d[1])) out.push(`${at}: ${d[1]} is already in line ${ids.get(d[1])}`); ids.set(d[1], i + 1);
+    const own = d[2].match(/^(.*) \[spec\/(D\d+)\.md\]\(spec\/\2\.md\)$/); if (!own) return;
+    const file = text(`${SPEC_DIR}/${own[2]}.md`);
+    if (own[2] !== d[1] || file === null) out.push(`${at} names spec/${own[2]}.md, which ${file === null ? "does not exist" : `is not ${d[1]}'s`}`);
+    else if (file.split("\n")[0] !== `# ${d[1]} ${own[1]}`) out.push(`${SPEC_DIR}/${own[2]}.md:1 is not \`# ${d[1]} ${own[1]}\`, the title its line in ${SPEC} gives`);
+  });
   const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log)));
   return out;
 }

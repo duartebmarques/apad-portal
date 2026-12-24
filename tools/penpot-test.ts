@@ -3,6 +3,7 @@
 // real browser of this computer: what a mockup becomes, a new version, what the user changed there, every way Penpot can
 // fail, and where the token went. Without a browser only what needs none is checked. `--real <file.html> <out>`: one file
 // with the real library, fetched from npm (by hand; needs the internet). Selftest phase `penpot` reads the lines.
+import { checker } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,8 +16,8 @@ import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
-const began = Math.floor(Date.now() / 1000), verbose = process.argv.includes("-v"), results: boolean[] = [], J = JSON.stringify;
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} penpot: ${name}${!ok || verbose ? ` — ${(typeof detail === "string" ? detail : J(detail) ?? "").replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const began = Math.floor(Date.now() / 1000), results: boolean[] = [], J = JSON.stringify;
+const check = checker("penpot", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-penpot-test-"))), root = join(base, "projects"), TOKEN = ["fake", "penpot", "token", "0123456789abcdef"].join("-"); mkdirSync(root);
 const pen = penpotStandIn(TOKEN); Object.assign(process.env, { APAD_TEST: "1", APAD_TEST_PENPOT_LIB: pen.lib });
 const said: string[] = [], argvs: string[] = []; for (const k of ["error", "log"] as const) { const f = console[k].bind(console); console[k] = (...a: unknown[]) => { if (k === "error") said.push(a.join(" ")); f(...a); }; }

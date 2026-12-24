@@ -4,6 +4,7 @@
 // projects made here), with backups, the path-limited commit, choices, Undo, the waits and the change-key cache.
 // `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
+import { checker, testGit } from "./suite";
 import { until as waitFor } from "./wait";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,18 +26,17 @@ const APAD_DIR = resolve(import.meta.dir, "..");
 const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
 const HAVE_SUB = existsSync(join(REAL_PB, "bin", "update-project")) && existsSync(join(REAL_PB, "tests", "fixtures", "ages"));
 const PB = HAVE_SUB ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
-const verbose = process.argv.includes("-v");
 /** `--part 1|2|3`: one third of the sections (the selftest runs the three side by side: git processes are slow to start
  *  on Windows); without it, all of them. */
 const PART = Number(process.argv[process.argv.indexOf("--part") + 1]) || 0, on = (k: number) => !PART || PART === k;
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} project-update: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 4000)}` : ""}`); };
+const check = checker("project-update", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pu-")));
 const GCFG = join(base, "gitconfig"), EMPTY = join(base, "gitconfig-empty");
 writeFileSync(GCFG, "[init]\n\tdefaultBranch = main\n[user]\n\tname = t\n\temail = t@example.invalid\n[core]\n\tautocrlf = false\n"); writeFileSync(EMPTY, "[init]\n\tdefaultBranch = main\n");
 for (const k of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete process.env[k];
 Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: GCFG });
-const g = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
+const g = (dir: string, ...a: string[]) => testGit(["-C", dir, ...a], { env: process.env });
 const read = (f: string) => { try { return readFileSync(f); } catch { return null; } };
 const txt = (f: string) => read(f)?.toString("utf8") ?? "";
 const files = (d: string): string[] => (readdirSync(d, { recursive: true }) as string[]).map((f) => String(f).split("\\").join("/")).filter((f) => !f.startsWith(".git/") && f !== ".git" && !f.startsWith("agent/.update-backup") && statSync(join(d, f)).isFile()).sort();
@@ -469,7 +469,7 @@ try {
     const w = await pu.refresh(proj(d), { auto: true }), s = await pu.save(proj(d), w.unsaved), log = g(d, "log", "--format=%s", `${h}..HEAD`).out.split("\n");
     check("Save my change: one commit of only the named file as it is on disk, then the update in its own commit at once; other staged, changed and new files stay exactly as they were",
       w.state === "waiting" && w.cause === "unsaved" && JSON.stringify(w.unsaved) === '["CLAUDE.md"]' && "ok" in s && s.entry.state === "up-to-date" && s.saved.branch === branch(d) && log.length === 2 && /^chore: save changes to CLAUDE\.md$/.test(log[1])
-      && g(d, "show", "--name-only", "--format=", "HEAD~1").out === "CLAUDE.md" && Buffer.from(Bun.spawnSync(["git", "-C", d, "show", "HEAD~1:CLAUDE.md"]).stdout).equals(b)
+      && g(d, "show", "--name-only", "--format=", "HEAD~1").out === "CLAUDE.md" && Buffer.from(g(d, "show", "HEAD~1:CLAUDE.md").raw).equals(b)
       && g(d, "status", "--porcelain").out === st0 && g(d, "ls-files", "-s", "--", "a.txt", "b.txt").out === ix && txt(join(d, "a.txt")) === "a, more\n" && txt(join(d, "CLAUDE.md")).includes(own), { w, s, log, st: g(d, "status", "--porcelain").out, st0 });
     const d2 = base0(); g(d2, "add", "CLAUDE.md"); writeFileSync(join(d2, "CLAUDE.md"), txt(join(d2, "CLAUDE.md")) + "and more\n"); const s2 = await pu.save(proj(d2), ["CLAUDE.md"]);
     check("... a file partly staged is saved whole, as it is on disk", "ok" in s2 && g(d2, "show", "HEAD~1:CLAUDE.md").out.includes("and more") && !/CLAUDE/.test(g(d2, "status", "--porcelain").out), s2);

@@ -10,6 +10,7 @@
 //  to do:   the list before the first session is called by what it is about
 //  phone:   a bar for fingers with one chip; the usage strip is one line
 //  words:   the locked page names a way that works from there; an APAD that stopped is "not answering"
+import { NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -25,7 +26,7 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
   for (const d of [join(root, "garden-planner"), join(root, "recipes"), join(found, "older-one"), state]) mkdirSync(d, { recursive: true });
   const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home };
   for (const k of ["CLAUDE_CONFIG_DIR", "APAD_GUI_LOG", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\n  --remote-control [name]\\nCommands:\\n  setup-token\\n  auth"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\n  --remote-control [name]\\nCommands:\\n  setup-token\\n  auth"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n- root: ${gone}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
   writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
   const at = Date.now(); writeFileSync(join(state, "usage-account.json"), J({ at, from: "native", fiveHour: { pct: 34, resetsAt: at + 2.2 * 3600e3 }, sevenDay: { pct: 82, resetsAt: at + 3.4 * 86400e3 }, models: [{ name: "Fable", pct: 61, resetsAt: at + 1.1 * 86400e3 }], modelsAt: at }));

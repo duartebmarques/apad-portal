@@ -2,6 +2,7 @@
 // (a local bare repository stands in for GitHub through APAD_TEST_GITHUB_BASE), no model tokens (a stand-in Claude Code
 // prints its argv). Temp folders only; never the real ~/.claude. In the selftest as phase `integrate`.
 // --real-github (manual, network): also clones one small public GitHub repository.
+import { checker, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -25,16 +26,15 @@ const wantAppend = (own: string) => [readFileSync(own, "utf8"), ...(existsSync(A
 const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
 const PB = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
 if (PB !== REAL_PB) process.env.APAD_PLAYBOOK_DIR = PB;
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} integrate: ${name}${!ok || verbose ? ` — ${String(detail).slice(0, 3000)}` : ""}`); };
+const check = checker("integrate", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { CAP_MS, until } from "./wait";
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-int-")));
 const ID = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
 Object.assign(process.env, ID, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(base, "gitconfig") });
 writeFileSync(join(base, "gitconfig"), "[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");
-const g = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
+const g = (dir: string, ...a: string[]) => testGit(["-C", dir, ...a], { env: process.env });
 const TOKEN = `${"gh" + "p_"}fake${"F".repeat(36)}`;
 
 try {
@@ -112,6 +112,9 @@ try {
         const cliN = `${BEA}_2`; G.setToken(cliN, "bea"); await x.T.use("bea"); G.setMode("500"); cliIs(cliN); await x.use(); const u3 = x.T.note()?.kind; G.setMode("ok"); await until(async () => (await x.use())[1] === cliN, 10_000);
         const SHUT = tok("cli_shut"), shutAsked = () => G.seen.filter((q) => q.path === "/user" && q.auth === `Bearer ${SHUT}`).length; G.setToken(SHUT, "ann"); cliIs(SHUT); const st = join(base, "account-shut"); writeFileSync(st, "a file, no folder"); const loud = console.error; console.error = () => {}; const S = new GitHubAccount({ state: st, saved: () => "", cli: () => cliAuth(gh), told: () => { if (shutAsked() < 50) signIn("", gh); }, again: 150 }); guardCli((a) => S.allows(a)); signIn("", gh); await Bun.sleep(600); for (let i = 0; i < 5; i++) signIn("", gh); await Bun.sleep(200); console.error = loud; const n1 = shutAsked(), shut = signIn("", gh);
         check("the question: a No is for that change alone, so the same account later is asked about again, and so is a sign-in GitHub does not name; where the account cannot be noted GitHub is asked once, and nothing is used", hid === null && u1 === "unsure" && u2 === null && again === "switch" && u3 === "unsure" && n1 === 1 && shut === null, JSON.stringify([hid, u1, u2, again, u3, n1, shut])); }
+      { // another account's sign-in, then the own account's with a new token, then the other's as it was: asked about again
+        const ANN2 = tok("cli_ann2"); G.setToken(ANN2, "ann"); cliIs(ANN); const x = fresh(); await x.use(); cliIs(BEA); await x.use(); const k1 = x.T.note()?.kind; cliIs(ANN2); const own = (await x.use())[1] === ANN2; cliIs(BEA); const none = (await x.use()).join(), k2 = x.T.note();
+        check("the other account's sign-in that comes back after the own account signed in anew is asked about again, and not used", k1 === "switch" && own && none === "," && JSON.stringify(k2) === '{"kind":"switch","was":"ann","now":"bea"}' && x.T.waits()?.now === "bea", JSON.stringify([k1, own, none, k2])); }
       { // a saved token passed over, then the CLI switches
         cliIs(ANN); saved = SAVED; G.setToken(saved, "ann"); const x = fresh(); const first = await x.use(); G.setToken(saved, null); await x.use(); const over = [(await x.use())[1] === ANN, x.T.note()?.kind, usable(x.st, saved)], kept = read(join(x.st, "github-account.json")); x.T.answered();
         cliIs(BEA); const sw = [(await x.use()).join(), x.T.note()?.kind, x.T.note()?.was, x.helper()], again = fresh(x.st.slice(base.length + 1)), re = [(await again.use()).join(), again.T.note()?.kind]; cliIs(ANN); const back = (await again.use())[0] === ANN;
@@ -329,7 +332,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
     const gr = await recOf(id), cl = join(projects, "demo");
     check("portal: a GitHub link → a visible task downloads it into the new-projects folder; a repository set up already keeps its branch and gets its rules files updated (D124) + check; listed like any project",
       a1.status === 201 && a1.j.session?.mode === "task" && gr?.state === "ready" && gr.listed && gr.untrusted && existsSync(join(cl, "agent", "STATUS.md")) && g(cl, "symbolic-ref", "--short", "HEAD").out === "main"
-      && (await api("/api/projects")).j.projects.some((p: any) => p.name === "demo"), JSON.stringify({ status: a1.status, gr, branch: g(cl, "symbolic-ref", "--short", "HEAD").out }) + log.slice(-800));
+      && (await api("/api/projects")).j.projects.some((p: any) => p.name === "demo"), JSON.stringify({ status: a1.status, gr, branch: g(cl, "symbolic-ref", "--short", "HEAD").out }) + log);
     { const m1 = await api("/api/integrate", "POST", { source: "github", link: "https://github.com/me-owner/mine" });
       await until(async () => (await recOf(m1.j.integration?.id))?.state !== "preparing", 30000);
       const mr = await recOf(m1.j.integration?.id);

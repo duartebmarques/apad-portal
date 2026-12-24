@@ -4,12 +4,17 @@
 // APAD_TEST_GITHUB_API=<api url>; never the network. D101 (tools/notes-test.ts): `/user`, `/repos/:o/:r`, `POST
 // /user/repos` and the contents of a file, from a table of repositories the test fills (`repo()`), with hooks for a
 // created repository and for a file's bytes (the test keeps the git side in local bare repositories).
+import { numbered } from "../server/report-schema";
 export type Mode = "ok" | "none" | "401" | "403" | "rate" | "429" | "500" | "422";
 export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string; permissions?: { push: boolean } }
 export interface StandInPull { number: number; html_url: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
 export interface Seen { host: "api" | "objects"; path: string; auth: string | null; method?: string; search?: string; body?: string }
 /** D123: an issue of the stand-in (search, create, comments), and a private vulnerability report */
 export interface StandInIssue { repo: string; number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; html_url: string; comments: { body: string; author_association: string; html_url: string; login?: string; type?: string }[]; user?: string; closed_at?: string | null; state_reason?: string }
+
+/** The tag of a release that is newer than an install of `version`, whatever this checkout is called: a date and a commit, or
+ *  the number of the tag it stands on. */
+export const tagAfter = (version: string | null) => { const v = version ?? ""; return numbered(v) ? `v${Number(v.replace(/^v/, "").split(".")[0]) + 1}.0.0` : "v1.0.0"; };
 
 export function githubStandIn() {
   const seen: Seen[] = [], blobs = new Map<string, Uint8Array>(), chunked = new Set<string>();

@@ -1,4 +1,4 @@
-// bun tools/update-test.ts [-v] — the update core end to end (SPEC D60), both systems,
+// bun tools/update-test.ts [-v] [--part swap|finish|done|after] — the update core end to end (SPEC D60), both systems,
 // headless. An install made by Make a copy… (program files + manifest) runs its server from a temp folder with a fake
 // home and a Claude Code stand-in; newer APAD folders (also made by Make a copy…, then changed) are taken in through the
 // portal's API exactly as "Update from a folder…" does: stage → verify → Restart to update → swap → start check.
@@ -9,13 +9,16 @@
 // → nothing deleted. D68: the latest GitHub release (a local stand-in for GitHub, the token from the settings) is
 // found by Check for updates, downloaded, checked and staged by "Download and check", put in place by Restart to
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
+// The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import { checker } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { githubStandIn } from "./github-standin";
+import { githubStandIn, tagAfter } from "./github-standin";
+import { shown } from "../server/report-schema";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -23,9 +26,8 @@ process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
-const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const results: boolean[] = [], pi = process.argv.indexOf("--part"), PART = pi > 0 ? process.argv[pi + 1] ?? "?" : "";
+const check = checker("update", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { CAP_MS, OwnPids, until } from "./wait";
 import { finished } from "./test-server";
@@ -61,6 +63,8 @@ function tree(dir: string, rel = "", out: Record<string, string> = {}) {
 /** differing files; the manifest is APAD's own record of the install (compared by its version where it matters) */
 const diff = (a: Record<string, string>, b: Record<string, string>, all = false) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== heldNow && a[k] !== b[k] && (all || k !== "program-manifest.json"));
 const version = () => { try { return JSON.parse(read(join(A, "program-manifest.json"))).version; } catch { return null; } };
+/** the running version as the user reads it: a release's number without its `v` */
+const running = () => shown(String(version()));
 function personalTree() { const out: Record<string, string> = {}; const w = (rel: string) => { for (const n of readdirSync(join(A, "PERSONAL", rel))) { const r = rel ? `${rel}/${n}` : n; if (!rel && /^(state|update|work|launch)$/.test(n)) continue; const p = join(A, "PERSONAL", ...r.split("/")); if (statSync(p).isDirectory()) w(r); else out[r] = sha(p); } }; w(""); return out; }
 /** a newer APAD folder: made by Make a copy…, changed by `edit`, its manifest written again (as a newer copy's would be) */
 function newer(name: string, version: string, edit: (d: string) => void): string {
@@ -117,19 +121,8 @@ async function restartVia(path: string, want: string): Promise<boolean> {
   pids.add(pidNow()); return ok;
 }
 
-try {
-  // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
-  const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
-  { const f = join(A, "program-manifest.json"), m = JSON.parse(read(f)); m.repo = "test-owner/APAD"; m.committed ||= "2026-01-01T00:00:00Z"; writeFileSync(f, JSON.stringify(m, null, 1) + "\n"); } // D68: where its releases are
-  mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
-  const fake = join(base, "fake-claude.ts");
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);
-  const port = testPort();
-  writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: ${ACCESS}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
-  writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
-  const st = cli("start", "-d"); pids.add(pidNow());
-  // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
-  if (st.code !== 0) throw new Error(`the install did not start (${st.ms} ms): ${st.out} | server.log: ${read(join(STATE, "server.log")).slice(-1500) || "(empty)"}`);
+/** An update and its Undo, from a folder and from GitHub; what refuses it, stops it half-way or fails after it. */
+async function swapCases() {
   { const again = cli("start", "-d"); check("a start while APAD runs says so, without a path inside its folder", again.code === 0 && /^apad: already running \(pid \d+\)\s*$/.test(again.out), `${again.code} ${again.out.replace(/token=[^\s"]+/g, "token=…")}`); }
   const P0 = personalTree(), T0 = tree(A);
 
@@ -189,7 +182,7 @@ try {
     await until(async () => (await api("/api/update/core")).j.busy === false, WIN ? 60000 : 20000); // busy while the finished swapper still deletes the leftover
     const info = (await api("/api/info")).j, core = (await api("/api/update/core")).j, staged = existsSync(join(U, "staging"));
     check("swap: the portal reports the update once and offers nothing as staged", !core.staged && info.update?.state === "done" && core.canUndo === true && !core.busy,
-      JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, busy: core.busy, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")).slice(-300));
+      JSON.stringify({ staging: staged ? readdirSync(join(U, "staging")).length + " entries" : "gone", staged: core.staged ?? null, update: info.update ?? null, canUndo: core.canUndo, busy: core.busy, journal: journal()?.state }) + " swap.log: " + read(join(U, "swap.log")));
     check("swap: the staged copy is deleted", await until(() => !existsSync(join(U, "staging")) && !existsSync(join(U, "staged.json")), WIN ? 30000 : 10000), existsSync(join(U, "staging")) ? `${readdirSync(join(U, "staging")).length} entries left; swap.log: ${read(join(U, "swap.log")).slice(-300)}` : "staged.json left");
   }
   if (WIN) check("windows: the installed files carry no mark of the web", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(A, ...f.split("/")))));
@@ -208,26 +201,27 @@ try {
   {
     const R = await import("../server/release"), { programFiles } = await import("../server/layout");
     const GMARK = "<!-- update-test: a GitHub release -->";
-    const G = newer("release G", "1.0.0", (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
-    const commit = "abcdef1".padEnd(40, "0"), tag = "v1.0.0";
-    const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: "v1.0.0", commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
+    const tag = tagAfter(version()), num = tag.slice(1); // newer than this checkout, also when it stands on a release's tag
+    const G = newer("release G", num, (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
+    const commit = "abcdef1".padEnd(40, "0");
+    const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: tag, commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
     gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
     const said: unknown[] = [];
     const a1 = await api("/api/update?auto=1"); said.push(a1.j);
-    check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === "1.0.0", JSON.stringify(a1.j));
+    check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === num, JSON.stringify(a1.j));
     const c1 = await api("/api/update"); said.push(c1.j);
-    check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 1.0.0 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
+    check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === `Version ${num} is available.` && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
-    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 1.0.0 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
+    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === `Version ${num} is ready. Restart to update.` && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
     const okG = await restartVia("/api/update/apply", "done");
-    check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "v1.0.0" && (await api("/api/update/core")).j.version === "1.0.0" && (await api("/api/info")).j.update?.version === "1.0.0" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
+    check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === tag && (await api("/api/update/core")).j.version === num && (await api("/api/info")).j.update?.version === num && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
     const a2 = await api("/api/update?auto=1"); said.push(a2.j);
     check("github: after the restart the page opening asks afresh: up to date, nothing offered (D118)", a2.j.release?.state === "current", JSON.stringify(a2.j));
     const c2 = await api("/api/update"); said.push(c2.j);
     check("github: afterwards the same release is up to date, nothing offered", c2.j.release?.state === "current" && /up to date/.test(c2.j.text), JSON.stringify(c2.j));
     await api("/api/update/seen", "POST");
     const okU = await restartVia("/api/update/undo", "undone");
-    check("github: Undo last update brings the previous version back, byte for byte", okU && diff(T0, tree(A), true).length === 0 && !(await page()).includes(GMARK), JSON.stringify({ okU, apply: lastApply, diff: diff(T0, tree(A), true) }).slice(0, 900));
+    check("github: Undo last update brings the previous version back, byte for byte", okU && diff(T0, tree(A), true).length === 0 && !(await page()).includes(GMARK), JSON.stringify({ okU, apply: lastApply, diff: diff(T0, tree(A), true) }));
     const seenApi = gh.seen.filter((x) => x.host === "api"), seenObj = gh.seen.filter((x) => x.host === "objects");
     const cfgFile = join(A, "PERSONAL", "APAD.config.md"), inFiles: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (p === cfgFile) continue; if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(GH_TOKEN)) inFiles.push(p.slice(base.length)); } }; walk(base);
@@ -239,7 +233,7 @@ try {
   const s2 = await api("/api/update/stage", "POST", { source: C });
   const ok3 = s2.status === 200 && await restartVia("/api/update/apply", "rolledback");
   const info3 = (await api("/api/info")).j.update;
-  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(String(version()), "The new version did not start. It left this message:\ntest: the fake address http://…@127.0.0.1/?token=… with password=… cannot be used; refused …\n", "Restart the computer").replace("\n ", "\n") && !/fakepw|fake-\d/.test(read(join(U, "journal.json"))) && !read(join(U, "journal.json")).includes(ACCESS) && info3.error.endsWith(`, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
+  check("a failing new server: rolled back, the previous version runs again, the portal says so with the reason that server gave, secrets masked (D130)", ok3 && diff(T0, tree(A), true).length === 0 && info3?.error === SWP.notUpdated(running(), "The new version did not start. It left this message:\ntest: the fake address http://…@127.0.0.1/?token=… with password=… cannot be used; refused …\n", "Restart the computer").replace("\n ", "\n") && !/fakepw|fake-\d/.test(read(join(U, "journal.json"))) && !read(join(U, "journal.json")).includes(ACCESS) && info3.error.endsWith(`, then choose Retry. Version ${running()} still runs; nothing of yours was changed.`), JSON.stringify([said(s2), lastApply, info3, diff(T0, tree(A))]));
   check("a new version that said nothing, and one that ran into the limit: the text claims no more than that (D130)", SWP.didNotStart("1", { slow: false, said: "" }) === "The new version did not start. Restart the computer, then choose Retry. Version 1 still runs; nothing of yours was changed." && SWP.didNotStart("1", { slow: true, said: "" }).startsWith("The new version was still not ready after 2 minutes, so it was stopped. Wait until the computer is less busy, then choose Retry. Version 1 still runs"), SWP.didNotStart("1", { slow: true, said: "" }));
   { const net = SWP.didNotStart("1", { slow: false, said: 'cannot listen on 192.168.1.20: no such address on this computer — choose "this computer" in APAD menu → Settings' }), port = SWP.didNotStart("1", { slow: false, said: "port 7717 on 127.0.0.1 is already in use (another APAD or program?) — choose another port in APAD menu → Settings" });
     check("a new version that did not start because of a setting: the text names the setting and never says to restart the computer", /In APAD menu → Settings → More settings, set "Who can open this page" to this computer, then choose Retry\./.test(net) && /Put that right in APAD menu → Settings, then choose Retry\./.test(port) && ![net, port].some((x) => /[Rr]estart the computer/.test(x)), net + port); }
@@ -260,10 +254,10 @@ try {
   const ok4 = await restartVia("/api/update/apply", "rolledback");
   const info4 = (await api("/api/info")).j.update;
   const by4 = WIN ? info4?.error?.match(/^(.+) is using a file of APAD/)?.[1] : null; // Windows names the program that holds it: the test's PowerShell
-  check("a held program file: rolled back; the program that holds it where the system tells it, else the folder in full, one next step", ok4 && info4?.file === held && (!WIN || /powershell/i.test(by4 ?? "")) && info4?.error === SWP.whyNot(String(version()), new SWP.Locked(held, join(A, "web", "index.html"), by4)) && info4.error.includes(join(A, "web")) === !by4 && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
+  check("a held program file: rolled back; the program that holds it where the system tells it, else the folder in full, one next step", ok4 && info4?.file === held && (!WIN || /powershell/i.test(by4 ?? "")) && info4?.error === SWP.whyNot(running(), new SWP.Locked(held, join(A, "web", "index.html"), by4)) && info4.error.includes(join(A, "web")) === !by4 && diff(T0, tree(A), true).length === 0, JSON.stringify([info4, diff(T0, tree(A))]));
   if (holder) { holder.kill(); await holder.exited; holder = null; heldNow = ""; } else rmSync(lockFile, { force: true });
   const ok5 = await restartVia("/api/update/apply", "done");
-  check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }).slice(0, 1500));
+  check("Retry once the file is free: the update goes in", ok5 && diff(tree(B), tree(A)).length === 0, JSON.stringify({ ok5, diff: diff(tree(B), tree(A)), apply: lastApply, journal: journal(), pid: pidNow() }));
 
   // ---- a folder the user may not write in → rolled back, with that reason and not "in use"; Retry once it is writable ----
   if (WIN || process.getuid!() !== 0) { // root may write everywhere
@@ -276,7 +270,7 @@ try {
     else {
       let okR = false, note: any = null, freed = false;
       try { okR = await restartVia("/api/update/apply", "rolledback"); note = (await api("/api/info")).j.update; } finally { freed = free(); }
-      const want = `Your user may not change the folder ${web}. Find that folder in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change that folder and everything in it, then choose Retry. Version ${version()} still runs; nothing of yours was changed.`;
+      const want = `Your user may not change the folder ${web}. Find that folder in ${WIN ? "File Explorer" : "your file manager"}, open its properties and allow your user to change that folder and everything in it, then choose Retry. Version ${running()} still runs; nothing of yours was changed.`;
       check("a folder of the program the user may not write in: rolled back, the file named with that reason (never \"in use\"), Retry offered", back && set && okR && note?.file === held && note?.error === want && note.retry === true && note.cause === "environment" && diff(TW, tree(A), true).length === 0, JSON.stringify({ back, set, okR, note, apply: okR ? null : lastApply, diff: diff(TW, tree(A), true) }));
       const okW = await restartVia("/api/update/apply", "done");
       check("Retry once the folder is writable: the update goes in", freed && okW && diff(tree(B), tree(A)).length === 0, JSON.stringify({ freed, okW, apply: okW ? null : lastApply }));
@@ -338,132 +332,159 @@ try {
   rmSync(join(A, "program-manifest.json"));
   const stage7 = await api("/api/update/stage", "POST", { source: B });
   const ok7 = await restartVia("/api/update/apply", "done");
-  check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, stage: { status: stage7.status, j: stage7.j }, apply: lastApply, journal: journal(), log: read(join(U, "swap.log")).slice(-300) }).slice(0, 1500));
-  // ---- the finish sequence walked (SPEC D60): every step made to fail, and the swapper cut off right after every
-  // step (and right after the new server answered), each followed by a fresh start of APAD. Invariants: I1 an update
-  // whose new server answered is not put back by a later step's failure or cut, except one not recorded as done;
-  // I2 a version put back has its staged copy offered for Retry; I3 the running version is never offered as staged;
-  // I4 the swapper's every exit leaves the journal saying what happened; I5 no "busy" with a dead swapper.
-  { const cutFile = join(base, "cut.txt"), SWm = await import("./swap");
-    const X = newer("newer X", "test-X", (d) => writeFileSync(join(d, "docs", "added-by-x.txt"), "new in X\n")), Y = newer("newer Y", "test-Y", (d) => writeFileSync(join(d, "docs", "added-by-y.txt"), "new in Y\n"));
-    const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !SWP.swapperRuns(A, j); }, WIN ? 150000 : 60000);
-    // cut:alive-now: the same cut, but the swapper takes 15 s to end and the restart follows at once (recover waits for it)
-    const cases = [...SWm.FINISH.map((st) => `fail:${st}`), "cut:alive", "cut:alive-now", ...SWm.FINISH.map((st) => `cut:${st}`)];
-    const bad: string[] = [];
-    for (const c of cases) {
-      const before = version(), next = before === "test-X" ? Y : X, want = before === "test-X" ? "test-Y" : "test-X";
-      const cutsSaid = () => read(join(U, "swap.log")).split("the test cut it after alive").length - 1, cuts0 = cutsSaid(); // the swapper says so just before its exit
-      const now = c === "cut:alive-now", atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, now ? "cut:alive linger" : c);
-      // a planted cut is waited out (a user's restart comes later), except in cut:alive-now: there only until the swapper says it ends
-      const ap = await applyNow(), apWho = ap.status === 200 ? "" : ` (swapper ${whoIs(Number(journal()?.swapPid) || 0)})`; const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
-      const jAfter = journal()?.state; let busyDead = false, busyWho = ""; try { busyDead = (await (now ? api("/api/update/core") : coreSettled())).j.busy === true; if (busyDead && !now) busyWho = whoIs(Number(journal()?.swapPid) || 0); } catch {}
-      rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
-      const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
-      const st = cli("start", "-d"); pids.add(pidNow());
-      const core = (await coreSettled()).j, v = version();
-      const rolled = c === "fail:done" || c === "cut:alive" || c === "cut:alive-now"; // not recorded as done: put back (I2 then applies)
-      const why: string[] = [];
-      if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)}${apWho} gone ${gone} start ${st.code}`);
-      if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
-      if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
-      if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
-      if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
-      if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy} (${busyWho || whoIs(Number(journal()?.swapPid) || 0)})`); // cut:alive-now asks while its swapper still ends: busy is right then
-      if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
-      if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
-    }
-    check(`finish sequence: each of its ${SWm.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
-    // the worst moment: a stage issued the instant the journal says done, the finished swapper's deletions delayed
-    // (`slowclean:<s>`). It ends with the new staging complete or a plain refusal, never with one deleted under it. The stage waits 8 s here (APAD_TEST_STAGE_WAIT_MS; 30 s for users).
-    { const worst: string[] = [];
-      const lockHolder = async () => { // another process that takes the staging lock, its command line naming this folder's server
-        const f = join(base, "lock-holder.ts");
-        writeFileSync(f, `const u = require(${JSON.stringify(join(import.meta.dir, "swap.ts"))}).takeStageLock(${JSON.stringify(A)}).release;\nconsole.log(u ? "held" : "refused"); await Bun.stdin.text(); u?.();\n`);
-        const p = Bun.spawn([process.execPath, f, asServerOf(A)], { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true } as any) as any;
-        const first = await p.stdout.getReader().read(), held = new TextDecoder().decode(first.value).startsWith("held");
-        return { held, end: async () => { p.stdin.end(); await p.exited; } };
-      };
-      const atDone = async (secs: number) => { // an update applied; back at the instant it is recorded done
-        const next = version() === "test-X" ? Y : X; const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowclean:${secs}`);
-        const old = journal()?.at, ap = await applyNow();
-        const done = await until(() => { const j = journal(); return j?.state === "done" && j.at !== old; }, WIN ? 200000 : 60000);
-        if (sg.status !== 200 || ap.status !== 200 || !done) worst.push(`setup (${secs} s): stage ${said(sg)} apply ${said(ap)} done ${done} ${swapper()}`);
-        return version() === "test-X" ? Y : X; // what to stage now
-      };
-      { const src = await atDone(3), at = swapper(), t = Date.now(), r = await api("/api/update/stage", "POST", { source: src }), ms = Date.now() - t; await swapGone();
-        const c = (await api("/api/update/core")).j, S = join(U, "staging"), off = existsSync(S) ? diff(tree(src), tree(S)) : ["no staging folder"];
-        if (r.status !== 200 || c.staged?.id !== r.j.staged?.id || off.length) worst.push(`3 s: stage ${said(r)} after ${ms} ms (at the call ${at}); offered ${JSON.stringify(c.staged ?? null)}; differing ${off.slice(0, 5).join(", ")}`); }
-      { const src = await atDone(20), at = swapper(), busy = (await api("/api/update/core")).j.busy, r = await api("/api/update/stage", "POST", { source: src });
-        if (r.status !== 400 || r.j.error !== "The last update is still being finished. Try again in a moment." || busy !== true) worst.push(`20 s: stage ${said(r)} busy ${busy} (at the call ${at})`); await swapGone(); }
-      { await atDone(5); const h = await lockHolder(), S = join(U, "staging"); await swapGone(); // the lock held as a running stage holds it (by an APAD server): the swapper leaves the folder alone
-        const kept = existsSync(join(S, "program-manifest.json")), says = read(join(U, "swap.log")).includes("left for the next stage (a new version is being staged)"); await h.end();
-        if (!h.held || !kept || !says) worst.push(`lock: taken ${h.held} staging kept ${kept} said ${says}`); }
-      rmSync(cutFile, { force: true });
-      check("a stage the instant an update is recorded done, while its swapper still has the leftover staging to delete: complete once that is over, refused in plain words when it takes longer than the stage waits (busy meanwhile), and a held staging lock keeps the swapper off the folder", worst.length === 0, worst.join(" || ") + ` | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
-    }
-    // a freed pid is another program's a moment later (Windows hands them out again soon): a journal naming it holds
-    // nothing up (every state and asker, and the staging lock: tools/update-states-test.ts). The real swapper's `busy` is above (20 s).
-    { const other = Bun.spawn([process.execPath, "-e", "await Bun.sleep(600000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any), wrong: string[] = [], next = version() === "test-X" ? Y : X;
-      try {
-        const jf = join(U, "journal.json"), keep = journal(), put = (o: object) => writeFileSync(jf, JSON.stringify({ ...keep, ...o }, null, 1) + "\n"), core = async () => (await coreSettled()).j;
-        if (keep?.state !== "done") wrong.push(`setup: journal ${keep?.state}`);
-        put({ state: "placed", swapPid: other.pid }); const c0 = await core(); if (c0.busy !== false || !c0.interrupted) wrong.push(`mid-swap journal: busy ${c0.busy} interrupted ${c0.interrupted}`);
-        put({ swapPid: other.pid }); const c1 = await core(); if (c1.busy !== false) wrong.push(`done journal: busy ${c1.busy}`);
-        const s1 = await api("/api/update/stage", "POST", { source: next }); if (s1.status !== 200) wrong.push(`done journal: stage ${said(s1)}`);
-        put({ swapPid: other.pid }); const ok = await restartVia("/api/update/apply", "done"); if (!ok) wrong.push(`apply: ${JSON.stringify(lastApply)}`);
-        if (!alive(other.pid)) wrong.push("setup: the unrelated process ended early");
-        if (wrong.length) wrong.push(whoIs(other.pid)); else await swapGone();
-      } finally { other.kill(); await other.exited; }
-      check("a finished swapper's pid that another program has by now: not busy, a stage is taken, Restart to update goes in; a mid-swap journal with it reads as interrupted", wrong.length === 0, wrong.join(" || "));
-    }
-    // a start while a healthy swap is half-way through the files (it waits there: `slowswap:<s>`): it waits for it and
-    // uses the server the swap started; one that takes longer than the start waits is left alone, said in plain words
-    { const worst: string[] = [];
-      for (const [secs, wait] of [[5, 60000], [12, 2000]] as const) {
-        const next = version() === "test-X" ? Y : X, want = version() === "test-X" ? "test-Y" : "test-X", was = journal()?.at, sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowswap:${secs}`);
-        const ap = await applyNow(), half = await until(() => { const j = journal(); return !!j && j.at !== was && j.state === "swapping" && j.steps.length > 0; }, WIN ? 150000 : 30000);
-        env.APAD_TEST_RECOVER_WAIT_MS = String(wait); const s = Bun.spawn([process.execPath, join(A, "server", "cli.ts"), "start", "-d"], { cwd: base, env, stdout: "pipe", stderr: "pipe", windowsHide: true } as any) as any;
-        const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS;
-        const done = await until(() => journal()?.state === "done", WIN ? 200000 : 60000); await swapGone(); rmSync(cutFile, { force: true }); pids.add(pidNow());
-        const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 30000), c = up ? (await coreSettled()).j : { last: journal() };
-        const told = wait > 10000 ? code === 0 && /already running/.test(out) : code === 1 && atEnd === "swapping" && out.includes(SWm.STILL_SWAPPING);
-        if (sg.status !== 200 || ap.status !== 200 || !half || !told || !done || !up || version() !== want || c.last?.state !== "done") worst.push(`${secs} s, the start waits ${wait} ms: stage ${said(sg)} apply ${said(ap)} half-way ${half}; start ${code} ${JSON.stringify(out.replace(/token=[^\s"]+/g, "token=…").slice(-300))} journal then ${atEnd}; done ${done} up ${up} ${version()} (wanted ${want}) ${c.last?.state} ${c.last?.error ?? ""}`);
-        if (!done || !up) { cli("stop"); cli("start", "-d"); pids.add(pidNow()); }
-      }
-      check("a start while an update is half-way through the files: it waits, and the new version's own server is used; when that takes too long it starts nothing and says so; both end as the new version", worst.length === 0, worst.join(" || "));
-    }
-    // I6: what is staged after a finished update is a new offer, whatever its version string says
-    const i6: string[] = [];
-    const offerAndApply = async (label: string, src: string, mark: string) => {
-      const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
-      const has = existsSync(join(A, "docs", mark));
-      if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${said(sg)} at the stage call ${atStage}; offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)} swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-300))}`);
-    };
-    const cur = version() === "test-X" ? X : Y; writeFileSync(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt"), "damaged\n");
-    await offerAndApply("the installed release staged again (to repair a damaged file)", cur, "added-by-" + (cur === X ? "x" : "y") + ".txt");
-    if (read(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt")) !== `new in ${cur === X ? "X" : "Y"}\n`) i6.push("the repaired file was not put back");
-    const U1 = newer("plain one", "unknown", (d) => writeFileSync(join(d, "docs", "plain-one.txt"), "one\n")), U2 = newer("plain two", "unknown", (d) => writeFileSync(join(d, "docs", "plain-two.txt"), "two\n"));
-    await offerAndApply("a plain copy reading \"unknown\"", U1, "plain-one.txt");
-    await offerAndApply("a second plain copy also reading \"unknown\"", U2, "plain-two.txt");
-    // I3 on the first update into this version: the previous release's update core writes staged.json without `id`
-    // and a journal without `stagedId`; a finish cut off before its deletes must still not offer the installed copy
-    { const nextO = version() === "test-X" ? Y : X; const sO = await api("/api/update/stage", "POST", { source: nextO }); writeFileSync(cutFile, "cut:done");
-      const okO = await restartVia("/api/update/apply", "done"); const cutO = await swapGone(); rmSync(cutFile, { force: true });
-      const sj = JSON.parse(read(join(U, "staged.json")) || "{}"); delete sj.id; writeFileSync(join(U, "staged.json"), JSON.stringify(sj, null, 1) + "\n");
-      const jj = journal(); delete jj.stagedId; writeFileSync(join(U, "journal.json"), JSON.stringify(jj, null, 1) + "\n");
-      const coreO = (await api("/api/update/core")).j;
-      if (!(sO.status === 200 && okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: stage ${said(sO)} apply ${JSON.stringify(lastApply)} applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
-    { // a journal in mid-swap whose swapper has ended (the next start puts it back): stage says so, the portal is told
-      const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = Bun.spawnSync([process.execPath, "-e", ""]).pid;
-      writeFileSync(join(U, "journal.json"), JSON.stringify({ ...jj, state: "placed", swapPid: dead }, null, 1) + "\n");
-      const si = await api("/api/update/stage", "POST", { source: X }), ci = await api("/api/update/core");
-      writeFileSync(join(U, "journal.json"), keep);
-      check("an interrupted update (journal in mid-swap, its swapper ended): stage answers that a start puts the previous version back; the portal is told (interrupted), nothing busy",
-        si.status === 400 && si.j.error === "The last update was interrupted. Start APAD again: it puts the previous version back first." && ci.j.interrupted === si.j.error && ci.j.busy === false, `${said(si)} | core ${ci.status} ${JSON.stringify({ interrupted: ci.j.interrupted, busy: ci.j.busy })}`);
-    }
-    check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\"); I3 also for a record without an id (written by the previous release)", i6.length === 0, i6.join(" || "));
+  check("no old manifest: the update goes in but removes nothing", ok7 && existsSync(join(A, "README.md")) && await pageHas(MARK), JSON.stringify({ ok7, stage: { status: stage7.status, j: stage7.j }, apply: lastApply, journal: journal(), log: read(join(U, "swap.log")).slice(-300) }));
+}
+// what the parts after the first share: two versions to go back and forth between, and the file that plants a cut or a delay
+const cutFile = join(base, "cut.txt");
+let both: { X: string; Y: string } | null = null;
+const versions = () => both ??= { X: newer("newer X", "test-X", (d) => writeFileSync(join(d, "docs", "added-by-x.txt"), "new in X\n")), Y: newer("newer Y", "test-Y", (d) => writeFileSync(join(d, "docs", "added-by-y.txt"), "new in Y\n")) };
+const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid && !SWP.swapperRuns(A, j); }, WIN ? 150000 : 60000);
+// ---- the finish sequence walked (SPEC D60): every step made to fail, and the swapper cut off right after every
+// step (and right after the new server answered), each followed by a fresh start of APAD. Invariants: I1 an update
+// whose new server answered is not put back by a later step's failure or cut, except one not recorded as done;
+// I2 a version put back has its staged copy offered for Retry; I3 the running version is never offered as staged;
+// I4 the swapper's every exit leaves the journal saying what happened; I5 no "busy" with a dead swapper.
+async function finishCases() {
+  const { X, Y } = versions();
+  // cut:alive-now: the same cut, but the swapper takes 15 s to end and the restart follows at once (recover waits for it)
+  const cases = [...SWP.FINISH.map((st) => `fail:${st}`), "cut:alive", "cut:alive-now", ...SWP.FINISH.map((st) => `cut:${st}`)];
+  const bad: string[] = [];
+  for (const c of cases) {
+    const before = version(), next = before === "test-X" ? Y : X, want = before === "test-X" ? "test-Y" : "test-X";
+    const cutsSaid = () => read(join(U, "swap.log")).split("the test cut it after alive").length - 1, cuts0 = cutsSaid(); // the swapper says so just before its exit
+    const now = c === "cut:alive-now", atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, now ? "cut:alive linger" : c);
+    // a planted cut is waited out (a user's restart comes later), except in cut:alive-now: there only until the swapper says it ends
+    const ap = await applyNow(), apWho = ap.status === 200 ? "" : ` (swapper ${whoIs(Number(journal()?.swapPid) || 0)})`; const gone = now ? await until(() => cutsSaid() > cuts0, WIN ? 150000 : 60000) : await swapGone();
+    const jAfter = journal()?.state; let busyDead = false, busyWho = ""; try { busyDead = (await (now ? api("/api/update/core") : coreSettled())).j.busy === true; if (busyDead && !now) busyWho = whoIs(Number(journal()?.swapPid) || 0); } catch {}
+    rmSync(cutFile, { force: true }); cli("stop"); await until(() => !pidNow(), 15000);
+    const sp = Number(journal()?.swapPid) || 0, spAlive = alive(sp); // what the start's recover() will see
+    const st = cli("start", "-d"); pids.add(pidNow());
+    const core = (await coreSettled()).j, v = version();
+    const rolled = c === "fail:done" || c === "cut:alive" || c === "cut:alive-now"; // not recorded as done: put back (I2 then applies)
+    const why: string[] = [];
+    if (sg.status !== 200 || ap.status !== 200 || !gone || st.code !== 0) why.push(`setup stage ${said(sg)} at the stage call ${atStage}; apply ${said(ap)}${apWho} gone ${gone} start ${st.code}`);
+    if (!rolled && (v !== want || core.last?.state !== "done")) why.push(`I1: ${v} / ${core.last?.state}`);
+    if (rolled && (v !== before || core.last?.state !== "rolledback" || core.staged?.version !== want)) why.push(`I2: ${v} / ${core.last?.state} / staged ${core.staged?.version ?? "none"}`);
+    if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
+    if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
+    if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy} (${busyWho || whoIs(Number(journal()?.swapPid) || 0)})`); // cut:alive-now asks while its swapper still ends: busy is right then
+    if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
+    if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
   }
+  check(`finish sequence: each of its ${SWP.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));
+}
+async function doneCases() {
+  const { X, Y } = versions();
+  // the worst moment: a stage issued the instant the journal says done, the finished swapper's deletions delayed
+  // (`slowclean:<s>`). It ends with the new staging complete or a plain refusal, never with one deleted under it. The stage waits 8 s here (APAD_TEST_STAGE_WAIT_MS; 30 s for users).
+  { const worst: string[] = [];
+    const lockHolder = async () => { // another process that takes the staging lock, its command line naming this folder's server
+      const f = join(base, "lock-holder.ts");
+      writeFileSync(f, `const u = require(${JSON.stringify(join(import.meta.dir, "swap.ts"))}).takeStageLock(${JSON.stringify(A)}).release;\nconsole.log(u ? "held" : "refused"); await Bun.stdin.text(); u?.();\n`);
+      const p = Bun.spawn([process.execPath, f, asServerOf(A)], { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true } as any) as any;
+      const first = await p.stdout.getReader().read(), held = new TextDecoder().decode(first.value).startsWith("held");
+      return { held, end: async () => { p.stdin.end(); await p.exited; } };
+    };
+    const atDone = async (secs: number) => { // an update applied; back at the instant it is recorded done
+      const next = version() === "test-X" ? Y : X; const sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowclean:${secs}`);
+      const old = journal()?.at, ap = await applyNow();
+      const done = await until(() => { const j = journal(); return j?.state === "done" && j.at !== old; }, WIN ? 200000 : 60000);
+      if (sg.status !== 200 || ap.status !== 200 || !done) worst.push(`setup (${secs} s): stage ${said(sg)} apply ${said(ap)} done ${done} ${swapper()}`);
+      return version() === "test-X" ? Y : X; // what to stage now
+    };
+    { const src = await atDone(3), at = swapper(), t = Date.now(), r = await api("/api/update/stage", "POST", { source: src }), ms = Date.now() - t; await swapGone();
+      const c = (await api("/api/update/core")).j, S = join(U, "staging"), off = existsSync(S) ? diff(tree(src), tree(S)) : ["no staging folder"];
+      if (r.status !== 200 || c.staged?.id !== r.j.staged?.id || off.length) worst.push(`3 s: stage ${said(r)} after ${ms} ms (at the call ${at}); offered ${JSON.stringify(c.staged ?? null)}; differing ${off.slice(0, 5).join(", ")}`); }
+    { const src = await atDone(20), at = swapper(), busy = (await api("/api/update/core")).j.busy, r = await api("/api/update/stage", "POST", { source: src });
+      if (r.status !== 400 || r.j.error !== "The last update is still being finished. Try again in a moment." || busy !== true) worst.push(`20 s: stage ${said(r)} busy ${busy} (at the call ${at})`); await swapGone(); }
+    { await atDone(5); const h = await lockHolder(), S = join(U, "staging"); await swapGone(); // the lock held as a running stage holds it (by an APAD server): the swapper leaves the folder alone
+      const kept = existsSync(join(S, "program-manifest.json")), says = read(join(U, "swap.log")).includes("left for the next stage (a new version is being staged)"); await h.end();
+      if (!h.held || !kept || !says) worst.push(`lock: taken ${h.held} staging kept ${kept} said ${says}`); }
+    rmSync(cutFile, { force: true });
+    check("a stage the instant an update is recorded done, while its swapper still has the leftover staging to delete: complete once that is over, refused in plain words when it takes longer than the stage waits (busy meanwhile), and a held staging lock keeps the swapper off the folder", worst.length === 0, worst.join(" || ") + ` | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
+  }
+}
+async function afterCases() {
+  const { X, Y } = versions();
+  // a start while a healthy swap is half-way through the files (it waits there: `slowswap:<s>`): it waits for it and
+  // uses the server the swap started; one that takes longer than the start waits is left alone, said in plain words
+  { const worst: string[] = [];
+    for (const [secs, wait] of [[5, 60000], [12, 2000]] as const) {
+      const next = version() === "test-X" ? Y : X, want = version() === "test-X" ? "test-Y" : "test-X", was = journal()?.at, sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowswap:${secs}`);
+      const ap = await applyNow(), half = await until(() => { const j = journal(); return !!j && j.at !== was && j.state === "swapping" && j.steps.length > 0; }, WIN ? 150000 : 30000);
+      env.APAD_TEST_RECOVER_WAIT_MS = String(wait); const s = Bun.spawn([process.execPath, join(A, "server", "cli.ts"), "start", "-d"], { cwd: base, env, stdout: "pipe", stderr: "pipe", windowsHide: true } as any) as any;
+      const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS;
+      const done = await until(() => journal()?.state === "done", WIN ? 200000 : 60000); await swapGone(); rmSync(cutFile, { force: true }); pids.add(pidNow());
+      const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 30000), c = up ? (await coreSettled()).j : { last: journal() };
+      const told = wait > 10000 ? code === 0 && /already running/.test(out) : code === 1 && atEnd === "swapping" && out.includes(SWP.STILL_SWAPPING);
+      if (sg.status !== 200 || ap.status !== 200 || !half || !told || !done || !up || version() !== want || c.last?.state !== "done") worst.push(`${secs} s, the start waits ${wait} ms: stage ${said(sg)} apply ${said(ap)} half-way ${half}; start ${code} ${JSON.stringify(out.replace(/token=[^\s"]+/g, "token=…").slice(-300))} journal then ${atEnd}; done ${done} up ${up} ${version()} (wanted ${want}) ${c.last?.state} ${c.last?.error ?? ""}`);
+      if (!done || !up) { cli("stop"); cli("start", "-d"); pids.add(pidNow()); }
+    }
+    check("a start while an update is half-way through the files: it waits, and the new version's own server is used; when that takes too long it starts nothing and says so; both end as the new version", worst.length === 0, worst.join(" || "));
+  }
+  // a freed pid is another program's a moment later (Windows hands them out again soon): a journal naming it holds
+  // nothing up (every state and asker, and the staging lock: tools/update-states-test.ts). The real swapper's `busy` is above (20 s).
+  { const other = Bun.spawn([process.execPath, "-e", "await Bun.sleep(600000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any), wrong: string[] = [], next = version() === "test-X" ? Y : X;
+    try {
+      const jf = join(U, "journal.json"), keep = journal(), put = (o: object) => writeFileSync(jf, JSON.stringify({ ...keep, ...o }, null, 1) + "\n"), core = async () => (await coreSettled()).j;
+      if (keep?.state !== "done") wrong.push(`setup: journal ${keep?.state}`);
+      put({ state: "placed", swapPid: other.pid }); const c0 = await core(); if (c0.busy !== false || !c0.interrupted) wrong.push(`mid-swap journal: busy ${c0.busy} interrupted ${c0.interrupted}`);
+      put({ swapPid: other.pid }); const c1 = await core(); if (c1.busy !== false) wrong.push(`done journal: busy ${c1.busy}`);
+      const s1 = await api("/api/update/stage", "POST", { source: next }); if (s1.status !== 200) wrong.push(`done journal: stage ${said(s1)}`);
+      put({ swapPid: other.pid }); const ok = await restartVia("/api/update/apply", "done"); if (!ok) wrong.push(`apply: ${JSON.stringify(lastApply)}`);
+      if (!alive(other.pid)) wrong.push("setup: the unrelated process ended early");
+      if (wrong.length) wrong.push(whoIs(other.pid)); else await swapGone();
+    } finally { other.kill(); await other.exited; }
+    check("a finished swapper's pid that another program has by now: not busy, a stage is taken, Restart to update goes in; a mid-swap journal with it reads as interrupted", wrong.length === 0, wrong.join(" || "));
+  }
+  // I6: what is staged after a finished update is a new offer, whatever its version string says
+  const i6: string[] = [];
+  const offerAndApply = async (label: string, src: string, mark: string) => {
+    const atStage = swapper(), sg = await api("/api/update/stage", "POST", { source: src }), core = (await api("/api/update/core")).j, ok = sg.status === 200 && await restartVia("/api/update/apply", "done");
+    const has = existsSync(join(A, "docs", mark));
+    if (!(sg.status === 200 && core.staged?.id && core.staged.id === sg.j.staged?.id && ok && has)) i6.push(`${label}: stage ${said(sg)} at the stage call ${atStage}; offered ${JSON.stringify(core.staged ?? null)} applied ${ok} file ${has} apply ${JSON.stringify(lastApply)} swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-300))}`);
+  };
+  const cur = version() === "test-X" ? X : Y; writeFileSync(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt"), "damaged\n");
+  await offerAndApply("the installed release staged again (to repair a damaged file)", cur, "added-by-" + (cur === X ? "x" : "y") + ".txt");
+  if (read(join(A, "docs", "added-by-" + (cur === X ? "x" : "y") + ".txt")) !== `new in ${cur === X ? "X" : "Y"}\n`) i6.push("the repaired file was not put back");
+  const U1 = newer("plain one", "unknown", (d) => writeFileSync(join(d, "docs", "plain-one.txt"), "one\n")), U2 = newer("plain two", "unknown", (d) => writeFileSync(join(d, "docs", "plain-two.txt"), "two\n"));
+  await offerAndApply("a plain copy reading \"unknown\"", U1, "plain-one.txt");
+  await offerAndApply("a second plain copy also reading \"unknown\"", U2, "plain-two.txt");
+  // I3 on the first update into this version: the previous release's update core writes staged.json without `id`
+  // and a journal without `stagedId`; a finish cut off before its deletes must still not offer the installed copy
+  { const nextO = version() === "test-X" ? Y : X; const sO = await api("/api/update/stage", "POST", { source: nextO }); writeFileSync(cutFile, "cut:done");
+    const okO = await restartVia("/api/update/apply", "done"); const cutO = await swapGone(); rmSync(cutFile, { force: true });
+    const sj = JSON.parse(read(join(U, "staged.json")) || "{}"); delete sj.id; writeFileSync(join(U, "staged.json"), JSON.stringify(sj, null, 1) + "\n");
+    const jj = journal(); delete jj.stagedId; writeFileSync(join(U, "journal.json"), JSON.stringify(jj, null, 1) + "\n");
+    const coreO = (await api("/api/update/core")).j;
+    if (!(sO.status === 200 && okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: stage ${said(sO)} apply ${JSON.stringify(lastApply)} applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
+  { // a journal in mid-swap whose swapper has ended (the next start puts it back): stage says so, the portal is told
+    const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+    writeFileSync(join(U, "journal.json"), JSON.stringify({ ...jj, state: "placed", swapPid: dead }, null, 1) + "\n");
+    const si = await api("/api/update/stage", "POST", { source: X }), ci = await api("/api/update/core");
+    writeFileSync(join(U, "journal.json"), keep);
+    check("an interrupted update (journal in mid-swap, its swapper ended): stage answers that a start puts the previous version back; the portal is told (interrupted), nothing busy",
+      si.status === 400 && si.j.error === "The last update was interrupted. Start APAD again: it puts the previous version back first." && ci.j.interrupted === si.j.error && ci.j.busy === false, `${said(si)} | core ${ci.status} ${JSON.stringify({ interrupted: ci.j.interrupted, busy: ci.j.busy })}`);
+  }
+  check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\"); I3 also for a record without an id (written by the previous release)", i6.length === 0, i6.join(" || "));
+}
 
+try {
+  // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
+  const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
+  { const f = join(A, "program-manifest.json"), m = JSON.parse(read(f)); m.repo = "test-owner/APAD"; m.committed ||= "2026-01-01T00:00:00Z"; writeFileSync(f, JSON.stringify(m, null, 1) + "\n"); } // D68: where its releases are
+  mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
+  const fake = join(base, "fake-claude.ts");
+  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);
+  const port = testPort();
+  writeFileSync(join(A, "PERSONAL", "APAD.config.md"), `## Portal\n- port: ${port}\n- access_token: ${ACCESS}\n## Projects\n- root: ${projects}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: PERSONAL/claude\n## GitHub\n- token: ${GH_TOKEN}\n`);
+  writeFileSync(join(A, "PERSONAL", "claude", "settings.json"), '{"fake": true}\n');
+  const st = cli("start", "-d"); pids.add(pidNow());
+  // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
+  if (st.code !== 0) throw new Error(`the install did not start (${st.ms} ms): ${st.out} | server.log: ${read(join(STATE, "server.log")).slice(-1500) || "(empty)"}`);
+  const PARTS: Record<string, () => Promise<void>> = { swap: swapCases, finish: finishCases, done: doneCases, after: afterCases };
+  if (PART && !PARTS[PART]) throw new Error(`--part needs one of ${Object.keys(PARTS).join(", ")}`);
+  for (const [n, f] of Object.entries(PARTS)) if (!PART || n === PART) await f();
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   try { gh.stop(); } catch {}

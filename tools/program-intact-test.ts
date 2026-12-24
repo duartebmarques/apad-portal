@@ -11,6 +11,7 @@
 // test. A third short pass plants a write with the same bytes on every start
 // (program part, home, playbook) and must see each one — the proof that the proof can see. Headless: dialogs and the browser are recorded, the
 // machine-integration commands are stand-ins, nothing touches the real home folder.
+import { checkLine, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,7 +27,7 @@ const APAD_DIR = resolve(import.meta.dir, "..");
 const verbose = process.argv.includes("-v");
 const T0 = performance.now();
 const results: [boolean, string, string][] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 900)}` : ""}`); };
+const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(checkLine(name, ok, detail)); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { commandLine } from "./swap";
 import { alive, CAP_MS, OwnPids, until } from "./wait";
@@ -76,9 +77,9 @@ async function runPass(mode: "unlocked" | "locked" | "plant") {
     const PB = join(C, "agentic-pipeline-playbook");
     cpSync(join(APAD_DIR, "server", "fixtures", "playbook"), PB, { recursive: true });
     const git = !!Bun.which("git");
-    const G = (dir: string, ...a: string[]) => Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a], { stdout: "pipe", stderr: "pipe" });
+    const G = (dir: string, ...a: string[]) => testGit(["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a]);
     if (git) { G(PB, "init", "-q"); G(PB, "config", "core.autocrlf", "false"); G(PB, "add", "-A"); G(PB, "commit", "-q", "-m", "fixture"); }
-    const pbHead0 = git ? G(PB, "rev-parse", "HEAD").stdout.toString().trim() : "";
+    const pbHead0 = git ? G(PB, "rev-parse", "HEAD").out : "";
     if (plant) {
       const mf = join(C, "server", "main.ts"), src = readFileSync(mf, "utf8");
       if (!PLANT_LINE.test(src)) throw new Error("plant: server/main.ts has no `installCheck();` line to plant after — update PLANT_LINE");
@@ -148,6 +149,11 @@ for await (const _ of console) {}
     const l1 = run("open");
     const up = await until(() => read(openLog).includes("token="), 15000); started();
     if (!plant) check(`${P}double-click: the portal starts and the browser opens on the login link, no dialog`, l1.code === 0 && up && !dialogs(), `${l1.out.slice(-300)} ${read(guiLog)}`);
+    // the server brings its Bun into runtime/ a few seconds after its start: ended in the middle of that copy (Windows ends a program
+    // without a word) it leaves `<name>.new-<pid>`, so the copy is waited for, once per pass
+    const RT = join(C, "runtime"), fileOfBun = WIN ? "bun.exe" : "bun", half = () => (existsSync(RT) ? readdirSync(RT) : []).filter((n) => /\.new-\d+$/.test(n));
+    const placed = await until(() => { try { return !!JSON.parse(read(join(RT, "versions.json")))[fileOfBun] && existsSync(join(RT, fileOfBun)) && !half().length; } catch { return false; } }, 30000);
+    if (!placed) throw new Error(`the server did not bring its Bun into runtime/: ${existsSync(RT) ? readdirSync(RT) : "no such folder"}`);
     const same = (a: Buffer | null, b: Buffer) => !!a && a.equals(b);
     const backupsNow = existsSync(join(C, "PERSONAL", "backups")) ? readdirSync(join(C, "PERSONAL", "backups")) : [];
     if (!plant) check(`${P}migration: the old settings, saved screen and transcript are in PERSONAL/ byte for byte; the root holds no state/ and no settings; the loose settings copy is in PERSONAL/backups`,
@@ -165,18 +171,20 @@ for await (const _ of console) {}
       if (bypass) check(`${P}the lock holds — skipped: this session's backup/restore privileges ignore permissions`, true); else
       check(`${P}the lock holds: ${WIN ? "writing into a program file fails (server/main.ts, README.md)" : "writing into server/ or the APAD folder itself fails"}, PERSONAL/ stays writable`,
         (WIN ? !tryA(join(C, "server", "main.ts")) && !tryA(join(C, "README.md")) : !tryW(join(C, "server", ".lock-probe")) && !tryW(join(C, ".lock-probe"))) && tryW(join(C, "PERSONAL", ".lock-probe"))); writeFileSync(openLog, ""); writeFileSync(guiLog, "");
+      const cutOff = join(RT, `${fileOfBun}.new-4242`); writeFileSync(cutOff, "half a copy"); // what a server ended in the middle of the copy leaves
       const l2 = run("open"), up2 = await until(() => read(openLog).includes("token="), 20000); started();
       // the start in the locked folder must work; when it does not, say why (launcher output, dialogs, the server log, refused writes)
       check(`${P}double-click in the locked folder: the portal starts and the browser opens on the login link, no dialog`, l2.code === 0 && up2 && !dialogs(),
         `code ${l2.code} out ${l2.out.slice(-500)} | gui ${read(guiLog).slice(-400)} | log ${read(join(STATE, "server.log")).slice(-1500)} | trace ${read(trace).slice(-400)}`);
-      if (!up2) throw new Error("the locked double-click did not start the portal (details in the check above)"); }
+      if (!up2) throw new Error("the locked double-click did not start the portal (details in the check above)");
+      check(`${P}a half copy of the Bun that a server ended in the middle left in runtime/ is swept by the next start; the Bun itself stays`, await until(() => !existsSync(cutOff), 30000) && existsSync(join(RT, fileOfBun)), readdirSync(RT).join()); }
     const steps: [string, boolean, string][] = [];
     const step = (n: string, ok: boolean, d = "") => steps.push([n, ok, d]);
     if (plant) { step("double-click", l1.code === 0 && up, l1.out.slice(-300)); await stop(); }
     else {
       const sl = (await api("/api/sessions")).j.sessions ?? [];
-      step("the old layout's session and its saved screen are taken over (now in PERSONAL/state)", sl.some((x: any) => x.id === oldId && x.label === "old work") && existsSync(join(STATE, "screens", `${oldId}.bin`)), JSON.stringify(sl).slice(0, 300));
-      let r = await api(`/api/sessions/${oldId}/resume`, "POST", { cols: 100, rows: 30 }); step("resume of the old session", r.status === 201, JSON.stringify(r.j).slice(0, 200));
+      step("the old layout's session and its saved screen are taken over (now in PERSONAL/state)", sl.some((x: any) => x.id === oldId && x.label === "old work") && existsSync(join(STATE, "screens", `${oldId}.bin`)), JSON.stringify(sl));
+      let r = await api(`/api/sessions/${oldId}/resume`, "POST", { cols: 100, rows: 30 }); step("resume of the old session", r.status === 201, JSON.stringify(r.j));
       if (r.j.session) await api(`/api/sessions/${r.j.session.id}/kill`, "POST", {});
       r = await api("/api/settings", "POST", { key: "scrollback_bytes", value: "300000" }); step("settings save", r.status === 200, JSON.stringify(r.j));
       r = await api("/api/secrets", "POST", { key: "github_token", value: `fake-github-${rnd(30)}` }); step("secret set", r.status === 200, JSON.stringify(r.j));
@@ -186,22 +194,22 @@ for await (const _ of console) {}
       // a save takes effect with the server's next config poll (up to 2 s); the reset's own reload may land in between
       // and bring the example's `claude` back for a moment — wait for the reload after the LAST save (command)
       const applied = await until(async () => { const e = (await api("/api/settings")).j.effective; return !!e && String(e.command).includes(fake) && (e.roots ?? []).includes(projects); }, 10000);
-      step("saved settings in effect (the stand-in command, the projects folder)", applied, JSON.stringify((await api("/api/settings")).j.effective ?? {}).slice(0, 300));
-      r = await api("/api/helper", "POST", { cols: 100, rows: 30 }); const helper = r.j.session?.id; step("Settings helper", r.status === 201 && await until(async () => (await sessionState(helper)) === "live", 5000), JSON.stringify(r.j).slice(0, 200));
+      step("saved settings in effect (the stand-in command, the projects folder)", applied, JSON.stringify((await api("/api/settings")).j.effective ?? {}));
+      r = await api("/api/helper", "POST", { cols: 100, rows: 30 }); const helper = r.j.session?.id; step("Settings helper", r.status === 201 && await until(async () => (await sessionState(helper)) === "live", 5000), JSON.stringify(r.j));
       if (helper) await api(`/api/sessions/${helper}/kill`, "POST", {});
       r = await api("/api/sessions", "POST", { path: join(projects, "demo"), cols: 100, rows: 30 }); const s1 = r.j.session;
       const tr = s1 ? join(STATE, "claude", "projects", join(projects, "demo").replace(/[^a-zA-Z0-9]/g, "-"), `${s1.claudeSessionId}.jsonl`) : "";
       const trOk = r.status === 201 && await until(() => existsSync(tr), 8000);
       step("a normal session", trOk, `${JSON.stringify(r.j).slice(0, 200)} ${tr} state ${s1 ? await sessionState(s1.id) : "-"}`);
       if (s1) { await api(`/api/sessions/${s1.id}/kill`, "POST", {}); await until(async () => (await sessionState(s1.id)) !== "live", 5000); }
-      r = await api(`/api/sessions/${s1?.id}/resume`, "POST", { cols: 100, rows: 30 }); step("its resume", r.status === 201, JSON.stringify(r.j).slice(0, 200));
+      r = await api(`/api/sessions/${s1?.id}/resume`, "POST", { cols: 100, rows: 30 }); step("its resume", r.status === 201, JSON.stringify(r.j));
       if (r.j.session) await api(`/api/sessions/${r.j.session.id}/kill`, "POST", {});
-      r = await api("/api/playbook/sync", "POST", { cols: 100, rows: 30 }); step("playbook sync", r.status === 201, JSON.stringify(r.j).slice(0, 200));
+      r = await api("/api/playbook/sync", "POST", { cols: 100, rows: 30 }); step("playbook sync", r.status === 201, JSON.stringify(r.j));
       if (r.j.session) await api(`/api/sessions/${r.j.session.id}/kill`, "POST", {});
       for (const b of [{ feature: "menu", on: true }, { feature: "autostart", on: true }, { repair: true }, { feature: "autostart", on: false }, { feature: "menu", on: false }]) {
-        r = await api("/api/integration", "POST", b); step(`integration ${JSON.stringify(b)}`, r.status === 200, JSON.stringify(r.j).slice(0, 200));
+        r = await api("/api/integration", "POST", b); step(`integration ${JSON.stringify(b)}`, r.status === 200, JSON.stringify(r.j));
       }
-      r = await api("/api/health"); step("health", r.status === 200 && Array.isArray(r.j.results), JSON.stringify(r.j).slice(0, 200));
+      r = await api("/api/health"); step("health", r.status === 200 && Array.isArray(r.j.results), JSON.stringify(r.j));
       r = await api("/api/log"); step("show log", r.status === 200, "");
       const pidA = pidNow();
       r = await api("/api/restart", "POST", {}); const back = await until(() => pidNow() > 0 && pidNow() !== pidA && anyRuns(pidNow()) && !!urlNow(), 15000); started(); // anyRuns: the new server may have the number of one this test saw end
@@ -209,7 +217,7 @@ for await (const _ of console) {}
       const why = back ? "" : ` | process before ${pidA}, now ${pidNow()}, runs ${anyRuns(pidNow())}, address written ${!!urlNow()} | the server says: ${await api("/api/info").then((x) => JSON.stringify(x.j?.restartFailed ?? "nothing").slice(0, 500), (e) => `no answer (${String(e?.message ?? e).slice(0, 120)})`)}`;
       step("restart", r.status === 200 && back && (await api("/api/info")).status === 200, JSON.stringify(r.j) + why);
       await stop(); step("stop", !alive(pidNow()));
-      for (const a of [["check-config"], ["doctor"], ["config", "show"], ["config", "set", "scrollback_bytes", "400000"], ["status"]]) { const x = run(...a); step(a.join(" "), a[0] === "doctor" || a[0] === "status" ? x.code !== null : x.code === 0, x.out.slice(-200)); }
+      for (const a of [["check-config"], ["doctor"], ["config", "show"], ["config", "set", "scrollback_bytes", "400000"], ["status"]]) { const x = run(...a); step(a.join(" "), a[0] === "doctor" || a[0] === "status" ? x.code !== null : x.code === 0, x.out); }
       // a broken config (the user's own edit) → safe mode; the file is put back byte for byte afterwards
       const good = readFileSync(CFG); writeFileSync(CFG, `## Portal\n- port: ${PORT}\n- bind: not-an-address\n`);
       writeFileSync(openLog, ""); run("open"); const safeUp = await until(() => read(openLog).includes("token="), 15000); started();
@@ -219,15 +227,15 @@ for await (const _ of console) {}
     unlock();
     const bad = steps.filter((s) => !s[1]);
     check(`${P}exercise: ${steps.length} user actions ran${plant ? " (double-click, stop)" : " (old-layout session + resume, settings, secrets, reset, helper, session + resume, sync, integration, health, restart, stop, CLI, safe mode)"}`, !bad.length, bad.map((s) => `${s[0]}: ${s[2]}`).join(" | "));
-    if (!plant) check(`${P}no write into the program part was even attempted (checkWrite trace empty — a refusal the program swallowed counts too)`, !read(trace).trim(), read(trace).slice(0, 600));
+    if (!plant) check(`${P}no write into the program part was even attempted (checkWrite trace empty — a refusal the program swallowed counts too)`, !read(trace).trim(), read(trace));
 
     // ---- compare ----
     const dA = compare(A0, snapshot(C, notProgram)), dH = compare(H0, snapshot(home, notHomeExc)).filter((c) => !(c.what === "added" && onTheWay(c.rel)));
     const listed = (rel: string) => KNOWN_VIOLATIONS.some(([re]) => re.test(rel));
     const unlisted = dA.filter((c) => !listed(c.rel));
     // the playbook (E2): only commits that passed the leak hook — no file left modified, untracked or ignored
-    const pbStatus = git ? G(PB, "status", "--porcelain", "--untracked-files=all", "--ignored").stdout.toString().trim() : "";
-    const pbNew = git ? G(PB, "rev-list", `${pbHead0}..HEAD`).stdout.toString().trim() : "";
+    const pbStatus = git ? G(PB, "status", "--porcelain", "--untracked-files=all", "--ignored").out : "";
+    const pbNew = git ? G(PB, "rev-list", `${pbHead0}..HEAD`).out : "";
     const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", PB, ...(pbNew ? ["-C", PB, "--range", `${pbHead0}..HEAD`] : [])], { stdout: "pipe", stderr: "pipe", env: { ...process.env, HOME: home, USERPROFILE: home } });
     if (plant) {
       const fold1 = (s: string) => (WIN ? s.toLowerCase() : s);

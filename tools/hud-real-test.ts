@@ -2,6 +2,7 @@
 // Code and the real plugin from GitHub, into a TEMPORARY Claude login folder (never the real one; HOME is a temp folder
 // too). Needs internet; no sign-in, no model request. Install → the probe says OK → the status line command prints the
 // HUD → Undo → Claude Code's settings exactly as before → the temp folders removed. Not part of the selftest (network).
+import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,9 +11,8 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud-real: ${name}${!ok || verbose ? ` — ${detail.slice(0, 1500)}` : ""}`); };
+const check = checker("hud-real", results);
 const claude = Bun.which("claude") ?? join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".local", "bin", "claude" + (WIN ? ".exe" : ""));
 if (!existsSync(claude)) { console.log("hud-real: SKIP — Claude Code is not installed on this computer"); process.exit(0); }
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-hud-real-")));
@@ -40,7 +40,7 @@ try {
   const sh = WIN ? (H.statusShell(env) === "gitbash" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"), "-c"] : ["powershell.exe", "-NoProfile", "-Command"]) : ["sh", "-c"];
   const r = Bun.spawnSync([...sh, s.statusLine?.command ?? "false"], { stdin: new TextEncoder().encode(sample), env: { ...env, CLAUDE_CONFIG_DIR: CFG, COLUMNS: "120" } as any, stdout: "pipe", stderr: "pipe", timeout: 30000 });
   const out = r.stdout.toString();
-  check("the status line prints the HUD (not blank, no error)", r.exitCode === 0 && out.trim().length > 0 && !/\[claude-hud\] (Error|Initializing)/.test(out), JSON.stringify(out.slice(0, 400)) + r.stderr.toString().slice(0, 300));
+  check("the status line prints the HUD (not blank, no error)", r.exitCode === 0 && out.trim().length > 0 && !/\[claude-hud\] (Error|Initializing)/.test(out), JSON.stringify(out.slice(0, 400)) + r.stderr.toString());
   const u = await cli("undo"), s2 = JSON.parse(readFileSync(join(CFG, "settings.json"), "utf8"));
   check("Undo: Claude Code's settings exactly as before; APAD does not reinstall by itself", u.code === 0 && JSON.stringify(s2) === JSON.stringify({ theme: "dark" }) && probe().reasons[0] === "choice", u.out + JSON.stringify(s2));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }

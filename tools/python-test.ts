@@ -3,6 +3,7 @@
 // Windows, the python-build-standalone release layout on Linux) and stand-in Pythons; temp home, nothing real is
 // downloaded or installed. In the selftest as phase `python`; both systems. One line per check; exit 1 on a failure.
 process.env.APAD_TEST = "1";
+import { checker } from "./suite";
 import { chmodSync, existsSync, linkSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,9 +13,8 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 const WIN = process.platform === "win32";
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} python: ${name}${!ok || verbose ? ` — ${detail.replace(/\s+/g, " ").slice(0, 900)}` : ""}`); };
+const check = checker("python", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-python-")));
 import { CAP_MS, until } from "./wait";
 const servers: { proc: ReturnType<typeof Bun.spawn> }[] = [];
@@ -29,7 +29,7 @@ async function standInPython(dir: string, line: string, name = WIN ? "python.exe
     const src = join(base, "py-src.ts"); exeBuilt = join(base, "py-base.exe");
     writeFileSync(src, `const k = JSON.parse(require("node:fs").readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));\nif (process.argv[2] === "--version") { (k.err ? console.error : console.log)(k.line); process.exit(0); }\nconsole.log("stand-in python");\n`);
     const b = Bun.spawnSync([process.execPath, "build", "--compile", src, "--outfile", exeBuilt], { stdout: "pipe", stderr: "pipe" });
-    if (b.exitCode !== 0) throw new Error("could not build the stand-in python: " + b.stderr.toString().slice(0, 300));
+    if (b.exitCode !== 0) throw new Error("could not build the stand-in python: " + b.stderr.toString());
   }
   try { linkSync(exeBuilt, f); } catch { copyFileSync(exeBuilt, f); }
   writeFileSync(f.replace(/\.exe$/i, ".json"), JSON.stringify({ line, err: /Python 2/.test(line) }));
@@ -190,7 +190,7 @@ try {
       try { process.env.HOME = h2; process.env.USERPROFILE = h2; process.env.LOCALAPPDATA = join(h2, "AppData", "Local"); delete process.env.XDG_DATA_HOME; ce = SS.childEnv(CF.loadConfig(join(base, "none.md"))); }
       finally { for (const [k, v] of Object.entries(sv)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       const pth = Object.entries(ce).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "", want = WIN ? pyDirOf(h2) : join(pyDirOf(h2), "bin");
-      check("sessions find the Python APAD installed (its folder last on their PATH)", pth.split(WIN ? ";" : ":").some((p) => WIN ? p.toLowerCase() === want.toLowerCase() : p === want), pth.slice(-240));
+      check("sessions find the Python APAD installed (its folder last on their PATH)", pth.split(WIN ? ";" : ":").some((p) => WIN ? p.toLowerCase() === want.toLowerCase() : p === want), pth);
     }
   }
 
@@ -202,7 +202,7 @@ try {
     const done = await until(async () => existsSync(exeOf(h)) && !(await s.tasks()).some((t) => t.running), 40000);
     const line = await s.health(), ids = (await s.tasks()).map((t) => t.id);
     await s.stop();
-    check("no Python on this computer: APAD starts installing one by itself (a visible task), and Python is found after", started && done && line?.ok === true && new RegExp(`Python ${VER.replace(/\./g, "\\.")}`).test(line.detail), JSON.stringify({ started, done, line }) + s.log().slice(-400));
+    check("no Python on this computer: APAD starts installing one by itself (a visible task), and Python is found after", started && done && line?.ok === true && new RegExp(`Python ${VER.replace(/\./g, "\\.")}`).test(line.detail), JSON.stringify({ started, done, line }) + s.log());
     const s2 = await startServer(h, st, envFor(h, mirror.url, NONE)); await Bun.sleep(3000);
     const t2 = (await s2.tasks()).filter((t) => !ids.includes(t.id)); await s2.stop();
     check("the next start: Python is there, no second install", t2.length === 0, JSON.stringify(t2));

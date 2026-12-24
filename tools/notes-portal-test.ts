@@ -7,6 +7,7 @@
 // Waits end on events (D128). Invented names only. The parts are phases of their own in the selftest; none = all, one after
 // the other. Each has its own servers, folders and stand-in, and every part but the first and `starts` begins with
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
+import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -22,7 +23,7 @@ const PARTS = ["answers", "stops", "itself", "work", "ends", "starts"], PART = p
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} notes-portal: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1800)}` : ""}`); };
+const check = checker("notes-portal", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-notes-portal-"))), J = JSON.stringify;
 const { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, answers, device, project, notesOf, row, show, synced, answer, close } = notesFixture(base);
 process.env.APAD_TEST_GITHUB_API = gh.url; process.env.APAD_TEST_GITHUB_BASE = GB; delete process.env.APAD_NO_FETCH;
@@ -274,7 +275,7 @@ try {
     const q0 = await q.call("on", { on: true, name: "Desk" }); await q.round(); const one = (n: string) => q.state().projects.find((x) => x.name === n)!;
     if (PART === "work") {
     put(notesOf(web), { "next.md": "never sent\n" }); put(web3, { "agent/private/s.md": "s2\n" }); const t5 = tip("ann--website"); holding = true; const q1 = await q.call("project", { project: web, sync: true });
-    const at = await until(() => existsSync(held)); let ticks = 0; const tick = setInterval(() => ticks++, 1); await Bun.sleep(50); clearInterval(tick); const pid = Number(read(held)); gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false }); await until(() => !q.state().running);
+    const at = await until(() => existsSync(held)); let ticks = 0; const tick = setInterval(() => ticks++, 1); await until(() => ticks > 3); clearInterval(tick); const pid = Number(read(held)); gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false }); await until(() => !q.state().running);
     const gone = pid > 0 && await until(() => !alive(pid));
     check("while git holds a round the server answers; a stop ends that project's work at once, with its git, and the other projects go on", q0.status === 200 && q1.status === 200 && at && ticks > 3 && during.running && q2.status === 200 && gone && one("website").state === "out" && tip("ann--website") === t5 && await until(() => there("ann--second", "s.md") === "s2"), `on ${q0.status} yes ${q1.status} stop ${q2.status} held ${at} ticks ${ticks} running-during ${during.running} git-ended ${gone} state ${one("website").state} tip-unchanged ${tip("ann--website") === t5} second ${there("ann--second", "s.md")} ${show({ j: q2.body })}`);
     writeFileSync(held + ".open", ""); holding = false; const q3 = await q.call("project", { project: web, sync: true }); const on = await until(() => there("ann--website", "next.md") === "never sent"); await q.round();

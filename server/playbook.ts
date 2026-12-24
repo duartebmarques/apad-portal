@@ -2,10 +2,11 @@
 // brain-change detection for the harvest ("Playbook sync") session, sync markers, add-brain.
 // No model tokens are spent here; the sync session itself is a visible portal session.
 import { limit } from "./testswitch";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { APAD_DIR, type Config } from "./config";
+import { copyFixture, FIXTURE, fixtureDiff, inFixture } from "./devrecord";
 import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
@@ -627,24 +628,39 @@ export function markRun(s: SyncState, run: string) {
 }
 
 /** `apad playbook bump`: record the playbook submodule's current commit in the superproject with a
- *  path-limited commit (`.gitmodules ignore = all` makes plain `git add` a no-op → `add -f`). */
+ *  path-limited commit (`.gitmodules ignore = all` makes plain `git add` a no-op → `add -f`). APAD's own checkout
+ *  also takes the playbook's files into its test fixture; that is code, so the commit gate wants a selftest first:
+ *  everything then stays staged, and the next bump commits it. */
 export async function bump(pb = playbookDir()) {
   const sup = dirname(pb), sub = pb.slice(sup.length + 1);
   const head = (await git(pb, "rev-parse", "HEAD")).out.trim();
   if (!head) return { ok: false, msg: `${pb} is not a git checkout` };
   const rec = (await git(sup, "ls-tree", "HEAD", sub)).out.trim().split(/\s+/)[2] ?? "";
   if (!rec) return { ok: false, msg: `${sub} is not a submodule recorded in ${sup}` };
-  if (rec === head) return { ok: true, msg: `already current (${head.slice(0, 7)})` };
-  if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Health, then try again (nothing was staged)` }; // QC-16
-  const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
-  const a = await git(sup, "add", "-f", "--", sub);
-  if (a.code !== 0) return { ok: false, msg: a.err.trim() };
-  // D104: APAD's own generated agent types follow the playbook in the same commit
-  const ag = await import("./agents"), paths = [sub];
-  if (samePath(sup, APAD_DIR)) for (const l of ag.writeAgents(sup, pb).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
-  const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
-  if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${c.err.trim().split("\n")[0] || c.out.trim()}` }; }
-  return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready` };
+  // what is copied is the commit the pointer will name, never files somebody is still changing there
+  const tmp = mkdtempSync(join(tmpdir(), "apad-bump-")), files = join(tmp, "files");
+  try {
+    for (const a of [["read-tree", head], ["checkout-index", "--all", `--prefix=${files.replace(/\\/g, "/")}/`]]) { const r = await sh(["git", "-C", pb, ...a], { env: { GIT_INDEX_FILE: join(tmp, "index") } }); if (r.code !== 0) return { ok: false, msg: `the playbook's version ${head.slice(0, 7)} could not be read: ${r.err.trim().split("\n")[0]}` }; }
+    const fixture = join(sup, FIXTURE), roles = existsSync(join(sup, ".claude", "agents"));
+    const mine = (await git(pb, "status", "--porcelain", "-z", "--untracked-files=all")).out.split("\0").filter(Boolean).map((l) => l.slice(3)).filter((f) => (existsSync(fixture) && inFixture(f)) || (roles && f.startsWith("agents/")));
+    const leftOut = mine.length ? `; not taken: the playbook's changes that are not committed (${mine.slice(0, 3).join(", ")}${mine.length > 3 ? `, ${mine.length} in all` : ""})` : "";
+    const fixtureStale = existsSync(fixture) && (fixtureDiff(files, fixture).length > 0 || !!(await git(sup, "status", "--porcelain", "--untracked-files=all", "--", FIXTURE)).out.trim());
+    if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
+    if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Health, then try again (nothing was staged)` }; // QC-16
+    const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
+    const a = await git(sup, "add", "-f", "--", sub);
+    if (a.code !== 0) return { ok: false, msg: a.err.trim() };
+    // D104: the generated agent types this repository tracks (APAD's own) follow the playbook in the same commit
+    const ag = await import("./agents"), paths = [sub];
+    const copied = fixtureStale ? copyFixture(files, fixture) : [];
+    if (fixtureStale && (await git(sup, "add", "-A", "--", FIXTURE)).code === 0) paths.push(FIXTURE);
+    if (roles) for (const l of ag.writeAgents(sup, pb, false, files).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
+    const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
+    const why = c.err.split("\n").find((l) => /Refused/.test(l))?.trim() || c.err.trim().split("\n")[0] || c.out.trim();
+    if (c.code !== 0 && fixtureStale) return { ok: false, msg: `the pointer and the test fixture (${copied.length} files copied now) are staged, not committed yet: ${why}. Then bump again${leftOut}` };
+    if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${why}` }; }
+    return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready${leftOut}` };
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
 /** D60: the playbook repository this APAD uses gets APAD's leak guard as its git hooks (pre-commit: no

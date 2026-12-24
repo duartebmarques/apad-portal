@@ -34,8 +34,9 @@ export class GitHubAccount {
    *  `told`: something to say, or another sign-in counts now. */
   constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; again?: number }) {}
   private keep(k: Kept) { try { writeAtomic(join(this.o.state, "github-account.json"), JSON.stringify(k) + "\n"); } catch (e) { console.error(`apad: could not note which GitHub account is used: ${(e as Error).message}`); } }
-  /** The account is this one now, with this sign-in of the CLI's. */
-  private take(login: string, cli: Auth, saved?: Kept["saved"]) { const k = read(this.o.state); this.keep({ login, cli: id(cli.token), ...(saved ? { saved } : {}), ...(k.seen ? { seen: k.seen.filter((x) => !CHANGE.test(x)) } : {}) }); }
+  /** The account is this one now, with this sign-in of the CLI's; what was asked about another one counts no more, so that one is
+   *  asked about again when it comes back. */
+  private take(login: string, cli: Auth, saved?: Kept["saved"]) { this.met = { cli: "", until: 0 }; const k = read(this.o.state); this.keep({ login, cli: id(cli.token), ...(saved ? { saved } : {}), ...(k.seen ? { seen: k.seen.filter((x) => !CHANGE.test(x)) } : {}) }); }
   private mine(token: string) { const s = read(this.o.state).saved; return s?.id === id(token) ? s : undefined; }
   token() { return usable(this.o.state, this.o.saved()); }
 
@@ -99,6 +100,6 @@ export class GitHubAccount {
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
     if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
       ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? New private copies, private notes and copies of published pages then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
-    this.take(now.login, cli); this.shown = null; this.met = { cli: "", until: 0 }; return { done: true };
+    this.take(now.login, cli); this.shown = null; return { done: true };
   }
 }

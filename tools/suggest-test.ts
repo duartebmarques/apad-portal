@@ -2,6 +2,7 @@
 // combining them with newer GitHub versions (no model: rebase, a kept copy, a clash changes nothing), dropping what GitHub
 // already has, and sending them as one suggestion when this computer may not push (a stand-in GitHub API + local bare
 // repositories for the git side). Temp folders only; no network, no model tokens.
+import { checker, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,14 +11,13 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1";
 
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} suggest: ${name}${!ok || verbose ? ` — ${String(detail).slice(0, 900)}` : ""}`); };
+const check = checker("suggest", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-sug-")));
 const ID = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
 Object.assign(process.env, ID, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(base, "gitconfig") });
 writeFileSync(join(base, "gitconfig"), "[init]\n\tdefaultBranch = master\n[protocol \"file\"]\n\tallow = always\n[user]\n\tname = t\n\temail = t@example.invalid\n");
-const g = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "pipe", env: { ...process.env } }); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
+const g = (dir: string, ...a: string[]) => testGit(["-C", dir, ...a], { env: process.env });
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const gh = githubStandIn();
 

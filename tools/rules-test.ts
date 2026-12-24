@@ -1,19 +1,19 @@
 // bun tools/rules-test.ts [-v] — SPEC D126, both systems, headless, ~1 s: the limits of the files every session loads
 // (tools/doc-limits.ts) on this checkout and on planted faults, and the text the Explore and Plan helpers get.
 // One line per check; selftest phase `rules` reads them.
+import { checker } from "./suite";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { docProblems, isDoc, JUDGED, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
+import { docProblems, isDoc, JUDGED, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, SPEC, SPEC_DIR, SPEC_LINE_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
 import { PICTURE_CAP, PICTURE_DIR, pictureFileProblems, PICTURES } from "./pictures";
 import { hintHeadings } from "./release-notes";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} rules: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("rules", results);
 const own = (rel: string) => { try { return readFileSync(join(APAD_DIR, rel), "utf8"); } catch { return null; } };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-rules-test-")));
 try {
@@ -55,8 +55,17 @@ try {
       return [...new Set(named), ...(folder ? ["a documents folder"] : [])].map((x) => `${f}:${i + 1}: ${x}`);
     });
     const found = ["server", "tools"].flatMap((d) => readdirSync(join(APAD_DIR, d)).filter((n) => /\.ts$/.test(n)).flatMap((n) => reads(`${d}/${n}`, readFileSync(join(APAD_DIR, d, n), "utf8"))));
-    const planted = [`read(join(APAD_${"DIR"}, "docs", "SPEC.md"))`, `read(join(APAD_${"DIR"}, "agent/KNOWN_ISSUES.md"))`, `for (const n of readdirSync(join(APAD_${"DIR"}, "docs")))`].map((x) => reads("x.ts", x).length);
+    const planted = [`read(join(APAD_${"DIR"}, "docs", "OTHER.md"))`, `read(join(APAD_${"DIR"}, "agent/KNOWN_ISSUES.md"))`, `for (const n of readdirSync(join(APAD_${"DIR"}, "docs")))`].map((x) => reads("x.ts", x).length);
     check("no program or test file reads a document of this checkout that the commit gate does not judge too (tools/doc-limits.ts JUDGED); a planted read is found", !found.length && planted.every((n) => n > 0), JSON.stringify({ found, planted }));
+  }
+  { // the spec in files
+    const line = "- D7 A title. [spec/D7.md](spec/D7.md)", F = `${SPEC_DIR}/D7.md`, S = (spec: string, file?: string) => probs({ [SPEC]: spec, ...(file === undefined ? {} : { [F]: file }) }).join("\n");
+    const good = S(`# S\n${line}\n- D8 Short.\n${"x".repeat(SPEC_LINE_CAP)}\n`, "# D7 A title.\n\nText.\n"), long = S(`- D8 ${"x".repeat(SPEC_LINE_CAP)}\n`), twice = S("- D8 a\n- D8 b\n"), gone = S(line), other = S(line, "# D7 Another title.\n"), wrong = S("- D8 A title. [spec/D7.md](spec/D7.md)", "# D7 A title.\n");
+    check("the spec: a line over its cap, a number used twice, a link to no file, to another decision's or to one with another title are named; a good one passes",
+      good === "" && /SPEC\.md:1 has \d+ characters/.test(long) && /SPEC\.md:2: D8 is already in line 1/.test(twice) && /names spec\/D7\.md, which does not exist/.test(gone) && /D7\.md:1 is not `# D7 A title\.`/.test(other) && /which is not D8's/.test(wrong), JSON.stringify([good, long, twice, gone, other, wrong]));
+    const named = new Set([...(own(SPEC) ?? "").matchAll(/\[spec\/(D\d+\.md)\]/g)].map((m) => m[1])), files = readdirSync(join(APAD_DIR, SPEC_DIR));
+    const all = [SPEC, ...files.map((f) => `${SPEC_DIR}/${f}`)].map((f) => own(f) ?? ""), ids = new Set([...all[0].matchAll(/^- (D\d+) /gm)].map((m) => m[1])), lost = [...new Set(all.join("\n").match(/\bD\d{1,3}\b/g))].filter((d) => !ids.has(d) && d !== "D999"); // D999: the made-up number of an example
+    check("every file of the spec has its line in docs/SPEC.md, and every decision a paragraph refers to by number exists", files.length > 0 && files.every((f) => named.has(f)) && files.length === named.size && !lost.length, JSON.stringify([files.filter((f) => !named.has(f)), files.length, named.size, lost]));
   }
   // the helpers without CLAUDE.md: the hook's answer in a copy with and without private rules
   const copy = join(base, "copy"); mkdirSync(join(copy, "agent", "private"), { recursive: true });

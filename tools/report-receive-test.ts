@@ -6,6 +6,7 @@
 // into the older open report; a later reporter's comment counted; a regression comment reopening a fixed report (and
 // not one closed for another reason, nor one made before the close); a non-report issue and a pull request left
 // alone; forged markers ignored; a report of an older release checked against that release's vocabulary (--history).
+import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,9 +18,8 @@ import { freshVocab } from "./report-fixture";
 await quietNetSelf(); // D109: the stand-in listens on this computer only
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} receive: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("receive", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-receive-")));
 const FRESH = await freshVocab(APAD_DIR), V = FRESH.vocab, PL = R.placesAt(APAD_DIR);
 const vocabFile = join(base, "vocab.txt"); writeFileSync(vocabFile, FRESH.text);
@@ -268,7 +268,7 @@ try {
   }
   { // --history: a report of an older release is checked against that release's vocabulary
     const g = join(base, "hist"); mkdirSync(join(g, "server"), { recursive: true });
-    const G = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+    const G = (...a: string[]) => testGit(["-C", g, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]).out;
     G("init", "-q");
     writeFileSync(join(g, "server", "x.ts"), `export function api() { throw new Error("zebra frobnicated quietly"); }\n`); G("add", "-A"); G("commit", "-qm", "a");
     const old = G("rev-parse", "HEAD");

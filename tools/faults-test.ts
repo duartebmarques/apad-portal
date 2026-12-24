@@ -2,6 +2,7 @@
 // network, ~1 s: the record check (malformed and oversized records dropped and counted), stack frames of either system,
 // the attribution table of SPEC D123 section 5, the thresholds of section 6, the storm breaker, the journal kept across
 // a restart, and the run mark that tells an unexpected end. One line per check; selftest phase `faults` reads them.
+import { checker } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,10 +15,10 @@ import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
-const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
 const results: boolean[] = [];
 const procs: { kill: (s?: any) => void }[] = []; // servers this test started: killed on every way out
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} faults: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const WIN = process.platform === "win32";
+const check = checker("faults", results);
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-faults-test-")));
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0), H = 3600_000, D = 24 * H;
@@ -128,7 +129,7 @@ try {
       JSON.stringify({ r, mode: mode.toString(8) }));
     const { d: d2 } = fresh(); mkdirSync(join(d2, "faults"), { recursive: true }); require("node:fs").writeFileSync(join(d2, "faults", "journal.json"), "{garbage");
     const g = new FaultJournal(d2, PL, V); g.add(rec(), "r", NOW);
-    check("an unreadable journal starts empty and is replaced by a good one", JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).v === 1 && g.rows(NOW).length === 1, readFileSync(join(d2, "faults", "journal.json"), "utf8").slice(0, 100));
+    check("an unreadable journal starts empty and is replaced by a good one", JSON.parse(readFileSync(join(d2, "faults", "journal.json"), "utf8")).v === 1 && g.rows(NOW).length === 1, readFileSync(join(d2, "faults", "journal.json"), "utf8"));
   }
   { // MED 3: `where` is kept only mapped; MED 7: repeats are coalesced; LOW 8: faults kept without a vocabulary
     const { d, j } = fresh();

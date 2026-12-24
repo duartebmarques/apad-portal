@@ -282,36 +282,36 @@ try {
   // ---- QA-03: touch key bar on a phone-sized page ----
   await p1.viewport(390, 844, 2, true); await Bun.sleep(900);
   check("key bar: shown at phone width", ["flex", "grid"].includes(await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)));
+  // the keys and the pastes below go to a native program, as Claude Code is one: a Git Bash program on Windows now and then
+  // loses the first key after a resize, before it reads it (agent/KNOWN_ISSUES.md)
+  const keyH = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
+  const psr = await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: keyH, body: JSON.stringify({ path: proj, label: "paste-rec", args: "--bunrec" }) }), psj = await psr.json() as any, ps = psj.session ?? {};
+  await p1.waitFor(`[...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000);
+  await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('paste-rec')).querySelector('.item').click(); 0`);
+  const moded = await p1.waitFor(`window.apad.term.modes.bracketedPasteMode === true`, 8000);
+  const r2 = () => { try { return readFileSync(rec2, "utf8"); } catch { return ""; } };
   await p1.ev(`window.apad.term.focus(); 0`);
-  const mark = recText().length;
+  const mark = r2().length;
   const touch = await p1.ev(`[...document.querySelectorAll('#keys button')].every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=innerWidth+0.5)`);
   check("key bar: 44 px targets, nothing clipped at phone width", touch === true);
   // D21: two rows of six, the arrows an inverted T — ↑ right above ↓, ← and → beside ↓, all on the right edge
   const tee = await p1.ev(`(()=>{const r=(k)=>document.querySelector('#keys [data-k="'+k+'"]').getBoundingClientRect(),u=r('up'),d=r('down'),l=r('left'),g=r('right'),e=r('esc');
     return Math.abs(u.left-d.left)<1 && u.bottom<=d.top+1 && Math.abs(l.top-d.top)<1 && Math.abs(g.top-d.top)<1 && l.right<=d.left+1 && g.left>=d.right-1 && Math.abs(u.top-e.top)<1 && g.right>=innerWidth-12})()`);
   check("key bar: arrows as an inverted T at phone width", tee === true);
-  // what the program read since `mark`, without the console's own answers (device attributes, status) to the queries of the
-  // reply checks above: Windows answers those itself, on a loaded computer only now
-  const typed = () => recText().slice(mark).replace(/\^\[\[(\?[\d;]*c|0n)/g, "");
+  const typed = () => r2().slice(mark); // what the program read since `mark`, as JSON text
   // the key after Esc comes once the program has read the Esc (D128: by the event, not after a pause)
   const sentMark = await p1.ev(`window.__sent.length`);
-  for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); if (k === "esc") await until(() => typed() === "^[", 3000); else await Bun.sleep(60); }
+  for (const k of ["esc", "tab", "stab", "up", "down", "right", "left", "enter"]) { await p1.click(`#keys button[data-k="${k}"]`); if (k === "esc") await until(() => typed() === "\\u001b", 3000); else await Bun.sleep(60); }
   await p1.click('#keys button[data-k="ctrl"]'); await p1.type("c");
-  await until(() => typed().includes("^C"), 3000); // the last key
+  await until(() => typed().includes("\\u0003"), 3000); // the last key
   const got = typed();
-  // cat -v: ESC=^[ CR=^M ^C (TAB stays a tab) ; cursor keys in normal mode = CSI A..D
-  check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", got === "^[\t^[[Z^[[A^[[B^[[C^[[D^M^C", `${JSON.stringify(got)}; the page sent ${await p1.ev(`JSON.stringify(window.__sent.slice(${sentMark}))`)}`);
+  // cursor keys in normal mode = CSI A..D
+  check("key bar: exact bytes (Esc Tab Shift+Tab arrows Enter, sticky Ctrl+C)", moded && got === "\\u001b\\t\\u001b[Z\\u001b[A\\u001b[B\\u001b[C\\u001b[D\\r\\u0003", `${got}; the program started ${moded} (${psr.status} ${psj.error ?? ""}); the page sent ${await p1.ev(`JSON.stringify(window.__sent.slice(${sentMark}))`)}`);
   check("key bar: buttons never take focus (soft keyboard stays)", (await p1.ev(`document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')`)) === true);
   // ---- D116: Ctrl+V pastes the browser's clipboard (not the ^V byte); no text and no image, or no paste event → ^V ----
   // ---- D117: a pasted image is saved by the server and its path pasted, marked as a paste ----
   if (process.platform !== "darwin") {
-    const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
-    const psr = await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: "paste-rec", args: "--bunrec" }) }), psj = await psr.json() as any, ps = psj.session ?? {};
-    await p1.waitFor(`[...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000);
-    await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('paste-rec')).querySelector('.item').click(); 0`);
-    const moded = await p1.waitFor(`window.apad.term.modes.bracketedPasteMode === true`, 8000);
     await p1.ev(`window.apad.term.focus(); window.__kd = []; document.addEventListener('keydown', (e) => { if (e.code === 'KeyV') window.__kd.push(e.defaultPrevented); }); 0`);
-    const r2 = () => { try { return readFileSync(rec2, "utf8"); } catch { return ""; } };
     const ta = `document.querySelector('.xterm-helper-textarea')`;
     const pasteEv = (fill: string) => p1.ev(`(()=>{const d=new DataTransfer();${fill};${ta}.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));return 0})()`);
     const after = async (act: () => Promise<unknown>, settle = 700) => { const m0 = r2().length; await act(); await until(() => r2().length > m0, 4000); await Bun.sleep(settle); return r2().slice(m0); };
@@ -341,10 +341,10 @@ try {
       pImg.length === 1 && /shot\.png$/.test(pImg[0]) && holds(pImg[0], png) && pDrop.length === 2 && /report\.pdf$/.test(pDrop[0]) && holds(pDrop[0], pdf) && /b\.png$/.test(pDrop[1]) && holds(pDrop[1], png)
       && attachShown && pAtt.length === 1 && /picked_notes\.txt$/.test(pAtt[0]) && holds(pAtt[0], [...Buffer.from("notes\n")]), JSON.stringify({ img, drop, att, attachShown }));
     for (const x of [...pImg, ...pDrop, ...pAtt]) try { rmSync(dirname(x), { recursive: true, force: true }); } catch {}
-    await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: H });
-    await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('qa')).querySelector('.item').click(); 0`);
-    await p1.waitFor(`![...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
   }
+  await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: keyH });
+  await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('qa')).querySelector('.item').click(); 0`);
+  await p1.waitFor(`![...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
   await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
   const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";
   await p1.click("#keys-toggle"); await Bun.sleep(300);

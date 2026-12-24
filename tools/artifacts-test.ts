@@ -6,6 +6,7 @@
 // sent; 401/403 → the portal place, no command; no sign-in → recorded here; APAD_NO_FETCH → the branch link; two
 // devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
 // Authorization header and git's environment. One line per check.
+import { checker, testGit } from "./suite";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -15,9 +16,8 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1";
 
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} artifacts: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("artifacts", results);
 const FIX = join(import.meta.dir, "..", "server", "fixtures", "artifact-hook");
 const fixture = (n: string) => JSON.parse(readFileSync(join(FIX, `${n}.json`), "utf8"));
 
@@ -35,13 +35,12 @@ const GITREC = [process.execPath, join(base, "git-rec.ts")];
 process.env.APAD_TEST_LEAK_LOCAL = "1";
 const A = await import("../server/artifacts");
 
-const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), raw: r.stdout as Uint8Array }; };
+const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "core.hooksPath=", ...a]);
 function bare(owner: string, name: string, readme: boolean) {
   const d = join(GB, owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main");
   if (readme) {
-    const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
-    const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();
-    const c = Bun.spawnSync(["git", "-C", d, "commit-tree", tree, "-m", "Initial commit"], { stdout: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "g@example.invalid", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "g@example.invalid" } }).stdout.toString().trim();
+    const blob = testGit(["-C", d, "hash-object", "-w", "--stdin"], { input: `# ${name}\n` }).out, tree = testGit(["-C", d, "mktree"], { input: `100644 blob ${blob}\tREADME.md\n` }).out;
+    const c = testGit(["-C", d, "commit-tree", tree, "-m", "Initial commit"], { env: { ...process.env, GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "g@example.invalid", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "g@example.invalid" } }).out;
     G(d, "update-ref", "refs/heads/main", c);
   }
   return d;
@@ -50,7 +49,7 @@ gh.onCreate((r) => bare(r.owner.login, r.name, true));
 gh.contents((o, n, p) => {
   const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null;
   if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
-  const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
+  const r = G(d, "show", `HEAD:${p}`), raw = r.raw; return r.code === 0 ? raw : null;
 });
 
 const APAD = join(base, "apad"), LOGIN = join(base, "claude-login"), WORK = join(base, "work");
@@ -110,7 +109,7 @@ try {
   const r6 = await run(D1, fixture("doc-export")); keepTip();
   check("a Claude Doc's Markdown export → docs/<title>--<id8>/doc.md", r6.sent && show(`${FC}/doc.md`) === "Test." && r6.text.includes(`/${FC}/doc.md`), r6.text);
   const list = D1.list();
-  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list).slice(0, 600));
+  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list));
   { // two copies, each sent: each GitHub link pins a commit whose tree holds that copy's folder at its newest version,
     // the commit that last changed the folder (the first copy's link does not move to the second copy's commit)
     gh.setLogin("o3-owner"); const D11 = device("dev11"), pB = fixture("publish_version-create");
@@ -244,7 +243,7 @@ try {
     const t6 = D6.tip(), raw = JSON.parse(Buffer.from((D6 as any).blob(t6, "index.json")).toString()), e6 = raw.artifacts["00000000-0000-4000-8000-000000000003"];
     raw.artifacts["00000000-0000-4000-8000-000000000003"] = { ...e6, url: "javascript:alert(1)", title: { x: 1 }, updated: 5, versions: "9", kind: "<b>" };
     raw.artifacts["not an id"] = { ...e6 };
-    const ib = Bun.spawnSync(["git", "-C", join(base, "dev6", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { stdin: Buffer.from(JSON.stringify(raw)), stdout: "pipe" }).stdout.toString().trim();
+    const ib = testGit(["-C", join(base, "dev6", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { input: JSON.stringify(raw) }).out;
     const c6 = (D6 as any).commit(t6, { "index.json": ib }, [], "tampered"); G(join(base, "dev6", "notes", "artifacts"), "update-ref", "refs/heads/artifacts", c6);
     const l6 = D6.list(), t = l6.find((x) => x.id === "00000000-0000-4000-8000-000000000003");
     check("list: index.json fields re-checked (a non-claude.ai link, a title, date, version count or kind of the wrong type → left out or plain; an entry with a bad id → dropped)",
@@ -256,7 +255,7 @@ try {
     await run(D7, f);
     const t7 = D7.tip(), raw = JSON.parse(Buffer.from((D7 as any).blob(t7, "index.json")).toString()), id = "00000000-0000-4000-8000-000000000003", stored = raw.artifacts[id]?.title ?? "";
     raw.artifacts[id] = { ...raw.artifacts[id], title: "Z\u0007‏‭  y\r\n" + "\u{1F600}".repeat(400) };
-    const ib = Bun.spawnSync(["git", "-C", join(base, "dev7", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { stdin: Buffer.from(JSON.stringify(raw)), stdout: "pipe" }).stdout.toString().trim();
+    const ib = testGit(["-C", join(base, "dev7", "notes", "artifacts"), "hash-object", "-w", "--stdin"], { input: JSON.stringify(raw) }).out;
     const c7 = (D7 as any).commit(t7, { "index.json": ib }, [], "planted"); G(join(base, "dev7", "notes", "artifacts"), "update-ref", "refs/heads/artifacts", c7);
     const listed = D7.list().find((x) => x.id === id)?.title ?? "";
     const clean = (s: string) => !/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]|\s{2}/.test(s) && [...s].length <= 200;

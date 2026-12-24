@@ -4,13 +4,14 @@
 // the staging lock: whose it is, many takers at once over many rounds, a folder it cannot be written in; the server
 // never blocked by a slow command-line query. On a tiny stand-in APAD folder; the real thing end to end is
 // tools/update-test.ts. The product is asked through its exports only. Exit 1 on any failure; leaves nothing behind.
+import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
-const verbose = process.argv.includes("-v"), WIN = process.platform === "win32", results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} update: ${name}${!ok || verbose ? ` — ${detail.replace(/\n/g, " ").slice(0, 2500)}` : ""}`); };
+const WIN = process.platform === "win32", results: boolean[] = [];
+const check = checker("update", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-update-states-"))), wordsFile = join(base, "words.txt");
 Object.assign(process.env, { APAD_TEST: "1", APAD_TEST_SWAP_CUTFILE: wordsFile, APAD_TEST_RECOVER_WAIT_MS: "600", APAD_TEST_SWAP_RETRY_MS: "600", APAD_TEST_STAGE_WAIT_MS: "300", APAD_TEST_SWAP_START_MS: "3000" });
 const SW = await import("./swap"), core = await import("../server/update-core"), F = await import("../server/faults");

@@ -13,6 +13,7 @@
 //    generated body;
 //  - the validator refuses a body with anything added or changed; a journal entry and its report share one signature.
 // One line per check; selftest phase `reports` reads them.
+import { checker, testGit } from "./suite";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,9 +25,9 @@ import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
-const verbose = process.argv.includes("-v"), ri = process.argv.indexOf("--rounds"), ROUNDS = ri > 0 ? Number(process.argv[ri + 1]) || 500 : 500;
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} reports: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const ri = process.argv.indexOf("--rounds"), ROUNDS = ri > 0 ? Number(process.argv[ri + 1]) || 500 : 500;
+const check = checker("reports", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-report-test-")));
 const FRESH = await freshVocab(APAD_DIR), V = FRESH.vocab, REAL = R.placesAt(APAD_DIR);
 const lowWords = [...V.words].map((w) => w.toLowerCase());
@@ -46,14 +47,14 @@ try {
     check(`the vocabulary generator: the same sources give the same bytes, in any order${FRESH.realPlaybook ? "" : " (the playbook is not here: its half from the fixed stand-in)"}`, again === FRESH.text && R.vocabText(src) === FRESH.text && !diff.length, diff.join("; "));
     const files = V.sections.get("files") ?? [];
     check("the vocabulary names only APAD's program code as frame files (no personal folder, no texts)", files.length > 50 && files.every((f) => R.isCodeFile(f) && src.apad.files.includes(f)), files.filter((f) => !src.apad.files.includes(f)).slice(0, 5).join(", "));
-    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, ...a], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() }; };
+    const git = (...a: string[]) => testGit(["-C", APAD_DIR, ...a]);
     const tracked = git("ls-files", "--", "server/report-vocab.txt").out, ignored = git("check-ignore", "-q", "--no-index", "server/report-vocab.txt").code === 0;
     check("server/report-vocab.txt is generated, never tracked: git-ignored and not in the index", !tracked && ignored && !src.apad.files.includes("server/report-vocab.txt"), `tracked: ${JSON.stringify(tracked)}, ignored: ${ignored}`);
     { // LOW 9: a checkout's vocabulary comes from what HEAD holds, never from uncommitted or untracked text
       const G = join(base, "head-src"), w1 = canary(), w2 = canary(), w3 = canary();
       mkdirSync(join(G, "server"), { recursive: true });
       writeFileSync(join(G, "PROGRAM.files"), "server/\n"); writeFileSync(join(G, "server", "a.ts"), `export const ${w1} = 1;\n`);
-      const g = (...a: string[]) => Bun.spawnSync(["git", "-C", G, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe" }).exitCode;
+      const g = (...a: string[]) => testGit(["-C", G, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a]).code;
       const made = g("init", "-q") === 0 && g("add", "-A") === 0 && g("commit", "-qm", "x") === 0;
       writeFileSync(join(G, "server", "a.ts"), `export const ${w1} = 1; export const ${w2} = 2;\n`); writeFileSync(join(G, "server", "b.ts"), `export const ${w3} = 3;\n`);
       const hs = R.headSources(G, (rel) => rel.startsWith("server/")), hv = R.parseVocab(R.vocabText(hs));

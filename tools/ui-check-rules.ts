@@ -14,6 +14,7 @@
 //  changed:    the plan changed after it was shown: 409, the plan shown again, nothing written
 //  switch:     "Update rules files by themselves" off on the Playbook page: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
+import { NO_AGENTS } from "./suite";
 import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ export async function rulesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
   for (const d of [lambda, mu, nu]) writeFileSync(join(d, "CLAUDE.md"), txt(join(d, "CLAUDE.md")) + "A line not committed yet.\n");
   writeFileSync(join(mu, "notes.txt"), "other work\n"); // not named by the wait: Save my change leaves it alone
   const theta = age("v4", "theta"); writeFileSync(join(theta, "CLAUDE.md"), Buffer.concat([readFileSync(join(theta, "CLAUDE.md")), Buffer.from([0xff, 0xfe, 0x0a])])); g(theta, "commit", "-qam", "not UTF-8");
-  writeFileSync(fake, `const a = process.argv.slice(2);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
 setInterval(() => {}, 1000);

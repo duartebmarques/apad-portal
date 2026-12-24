@@ -1,6 +1,7 @@
 // The private notes' two devices for a test (tools/notes-portal-test.ts, tools/ui-check-notes.ts): real servers of this
 // checkout, each with a machine id, settings, projects folder and personal folder of its own, against the stand-in
 // GitHub (tools/github-standin.ts) and local bare repositories; no network. Invented names only.
+import { testGit } from "./suite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -15,11 +16,11 @@ export function notesFixture(base: string) {
   const gh = githubStandIn(), GB = join(base, "github"), TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
   const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
   const put = (d: string, files: Record<string, string>) => { for (const [f, t] of Object.entries(files)) { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
-  const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout!.toString().trim() }; };
+  const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]);
   gh.setLogin("ann");
   gh.onCreate((r) => { const d = join(GB, r.owner.login, `${r.name}.git`), w = join(base, `seed-${r.owner.login}-${r.name}`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); mkdirSync(w); G(w, "init", "-q", "-b", "main"); put(w, { "README.md": "x\n" }); G(w, "add", "-A"); G(w, "commit", "-q", "-m", "Initial commit"); G(w, "push", "-q", d, "main"); });
   gh.contents((o, n, p) => { const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null; if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
-    const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null; });
+    const r = G(d, "show", `HEAD:${p}`), raw = r.raw; return r.code === 0 ? raw : null; });
   const REPO = "ann/apad-private-notes", NB = join(GB, "ann", "apad-private-notes.git");
   const branches = (d = NB) => (existsSync(d) ? G(d, "for-each-ref", "--format=%(refname:short)", "refs/heads/p/").out.split("\n").filter(Boolean) : []);
   const there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out, tip = (id: string) => G(NB, "rev-parse", "--verify", "--quiet", `p/${id}`).out;

@@ -1,18 +1,19 @@
 // bun tools/gate-test.ts [-v] — SPEC D126, both systems, headless, no network, ~10 s: the commit gate with real git, the
 // real hooks and the real selftest's own first and last part (its checks replaced by one planted check), in a small
 // copy of this checkout. One line per check; selftest phase `gate` reads them.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { checker } from "./suite";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, resolve, join } from "node:path";
 import { keepOutput, resultFor, storeOf, treeOf } from "./commit-gate";
 import { isDoc } from "./doc-limits";
+import { FIXTURE, isGreen } from "../server/devrecord";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} gate: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("gate", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-gate-test-")));
 const MAIL = `gate-${process.pid}@example.invalid`; // one no file of the copy holds: the push check looks for the author's own address
 const home = join(base, "home"); mkdirSync(home);
@@ -72,7 +73,7 @@ try {
   const r1 = await selftest(src, { PLANT: "1" }), kept = (r1.out.match(/whole output of this run is kept: (.+)/) ?? [])[1]?.trim() ?? "", log1 = kept && existsSync(kept) ? readFileSync(kept, "utf8") : "";
   const c1 = await commit("feat: a");
   check("a failed run is recorded: the commit is refused, naming the failed check and its kept output", r1.code === 1 && !c1.done && /the newest selftest of this code failed \(planted check; output: /.test(c1.out) && c1.out.includes(kept) && /start(s)? with `wip:`/.test(c1.out), r1.out + c1.out);
-  check("the kept output holds every check with its detail and the verdict, without -v, secrets hidden", /FAIL planted check — detail of the planted check, key …/.test(log1) && /apad selftest: FAIL — /.test(log1) && !log1.includes("Q7Q7"), log1.slice(-900));
+  check("the kept output holds every check with its detail and the verdict, without -v, secrets hidden", /FAIL planted check — detail of the planted check, key …/.test(log1) && /apad selftest: FAIL — /.test(log1) && !log1.includes("Q7Q7"), log1);
   const c1w = await commit("wip: a, not finished"), n1 = (await G("log", "-1", "--format=%s")).out.trim();
   check("the same red code passes on a topic branch with a subject that starts with `wip:`", c1w.done && /^wip:/.test(n1), c1w.out);
   const p0 = await selftest(src, {}, "--only", "leak"), c1p = await commit("feat: partial"), keyed = resultFor(src, treeOf(src, true));
@@ -115,11 +116,36 @@ try {
   // ---- the playbook's pointer, worktrees, main, push ----
   await G("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},agentic-pipeline-playbook`); const n8 = await commits(); const c8 = await G("commit", "-q", "-m", "chore: bump playbook");
   check("the playbook's pointer alone passes without a run of its own (the selftest cannot see it)", (await commits()) === n8 + 1, c8.out);
+  await G("rm", "-q", "--cached", "agentic-pipeline-playbook"); await G("commit", "-q", "-m", "chore: no playbook"); // the runs below have none to stand at
   edit("server/new.ts", "export const a = 5;\n"); const c8w = await commit("wip: untested"), am = await G("commit", "-q", "--amend", "-m", "feat: done"), subj = (await G("log", "-1", "--format=%s")).out.trim();
   edit("agent/STATUS.md", "# STATUS\non a wip\n"); const onWip = await commit("docs: on a wip"); await G("reset", "-q", "--hard");
   check("a `wip:` commit amended under a normal subject is refused, and so is a normal commit of documents on top of it: its code was never tested; the text names that commit as the cause and both ways on", c8w.done && am.code !== 0 && subj === "wip: untested" && !onWip.done && [am.out, onWip.out].every((o) => /this change adds no code, but the code it stands on, the `wip:` commit [0-9a-f]{7,}, never passed a whole selftest\. Either start this subject with `wip:` too, or run `.*selftest` once and commit again\./.test(o)), am.out + onWip.out);
   const wt = join(base, "wt"); await G("worktree", "add", "-q", "-b", "feat/wt", wt); edit("server/wt.ts", "export {};\n", wt); const cw0 = await commit("feat: wt", [], wt); await selftest(wt); const cw1 = await commit("feat: wt", [], wt);
   check("a worktree: refused before its run, accepted after it, and the result is shared with the main checkout", !cw0.done && cw1.done && storeOf(wt) === storeOf(src), cw0.out + cw1.out);
+  const treeWt = (await run(["git", "rev-parse", "HEAD^{tree}"], wt)).out.trim(); check("the green record of a run in a worktree counts in every checkout of the repository, for exactly its tree", isGreen(join(src, ".git"), treeWt) && isGreen(join(src, ".git"), head) && !isGreen(join(src, ".git"), "1".repeat(40)) && !isGreen(join(src, ".git"), ""), treeWt);
+  { // the playbook's pointer and the copied test files move together
+    const pbk = join(base, "pbk"), P = (...a: string[]) => run(["git", ...a], pbk), pw = join(base, "pw"), W = (...a: string[]) => run(["git", ...a], pw), put = (f: string, t: string) => { mkdirSync(join(pbk, f, ".."), { recursive: true }); writeFileSync(join(pbk, f), t); };
+    put("CORE.md", "core\n"); put("templates/a.md", "one\n"); put("bin/gate", "gate 1\n"); put("tests/gate-samples.json", "{}\n"); await P("init", "-q"); await P("add", "-A"); await P("commit", "-q", "-m", "v1"); const v1 = (await P("rev-parse", "HEAD")).out.trim();
+    await G("worktree", "add", "-q", "-b", "feat/pw", pw, "feat/wt"); rmSync(join(pw, "agentic-pipeline-playbook"), { recursive: true, force: true }); await run(["git", "clone", "-q", pbk, join(pw, "agentic-pipeline-playbook")], base);
+    const nested = join(pw, "agentic-pipeline-playbook"), point = (id: string) => W("update-index", "--add", "--cacheinfo", `160000,${id},agentic-pipeline-playbook`), fx = join(pw, FIXTURE), n = () => commits(pw);
+    const copy = () => { rmSync(fx, { recursive: true, force: true }); mkdirSync(fx, { recursive: true }); for (const d of ["templates", "bin", "tests"]) cpSync(join(pbk, d), join(fx, d), { recursive: true }); };
+    const tryIt = async (m: string) => { const a = await n(), r = await W("commit", "-q", "-m", m); return { done: (await n()) === a + 1, out: r.out }; };
+    // as in the real checkout: git takes no notice of the playbook's folder by itself
+    writeFileSync(join(pw, ".gitmodules"), `[submodule "agentic-pipeline-playbook"]\n\tpath = agentic-pipeline-playbook\n\turl = ./none\n\tignore = all\n`); await W("add", ".gitmodules");
+    // a run says something about a tree only when it tested the playbook version that tree names
+    await point(v1); copy(); await W("add", "-A", "--", FIXTURE); const recorded = () => { const t = treeOf(pw, true); return resultFor(pw, t)?.result === "pass" || isGreen(join(src, ".git"), t); }, says = (r: { out: string }, re: RegExp) => r.out.split("\n").some((l) => l.startsWith("apad selftest: no record of this run: ") && re.test(l));
+    renameSync(nested, `${nested}.away`); mkdirSync(nested); const none = await selftest(pw), n1 = recorded(); rmSync(nested, { recursive: true }); renameSync(`${nested}.away`, nested);
+    writeFileSync(join(nested, "templates", "a.md"), "changed\n"); const dirty = await selftest(pw), n2 = recorded(); await run(["git", "checkout", "-q", "--", "."], nested);
+    put("templates/a.md", "two\n"); await P("commit", "-qam", "v2"); const v2 = (await P("rev-parse", "HEAD")).out.trim(); await run(["git", "pull", "-q"], nested); const later = await selftest(pw), n3 = recorded();
+    await run(["git", "checkout", "-q", v1], nested); const there = await selftest(pw), n4 = recorded(), both1 = await tryIt("chore: playbook v1");
+    check("a run ends green but leaves no record, saying why in one line, when the playbook is not checked out, has changes, or stands at another commit than the tree names; at that commit it is recorded",
+      [none, dirty, later, there].every((r) => r.code === 0) && !n1 && !n2 && !n3 && n4 && says(none, /is not checked out here/) && says(dirty, /has changes that are not committed/) && says(later, new RegExp(`stands at ${v2.slice(0, 7)}, not at .*${v1.slice(0, 7)}`)) && !/no record/.test(there.out), JSON.stringify([none, n1, dirty, n2, later, n3, there, n4]));
+    await run(["git", "checkout", "-q", v2], nested);
+    await point(v2); const ptr = await tryIt("chore: pointer alone"); await point(v1);
+    copy(); await W("add", "-A", "--", FIXTURE); const files = await tryIt("chore: files alone"); await point(v2); await selftest(pw); const both2 = await tryIt("chore: playbook v2");
+    check("the playbook's pointer and its copied test files are committed together: either one alone is refused, naming the file and the command; both pass", both1.done && both2.done && !ptr.done && !files.done && [ptr.out, files.out].every((o) => /not of one version \(templates\/a\.md\)\. Run `.*playbook bump`/.test(o)), JSON.stringify([both1, ptr, files, both2]));
+    await G("worktree", "remove", "--force", pw);
+  }
   await G("switch", "-q", "main"); edit("server/m.ts", "export {};\n"); const cm = await commit("wip: on main");
   const sw = await G("switch", "-q", "-c", "feat/moved"), cm2 = await commit("wip: on main"); await G("switch", "-q", "main");
   await selftest(src); edit("server/m.ts", "export {};\n"); await G("add", "-A"); await selftest(src); const cm3 = await commit("wip: tested"); // also when the code passed

@@ -2,6 +2,7 @@
 // headless, no network, ~1 s: the thresholds, once per threshold per window, a new window re-arms it, the weekly window,
 // stale numbers, a missing or garbage usage file, two hooks at once give one note, and the hook itself (silent, valid
 // hook JSON for each event, exit 0 on every path). One line per check; selftest phase `cutoff` reads them.
+import { checker } from "./suite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,9 +10,8 @@ import { cutoffNote, localTime, STALE_MS } from "../server/cutoff";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} cutoff: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("cutoff", results);
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-cutoff-test-")));
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0), H = 3600_000;

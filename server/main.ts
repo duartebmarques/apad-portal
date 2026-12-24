@@ -37,6 +37,7 @@ import { sayText } from "./say";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
+import { isGreen } from "./devrecord";
 import * as updateCore from "./update-core";
 import { probeHud, readChoice, readHudJournal, hudDir, type HudProbe } from "./hud";
 import { claudeDir } from "./usage";
@@ -528,16 +529,14 @@ const DEV = kind(APAD_DIR) === "dev" && !opt("--config");
 const DEV_SECRETS_NOTE = "This development folder still holds your secrets. Move them to your daily APAD (APAD menu → This computer → Create my daily APAD).";
 const DEV_REFUSAL = "This is the development folder. Secrets are saved only in your daily APAD.";
 const hasSecrets = () => !!(cfg.oauthToken || cfg.apiKey || cfg.accessToken || savedGithub());
-/** The green record: the selftest's last step writes `.git/apad-green` = the tree of the working
- *  files; the daily APAD may be made only from a clean tree whose HEAD is exactly that tree. Null = OK, else why not. */
+/** The daily APAD may be made only from a clean tree whose HEAD is exactly a tree the whole selftest passed on (the green
+ *  record, server/devrecord.ts). Null = OK, else why not. */
 const NOT_GREEN = "This version has not passed APAD's own tests yet. Press Run the tests (about half a minute), then press Create my daily APAD again.";
 async function greenProblem(): Promise<string | null> {
   if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version is tested.";
   const g = async (...a: string[]) => (await runCapture(["git", "-C", APAD_DIR, ...a], limit(15000))).out.trim();
   if (await g("status", "--porcelain", "--untracked-files=normal")) return "The development folder has changes that are not committed. Commit them and run the tests, then try again.";
-  const gitDir = resolve(APAD_DIR, await g("rev-parse", "--git-dir"));
-  let green = ""; try { green = readFileSync(join(gitDir, "apad-green"), "utf8").trim(); } catch {}
-  if (!green || green !== (await g("rev-parse", "HEAD^{tree}"))) return NOT_GREEN;
+  if (!isGreen(resolve(APAD_DIR, await g("rev-parse", "--git-common-dir")), await g("rev-parse", "HEAD^{tree}"))) return NOT_GREEN;
   return null;
 }
 const PLAIN_COPY_UPDATE = "This APAD folder is a plain copy. Use Update from a folder…, or copy a newer APAD folder over this one without its playbook folder. Everything in the PERSONAL folder is yours and stays as it is.";

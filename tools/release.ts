@@ -8,7 +8,7 @@
 // --prerelease (D90): published as a GitHub pre-release — a version checked on Linux only, not yet on
 // Windows; installs take it only when their settings say so, and it never is GitHub's "latest".
 // Refuses unless this is a development checkout whose tree is clean, whose HEAD is on origin (as far as the last
-// fetch knows: no network here) and whose HEAD tree carries the green record the selftest writes (`.git/apad-green`,
+// fetch knows: no network here) and whose HEAD tree carries the green record the selftest writes (server/devrecord.ts,
 // the same record "Create my daily APAD" requires). Builds the package from HEAD's tracked files (git objects, never
 // the working folder): exactly the install set (PROGRAM.files program entries; a link refuses the release) plus the
 // generated report vocabulary server/report-vocab.txt (D123: never tracked; made here from the same files and the
@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
+import { isGreen } from "../server/devrecord";
 import { parseRepoLink } from "../server/integrate";
 import { allReleaseTags, auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, unpack, type PkgFile } from "../server/release";
 import { CHANGELOG, compose, newestSection, nextVersion, notesOfFile, notesProblems, numberSection, repeated, sectionProblems } from "./release-notes";
@@ -51,9 +52,7 @@ if (notesFile && !existsSync(resolve(notesFile))) die(`the notes file ${notesFil
 if (git("status", "--porcelain", "--untracked-files=normal").out.trim()) die("the tree is not clean: commit or remove the changes first");
 const commit = git("rev-parse", "HEAD").out.trim();
 if (!git("branch", "-r", "--contains", "HEAD").out.split("\n").some((l) => l.trim().startsWith("origin/"))) die("HEAD is not on origin yet: push it first");
-const gitDir = resolve(APAD_DIR, git("rev-parse", "--git-dir").out.trim());
-let green = ""; try { green = readFileSync(join(gitDir, "apad-green"), "utf8").trim(); } catch {}
-if (!green || green !== git("rev-parse", "HEAD^{tree}").out.trim()) die("HEAD has not passed the selftest (no green record for its tree): run ./apad selftest first");
+if (!isGreen(resolve(APAD_DIR, git("rev-parse", "--git-common-dir").out.trim()), git("rev-parse", "HEAD^{tree}").out.trim())) die("HEAD has not passed the selftest (no green record for its tree): run ./apad selftest first");
 const link = parseRepoLink(git("remote", "get-url", "origin").out.trim());
 if (!("owner" in link)) die("origin is not a GitHub repository");
 const repo = `${(link as any).owner}/${(link as any).repo}`;
@@ -173,13 +172,15 @@ rmSync(chk, { recursive: true, force: true });
 const u = unpack(pkg, chk); if (!u.ok) die(u.error);
 const lc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", chk], { stdout: "pipe", stderr: "pipe" });
 if (lc.exitCode !== 0) { rmSync(chk, { recursive: true, force: true }); if (!opt("--out")) rmSync(out, { recursive: true, force: true }); die(`the package did not pass the leak check:\n${lc.stdout.toString().trim()}`); } // QK-07: no copy of a secret-shaped file stays behind
-// D74e the real `claude -p /usage` asked by the unpacked package as a double-click-started copy asks it (own sign-in
-// and a portable token): a usage strip that cannot show plan numbers on an installed copy stops the release
-if (process.env.APAD_RELEASE_USAGE_CHECK !== "off") {
-  const uc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "real-usage-check.ts"), chk], { stdout: "pipe", stderr: "pipe", timeout: 400000 });
+// The real Claude Code, each check with a switch of its own (a computer without Claude Code, the tests): D74e its `/usage`,
+// asked by the unpacked package as a double-click-started copy asks it (own sign-in and a portable token), and its own
+// first-run screens in a session (they wait on the internet: not in the selftest). A failed one stops the release.
+for (const [file, what, off, ...args] of [["real-usage-check.ts", "installed-copy usage check", "APAD_RELEASE_USAGE_CHECK", chk], ["real-claude-test.ts", "check of Claude Code's first-run screens", "APAD_RELEASE_SCREENS_CHECK"]]) {
+  if (process.env[off] === "off") { console.error(`release: skipped: the ${what} (${off}=off)`); continue; }
+  const uc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", file), ...args], { stdout: "pipe", stderr: "pipe", timeout: 400000 });
   const said = uc.stdout.toString().trim();
   if (said) console.error(said);
-  if (uc.exitCode !== 0) { rmSync(chk, { recursive: true, force: true }); if (!opt("--out")) rmSync(out, { recursive: true, force: true }); die(`the installed-copy usage check failed (APAD_RELEASE_USAGE_CHECK=off skips it, e.g. without Claude Code here):\n${said}`); }
+  if (uc.exitCode !== 0) { rmSync(chk, { recursive: true, force: true }); if (!opt("--out")) rmSync(out, { recursive: true, force: true }); die(`the ${what} failed (${off}=off skips it, e.g. without Claude Code here):\n${said}`); }
 }
 const pkgName = `apad-${tag}${PKG_EXT}`, pkgPath = join(out, pkgName), sumsPath = join(out, SUMS);
 const hash = createHash("sha256").update(pkg).digest("hex");

@@ -4,6 +4,7 @@
 // (no console), second launch, status/stop via apad.cmd, port fallback, safe mode, state-as-a-file (QF-01),
 // a copy started while the original runs, a long path. Linux: the same through `apad open`.
 // Dialogs and the browser are recorded (APAD_GUI_LOG / APAD_OPENER_LOG) — nothing pops up.
+import { checkLine } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +18,7 @@ const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
 const verbose = process.argv.includes("-v");
 const results: [boolean, string, string][] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok || verbose ? ` — ${detail.slice(0, 600)}` : ""}`); };
+const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(checkLine(name, ok, detail)); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { commandLine } from "./swap";
 import { alive, CAP_MS, never, OwnPids, until } from "./wait";
@@ -566,7 +567,7 @@ if (step === "hold") { setInterval(() => {}, 1e6); } else { for (const a of step
     const { runningWindowArgv } = await import("../server/os");
     const wa = runningWindowArgv("APAD is running", "t", "Stop APAD", true)?.join(" ") ?? "";
     check("status window: Windows form keeps itself visible (ShowWindow), Open portal is a click handler (no DialogResult), it closes when the server is gone",
-      /ShowWindow\(\$f\.Handle, 5\)/.test(wa) && /\$y\.add_Click/.test(wa) && !/\$y\.DialogResult/.test(wa) && /APAD_PARENT_PID/.test(wa) && !/AcceptButton/.test(wa), wa.slice(0, 200));
+      /ShowWindow\(\$f\.Handle, 5\)/.test(wa) && /\$y\.add_Click/.test(wa) && !/\$y\.DialogResult/.test(wa) && /APAD_PARENT_PID/.test(wa) && !/AcceptButton/.test(wa), wa);
     lap("status window");
   }
   // ---- long path (> 260 characters) ----

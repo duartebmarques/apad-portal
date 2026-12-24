@@ -12,6 +12,7 @@
 // The parts `both` and `ended` make each world (a GitHub folder, two devices, their stores) once per set of first notes and
 // give every check a full copy of it (copyWorld); a prepared world that a check wrote into fails the part (treeHash).
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
+import { checker, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -26,10 +27,9 @@ const WIN = process.platform === "win32";
 const PARTS = ["sync", "guards", "both", "ended"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
-const verbose = process.argv.includes("-v");
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : "";
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} notes: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); }; // one line: the selftest reads it line by line
+const check = checker("notes", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-notes-test-")));
@@ -43,7 +43,7 @@ process.env.APAD_TEST_LEAK_LOCAL = "1"; // the upload checks search this folder'
 const N = await import("../server/notes");
 const GHM = await import("../server/github");
 
-const G = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
+const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]);
 const NOTES = "test-owner/apad-private-notes";
 /** the folder that stands for GitHub's git side now: the part's own, or that of the pair of devices at work (bothChecks) */
 const hub = () => process.env.APAD_TEST_GITHUB_BASE!;
@@ -51,9 +51,8 @@ const hub = () => process.env.APAD_TEST_GITHUB_BASE!;
 function bare(owner: string, name: string, readme: boolean) {
   const d = join(hub(), owner, `${name}.git`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); // else git tidies it in the background after a push, while a clone copies its files
   if (readme) {
-    const blob = Bun.spawnSync(["git", "-C", d, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(`# ${name}\n`), stdout: "pipe" }).stdout.toString().trim();
-    const tree = Bun.spawnSync(["git", "-C", d, "mktree"], { stdin: Buffer.from(`100644 blob ${blob}\tREADME.md\n`), stdout: "pipe" }).stdout.toString().trim();
-    const c = Bun.spawnSync(["git", "-C", d, "commit-tree", tree, "-m", "Initial commit"], { stdout: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "g@example.invalid", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "g@example.invalid" } }).stdout.toString().trim();
+    const blob = testGit(["-C", d, "hash-object", "-w", "--stdin"], { input: `# ${name}\n` }).out, tree = testGit(["-C", d, "mktree"], { input: `100644 blob ${blob}\tREADME.md\n` }).out;
+    const c = testGit(["-C", d, "commit-tree", tree, "-m", "Initial commit"], { env: { ...process.env, GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "g@example.invalid", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "g@example.invalid" } }).out;
     G(d, "update-ref", "refs/heads/main", c);
   }
   return d;
@@ -62,7 +61,7 @@ gh.onCreate((r) => bare(r.owner.login, r.name, true));
 gh.contents((o, n, p) => {
   const d = join(hub(), o, `${n}.git`); if (!existsSync(d)) return null;
   if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
-  const r = Bun.spawnSync(["git", "-C", d, "show", `HEAD:${p}`], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? new Uint8Array(r.stdout) : null;
+  const r = G(d, "show", `HEAD:${p}`), raw = r.raw; return r.code === 0 ? raw : null;
 });
 const outputs: string[] = [];
 const dev = (name: string) => { const apad = join(base, name); mkdirSync(join(apad, "agent", "private"), { recursive: true }); return { apad, gh: GH, out: (s: string) => outputs.push(s) }; };
@@ -102,7 +101,7 @@ try {
 
   // ---- first sync, a second device ----
   const y1 = await N.sync(A1);
-  const crlf = Bun.spawnSync(["git", "-C", NB, "show", `${BR}:crlf.md`], { stdout: "pipe" }).stdout;
+  const crlf = G(NB, "show", `${BR}:crlf.md`).raw;
   check("sync: the notes reach the repository on p/<id>; bytes with CRLF arrive unchanged; .here (the device's name) is not sent", y1.ok && !!remoteSha() && Buffer.from(crlf).equals(Buffer.from("a\r\nb\r\n")) && G(NB, "cat-file", "-e", `${BR}:.here`).code !== 0 && G(NB, "cat-file", "-e", `${BR}:handoff/dev.md`).code === 0, all(y1));
   const A2 = dev("A2"), M2 = mountOf(A2); writeFileSync(join(M2, "mine.md"), "second device\n");
   const i2 = await N.init(A2, { id: ID, addresses: ["test-owner/apad"] });
@@ -165,7 +164,7 @@ try {
     ...(linkMade ? [["link.md", /a link/]] as [string, RegExp][] : []), ...(!WIN ? [["a:b.md", /Windows cannot hold/], ["a.md", /only by case/]] as [string, RegExp][] : [])];
   const miss = wantOut.filter(([f, re]) => !all(y12).split(" | ").some((l) => l.includes(`left out — ${f}:`) && re.test(l)) || tree.includes(f.replace(/\/$/, "/x.md")));
   check(`upload checks: a secret-shaped line, this folder's own secret, a 2 MB file, a nested repository${linkMade ? ", a link" : ""}${WIN ? "" : ", a name Windows cannot hold, two names differing by case"} → each left out and named; the rest is sent (CRLF kept)`,
-    y12.ok && !miss.length && tree.includes("ok.md") && !all(y12).includes(secret) && !all(y12).includes(own) && Buffer.from(Bun.spawnSync(["git", "-C", NB, "show", `${BR}:ok.md`], { stdout: "pipe" }).stdout).equals(Buffer.from("fine\r\n")), `${JSON.stringify(miss)} ${all(y12)}`);
+    y12.ok && !miss.length && tree.includes("ok.md") && !all(y12).includes(secret) && !all(y12).includes(own) && Buffer.from(G(NB, "show", `${BR}:ok.md`).raw).equals(Buffer.from("fine\r\n")), `${JSON.stringify(miss)} ${all(y12)}`);
   { // a note's name is that name, never a pattern: `plan[12].md` also matches `plan1.md`, which is left out
     const sha = remoteSha(), key = ["sk", "ant", "oat01", "Q7".repeat(24)].join("-"); writeFileSync(join(M1, "plan[12].md"), "fine\n"); writeFileSync(join(M1, "plan1.md"), `${key}\n`); writeFileSync(join(M1, "old[12].md"), "o\n"); writeFileSync(join(M1, "old1.md"), "stays\n");
     const p1 = await N.sync(A1), t1 = G(NB, "ls-tree", "-r", "--name-only", BR).out.split("\n"), rec = G(M1, "ls-tree", "-r", "--name-only", "HEAD").out.split("\n");

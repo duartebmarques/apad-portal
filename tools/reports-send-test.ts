@@ -10,6 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
+import { checker, NO_AGENTS } from "./suite";
 import { CAP_MS, until } from "./wait";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,10 +28,10 @@ import { quietNetSelf, readSmallFile } from "../server/os";
 import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109
 
-const verbose = process.argv.includes("-v"), WIN = process.platform === "win32";
 const results: boolean[] = [];
 const procs: { kill: (s?: any) => void }[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} sending: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const WIN = process.platform === "win32";
+const check = checker("sending", results);
 
 process.env.APAD_TEST = "1"; process.env.APAD_NO_FETCH = "1";
 const gh = githubStandIn(); process.env.APAD_TEST_GITHUB_API = gh.url;
@@ -121,7 +122,7 @@ try {
       }
       return { a: { do: "loop" } as any, f, steps };
     };
-    const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x).slice(0, 400)); };
+    const bad: Record<string, string[]> = {}, fail = (inv: string, x: any) => { (bad[inv] ??= []); if (bad[inv].length < 2) bad[inv].push(JSON.stringify(x)); };
     const FINAL = new Set(["sent", "commented", "private", "suppressed", "fixed", "privacy", "waiting"]); // (fixed: until this install updates past the fix) // (dismissed: the user's Undo leaves it)
     let sends = 0, combos = 0; const t0 = performance.now();
     each((f) => { combos++;
@@ -927,7 +928,7 @@ async function serverPart() {
   if (!repo) { check("server: this checkout's origin names its GitHub repository (needed to test a development checkout's sending)", false, "no GitHub origin"); return; }
   // the stand-in Claude Code: runs the Stop hook it was given (as Claude Code runs a hook), and writes a playbook
   // tool's crash record and a record of a source a session may not write into its PLAYBOOK_FAULT_DIR
-  writeFileSync(fake, `const a = process.argv.slice(2);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);
 if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }
 if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
 const fs = require("node:fs"), path = require("node:path"), dir = process.env.PLAYBOOK_FAULT_DIR ?? "";

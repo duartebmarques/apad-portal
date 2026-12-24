@@ -25,6 +25,23 @@ if (OUT) mkdirSync(OUT, { recursive: true });
 const results: [boolean, string][] = [];
 const check = (n: string, ok: boolean, d = "") => { results.push([ok, n]); console.log(`${ok ? "ok  " : "FAIL"} ${n}${d ? ` — ${d.slice(0, 400)}` : ""}`); };
 const T0 = performance.now();
+/** Linux: what a process and its children wait on (state, kernel wait channel, open sockets and files), for a check
+ *  that failed by stalling; "" elsewhere. Never reads the files themselves. */
+function procSnap(pid: number, depth = 0): string {
+  if (process.platform !== "linux" || !pid || depth > 3) return "";
+  const rd = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+  const { readdirSync, readlinkSync } = require("node:fs") as typeof import("node:fs");
+  const state = (rd(`/proc/${pid}/status`).match(/^State:\s*(.+)$/m) ?? [])[1] ?? "gone";
+  const threads = (() => { try { const w: Record<string, number> = {}; for (const t of readdirSync(`/proc/${pid}/task`)) { const c = rd(`/proc/${pid}/task/${t}/wchan`) || "?"; w[c] = (w[c] ?? 0) + 1; } return Object.entries(w).map(([c, n]) => `${c}×${n}`).join(","); } catch { return ""; } })();
+  const fds = (() => { try { return readdirSync(`/proc/${pid}/fd`).map((f) => { try { return readlinkSync(`/proc/${pid}/fd/${f}`); } catch { return ""; } }).filter((l) => /^(socket|pipe|anon_inode)|\.lock|lock$/.test(l) || l.startsWith("/tmp")).slice(0, 24).join(" "); } catch { return ""; } })();
+  // each socket's TCP peer and state, from the process's own network namespace (the private test network)
+  const tcp = new Map<string, string>(), ST: Record<string, string> = { "01": "ESTABLISHED", "02": "SYN_SENT", "06": "TIME_WAIT", "08": "CLOSE_WAIT", "0A": "LISTEN" };
+  const addr = (h: string) => { const [ip, port] = h.split(":"); const v4 = ip.length === 8 ? ip.match(/../g)!.reverse().map((x) => parseInt(x, 16)).join(".") : ip.length === 32 && ip.startsWith("0000000000000000FFFF0000") ? ip.slice(24).match(/../g)!.reverse().map((x) => parseInt(x, 16)).join(".") : `[v6 ${ip.slice(0, 8)}…]`; return `${v4}:${parseInt(port, 16)}`; };
+  for (const f of ["tcp", "tcp6", "udp", "udp6"]) for (const l of rd(`/proc/${pid}/net/${f}`).split("\n").slice(1)) { const c = l.trim().split(/\s+/); if (c.length > 9) tcp.set(c[9], `${f}→${addr(c[2])} ${ST[c[3]] ?? c[3]}`); }
+  const peers = fds.replace(/socket:\[(\d+)\]/g, (m, ino) => tcp.has(ino) ? `socket(${tcp.get(ino)})` : m);
+  const kids = readdirSync("/proc").filter((n) => /^\d+$/.test(n) && Number((rd(`/proc/${n}/stat`).split(") ")[1] ?? "").split(" ")[1]) === pid).map(Number); // no `children` file on every kernel
+  return `[${pid} ${(rd(`/proc/${pid}/comm`)).trim()} ${state} threads:${threads} fds:${peers}${kids.map((k) => " " + procSnap(k, depth + 1)).join("")}]`;
+}
 const claude = Bun.which("claude") ?? [join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".local", "bin", WIN ? "claude.exe" : "claude")].find(existsSync);
 if (!claude) { console.log("apad real-claude-test: FAIL — Claude Code is not installed here"); process.exit(1); }
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-real-")));
@@ -43,7 +60,8 @@ async function server(cf = cfg) {
 function viewer(base: string, token: string, id: string) {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${id}?token=${encodeURIComponent(token)}`); ws.binaryType = "arraybuffer";
   const v = { raw: "", text: () => strip(v.raw), ws, wait: async (re: RegExp, ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (re.test(v.text())) return true; await Bun.sleep(200); } return re.test(v.text()); } };
-  ws.onmessage = (e) => { if (typeof e.data !== "string") v.raw += new TextDecoder().decode(new Uint8Array(e.data as ArrayBuffer)); };
+  let da = 0; // Claude Code asks the terminal who it is (DA1, ESC[c) and waits: answered as xterm.js in the portal does
+  ws.onmessage = (e) => { if (typeof e.data === "string") return; v.raw += new TextDecoder().decode(new Uint8Array(e.data as ArrayBuffer)); for (const n = v.raw.split("\x1b[c").length - 1; da < n; da++) ws.send(new TextEncoder().encode("\x1b[?1;2c")); };
   return v;
 }
 const save = (n: string, t: string) => { if (OUT) writeFileSync(join(OUT, n), t); };
@@ -53,13 +71,17 @@ let s = await server();
 try {
   const cs = await s.get("/api/claude?fresh=1");
   check(`probe: the real Claude Code (${cs.version ?? "?"}) found, usable, not signed in`, cs.state === "ok" && cs.signIn?.state === "none", JSON.stringify({ st: cs.state, v: cs.version, si: cs.signIn, red: cs.reduced }));
+  check("probe: its first run is still ahead, so it is not called usable", cs.onboardingPending === true && !cs.usable, JSON.stringify({ ob: cs.onboardingPending, usable: cs.usable }));
   const before = procs();
   const r = await s.post("/api/sessions", { path: proj, cols: 100, rows: 30 });
   const id = r.j.session?.id;
   const v = viewer(s.base, s.token, id);
   const tui = await v.wait(/Claude Code|Welcome|text style|theme|Let's get started|trust/i, 60000);
   save("1-first-run.txt", v.text());
-  check("launch: real Claude Code first-run screen in an APAD session (ConPTY on Windows)", r.status === 201 && tui, v.text().slice(-300));
+  // Claude Code may wait seconds on its own requests to the internet first; on a failure its processes' waits are shown
+  const onboard = await v.wait(/text style|Choose|theme/i, 60000);
+  check("launch: the session shows Claude's own onboarding, with no input sent", onboard, onboard ? "" : `${JSON.stringify(v.text().slice(-300))} ${procSnap(r.j.session?.pid)}`);
+  check("launch: real Claude Code first-run screen in an APAD session (ConPTY on Windows)", r.status === 201 && tui, v.text());
   const n0 = v.raw.length;
   v.ws.send(JSON.stringify({ type: "resize", cols: 80, rows: 24 }));
   await Bun.sleep(2500);

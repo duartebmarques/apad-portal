@@ -25,6 +25,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - The page you see when you are signed out no longer sends you to a menu you cannot reach from there.
 - Guardrails and private copies missed a web framework's `SECRET_KEY` written into the code. It is now refused like any other key.
 - **Mockups in Penpot on a busy Windows computer.** After the first mockup the next ones could stop with "Something went wrong", because the browser that had drawn it still held some of its files. That no longer stops the next one, and what stays behind is cleared away.
+- The line about its private copy could be missing in a project's dialog that was open before the project's first commit. It now appears by itself.
 
 ### After updating
 Nothing to do.

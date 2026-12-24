@@ -4,6 +4,7 @@
 // session-start line (`apad __session`); hooks that fail. The counter and the hook's state go to a temp folder.
 // `--time [N]` only measures: the middle time of N (20) calls of both hooks beside a program that does nothing.
 // One line per check; selftest phase `guards` reads them.
+import { checker } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,9 +13,8 @@ import { apadPython, apadPythonDir } from "../server/python";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, ".."), CLI = join(APAD_DIR, "server", "cli.ts");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} guards: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("guards", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-guards-test-")));
 const py = pythonArgv(), REAL = join(APAD_DIR, "agentic-pipeline-playbook"), PB = existsSync(join(REAL, "bin", "breaches")) ? REAL : join(APAD_DIR, "server", "fixtures", "playbook");
 const state = join(base, "local"), home = join(base, "home"); mkdirSync(home);
@@ -61,7 +61,7 @@ try {
     check("a refusal names the rule, the cause and the way on", /^Refused \(RU4 failure first\): .*Instead: `\.\/apad ci-ledger --rerun <run id>`/m.test(said), said);
     if (PB === REAL) {
       const dir = join(state, "agentic-pipeline-playbook", "breaches"), lines = readdirSync(dir).filter((n) => n.endsWith(".tsv")).map((n) => readFileSync(join(dir, n), "utf8")).join("");
-      check("each refusal is counted with its rule and the helper's type, never the command", ["RU1", "RU3", "RU4"].every((id) => new RegExp(`\\t${id}\\tbackend\\tdeny$`, "m").test(lines)) && !/apad-green|rerun|APAD_TEST_NET/.test(lines), lines.slice(0, 400));
+      check("each refusal is counted with its rule and the helper's type, never the command", ["RU1", "RU3", "RU4"].every((id) => new RegExp(`\\t${id}\\tbackend\\tdeny$`, "m").test(lines)) && !/apad-green|rerun|APAD_TEST_NET/.test(lines), lines);
     }
     // ---- the session-start line, in a copy whose playbook can be broken ----
     const copy = join(base, "copy apad"), pb = join(copy, "agentic-pipeline-playbook"); mkdirSync(join(copy, "agent"), { recursive: true });

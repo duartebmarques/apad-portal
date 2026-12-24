@@ -1,6 +1,7 @@
 // bun tools/port-filter-test.ts [-v] — D125 "Port requests on this device" (selftest phase `port-filter`): files, modes
 // and the real wrapper script, the service's restart, undo, once per boot, the routes and the setting. Everything is a
 // stand-in folder (files, /proc, sudo, systemctl): no test ever reaches this machine's own service, /run or sudo.
+import { checker } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +18,7 @@ process.env.APAD_TEST = "1"; delete process.env.APAD_TEST_PORT_FILTER;
 const WIN = process.platform === "win32", verbose = process.argv.includes("-v"), APAD_DIR = resolve(import.meta.dir, "..");
 const F = await import("../server/portfilter");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} port-filter: ${name}${!ok || verbose ? ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).replace(/\n/g, "⏎").slice(0, 900)}` : ""}`); };
+const check = checker("port-filter", results);
 const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pf-")));
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };

@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { APAD_DIR, kind, MANIFEST_NAME, programFiles, where } from "./layout";
 import { numbered, shown, versionOrder } from "./report-schema";
 import { manifest } from "./copy";
+import { isGreen } from "./devrecord";
 import { spawnDetached, WIN } from "./os";
 import { leavesFolder, inside, key, real } from "./paths";
 import { inFolder, repoGuardSync } from "./gitsafe";
@@ -59,8 +60,7 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
     const guard = repoGuardSync(src, undefined, undefined, "outside"); // R10-11: that folder's own git settings name no program that runs here
     const g = (...a: string[]) => { const x = Bun.spawnSync(inFolder("git", guard, src, a), { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.stdout.toString().trim(); };
     if (g("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")) return "That development folder has changes that are not committed. Commit them and run the tests there, then try again.";
-    let green = ""; try { green = readFileSync(resolve(src, g("rev-parse", "--git-dir"), "apad-green"), "utf8").trim(); } catch {}
-    if (!green || green !== g("rev-parse", "HEAD^{tree}")) return "That version has not passed the tests yet. Run the tests in that development folder, then try again.";
+    if (!isGreen(resolve(src, g("rev-parse", "--git-common-dir")), g("rev-parse", "HEAD^{tree}"))) return "That version has not passed the tests yet. Run the tests in that development folder, then try again.";
   }
   return null;
 }

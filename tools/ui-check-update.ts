@@ -4,6 +4,7 @@
 //           restart, above any other notice and the Get started list, also in a page opened later, until OK.
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
+import { NO_AGENTS } from "./suite";
 import { killTree } from "../server/os";
 import { OwnPids, until } from "./wait";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +32,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const pageIs = (x: Buffer) => { writeFileSync(page, x); const m = list(B); m.files[HELD] = { ...m.files[HELD], sha256: createHash("sha256").update(x).digest("hex"), size: x.length }; save(B, m); };
   pageIs(newPage);
   const w = where(A), state = w.state, cfg = w.config, fake = join(S, "fake-claude.ts");
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":false}'); process.exit(1); }\nsetInterval(() => {}, 1000);\n`); // not signed in: the Get started list shows
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":false}'); process.exit(1); }\nsetInterval(() => {}, 1000);\n`); // not signed in: the Get started list shows
   for (const d of [state, dirname(cfg)]) mkdirSync(d, { recursive: true });
   const settings = `## Portal\n- port: ${testPort()}\n- access_token: ${["fake", "update", "page", "token", "0123456789abcdef"].join("-")}\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${join(S, "claudecfg")}\n`;
   writeFileSync(cfg, settings);

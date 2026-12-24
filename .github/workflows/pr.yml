@@ -55,6 +55,13 @@ jobs:
         env:
           APAD_TEST_SPEED: "1"
         run: bun server/selftest.ts -v --only phase-m2m3 2>&1 | tee "$RUNNER_TEMP/logs/speed.log"
+      - name: the tests that name a release, on a checkout that is one (a tag of the next number, on this computer only)
+        if: matrix.shard == 2
+        shell: bash
+        run: |
+          git tag "v$(bun -e 'import { nextVersion } from "./tools/release-notes.ts"; console.log(nextVersion(process.argv.slice(1), ""))' $(git tag --list 'v*'))"
+          git tag --points-at HEAD
+          bun server/selftest.ts -v --only update,reports-dev 2>&1 | tee "$RUNNER_TEMP/logs/tagged.log"
       - name: checkout untouched (no test left a file in it)
         if: always()
         run: |

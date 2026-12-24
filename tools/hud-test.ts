@@ -2,6 +2,7 @@
 // Claude folder: a temporary Claude login folder (config_dir), a Claude Code stand-in that implements the plugin
 // commands on that folder, a small stand-in plugin (its setup.mjs `inspect` and launcher), a local web server for the
 // online check and the no-git archive. In the selftest as phase `hud`. Prints one line per check; exit 1 on a failure.
+import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -13,9 +14,8 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 
 const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} hud: ${name}${!ok || verbose ? ` — ${detail.replace(/\s*\n\s*/g, " | ").slice(0, 900)}` : ""}`); }; // one line: the selftest reads it line by line
+const check = checker("hud", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const json = (f: string) => { try { return JSON.parse(read(f)); } catch { return undefined; } };
 import { CAP_MS, until } from "./wait";
@@ -293,7 +293,7 @@ try {
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
     const done = sawTask && await until(async () => { const i = (await api("/api/info")).j; return i.claude?.hud?.state === "ok" && !i.claude.hud.running; }, 60000);
     const i11 = (await api("/api/info")).j.claude?.hud;
-    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the rail, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + ts.log().slice(-1200));
+    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the rail, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + ts.log());
     await api("/api/hud/seen", "POST");
     check("the banner is shown once (Seen)", (await api("/api/info")).j.claude?.hud?.installedNote === false);
     const ad = await api("/api/hud/adjust", "POST", { plan: "x" });

@@ -1,6 +1,7 @@
 // bun tools/turns-test.ts [-v] — D131 what a session is doing (server/turnmark.ts, turnhook.ts), both systems, headless,
 // ~5 s: the rule after each hook event, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
+import { checker } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +12,8 @@ import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
-const verbose = process.argv.includes("-v"), results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} turns: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const results: boolean[] = [];
+const check = checker("turns", results);
 /** Its sessions end first: a server ended hard on Windows leaves their programs running in the folder that is deleted next. */
 const stop = async () => { const s = srv; if (!s) return; srv = null; const h = { authorization: `Bearer ${s.token}`, "content-type": "application/json" };
   try { for (const x of ((await (await fetch(`${s.base}/api/sessions`, { headers: h })).json()) as any).sessions) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: h }); await fetch(`${s.base}/api/stop`, { method: "POST", headers: h, body: "{}" }); } catch {}
@@ -85,6 +86,9 @@ try {
     let put = ""; const S = `{"a":"b & c"}`, o = { win: true, words: 1, put: (j: string) => { put = j; return join(d, "s.json"); }, short: () => "" }, tell = (f: () => unknown) => { try { return JSON.stringify(f()); } catch (e) { return `${(e as any).status} ${(e as Error).message}`; } };
     const got = [startable([own, 'say\n"this" now', "--settings", S, "--remote-control", "desk · R&D"], {}, o), startable([own, "R&D is broken", "--settings", S], {}, o), startable([far, "--version"], {}, o), startable([far, "two words"], {}, { ...o, short: () => "C:\\X~1\\own.cmd" }), startable([own, "a & b"], {}, { ...o, win: false })];
     const said = [tell(() => startable([own, "--x", 'a "b"'], {}, o)), tell(() => startable([far, "two words"], {}, o))];
+    { const file = join(d, "gone.json"), at: boolean[] = [], w = { ...o, put: (j: string) => { writeFileSync(file, j); return file; }, drop: (f: string) => { at.push(existsSync(f)); rmSync(f); } };
+      const late = tell(() => startable([own, "--settings", S, "--x", 'a "b"'], {}, w)), left = existsSync(file), room = tell(() => startable([far, "two words", "--settings", S], {}, w)), left2 = existsSync(file), fine = tell(() => startable([own, "--settings", S], {}, w)), kept = existsSync(file);
+      check("a start refused after its settings were written as a file takes that file away; a start that goes on keeps it", late.startsWith("409 ") && !left && room.startsWith("409 ") && !left2 && at.join() === "true,true" && !fine.startsWith("409") && kept, JSON.stringify([late, left, room, left2, at, fine, kept])); }
     check("a script as the Claude command on Windows: the settings go as a file, the first message as one plain line or, where a sign in it means something to the shell, not at all and marked; nothing is escaped; what cannot be given is refused with what to do", put === S
       && JSON.stringify(got) === JSON.stringify([{ argv: [own, "say 'this' now", "--settings", join(d, "s.json"), "--remote-control", "desk · R D"] }, { argv: [own, "--settings", join(d, "s.json")], unsaid: true }, { argv: [far, "--version"] }, { argv: ["C:\\X~1\\own.cmd", "two words"] }, { argv: [own, "a & b"] }])
       && /^409 The Claude command is a script \(own\.cmd\), and Windows cannot give a script an option with quotes in it .*Choose Claude Code's own program, claude\.exe/.test(said[0]) && /^409 .*folder with a space/.test(said[1]), JSON.stringify([got, said, put])); }

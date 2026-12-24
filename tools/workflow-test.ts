@@ -1,5 +1,6 @@
 // bun tools/workflow-test.ts [-v] — SPEC D103: tools/workflow-check.ts against sample workflows and a local stand-in
 // for GitHub's API (no network). In the selftest as phase `workflows`. One line per check; exit 1 on a failure.
+import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,9 +10,8 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 process.env.APAD_TEST = "1"; // a test run: workflow-check honours the stand-in GitHub (server/testswitch.ts), also when this test is run by itself
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} workflows: ${name}${!ok || verbose ? ` — ${detail.replace(/\s+/g, " ").slice(0, 900)}` : ""}`); };
+const check = checker("workflows", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-wf-")));
 const pins = join(base, "pins.txt");
 writeFileSync(pins, "# test table\nactions/checkout v7 2026-11-28\nactions/setup-python v7 2026-11-28\n");
@@ -26,9 +26,9 @@ const tool = async (dir: string, env: Record<string, string> = {}, ...extra: str
 const repoWith = (name: string, wf: Record<string, string>) => {
   const d = join(base, name), w = join(d, ".github", "workflows"); mkdirSync(w, { recursive: true });
   for (const [f, t] of Object.entries(wf)) writeFileSync(join(w, f), t);
-  const G = (...a: string[]) => Bun.spawnSync(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a], { stdout: "pipe", stderr: "pipe" });
+  const G = (...a: string[]) => testGit(["-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a]);
   G("init", "-q", "-b", "main"); G("add", "-A"); G("commit", "-qm", "x"); G("remote", "add", "origin", "https://github.com/test-owner/demo.git");
-  return { d, head: G("rev-parse", "HEAD").stdout.toString().trim() };
+  return { d, head: G("rev-parse", "HEAD").out };
 };
 const GOOD = `name: good\non:\n  push:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  a:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04, windows-2022]\n    runs-on: \${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v7 # a comment\n      - uses: actions/setup-python@v7\n      - uses: ./local-action\n`;
 const MANUAL = `name: manual\non:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v7\n`;

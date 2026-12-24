@@ -7,6 +7,7 @@
 //  stop:   Stop and Start again, one press each
 //  find:   a history with a key waits, naming the file; "only examples" sends it with one press
 //  switch: No in Settings is kept, the line then says when the last copy was; Yes without a GitHub sign-in says so
+import { NO_AGENTS } from "./suite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -25,7 +26,7 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
   const g = (d: string, ...a: string[]) => Bun.spawnSync(["git", "-C", d, ...a], { stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any).stdout!.toString().trim();
   const project = (name: string, ...texts: string[]) => { const d = join(root, name); mkdirSync(d); g(d, "init", "-q"); for (const t of texts) { writeFileSync(join(d, "notes.txt"), t); g(d, "add", "-A"); g(d, "commit", "-qm", "work"); } return d; };
   const recipes = project("recipes", "1\n", "2\n", "3\n"), keys = project("keys", `${["gh", "p_", "A1b2C3d4E5".repeat(4)].join("")}\n`, "gone\n");
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nrequire("node:fs").writeFileSync(${J(join(S, "argv.json"))}, JSON.stringify([process.cwd(), ...a]));\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nrequire("node:fs").writeFileSync(${J(join(S, "argv.json"))}, JSON.stringify([process.cwd(), ...a]));\nsetInterval(() => {}, 1000);\n`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- token: ${["fake", "backup", "page", "token", "0123456789"].join("-")}\n`);
   const gh = githubStandIn(); gh.setLogin("sample-user"); const bare = (n: string) => join(GB, "sample-user", `${n}.git`); gh.onCreate((r) => { const d = bare(r.name); mkdirSync(d, { recursive: true }); g(d, "init", "-q", "--bare"); });
   // what the session that was opened last was started with: its folder, then its arguments
@@ -74,8 +75,11 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     // a project that is listed before its history is there (a slow computer): its dialog never shows the project's before it, and gets its own line once there is one
     const early = join(root, "early"), look = () => pg.ev(`(()=>{window.dispatchEvent(new Event('focus'));return 1})()`); mkdirSync(early); await look(); await pg.waitFor(`[...document.querySelectorAll('#projects .item')].some((e)=>e.textContent.includes('early'))`, 35000);
     await open("early"); const none2 = await pg.waitFor(`document.getElementById('launch').open&&${line}.hidden&&${line}.textContent===''`, 5000); await Bun.sleep(500); const still = await pg.ev(`${line}.hidden&&${line}.textContent===''`);
-    g(early, "init", "-q"); writeFileSync(join(early, "notes.txt"), "1\n"); g(early, "add", "-A"); g(early, "commit", "-qm", "work"); await look(); const own = await pg.waitFor(`!${line}.hidden&&/^Private copy on GitHub: waits for you/.test(${line}.textContent)`, 35000);
-    check("private copies: the dialog of a project listed before its history was made shows no other project's line, and its own one once it is there", none2 && still === true && own, J([none2, still, own, await text(line)]));
+    // the page looks between `git init` and the first commit: it sees the git folder and asks (only then does it ask again), but the server has no line yet
+    const answered = `performance.getEntriesByType('resource').filter((e)=>e.name.includes('/api/backup?path=')).length`, n0 = await pg.ev(answered);
+    g(early, "init", "-q"); await look(); const between = await pg.waitFor(`${answered}>${n0}`, 35000), empty = await pg.ev(`${line}.hidden&&${line}.textContent===''`);
+    writeFileSync(join(early, "notes.txt"), "1\n"); g(early, "add", "-A"); g(early, "commit", "-qm", "work"); await look(); const own = await pg.waitFor(`!${line}.hidden&&/^Private copy on GitHub: waits for you/.test(${line}.textContent)`, 35000);
+    check("private copies: the dialog of a project listed before its history was made shows no other project's line, and its own one once it is there", none2 && still === true && between && empty === true && own, J([none2, still, between, empty, own, await text(line)]));
     check("private copies: switched on without a GitHub sign-in, the row says so at once with the button to sign in, and so does a project's line, without a tag", lacks && same && (await pg.ev(tag)) === "", J([lacks, same, await text(line)]));
   } catch (e) { check("private copies: the page checks ran to the end", false, String((e as Error).stack ?? e)); }
   finally { await p?.close?.(); if (proc) { (proc as Bun.Subprocess).kill("SIGTERM"); await (proc as Bun.Subprocess).exited; } gh.stop(); }

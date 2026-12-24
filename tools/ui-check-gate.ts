@@ -6,6 +6,7 @@
 //  switch: off and on again, one press each; a project with hooks of its own has the words and no button
 //  partly: another program's hook in place of one of ours: which part still works
 //  settings: No there switches them off everywhere
+import { NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer } from "./test-server";
@@ -24,7 +25,7 @@ export async function gatePageChecks(o: { b: Awaited<ReturnType<typeof launchBro
   const g = (d: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", d, ...a], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); return r.exitCode === 0; };
   const project = (name: string) => { const d = join(root, name); mkdirSync(join(d, "agent"), { recursive: true }); g(d, "init", "-q"); writeFileSync(join(d, "app.js"), "1\n"); writeFileSync(join(d, "agent", "TOOLS.md"), "- self-test — quick — `! grep -q broken app.js` — sh — verified\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "work"); return d; };
   const shop = project("shop"); project("recipes"); const hooked = project("hooked"); writeFileSync(join(hooked, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
-  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nrequire("node:fs").writeFileSync(${J(join(S, "argv.json"))}, JSON.stringify([process.cwd(), ...a]));\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nrequire("node:fs").writeFileSync(${J(join(S, "argv.json"))}, JSON.stringify([process.cwd(), ...a]));\nsetInterval(() => {}, 1000);\n`);
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
   // what the session that was opened last was started with: its folder, then its arguments
   const started = async () => { for (let i = 0; i < 100; i++) { try { return JSON.parse(readFileSync(join(S, "argv.json"), "utf8")) as string[]; } catch { await Bun.sleep(100); } } return []; };

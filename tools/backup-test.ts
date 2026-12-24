@@ -3,6 +3,7 @@
 // engine (what goes, what waits and why, each kind of key, never by force), then a real server (the offer, the one yes, a
 // session's turn that ended), and where the token went.
 // One line per check; selftest phase `backup` reads them.
+import { checker, NO_AGENTS, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -14,15 +15,15 @@ import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
-const verbose = process.argv.includes("-v"), results: boolean[] = [], J = JSON.stringify;
-const check = (name: string, ok: boolean, detail: unknown = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} backup: ${name}${!ok || verbose ? ` — ${(typeof detail === "string" ? detail : J(detail)).replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const results: boolean[] = [], J = JSON.stringify;
+const check = checker("backup", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-backup-test-"))), root = join(base, "projects"), GB = join(base, "github"), home = join(base, "home");
 const TOKEN = ["fake", "backup", "token", "0123456789abcdef"].join("-"), KEY = ["gh", "p_", "A1b2C3d4E5".repeat(4)].join(""); // built here: no line of this file is one
 for (const d of [root, GB, home, join(root, "mono", "part")]) mkdirSync(d, { recursive: true });
 writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Sample User\n\temail = sample@example.invalid\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
 const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
 for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "APAD_NO_FETCH"]) delete env[k];
-const g = (d: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", d, ...a], { stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); return { code: r.exitCode, out: r.stdout!.toString().trim(), err: r.stderr!.toString() }; };
+const g = (d: string, ...a: string[]) => testGit(["-C", d, ...a], { env });
 /** A project with one commit for each step: its files (null = taken out). */
 const project = (name: string, ...steps: Record<string, string | null>[]) => {
   const d = join(root, name); mkdirSync(d, { recursive: true }); g(d, "init", "-q");
@@ -148,7 +149,7 @@ try {
   const why = (e: string, k: boolean) => pushWhy(e, k).why;
   check("git's refusals in plain words: a private e-mail address, workflow files, no connection", /keep private/.test(why("remote: error: GH007: Your push would publish a private email address.", false)) && /"workflow"/.test(why("! [remote rejected] main -> main (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/a.yml` without `workflow` scope)", false)) && /internet/.test(why("fatal: unable to access 'x': Could not resolve host: github.com", false)));
   { // the server: the offer, the one yes, and a session's turn that ended
-    const sroot = join(base, "served"), cfg = join(base, "settings.md"), state = join(base, "state"); mkdirSync(sroot); const d = project(join("..", "served", "novel"), { "a.txt": "1\n" }), prog = join(base, "prog.ts"); writeFileSync(prog, "setInterval(() => {}, 1000);\n");
+    const sroot = join(base, "served"), cfg = join(base, "settings.md"), state = join(base, "state"); mkdirSync(sroot); const d = project(join("..", "served", "novel"), { "a.txt": "1\n" }), prog = join(base, "prog.ts"); writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`);
     writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${sroot}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${home}\n## GitHub\n- token: ${TOKEN}\n`);
     srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST_BACKUP_MS: "200", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const api = async (path: string, body?: unknown) => { const r = await fetch(`${srv!.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${srv!.token}`, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }), t = await r.text(); said.push(t); return { status: r.status, ...JSON.parse(t) }; };

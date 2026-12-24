@@ -257,9 +257,11 @@ export class Session {
   spawn(argv: string[], cfg: Config) {
     this.argv = argv; this.turns = argv.some((a) => a.includes("turnhook.ts")); // D131
     this.spare = ResizeSpare.for(argv);
-    const env = this.envFor(cfg), at = cfg.command.length, st = this.meta.rawArgv ? startable(argv, env) : startable(argv, env, { words: at, put: (json) => { const f = this.mgr.settingsFile(this.id); writeAtomic(f, json); return f; } });
+    const env = this.envFor(cfg), at = cfg.command.length, drop = (f: string) => { try { rmSync(f, { force: true }); } catch {} };
+    let file = ""; // the settings as a file, where the command is a script on Windows: gone again when the start is refused
+    const st = this.meta.rawArgv ? startable(argv, env) : startable(argv, env, { words: at, drop, put: (json) => { writeAtomic(file = this.mgr.settingsFile(this.id), json); return file; } });
     if (st.unsaid) this.meta.unsaid = true;
-    this.proc = Bun.spawn(st.argv, {
+    try { this.proc = Bun.spawn(st.argv, {
       cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
       env: this.envFor(cfg),
       terminal: {
@@ -267,7 +269,7 @@ export class Session {
         data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { const rec = fromError(e, "exception"); noteFault(rec, this.id); logFault("terminal output handler failed", rec); } }, // D123 G7
       },
       onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
-    });
+    }); } catch (e) { if (file) drop(file); throw e; }
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
     // D123 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
     if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, quickMs() + 500).unref?.();

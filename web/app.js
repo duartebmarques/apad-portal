@@ -1174,9 +1174,10 @@
   const shownAs = {};
   const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
   function setProjects(pr) {
+    // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
+    const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
+    if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
     lastProjects = pr; if (!changed("projects", pr)) return; renderProjects(); noticeDot();
-    const p = $("launch").open && launchProject, now = p && !p.git && pr.projects.find((x) => x.path === p.path); // its history was made while its dialog is open
-    if (now && now.git) { p.git = now.git; loadCopy(p); }
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows

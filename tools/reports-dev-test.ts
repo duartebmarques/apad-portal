@@ -8,11 +8,13 @@
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
 //            never shows them.
+import { numbered } from "../server/report-schema";
+import { checker, testGit } from "./suite";
 import { CAP_MS, until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { githubStandIn } from "./github-standin";
+import { tagAfter, githubStandIn } from "./github-standin";
 import { freshVocab } from "./report-fixture";
 import { build, parseVocab, type Input } from "../server/report-schema";
 import { places } from "../server/faults";
@@ -23,9 +25,8 @@ import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 await quietNetSelf(); // D109
 
-const verbose = process.argv.includes("-v");
 const results: boolean[] = [];
-const check = (name: string, ok: boolean, detail = "") => { results.push(ok); console.log(`${ok ? "ok  " : "FAIL"} reports-dev: ${name}${!ok || verbose ? ` — ${detail.replace(/\r?\n/g, "\\n").slice(0, 1500)}` : ""}`); };
+const check = checker("reports-dev", results);
 
 process.env.APAD_TEST = "1"; process.env.APAD_NO_FETCH = "1";
 const gh = githubStandIn(); process.env.APAD_TEST_GITHUB_API = gh.url;
@@ -37,7 +38,7 @@ process.env.APAD_TEST_REPORT_REPOS = `${REPO},${PBREPO}`; process.env.APAD_TEST_
 delete process.env.GH_TOKEN; delete process.env.GITHUB_TOKEN;
 
 // a git folder with an origin: one commit pushed, one not
-const git = (dir: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...a], { stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+const git = (dir: string, ...a: string[]) => testGit(["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...a]).out;
 const bare = join(base, "origin.git"), work = join(base, "work"); mkdirSync(work, { recursive: true });
 Bun.spawnSync(["git", "init", "-q", "--bare", bare]); git(work, "init", "-q"); git(work, "remote", "add", "origin", bare);
 git(work, "commit", "-q", "--allow-empty", "-m", "a"); const C0 = git(work, "rev-parse", "HEAD");
@@ -190,7 +191,7 @@ async function serverPart() {
   for (const d of [st, home, join(home, "gh-not-signed-in"), join(S, "projects")]) mkdirSync(d, { recursive: true });
   const made = makeCopy(A, {}); if (!made.ok) { check("server: an install copy of this program is made", false, made.error); return; }
   writeFileSync(join(A, "server", "report-vocab.txt"), fresh.text); // what ./apad release adds to a package
-  const me = installed(A), mine = tagFor(me.committed, me.commit), NEWER = "v2099.01.01-abcdef1";
+  const me = installed(A), mine = numbered(me.version ?? "") ? `v${me.version}` : tagFor(me.committed, me.commit), NEWER = tagAfter(me.version); // this checkout may stand on a release's tag
   if (!me.repo) { check("server: the install copy names its repository", false, JSON.stringify(me)); return; }
   // two faults ready to send: one fixed first in the newer release, one first fixed in the version this install runs
   const j = new FaultJournal(st, places(A, join(A, "agentic-pipeline-playbook")), V), rec = (fn: string, cls: string) => ({ v: 1 as const, source: "server" as const, kind: "exception" as const, errorClass: cls, errno: "", message: "x is not a function", frames: [`${join(A, "server", "main.ts")}:${fn}`], where: "", time: Date.now() });
