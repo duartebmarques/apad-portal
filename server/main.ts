@@ -10,6 +10,7 @@ import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, pars
 import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
 import { Backups } from "./backup";
+import { Gates } from "./projectgate";
 import { signIn } from "./github";
 import { forgetSignIn } from "./release";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
@@ -247,6 +248,14 @@ function backupSoon(path = "") {
   backupTimers.set(path, setTimeout(() => { backupTimers.delete(path); void backups.round(path ? [path] : undefined).catch((e) => console.error("apad: private copies:", (e as Error).message)); }, Math.max(BACKUP_MS, path ? backups.rest(path) : 0)));
 }
 backupSoon(); setInterval(() => backupSoon(), 15 * 60e3).unref?.();
+// D134: the guardrails in the projects that were there before, after one yes (No in Settings: in none); a new project has them from its stamp. In a
+// test only with APAD_TEST_GATE_MS (the wait before the first look)
+let gateOffer = 0, gateOwn = 0; const GATE_MS = Number(testSwitch("APAD_TEST_GATE_MS")) || (inTestRun() ? 0 : 30_000);
+const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, ending: () => stopping, projects: () => projects.names().map((p) => p.path).filter((p) => !holdsOwnPointers(p)),
+  offer: (n, own) => { if (n !== gateOffer || own !== gateOwn) { gateOffer = n; gateOwn = own; broadcast({ type: "config", info: configInfo() }); } } });
+let gateTimer: Timer | undefined;
+function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(gateTimer); gateTimer = setTimeout(() => void gates.round().catch((e) => console.error("apad: guardrails:", (e as Error).message)), ms); }
+gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
 setFaultSink((rec, run) => { faults.add(rec, run ?? RUN); });
@@ -332,7 +341,7 @@ projects.onChange = () => broadcast({ type: "projects" });
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
 if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = true;
-sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) gitAfterStart(s.meta.path); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
+sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
 const parallelPush = () => broadcast({ type: "parallel", foreign, known: foreignKnown });
@@ -467,7 +476,7 @@ const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false], ["project_gate", "Projects", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -533,7 +542,7 @@ function tellUpdateResult() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -661,11 +670,12 @@ function pollConfig() {
   applyOverrides(next);
   if (next.errors.length) { configState.errors = next.errors; broadcast({ type: "config", info: configInfo() }); return; } // keep running config
   configState.errors = [];
-  const backed = cfg.projectBackup; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
+  const backed = cfg.projectBackup, gated = cfg.projectGate; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
   cfg.source = next.source; cfg.warnings = next.warnings;
   configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
   void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
+  gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
   broadcast({ type: "config", info: configInfo() });
   broadcast({ type: "projects" });
 }
@@ -709,7 +719,7 @@ async function newProject(b: any): Promise<Response> {
   if (!existsSync(stamp)) return json({ error: playbookMissingMsg() }, 409);
   mkdirSync(dir, { recursive: false });
   const cleanup = () => { try { if (readdirSync(dir).length === 0) rmdirSync(dir); } catch {} }; // only the folder we just made, only if still empty
-  const r = stampProject(PLAYBOOK, dir, true); // R11: the templates contract in TypeScript — no bash needed
+  const r = stampProject(PLAYBOOK, dir, true, cfg.projectGate !== "no"); // R11: the templates contract in TypeScript — no bash needed
   const out = r.out.trim();
   if (!r.ok) {
     const left = (() => { try { return readdirSync(dir).length; } catch { return 0; } })();
@@ -718,6 +728,7 @@ async function newProject(b: any): Promise<Response> {
   }
   const proj = projects.resolve(dir);
   if (!proj) return json({ error: "The project was made, but it is not inside one of your projects folders (APAD menu → Settings).", created: dir }, 500);
+  if (cfg.projectGate === "no") await gates.made(proj.path);
   broadcast({ type: "projects" });
   try {
     const s = sessions.create({ path: proj.path, name: proj.name, cols: b.cols, rows: b.rows, mode: "new", extra: [] });
@@ -1074,6 +1085,17 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!["stop", "start", "send"].includes(q.do) || (q.do === "send" && !/^[0-9a-f]{40,64}$/.test(String(q.head)))) return json({ error: "do must be stop, start or send (with head)" }, 400);
     if (!cfg.projectBackup) return json({ error: "Private copies are off (APAD menu → Settings)." }, 409);
     const why = await backups.tell(proj.path, q.do, q.head); return why ? json({ error: why }, 409) : json({ copy: backups.view(proj.path) });
+  }
+  if (p === "/api/gate/all" && req.method === "POST") { // D134: the one answer, for the projects that were there before
+    const b = await body(req); if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
+    try { setConfigValues(CONFIG_PATH, "project_gate", [b.on ? "yes" : "new"], "Projects"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
+    configState.mtime = -1; pollConfig(); return json({ on: cfg.projectGate });
+  }
+  if (p === "/api/gate" && (req.method === "GET" || req.method === "POST")) { // D134: a project's guardrails and how its self-test stands; POST: the switch
+    const q = req.method === "POST" ? await body(req) : null, at = req.method === "POST" ? q?.path : url.searchParams.get("path"), proj = projects.resolve(typeof at === "string" ? at : null);
+    if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    if (q) { if (typeof q.on !== "boolean") return json({ error: "on must be true or false" }, 400); const why = await gates.tell(proj.path, q.on); if (why) return json({ error: why }, 409); }
+    return json({ gate: holdsOwnPointers(proj.path) ? null : await gates.look(proj.path) });
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
@@ -1629,7 +1651,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     if (existsSync(join(proj.path, "agent", "STATUS.md"))) return json({ error: `${proj.name} already has a brain` }, 409);
     const isGit = existsSync(join(proj.path, ".git"));
-    const r = await addBrain(proj.path, isGit ? true : b.git === true);
+    const r = await addBrain(proj.path, isGit ? true : b.git === true, cfg.projectGate !== "no");
     if (!r.ok) return json({ error: r.out }, /missing/.test(r.out) ? 409 : 500);
     // QC-07: an existing CLAUDE.md is never rewritten; the stamp's block is APPENDED only on explicit request
     let appended = false;

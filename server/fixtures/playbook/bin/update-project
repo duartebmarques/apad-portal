@@ -62,6 +62,8 @@ agent/.update-backup/<UTC time>/, kept out of git by agent/.update-backup/.gitig
 empty and gets its own .gitignore) with update.json, saved before the first change and after each one. A file whose
 bytes changed since the plan is not written and is named. Each file is reported as it is written; a failure is
 named and the rest go on. It makes no commit.
+Not in the plan: where the project has the commit gate on (bin/gate), --apply also refreshes its copy in the git folder
+and says so; it never switches the gate on.
 --undo DIR checks every entry of that backup first, then judges each file by its bytes: as the update wrote it ->
 restored (or deleted when the update added it); as before the update -> nothing to do; else left and named.
 JSON (format 2): {"tool": "update-project", "format": 2, "folder", "playbook", "instruction_file", "git": bool,
@@ -979,6 +981,26 @@ def apply(plan, backup, safe_only):
     return line, 1 if left or failed else 0
 
 
+def refresh_gate(root):
+    """Where the project has the commit gate on and its copy is not this playbook's: bin/gate replaces it."""
+    try:  # most projects have none: their own settings say so without starting git (a worktree's `.git` is a file)
+        with open(os.path.join(root, ".git", "config"), "rb") as f:
+            if b"[gate]" not in f.read():
+                return
+    except OSError:
+        pass
+    env = dict(os.environ, GATE=os.path.join(PB, "bin", "gate").replace("\\", "/"))
+    try:
+        for what in ("status", "refresh"):
+            r = subprocess.run(["git", "-C", root, "-c", 'alias.gate=!sh "$GATE" ' + what, "gate"], env=env, timeout=120,
+                               capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+            if what == "status" and r.returncode != 1:
+                return
+        print("update  the commit gate's copy: %s" % (r.stdout.strip() or r.stderr.strip()))
+    except (OSError, subprocess.SubprocessError) as e:
+        print("error   the commit gate's copy: %s" % e)
+
+
 def read_manifest(root, bdir):
     """Every entry of update.json, checked before anything is restored."""
     man = os.path.join(bdir, "update.json")
@@ -1102,7 +1124,9 @@ def main(argv):
             plan = Plan(root, set(takes), safe_only=safe, backup=backup)
             if want_hash is not None and want_hash != plan.hash:
                 raise Refused("the plan changed since %s (it is now %s): look at it again" % (want_hash, plan.hash))
-            return apply(plan, backup, safe)
+            result = apply(plan, backup, safe)
+            refresh_gate(root)
+            return result
         return finish(locked(root, run))
     plan = Plan(root, set(takes), backup=backup)
     if js:

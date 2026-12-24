@@ -12,7 +12,8 @@ export { leavesFolder };
 import { checkEnv } from "./gitcheck";
 import { gitEnv } from "./integrate";
 import { pythonArgv, writeAtomic, run } from "./os";
-import { inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
+import { gateCall, inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
+import { gateScript } from "./projectgate";
 import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
 
@@ -464,8 +465,8 @@ export async function writeDigest(_state: string, runId: string, changed: Awaite
 // ---------------- stamp (R11: TypeScript, no bash — the templates/README.md contract, byte for byte) ----------------
 /** What the playbook's bin/new-project does, on every system: agent/{tasks,experiments,ideas,review}; every file
  *  of templates/project/ written where nothing exists yet, {{PLAYBOOK}} → the playbook's path, {{TODAY}} → the
- *  date; `git init` unless asked not to, already a repo, or git is not installed (then a plain folder). */
-export function stamp(pb: string, dir: string, withGit: boolean, adopt = false): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: { path: string; want: "folder" | "file" }; failAt?: { path: string; code: string } } {
+ *  date; `git init` unless asked not to (with the guardrails unless `guard` says no: D134), already a repo, or git is not installed (then a plain folder). */
+export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, guard = true): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: { path: string; want: "folder" | "file" }; failAt?: { path: string; code: string } } {
   const tpl = join(pb, "templates", "project");
   if (!existsSync(tpl)) return { ok: false, out: `new-project: templates missing at ${tpl}` };
   if (adopt && !existsSync(dir)) return { ok: false, out: `new-project: --adopt needs an existing folder: ${dir}` };
@@ -515,9 +516,16 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false):
     return { ok: false, out: [...out, `new-project: ${er.message}`].join("\n"), failAt: { path: at, code: er.code ?? "" } };
   }
   let gitMissing = false;
-  if (withGit && !existsSync(join(dir, ".git"))) {
+  if (withGit && !existsSync(join(dir, ".git"))) { // a file there: a linked worktree or a submodule, whose history is elsewhere
     if (!Bun.which("git")) { gitMissing = true; out.push("git is not installed: a plain folder (no version history) — APAD menu → Health shows how to add Git"); }
-    else if (Bun.spawnSync(["git", "-C", dir, "init", "-q"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0) out.push(`git init (${basename(resolve(dir))})`);
+    else if (Bun.spawnSync(["git", "-C", dir, "init", "-q"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0) {
+      Bun.spawnSync(["git", "-C", dir, "symbolic-ref", "HEAD", "refs/heads/main"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any); // whatever this git calls a first branch
+      out.push(`git init (${basename(resolve(dir))})`);
+      // contract step 4: the guardrails (D134), and a .gitignore; both only where the history begins here
+      const gate = gateScript(pb), ignore = join(pb, "templates", "gitignore");
+      if (guard && existsSync(gate)) { const r = Bun.spawnSync(gateCall([], dir, "install"), { stdout: "pipe", stderr: "pipe", env: { ...gitEnv(), GATE: gate }, windowsHide: true } as any); out.push((r.stdout.toString().trim() || r.stderr.toString().trim()).split("\n").pop()!); }
+      if (existsSync(ignore) && !existsSync(join(dir, ".gitignore"))) { writeFileSync(join(dir, ".gitignore"), readFileSync(ignore)); out.push("new  .gitignore"); }
+    }
   }
   // contract step 11, both modes: the playbook's own route-gate switches the routing hook on (git-ignored settings)
   const gate = join(pb, "bin", "route-gate");
@@ -566,9 +574,9 @@ function mergeBlock(file: string, tplFile: string, pb: string, today: string): "
 }
 
 // ---------------- add brain ----------------
-export async function addBrain(projectDir: string, withGit: boolean, pb = playbookDir()) {
+export async function addBrain(projectDir: string, withGit: boolean, guard = true, pb = playbookDir()) {
   if (!existsSync(join(pb, "templates", "project"))) return { ok: false, out: playbookMissingMsg() };
-  const r = stamp(pb, projectDir, withGit);
+  const r = stamp(pb, projectDir, withGit, false, guard);
   if (!r.ok) return { ok: r.ok, out: r.out };
   const ag = await import("./agents"); // D104: the role agents of the playbook the project now points at
   const ls = ag.agentsAfterStamp(projectDir, pb);

@@ -2,6 +2,7 @@
 // with a scrollback ring replayed on (re)attach. Sessions outlive their viewers.
 // M2: metadata persisted in PERSONAL/state/sessions.json, final screens in PERSONAL/state/screens/<id>.bin, so ended
 // and interrupted (server restart / ./apad stop) sessions stay viewable and resumable.
+import { playbookDir } from "./playbook";
 import type { ServerWebSocket } from "bun";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
@@ -741,7 +742,7 @@ export class SessionManager {
     // D131: waiting for an answer, stopped by the user or by an error (events an older Claude Code would warn about are left out)
     if (this.turnsKnown) for (const [ev, matcher] of TURN_EVENTS) { const c = turnHookCommand(this.usage.file(meta.id), ev); if (c) h[ev] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: c, timeout: 10 }] }]; }
     const hooks = Object.keys(h).length ? { hooks: h } : {};
-    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { deny } });
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny } }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
   }
 
   /** R12: the probe's sign-in answer (set with caps). */

@@ -11,10 +11,11 @@ import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
 import { run } from "./os";
+import { lastRun } from "./projectgate";
 
 export interface Project {
   name: string; path: string; root: string;
-  git: { branch: string | null; dirty: boolean | null } | null; // null = not a git repo; dirty null = unknown yet
+  git: { branch: string | null; dirty: boolean | null; /** D134: the newest recorded run of its self-test failed */ fails?: true } | null; // null = not a git repo; dirty null = unknown yet
   brain: boolean; // agent/STATUS.md
   claudeMd: boolean;
 }
@@ -118,7 +119,7 @@ export class Projects {
     } catch {}
     const c = this.dirty.get(p);
     if (!c || Date.now() - c.at > this.ttl) this.enqueue(p);
-    return { branch, dirty: c?.value ?? null };
+    return { branch, dirty: c?.value ?? null, ...(lastRun(gitDir)?.ok === false ? { fails: true as const } : {}) };
   }
 
   private enqueue(p: string) {

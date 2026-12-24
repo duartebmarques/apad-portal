@@ -215,8 +215,8 @@ export function agentsAfterStamp(project: string, pb = playbookDir()): Line[] {
 export const stampLines = (ls: Line[]) => ls.map((l) => `${l.act === "removed" ? "gone " : l.act === "new" ? "new  " : "upd  "}${l.file}`);
 
 /** The playbook stamp (templates contract) followed by the role agents — what a new project gets. */
-export function stampWithAgents(pb: string, dir: string, withGit: boolean): ReturnType<typeof stamp> {
-  const r = stamp(pb, dir, withGit);
+export function stampWithAgents(pb: string, dir: string, withGit: boolean, guard = true): ReturnType<typeof stamp> {
+  const r = stamp(pb, dir, withGit, false, guard);
   if (!r.ok) return r;
   const extra = stampLines(agentsAfterStamp(dir, pb));
   return extra.length ? { ...r, out: [r.out, ...extra].filter(Boolean).join("\n") } : r;

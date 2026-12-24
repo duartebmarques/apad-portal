@@ -6,7 +6,7 @@
 // then the branch is moved, by force and only from that very commit: nothing is ever lost. A
 // project with a server of its own is never touched; APAD commits nothing and sends nothing that is not committed.
 // Before anything goes, what is new is searched for keys and tokens (the leak guard's rules R1-R9, and KEY_FILES and
-// KEY_SHAPES here): a find waits until the user says it is only an example (`apad.backup-reviewed = <commit>`), and a secret
+// holdsKey in redact.ts): a find waits until the user says it is only an example (`apad.backup-reviewed = <commit>`), and a secret
 // of this APAD itself never goes. `apad.backup-off` = the user stopped this project. Every git call goes through the guard
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
@@ -17,7 +17,7 @@ import { api, getRepo, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
 import { key } from "./paths";
-import { maskUrls, redact } from "./redact";
+import { holdsKey, KEY_FILES, maskUrls, redact } from "./redact";
 import { killTreeAsync, run } from "./os";
 import { limit } from "./testswitch";
 import type { Auth } from "./release";
@@ -28,15 +28,6 @@ const NO_SIGN_IN = "APAD needs your GitHub sign-in for this.";
 const NOT_ACCEPTED = "GitHub did not accept the sign-in found on this computer.";
 const SEARCH_MAX = 20 * 1024 * 1024, GITHUB_MAX = 100 * 1024 * 1024; // a larger file is not searched; GitHub refuses one over 100 MB
 const LONG = limit(30 * 60_000); // a big history on a slow line; only ends a hang
-/** Files that hold a key by their name. */
-const KEY_FILES = /(^|\/)([^/]*\.env|\.env\.(?!(example|sample|template)$)[^/]+|\.envrc|\.git-credentials|[^/]+\.(pem|key|p12)|id_(rsa|dsa|ecdsa|ed25519)|credentials\.json)$/i;
-/** `.npmrc` and `.netrc` hold more than keys: only with one in them. */
-const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
-/** Keys by their form, beside the leak guard's: OpenAI, Stripe, AWS, Google, Slack, GitLab. */
-const KEY_SHAPES = /\bsk-(?:[A-Za-z0-9]{32,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,})|\b[sr]k_live_[A-Za-z0-9]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bglpat-[A-Za-z0-9_-]{20,}/;
-/** An address with a password in it, not one that only shows where it goes. */
-const LOGIN = /\b[a-z][a-z0-9+.-]{0,20}:\/\/([^\s\/:@"'`<>]{1,100}):([^\s\/@"'`<>]{1,200})@([^\s\/:"'`<>]{1,200})/gi, SHOWN = /^(pass(word|wd)?|pwd|secret|token|changeme|example|your.*|x+|\*+|\.+|[$%{[(].*)$/i, NOWHERE = /^(localhost|127\.0\.0\.1|\[|(.*\.)?example\.(com|org|net)$)/i;
-const hasLogin = (t: string) => { for (const m of t.matchAll(LOGIN)) if (!SHOWN.test(m[2]) && !NOWHERE.test(m[3])) return true; return false; };
 const HOUR = 3600_000, LATER = [1, 4, 24].map((h) => h * HOUR); // a push that GitHub refused is tried again after these, then daily
 const lines = (o: string) => o.split(/\r?\n/).filter(Boolean);
 const list = (x: string[]) => x.slice(0, 5).join(", ") + (x.length > 5 ? ` and ${x.length - 5} more` : "");
@@ -302,7 +293,7 @@ export class Backups {
     let t = performance.now(), read = 0;
     const ok = await contents(r.argv(["cat-file", "--batch"]), r.dir, want, async (id, bytes) => {
       read++; let n = 0; const path = at.get(id) || "(commit message)", text = bytes.toString("utf8");
-      if (KEY_SHAPES.test(text) || hasLogin(text) || (TOKEN_FILES.test(path) && TOKEN_LINE.test(text))) hits.add(id);
+      if (holdsKey(text, path)) hits.add(id);
       for (const l of text.split(/\r?\n/)) { sc.line(l, ++n, path); if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } } // the open sessions go on meanwhile
       if (sc.findings.length) { hits.add(id); if (sc.findings.some((f) => f.rule === "R7")) own.add(id); sc.findings.length = 0; }
     });

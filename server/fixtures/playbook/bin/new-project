@@ -117,7 +117,13 @@ while IFS= read -r -d '' f; do
   c=$(cat "$f"; printf x); c=${c%x}; c=${c//'{{PLAYBOOK}}'/$pb}; c=${c//'{{TODAY}}'/$today}
   printf '%s' "$c" >"$d/$rel"; echo "new  $rel"
 done < <(find "$tpl" -type f -print0 | sort -z)
-if ((git)) && [[ ! -d $d/.git ]]; then git -C "$d" init -q && echo "git init ($name)"; fi
+if ((git)) && [[ ! -e $d/.git && ! -L $d/.git ]]; then # a file: a linked worktree or a submodule, whose history is elsewhere
+  # main, whatever this git calls a first branch: the user says "main", and a session then made a second one beside `master`
+  git -C "$d" init -q && git -C "$d" symbolic-ref HEAD refs/heads/main && echo "git init ($name)"
+  # git starts the script: it brings its own sh on Windows; a project without the gate is still a project
+  GATE=$pb/bin/gate git -C "$d" -c alias.gate='!sh "$GATE" install' gate || true
+  [[ -e $d/.gitignore ]] || { cp "$pb/templates/gitignore" "$d/.gitignore"; echo "new  .gitignore"; } # never into a project that has a history
+fi
 # Contract step 11: switch the routing hook on (git-ignored settings), keeping settings already there.
 if [[ -n $py ]]; then "$py" "$pb/bin/route-gate" --install "$dw"
 else echo "skip routing hook: no working Python (set PYTHON, or put python3 on PATH; then run bin/route-gate --install)"; fi

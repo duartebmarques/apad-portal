@@ -297,6 +297,10 @@ export function mayRun(args: string[] | null, cmd: string[], files = false): voi
 /** The whole command line of a git call in `dir` with the guard's answer: the one way APAD's code puts the two together.
  *  An empty answer is APAD's own repository, which needs no guard. */
 export function inFolder(git: string, args: string[], dir: string, cmd: string[]): string[] { if (args.length) mayRun(args, cmd); return [git, ...args, "-C", dir, ...cmd]; }
+/** The command line that has git run the playbook's bin/gate in `dir` ($GATE names the script; git brings its own `sh` on
+ *  Windows). It starts only git calls that stay out of the repositories inside (config, rev-parse, symbolic-ref,
+ *  for-each-ref), which inherit the overrides; no project's alias replaces one from the command line. */
+export function gateCall(args: string[], dir: string, what: "install" | "refresh" | "status" | "remove"): string[] { return ["git", ...args, "-c", `alias.apad-gate=!exec sh "$GATE" ${what}`, "-C", dir, "apad-gate"]; }
 /** Could this call do git's housekeeping? None of FORMS does (SAFE_BASE); a program that runs git itself could. */
 const housekeeps = (cmd: For | undefined) => cmd === undefined || cmd === "status";
 const MAX_INNER = 200; // repositories inside one folder that are looked at; more than that is refused

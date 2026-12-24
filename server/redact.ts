@@ -11,6 +11,40 @@ export const SECRET_SHAPES: { id: string; what: string; re: RegExp }[] = [
   { id: "R4", what: "login link with its token", re: /(?:[?&#]|%3[Ff]|%26)token=[A-Za-z0-9_-]{32,}/g },
 ];
 
+// ---- keys in a project's history (D132, D134) ----
+// The playbook's bin/gate, which must work without APAD, has the same rules in awk: its tests/gate-samples.json goes
+// through both (tools/project-gate-test.ts).
+/** Files that hold a key by their name. */
+export const KEY_FILES = /(^|\/)([^/]*\.env|\.env\.(?!(example|sample|template)$)[^/]+|\.envrc|\.git-credentials|[^/]+\.(pem|key|p12)|id_(rsa|dsa|ecdsa|ed25519)|credentials\.json)$/i;
+/** `.npmrc` and `.netrc` hold more than keys: only with one in them. */
+const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
+/** Keys by their form, beside SECRET_SHAPES: OpenAI, Stripe, AWS, Google, Slack, GitLab. */
+const KEY_SHAPES = /\bsk-(?:[A-Za-z0-9]{32,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,})|\b[sr]k_live_[A-Za-z0-9]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bglpat-[A-Za-z0-9_-]{20,}/;
+/** An address with a password in it: not a placeholder, this computer or an example; a known default, or the user name
+ *  again, is none only at a host whose name has no dot (a container, a local network). */
+const LOGIN = /\b[a-z][a-z0-9+.-]{0,20}:\/\/([^\s\/:@"'`<>]{0,100}):([^\s\/@"'`<>]{1,200})@([^\s\/:"'`<>]{1,200})/gi, SHOWN = /^(pass(word|wd)?|pwd|secret|token|changeme|example|your.*|x+|\*+|\.+|[$%{[(].*)$/i, COMMON = /^(root|guest|postgres|test)$/i, NOWHERE = /^(localhost|127\.\d+\.\d+\.\d+|\[.*|(.*\.)?example\.(com|org|net))$/i;
+const hasLogin = (t: string) => { for (const m of t.matchAll(LOGIN)) if (!SHOWN.test(m[2]) && !NOWHERE.test(m[3]) && (m[3].includes(".") || (m[1].toLowerCase() !== m[2].toLowerCase() && !COMMON.test(m[2])))) return true; return false; };
+/** A value given to a password, secret, key or token, quoted (in YAML and settings files also not), that looks like one:
+ *  8 or more characters with letters and digits, but no name of words, placeholder, rule for a form or hash method. In SQL
+ *  also `PASSWORD '…'`. Not in tests, examples, texts and lock files (whole parts of the path). */
+const ASSIGN = /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["'`]?[ \t]*(?::=|=>|=|:)[ \t]*|(?:password|identified)(?:[ \t]+by)?[ \t]+/gi;
+const NO_ASSIGN = /(^|[^a-z])(tests?|testing|testdata|conftest|specs?|fixtures?|mocks?|examples?|samples?)([^a-z]|$)|\.(md|txt|lock)$|[.-]lock\./i, NO_ASSIGN_CAMEL = /[a-z0-9](Test|Spec|Mock|Fixture|Example|Sample)s?([^a-z]|$)/;
+const PLAIN_FILE = /\.(ya?ml|ini|cfg|conf|properties|env)$|(^|\/)\.env/i, UNREAL = /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^(test|demo|pass|secret)[a-z]*[^a-z]*$/i;
+const NAME = /^[a-z][A-Za-z]*:|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^[a-z]+([A-Z][a-z]*)*[0-9]*([._/-]([a-z]+([A-Z][a-z]*)*[0-9]*|[0-9]+))+$/, METHOD = /^(argon2|bcrypt|scrypt|pbkdf2|sha[-_]?[0-9]|md5|hmac|aes[-_]?[0-9]|rsa[-_]?[0-9])/i;
+const looksReal = (v: string, quoted: boolean) => v.length >= 8 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && !/[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*/.]/.test(v) && !UNREAL.test(v) && !NAME.test(v)
+  && !(/^[a-z]+([A-Z][a-z]*)+[0-9]*$/.test(v) && /password|secret|key|token/i.test(v)) && !METHOD.test(v) && (quoted || !/^[a-z0-9]+([-./_][a-z0-9]+)+$/.test(v));
+function hasAssigned(line: string, plain: boolean): boolean {
+  if (line.length >= 2000) return false;
+  for (const m of line.matchAll(ASSIGN)) {
+    const rest = line.slice(m.index! + m[0].length), q = rest[0]; if (!/[=:]/.test(m[0]) && q !== "'") continue;
+    if (q === '"' || q === "'" || q === "`") { const end = rest.indexOf(q, 1); if (end > 0 && looksReal(rest.slice(1, end), true)) return true; }
+    else if (plain && looksReal(rest.replace(/[ \t]+#.*/, "").replace(/[ \t\r]+$/, ""), false)) return true;
+  }
+  return false;
+}
+/** Does a file's text hold a key that SECRET_SHAPES does not know? */
+export const holdsKey = (text: string, path = "") => KEY_SHAPES.test(text) || hasLogin(text) || (!NO_ASSIGN.test(path) && !NO_ASSIGN_CAMEL.test(path) && text.search(ASSIGN) >= 0 && text.split("\n").some((l) => hasAssigned(l, PLAIN_FILE.test(path)))) || (TOKEN_FILES.test(path) && TOKEN_LINE.test(text));
+
 /** A private key's first line, hidden: its mark stays, so whoever shows the log later still knows that a key follows. */
 const PEM_CUT = "-----BEGIN …-----";
 

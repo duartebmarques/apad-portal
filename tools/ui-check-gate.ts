@@ -1,0 +1,71 @@
+// D134 for ./apad uicheck, also alone (`bun tools/ui-check-gate.ts [--shots DIR]`, ~10 s): the guardrails of projects as
+// their user sees them, against a real server, real git and the playbook's own bin/gate:
+//  offer:  one note for the projects that were there before; "Turn it on" is the only yes
+//  line:   the project's dialog says how its self-test stands, and names the branch while the work is not on main
+//  mark:   a self-test that failed is a tag on that project's row alone; a click opens the dialog
+//  switch: off and on again, one press each; a project with hooks of its own has the words and no button
+//  partly: another program's hook in place of one of ours: which part still works
+//  settings: No there switches them off everywhere
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startTestServer } from "./test-server";
+import type { launchBrowser, Page } from "./ui-shot";
+
+type Check = (name: string, ok: boolean, detail?: string) => void;
+const J = JSON.stringify;
+
+export async function gatePageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
+  const { b, check, shot } = o, S = join(o.tmp, "gate"), home = join(S, "home"), root = join(S, "projects"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), APAD = join(import.meta.dir, "..");
+  const real = join(APAD, "agentic-pipeline-playbook"), pb = existsSync(join(real, "bin", "gate")) ? real : join(APAD, "server", "fixtures", "playbook");
+  for (const d of [home, root]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Sample User\n\temail = sample@example.invalid\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n");
+  const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CLAUDE_CONFIG_DIR", "APAD_GUI_LOG"]) delete env[k];
+  const g = (d: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", d, ...a], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); return r.exitCode === 0; };
+  const project = (name: string) => { const d = join(root, name); mkdirSync(join(d, "agent"), { recursive: true }); g(d, "init", "-q"); writeFileSync(join(d, "app.js"), "1\n"); writeFileSync(join(d, "agent", "TOOLS.md"), "- self-test — quick — `! grep -q broken app.js` — sh — verified\n"); g(d, "add", "-A"); g(d, "commit", "-qm", "work"); return d; };
+  const shop = project("shop"); project("recipes"); const hooked = project("hooked"); writeFileSync(join(hooked, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
+  writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
+  let proc: Bun.Subprocess | null = null, p: Page | null = null;
+  try {
+    const srv = await startTestServer({ config: cfg, state: join(S, "state"), onProc: (x) => { proc = x; }, env: { ...env, APAD_TEST: "1", APAD_PLAYBOOK_DIR: pb, APAD_TEST_GATE_MS: "300", APAD_NO_FETCH: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    mkdirSync(join(S, "state"), { recursive: true }); writeFileSync(join(S, "state", "remote-control-notice-seen"), "uicheck\n"); // its one-time note would stand in this one's place
+    p = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`);
+    const pg = p, note = `document.getElementById('topnote')`, line = `document.getElementById('launch-gate')`, text = async (q: string) => String(await pg.ev(`${q}.textContent`));
+    const open = (n: string) => pg.ev(`(()=>{const d=document.getElementById('launch');if(d.open)d.close();[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes(${J(n)})).click();return 1})()`), says = (re: RegExp) => pg.waitFor(`!${line}.hidden&&${re}.test(${line}.textContent)`, 20000);
+    const press = (where: string, label: string) => pg.ev(`(()=>{const b=[...${where}.querySelectorAll('button')].find((x)=>x.textContent===${J(label)});if(b)b.click();return !!b})()`), tag = `[...document.querySelectorAll('#projects li.proj')].filter((l)=>l.querySelector('.gate-due')).map((l)=>l.querySelector('.nm').textContent).join()`;
+    const offered = await pg.waitFor(`!${note}.hidden&&/^APAD can guard 2 projects you already have: .*One project with checks of its own stays as it is\\./.test(${note}.textContent)`, 20000); await shot(pg, "gate-offer");
+    await press(note, "Turn it on"); const gone = await pg.waitFor(`/^Done: APAD switches the guardrails on/.test(${note}.textContent)`, 10000); await shot(pg, "gate-answer"); await press(note, "Hide"); await pg.waitFor(`${note}.hidden`, 5000); let on = false; for (let i = 0; i < 100 && !on; i++) { on = /state = on/.test(readFileSync(join(shop, ".git", "config"), "utf8")); if (!on) await Bun.sleep(200); }
+    check("guardrails: one note offers them for the projects that were there before, without the one that has hooks of its own; one press and they are on", offered && gone && on && /- project_gate: yes/.test(readFileSync(cfg, "utf8")), J([offered, gone, on]));
+    await open("shop"); const never = await says(/^Self-test: never run\. Turn guardrails off$/); g(shop, "selftest"); await open("shop"); const passes = await says(/^Self-test: passes \(.*\d.*\)\. Turn guardrails off$/); await shot(pg, "gate-line");
+    writeFileSync(join(shop, "app.js"), "broken\n"); await open("shop"); const changed = await says(/^Self-test: passed on .*, but files changed since\./);
+    check("guardrails: the project's dialog says never run, passes with the time, and that files changed since", never && passes && changed, J([never, passes, changed, await text(line)]));
+    g(shop, "selftest"); g(shop, "checkout", "-q", "-b", "unfinished-cart"); g(shop, "commit", "-qam", "half"); await pg.ev(`document.getElementById('launch').close(); window.dispatchEvent(new Event('focus')); 1`); const marked = await pg.waitFor(`${tag}==='shop'`, 35000); const dotted = await pg.ev(`document.body.classList.contains('has-notice')`); await shot(pg, "gate-mark");
+    await pg.ev(`document.querySelector('.gate-due').click(); 1`); const fails = await says(/^Self-test: fails \(.*\)\. Ask Claude to fix it\. The latest work is on the branch unfinished-cart, not on main yet\./); await shot(pg, "gate-fails");
+    check("guardrails: a self-test that failed is a tag on that project's row alone, and the dot on the phone's ☰; a click opens the dialog, which names the branch the work is on", marked && dotted === true && fails, J([marked, dotted, fails, await pg.ev(tag), await text(line)]));
+    await press(line, "Turn guardrails off"); const off = await says(/^Guardrails off: changes are not checked\. Turn on$/), clear = await pg.waitFor(`${tag}===''&&!document.body.classList.contains('has-notice')`, 10000); await shot(pg, "gate-off"); await press(line, "Turn on"); const again = await says(/^Self-test: never run\./);
+    writeFileSync(join(root, "recipes", "agent", "TOOLS.md"), "- self-test — <what> — `<command>` — <needs>\n"); await open("recipes"); const bare = await says(/^Self-test: none yet\. Until there is one, the main branch takes any code\. Turn guardrails off$/);
+    await open("hooked"); const own = await says(/^Guardrails off: this project has checks of its own\.$/);
+    check("guardrails: off and on again, one press each, and off takes the tag away; without a self-test the line says what that means; a project with hooks of its own is only told", off && clear && again && bare && own && !(await pg.ev(`document.getElementById('ask').open`)), J([off, clear, again, bare, own, await text(line)]));
+    const push = join(shop, ".git", "hooks", "pre-push"); writeFileSync(push, "#!/bin/sh\nexit 0\n"); await open("shop"); const partly = await says(/Guardrails are only partly on, because another program put its own check in place of APAD's: keys are still refused; the self-test at a push is not checked\. Turn guardrails off$/); await shot(pg, "gate-partly");
+    await press(line, "Turn guardrails off"); const ours = await says(/^Guardrails off/), theirs = existsSync(push) && !existsSync(join(shop, ".git", "hooks", "pre-commit"));
+    check("guardrails: another program's hook in place of one of APAD's: the line says what still works, and the switch takes away APAD's alone", partly && ours && theirs, J([partly, ours, theirs, await text(line)]));
+    await pg.ev(`(()=>{document.getElementById('launch').close();document.getElementById('settings-helper').click();return 1})()`); const row = await pg.waitFor(`document.getElementById('set-project_gate')?.value==='yes'`, 10000); await pg.ev(`document.getElementById('set-project_gate').scrollIntoView({block:'center'}); 1`); await shot(pg, "gate-settings");
+    await pg.ev(`(()=>{const i=document.getElementById('set-project_gate');i.value='no';i.closest('.set-row').querySelector('.set-acts button').click();return 1})()`); await pg.waitFor(`/saved/.test(document.getElementById('settings-msg').textContent)`, 10000); let none = false; for (let i = 0; i < 100 && !none; i++) { none = !existsSync(join(root, "recipes", ".git", "hooks", "pre-commit")); if (!none) await Bun.sleep(200); }
+    await pg.ev(`document.getElementById('menu').close(); 1`); await open("recipes"); const all = await says(/^Guardrails off: changes are not checked\. Turn on$/);
+    check("guardrails: No in Settings switches them off in every project", row && none && all && /- project_gate: no/.test(readFileSync(cfg, "utf8")), J([row, none, all, await text(line)]));
+  } catch (e) { check("guardrails: the page checks ran to the end", false, String((e as Error).stack ?? e)); }
+  finally { await p?.close?.(); if (proc) { (proc as Bun.Subprocess).kill("SIGTERM"); await (proc as Bun.Subprocess).exited; } }
+}
+
+if (import.meta.main) {
+  const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
+  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uigate-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
+  const b = await launchBrowser(join(tmp, "browser")); let bad = 0;
+  try {
+    await gatePageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
+      shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
+  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  process.exit(bad ? 1 : 0);
+}

@@ -2,7 +2,11 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 2026-12-28
-An open APAD page now costs your computer much less while nothing happens, and long work no longer holds up your sessions.
+Your projects can now guard themselves against keys and broken code, and an open APAD page costs your computer much less while nothing happens.
+
+### Added
+- **Guardrails for your projects, by themselves.** In each project you make with APAD, a commit with a key or a password in it is refused, and the main branch takes only code that passed the project's own test. Claude reads why and solves it; unfinished work is saved on another branch. A project's dialog says how that test stands, and a project whose test failed is marked in the project list. For the projects you already have, APAD asks once. A project with commit checks of its own is left alone, and one click in its dialog switches the guardrails of a project off (*Settings*: of all projects).
+- A new project starts with a list of files that never belong in its history (installed packages, logs, `.env`), and on the branch `main`.
 
 ### Changed
 - **An open page is quieter.** It used to look through all your projects every few seconds. Now it does so when you come back to it, when Claude finishes a turn and after what you do yourself; a change made elsewhere shows within about half a minute.

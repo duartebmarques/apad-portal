@@ -20,9 +20,11 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 - new_projects_root: ~/Projects
 - project_git_check:
 - parallel_check:
+- project_gate:
 > Repeat `- root:` for every folder that holds projects. Each direct sub-folder is listed as a project.
 > project_git_check blank = yes: when a session starts, APAD compares the project with its git server (reads only; it never changes your files by itself). no = never ask the server.
 > parallel_check blank = yes: APAD warns when another Claude Code session on this computer, or another device through the project's git server, is working on the same project.
+> project_gate: yes = also the projects you already have get guardrails: a commit with a key or password in it is refused, and the main branch takes only code that passed the project's self-test. new = only projects made with APAD, which have them from the start (blank = the same, and APAD offers the others once). no = in no project: APAD switches them off wherever they are on. A project with commit checks of its own is left alone, and each project's dialog switches them off or on.
 
 ## Claude
 - command: claude

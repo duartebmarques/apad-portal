@@ -611,6 +611,26 @@
     else if (c.state !== "off") el.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
     if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
+  // D134: the project's guardrails and how its self-test stands: one line in its dialog, and the switch. A self-test that
+  // failed is a tag on the project's row too
+  const loadGate = (p) => api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderGate(r.gate); }).catch(() => {});
+  function renderGate(v) {
+    const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
+    const when = v.at ? new Date(v.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+    const test = { passes: `passes (${when}).`, fails: `fails (${when}). Ask Claude to fix it.`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
+    el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Guardrails off: this project has checks of its own." : `Guardrails off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
+    el.append(" ", btn("banner-act quiet", on ? "Turn guardrails off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
+      const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); if (launchProject === p) renderGate(r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
+  }
+  /** Another program put a hook of its own in place of one of ours: what still works, and what does not */
+  function partly(missing) {
+    const not = [missing.includes("pre-commit") && "new changes are not checked for keys or untested code", missing.includes("pre-merge-commit") && "a merge is not checked", missing.includes("pre-push") && "the self-test at a push is not checked", missing.includes("selftest") && "new runs of the self-test are not recorded"].filter(Boolean);
+    const ff = missing.includes("fast-forward") ? " This project has a merge setting of its own, so finished work can reach the main branch unchecked; it is checked when it is sent to a server." : "";
+    if (!not.length) return `Guardrails are on.${ff}`;
+    return `Guardrails are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
+  }
+  const GUARDS = "Every change that Claude saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
+  const gateRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short gate-due", `<span class="rd-in"><span class="rd-chip">self-test fails</span></span>`, `${p.name}: its last self-test failed. Click to see more`, () => openLaunch(p))); return d; };
   /** The row of the switch in Settings: what it lacks */
   function copySwitch() {
     const row = $("set-project_backup") && $("set-project_backup").closest(".set-row"); if (!row) return;
@@ -925,7 +945,7 @@
     };
     return st;
   })();
-  window.apad.tell = tell; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; // tests
+  window.apad.tell = tell; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
   $("tell-me").onclick = async () => {
     const ok = await tell.set(true); renderSessions();
     topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
@@ -1063,6 +1083,7 @@
         l.append(ib); if (cat === "ok") l.append(rowCheck(p, rs));
         l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
         if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
+        if (p.git && p.git.fails) l.append(gateRow(p)); // D134
         rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
         ul.append(l);
       }
@@ -1073,7 +1094,7 @@
   const shownAs = {};
   const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
   function setProjects(pr) {
-    lastProjects = pr; if (!changed("projects", pr)) return; renderProjects();
+    lastProjects = pr; if (!changed("projects", pr)) return; renderProjects(); noticeDot();
     const p = $("launch").open && launchProject, now = p && !p.git && pr.projects.find((x) => x.path === p.path); // its history was made while its dialog is open
     if (now && now.git) { p.git = now.git; loadCopy(p); }
   }
@@ -1100,6 +1121,7 @@
     previewLaunch();
     renderLaunchOthers(p); // D97: who else works on this project, before a second session starts
     renderCopy(copyOf(p)); loadCopy(p); // D132; asked for every project: the row may be older than its history
+    renderGate(null); loadGate(p); // D134
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
@@ -1319,6 +1341,9 @@
     } else if (info.backupOffer) { // D132, once: the one yes for the private copies; Settings changes it
       const n = info.backupOffer, say = (on) => async () => { try { await api("/api/backup/on", { method: "POST", body: JSON.stringify({ on }) }); info.backupOffer = 0; setInfo(info); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
       topnote(`${n === 1 ? "1 project exists" : `${n} projects exist`} only on this computer. APAD can keep a private copy of ${n === 1 ? "it" : "each"} in your GitHub account and keep it current by itself.`, [{ label: "Keep them safe", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
+    } else if (info.gateOffer) { // D134, once: the guardrails for the projects that were there before
+      const n = info.gateOffer, say = (on) => async () => { try { await api("/api/gate/all", { method: "POST", body: JSON.stringify({ on }) }); info.gateOffer = 0; setInfo(info); actionTopnote(on ? "Done: APAD switches the guardrails on in these projects now." : "Fine, these projects stay as they are. You can switch it on later in Settings.", []); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
+      topnote(`APAD can guard ${n === 1 ? "1 project" : `${n} projects`} you already have: no keys or passwords get into ${n === 1 ? "its" : "their"} history, and the main branch takes only code that passed the project's self-test. New projects have this already.${info.gateOwn ? ` ${info.gateOwn === 1 ? "One project with checks of its own stays as it is." : `${info.gateOwn} projects with checks of their own stay as they are.`}` : ""}`, [{ label: "Turn it on", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
     } else topnote("");
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
@@ -2298,6 +2323,7 @@
     ["done_sound", "Play a short sound when Claude finishes or needs an answer (on this page, also on a phone; tap the page once so the browser allows sound)", "noyes"],
     ["remote_control", "Remote Control for new sessions (Yes: you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account; this page itself stays on this computer)", "noyes"],
     ["project_backup", "Keep private copies of my projects on GitHub by itself (projects without a git server of their own; needs a GitHub sign-in)", "yesno"],
+    ["project_gate", "Guardrails: check every change that is saved, so that no keys or passwords get in and the main branch takes only tested code (each project's dialog has its own switch)", "gate"],
     ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
     ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
     ["update_prereleases", "Updates: also offer pre-releases (versions checked on Linux only, not yet on Windows)", "yesno", 1],
@@ -2328,6 +2354,7 @@
       let inp;
       if (kind === "bind") { inp = document.createElement("select"); for (const [v, t] of [["", "this computer (default)"], ["127.0.0.1", "this computer (127.0.0.1)"], ["::1", "this computer (::1)"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
       else if (kind === "yesno" || kind === "noyes") { inp = document.createElement("select"); for (const [v, t] of kind === "noyes" ? [["", "Yes"], ["no", "No"]] : [["", "No"], ["yes", "Yes"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
+      else if (kind === "gate") { inp = document.createElement("select"); for (const [v, t] of [["new", "In projects made with APAD"], ["yes", "In all my projects"], ["no", "No: switch them off"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
       else if (kind === "sync") { inp = document.createElement("select"); for (const [v, t] of [["", "When I start it"], ["auto", "By itself"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } }
       else if (kind === "multi") { inp = document.createElement("textarea"); inp.rows = Math.max(2, Math.min(10, (r.values[k] || []).reduce((n, v) => n + Math.ceil((String(v).length + 1) / (innerWidth < 720 ? 22 : 44)), 1))); }
       else { inp = document.createElement("input"); inp.type = "text"; }
@@ -2335,6 +2362,7 @@
       inp.value = kind === "multi" ? vals.join("\n") : (vals[vals.length - 1] || "");
       if (kind === "yesno" && inp.value !== "yes") inp.value = ""; // "no" is the default
       if (kind === "noyes" && inp.value !== "no") inp.value = ""; // "yes" is the default
+      if (kind === "gate" && !inp.value) inp.value = "new"; // not answered: the same
       if (kind === "sync" && inp.value !== "auto") inp.value = ""; // "notify" is the default said in words
       if (!vals.length && kind !== "bind" && kind !== "sync" && kind !== "yesno" && kind !== "noyes") inp.placeholder = k === "root" ? (r.effective.roots || []).join(", ") + " (default)" : k === "port" ? `${r.effective.port} (default)` : k === "command" ? "claude (default)" : "default";
       const save = btn("fix", "Save", "Save " + label, async () => {
@@ -3558,7 +3586,7 @@
   function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
   // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
   function noticeDot() {
-    const due = rulesNeed(), on = warnShown || [...copies.values()].some((c) => c.needs) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
+    const due = rulesNeed(), on = warnShown || [...copies.values()].some((c) => c.needs) || lastProjects.projects.some((p) => p.git && p.git.fails) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
     $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? rulesDue(due) : "";
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");

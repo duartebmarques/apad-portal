@@ -31,7 +31,8 @@ agent/guards.json, of any repository) by an editor tool or a shell command -> as
 VC7 skipping the git hooks on commit, push, pull, merge, rebase or am, and a `git config` that unsets core.hooksPath or
 sets it to nothing or /dev/null -> deny (passed: reading it, setting it to a folder, and `git -c core.hooksPath=` for
 anything but a push in a repository under the system's temp folder, where `-C <path>` names it or the call's folder is
-there and the command holds no `cd`, `pushd`, `popd` or brackets); SG8 and SG10 a `pgrep -f` or `pkill -f` (also
+there and the command holds no `cd`, `pushd`, `popd` or brackets); VC7 a change of bin/gate's settings (`gate.allow` lets
+a key pass, `gate.state`, `gate.main`) and its `remove` -> ask; SG8 and SG10 a `pgrep -f` or `pkill -f` (also
 `-af`, `--full`) whose pattern the calling shell's own command line holds, so that it always finds that shell -> deny
 (passed: a bracket expression `'[f]oo'`, an anchored or whole match, a variable, no `-f`).
 Project rows: agent/guards.json of the project, UTF-8 JSON, at most 64 KB:
@@ -222,6 +223,13 @@ ROWS = [
     {"id": "VC7", "name": "git hooks path", "action": "deny", "program": "git", "pattern": hooks_off,
      "seen": "this command switches the git hooks off for every later commit and push", "why": "They are its checks",
      "instead": "leave core.hooksPath as it is, or set it to the project's hook folder"},
+    {"id": "VC7", "name": "commit gate", "action": "ask",
+     "pattern": r"^git config\b(?!.*\s(--get\S*|get|--list|list|-l)(\s|$)).*\sgate\.(?i:allow|state|main)\s+\S"
+                r"|^git config\b.*\s(--)?(unset|unset-all|remove-section|rename-section)\s.*\bgate\b"
+                r"|^((sh|bash|dash)\s+)?(\S*/)?(gate|pre-commit)\s+remove(\s|$)",
+     "seen": "this command lets what looks like a key into the project, or changes what its commit gate (bin/gate) checks",
+     "why": "Only the user can say that a key is a made-up example or that the checks go",
+     "instead": "move the key to a file named in .gitignore, or let the user approve this command"},
     {"id": "SG8", "name": "self-matching wait", "action": "deny", "program": "pgrep", "pattern": self_matching,
      "seen": "this `pgrep -f` pattern also matches the calling shell, whose command line holds it",
      "why": "So it always answers running",

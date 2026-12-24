@@ -1,0 +1,382 @@
+#!/bin/sh
+# commit-gate — keeps keys out of a project's commits and code that failed or missed its self-test off main.
+# usage: git selftest   runs the self-test command of agent/TOOLS.md and records the result; its exit code,
+#        0 = also when there is no command yet, 2 = could not run
+#        gate install | refresh | status | remove   in a project, started by git, which brings its own sh and tools:
+#          GATE=<playbook>/bin/gate git -C <project> -c alias.gate='!sh "$GATE" install' gate
+#        last line, exit code: `gate: on` 0 | `gate: needs a refresh` 1 | an error 2 | `gate: off`, `gate: not installed` 3
+#        | `gate: own hooks — …` 4 (hooks, core.hooksPath or a selftest alias of the project's own: nothing is touched)
+#        | `gate: partly on — without <names>` 5 (switched on, then another program put its own pre-commit, pre-merge-commit
+#        or pre-push hook or `selftest` alias in place of ours: the others go on; `fast-forward`: the user's own merge.ff or branch.main.mergeOptions lets main
+#        move without a hook, which the push then checks). `gate: off — <why>` 3: hooks cannot run there.
+#        refresh acts only where the gate is on; remove answers `gate: off` with 0 and is remembered.
+# This one file, copied, is each of the three hooks (pre-commit, pre-merge-commit, pre-push), and the program of the alias
+# beside the record (a hook can be replaced by another program's), so a project needs neither the playbook nor Python. The hooks start no project code: they search added lines for keys and read the record.
+# Main: main, master and the project's `gate.main`. Code: all but agent/, docs/, *.md and .gitignore; each code file a
+# commit changes must be as it was in one of the last 20 runs (a deleted one: gone in the last run), and the newest such run
+# must have passed. The first commit of all, and a project without a self-test command, have the key search alone. A key
+# found by mistake passes by `gate.allow`, for that file version only.
+# Record: <common git folder>/commit-gate/results, a line per run, tabs between: 1, pass|fail, git's tree of all files not
+# ignored when the run started, UTC time, seconds, exit code. Beside it, changed: the code files that changed during the
+# last run.
+# Limits: `git merge --ff-only` and `git pull .` move main without a hook: the push refuses then. Not searched are what
+# git takes for binary (UTF-16 too) and files over 20 MB. A run is ended after 30 minutes ($COMMIT_GATE_LIMIT, seconds;
+# no limit without /usr/bin/timeout) with its process group and, where /proc shows a process's environment, all it
+# started; on Windows a program that detached itself from the run may go on.
+# POSIX sh, awk and git only. Process starts are what costs time on Windows: count them before you add one.
+T='	' END=commit-gate-end HOOKS='pre-commit pre-merge-commit pre-push'  # T is a tab
+ALIAS='!exec sh "$(git rev-parse --git-common-dir)/commit-gate/gate" selftest'
+ALIAS_1='!exec sh "$(git rev-parse --git-common-dir)/hooks/pre-commit" selftest' # an older copy's: replaced
+say() { printf '%s\n' "$*" >&2; }
+
+# Reads git's raw list of changes, then the patch without context. Prints `C <path>` for each code file (`D`: deleted) and,
+# once per file version, `K <id> <line> <path>` for an added key, `F <id> 0 <path>` for an added key file. Exit 3: git did
+# not finish.
+SEARCH='
+function rep(c, n,   s) { while (n-- > 0) s = s c; return s }
+function find(kind, id, line) { if (!(id in told)) print kind, id, line, path[id]; told[id] = 1 }
+function login(s,   n, i, at, part, user, pass, host) { # an address with a password: samples in tests/gate-samples.json
+  n = split(s, part, "://")
+  for (i = 2; i <= n; i++) if (match(part[i], /^[^ \t\r\/:@"\047`<>]*:[^ \t\r\/@"\047`<>]+@[^ \t\r\/:"\047`<>]+/)) {
+    host = tolower(substr(part[i], 1, RLENGTH)); at = index(host, ":"); user = substr(host, 1, at - 1); host = substr(host, at + 1)
+    at = index(host, "@"); pass = substr(host, 1, at - 1); host = substr(host, at + 1)
+    # no key: a placeholder, or a host that is this computer or an example; a known default, or the user name again, only at a
+    # host whose name has no dot (a container, a local network): anywhere else it is a password that works
+    if (part[i - 1] ~ /[A-Za-z0-9+.-]$/ && pass !~ /^(pass(word|wd)?|pwd|secret|token|changeme|example|your.*|x+|\*+|\.+|[$%{[(].*)$/ &&
+        host !~ /^(localhost|127\.[0-9]+\.[0-9]+\.[0-9]+|\[.*|(.*\.)?example\.(com|org|net))$/ &&
+        (index(host, ".") || (pass != user && pass !~ /^(root|guest|postgres|test)$/))) return 1
+  }
+  return 0
+}
+function real(v, quoted,   low) { # a value that looks like a password: 8 or more characters with letters and digits, but
+  low = tolower(v)
+  if (length(v) < 8 || v !~ /[A-Za-z]/ || v !~ /[0-9]/ || v ~ /[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*\/.]/) return 0 # code, a rule for a form, a path
+  if (low ~ /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^(test|demo|pass|secret)[a-z]*[^a-z]*$/) return 0 # a placeholder
+  if (v ~ /^[a-z][A-Za-z]*:|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^[a-z]+([A-Z][a-z]*)*[0-9]*([._\/-]([a-z]+([A-Z][a-z]*)*[0-9]*|[0-9]+))+$/) return 0 # a name of words
+  if (v ~ /^[a-z]+([A-Z][a-z]*)+[0-9]*$/ && low ~ /password|secret|key|token/) return 0 # one too: mapsApiKey2
+  if (low ~ /^(argon2|bcrypt|scrypt|pbkdf2|sha[-_]?[0-9]|md5|hmac|aes[-_]?[0-9]|rsa[-_]?[0-9])/) return 0 # a method
+  return quoted || v !~ /^[a-z0-9]+([-.\/_][a-z0-9]+)+$/
+}
+function assigned(s, plain,   k, q, v) { # password = "..." and its like; in SQL also without a sign between
+  while (match(tolower(s), /(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["\047`]?[ \t]*(:=|=>|=|:)[ \t]*|(password|identified)([ \t]+by)?[ \t]+/)) {
+    k = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); q = substr(s, 1, 1)
+    if (k !~ /[=:]/ && q != "\047") continue
+    if (q ~ /["\047`]/) { v = substr(s, 2); if (!index(v, q)) continue; if (real(substr(v, 1, index(v, q) - 1), 1)) return 1 }
+    else if (plain) { v = s; sub(/[ \t]+#.*/, "", v); sub(/[ \t\r]+$/, "", v); if (real(v, 0)) return 1 }
+  }
+  return 0
+}
+BEGIN {
+  a = "[A-Za-z0-9]"; w = "[A-Za-z0-9_-]"; e = "([^A-Za-z0-9_]|$)" # no {n}: older awks do not know it
+  KEY = "sk-ant-(api|oat|admin|sid)[0-9][0-9]-" rep(w, 40) "|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----" \
+    "|([?&#]|%3[Ff]|%26)token=" rep(w, 32) "|(^|[^A-Za-z0-9_])(sk-(" rep(a, 32) "|(proj|svcacct|admin)-" rep(w, 20) ")" \
+    "|[sr]k_live_" rep(a, 16) "|(AKIA|ASIA)" rep("[A-Z0-9]", 16) e "|AIza" rep(w, 35) "|xox[abprs]-" rep("[A-Za-z0-9-]", 10) \
+    "|glpat-" rep(w, 20) "|gh[pousr]_" rep(a, 36) a "*" e "|github_pat_" rep("[A-Za-z0-9_]", 70) ")"
+}
+old + new > 0 {
+  c = substr($0, 1, 1)
+  if (c == "-") old--
+  else if (c == "+") {
+    new--; line++
+    # the first pattern only saves time: the second alone takes 20 times as long
+    if (($0 ~ /sk-|k_live_|AKIA|ASIA|AIza|xox|glpat-|gh[pousr]_|github_pat_|token=|PRIVATE KEY/ && $0 ~ KEY) ||
+        (index($0, "://") && login($0)) || (id in values && length($0) < 2000 && assigned(substr($0, 2), values[id])) || (id in tokens && tolower(substr($0, 2)) ~ \
+        /(_authtoken|_auth|_password)[ \t]*=[ \t]*[^ \t\r$]|(^|[^a-z0-9_])password[ \t]+[^ \t\r]/)) find("K", id, line)
+  }
+  next
+}
+/^:/ {
+  split($0, f, "\t"); split(f[1], g, " "); p = f[2]; id = g[4]; if (!(id in path)) path[id] = p
+  p = tolower(p); gsub(/^"|"$/, "", p); if (p !~ /^(agent|docs)\/|\.md$|(^|\/)\.gitignore$/) print g[5] == "D" ? "D" : "C", f[2]
+  # where a value given to a password is looked at: not in tests, examples, texts and lock files. 1: also one without quotes
+  if (p !~ /(^|[^a-z])(tests?|testing|testdata|conftest|specs?|fixtures?|mocks?|examples?|samples?)([^a-z]|$)|\.(md|txt|lock)$|[.-]lock\./ &&
+      f[2] !~ /[a-z0-9](Test|Spec|Mock|Fixture|Example|Sample)s?([^a-z]|$)/) values[id] = p ~ /\.(ya?ml|ini|cfg|conf|properties|env)$|(^|\/)\.env/
+  sub(/.*\//, "", p); if (p ~ /^\.(npmrc|netrc)$/) tokens[id] = 1
+  if (g[5] == "A" && p !~ /^\.env\.(example|sample|template)$/ && p ~ \
+      /\.env$|^\.env\..|^\.envrc$|^\.git-credentials$|.\.(pem|key|p12)$|^id_(rsa|dsa|ecdsa|ed[2]5519)$|^credentials\.json$/) find("F", id, 0)
+  next
+}
+/^index / { id = $2; sub(/.*\.\./, "", id); next }
+/^@@ / { split($2, f, ","); old = $2 ~ /,/ ? f[2] : 1; split($3, f, ","); new = $3 ~ /,/ ? f[2] : 1; line = substr(f[1], 2) - 1; next }
+{ last = $0 }
+END { exit last == "'$END'" ? 0 : 3 }'
+
+# Reads what SEARCH printed, an empty line, then what git says differs from a run: prints the files that differ, or of a run
+# that failed `!` and one that is the same. A deleted file counts in the newest run alone: older ones ran before it was
+# there. A list without its end (git no longer has that tree) leaves every file.
+COMPARE='
+!rest && $0 == "" { rest = 1; next }
+!rest { if (/^[CD] /) file[++n] = $0; next }
+{ differs[$0] = 1; last = $0 }
+END {
+  if (last != "'$END'") split("", differs)
+  for (i = 1; i <= n; i++)
+    if (last == "'$END'" && !(substr(file[i], 3) in differs) && !(older && file[i] ~ /^D/)) { if (failed) { print "!" file[i]; exit } }
+    else left[++m] = file[i]
+  for (i = 1; i <= m; i++) print left[i]
+}'
+
+is_main() { case $1 in main | master) return 0 ;; '') return 1 ;; esac; [ "$1" = "$(git config --local gate.main)" ]; }
+
+self_test_command() { # sets $command; false = the project has none yet
+  command='' l=''
+  [ -f agent/TOOLS.md ] || return 1
+  while IFS= read -r l || [ -n "$l" ]; do
+    case $l in
+      '- self-test'*' — `'*'`'* | ' '*'- self-test'*' — `'*'`'*) l=${l#*' — `'} ;;
+      '- self-test'*'`'*'`'*) l=${l#*'`'} ;;
+      *) continue ;;
+    esac
+    command=${l%%'`'*}; break
+  done <agent/TOOLS.md
+  case $command in '' | '<command>') return 1 ;; esac
+}
+
+changed() { git -c core.quotePath=false "$@" && echo $END; } # git's list with a last line that says it is whole
+
+# Is every code file of $code, as SEARCH printed it, as it was in a recorded run, the newest of which passed? If not: $why,
+# and $files names them.
+tested() { # the git command that lists what differs from the tree given after it; $1 = the commit, or nothing for the index
+  runs='' why='not run' files='' older='' now='it is'
+  if [ -f "$record" ]; then
+    while IFS=$T read -r v result tree _; do
+      case $v$tree in 1*[!0-9a-f]* | 1) ;; 1*) runs="$result:$tree $runs" ;; esac
+    done <"$record"
+  fi
+  [ -n "$runs" ] || code=$(printf '%s\n' "$code" | grep '^[CD] ')
+  for r in $runs; do
+    [ -n "$code" ] || return 0
+    case $r in pass:*) failed='' ;; *) failed=1 ;; esac
+    code=$({ printf '%s\n\n' "$code"
+      if [ -n "$1" ]; then changed diff-tree -r --name-only --no-renames "${r#*:}" "$1"
+      else changed diff-index --cached --name-only --no-renames "${r#*:}"; fi 2>/dev/null
+    } | LC_ALL=C awk -v failed=$failed -v older=$older "$COMPARE")
+    older=1
+    case $code in '!'*) why=failed; code=${code#!}; break ;; esac
+  done
+  [ -n "$code" ] || return 0
+  files=${code%%"
+"*} code=${code#??} files=${files#??}
+  [ "$files" = "$code" ] || files="$files and others" now='they are'
+  return 1
+}
+
+GENERATED='Run it again; a file that changes in every run is generated: name it in .gitignore and take it out of git with "git rm --cached -f", then run "git selftest" once more.'
+
+own_changes() { # sets $made when a file of $code changed while the last run went on: running it again may never help
+  [ -f "$changes" ] || return 0
+  while IFS= read -r l; do
+    case "
+$code
+" in *"
+$l
+"* | "
+${l#??}
+"*) made=" While the last self-test ran, ${l#??} changed. $GENERATED"; return ;; esac
+  done <"$changes"
+}
+
+on_commit() {
+  found=$(changed -c core.bigFileThreshold=20m diff --cached --raw -p -U0 --inter-hunk-context=0 --full-index --no-abbrev \
+    --no-renames --no-color --no-ext-diff --no-textconv --submodule=short | LC_ALL=C awk "$SEARCH") || {
+    say 'Refused: the search for keys did not finish, so nothing was committed. Fix what the lines above say and commit again.'
+    exit 1
+  }
+  allowed='' refused=0 code=''
+  case "
+$found" in *"
+K "* | *"
+F "*) allowed=" $(git config --local --get-all gate.allow | tr '\r\n' '  ') " ;; esac
+  while read -r kind id line path; do
+    case $kind in
+      C | D) code=1; continue ;;
+      K) said="$path line $line adds what looks like a key or password. Move it to a file named in .gitignore, read it from there and commit again" ;;
+      F) said="$path is a file of the kind that holds keys. Name it in .gitignore, take it out with \"git rm --cached\" and commit again" ;;
+      *) continue ;;
+    esac
+    case $allowed in *" $id "*) continue ;; esac
+    refused=$((refused + 1))
+    [ $refused -gt 5 ] || say "Refused: $said; if it is only a made-up example, ask the user, then run \"git config --add gate.allow $id\"."
+  done <<EOT
+$found
+EOT
+  [ $refused -le 5 ] || say "Refused: $((refused - 5)) more files like these."
+  [ $refused = 0 ] || exit 1
+  [ -n "$code" ] && self_test_command || exit 0
+  # no branch, or the first commit of all: nothing to protect yet
+  branch=$(git rev-parse -q --verify --symbolic-full-name HEAD) && branch=${branch#refs/heads/} && is_main "$branch" || exit 0
+  code=$found
+  tested '' && exit 0
+  merge=''
+  if [ "$1" = pre-merge-commit ] || [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then merge=' To give up this merge, run "git merge --abort"; the other branch keeps its work.'; fi
+  if [ "$why" = failed ]; then why='failed on'; else why='has not run on'; own_changes; fi
+  say "Refused: $branch takes only code that passed the self-test, and it $why $files as $now now. Run \"git selftest\" (in the background if it takes minutes), fix what fails and commit again; to save unfinished work now, run \"git checkout -b unfinished-<topic>\" and commit there; stay on that branch until it is finished.$merge$made"
+  exit 1
+}
+
+on_push() {
+  self_test_command || exit 0
+  while read -r _ new ref old; do
+    case $ref in refs/heads/*) is_main "${ref#refs/heads/}" || continue ;; *) continue ;; esac
+    case $new in *[!0]*) ;; *) continue ;; esac # a deletion
+    # from nothing when the branch is new there, or when its commit is not known here
+    found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$old" "$new" 2>/dev/null | LC_ALL=C awk "$SEARCH") ||
+      found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$(git hash-object -t tree --stdin </dev/null)" "$new" | LC_ALL=C awk "$SEARCH") || {
+      say 'Refused: the changes of this push could not be read. Fix what the lines above say, then push again.'; exit 1
+    }
+    code=$found
+    tested "$new" && continue
+    [ "$why" = failed ] || { why='has not passed'; own_changes; }
+    say "Refused: ${ref#refs/heads/} would be pushed with code that $why the self-test ($files). Run \"git selftest\", fix what fails, then push again; another branch can be pushed as it is.$made"
+    exit 1
+  done
+  exit 0
+}
+
+end_run() { # what the run left: its process group, then whatever still carries its mark
+  kill -s KILL -- "-$run" 2>/dev/null
+  for p in $(grep -ls "COMMIT_GATE_RUN=$mark" /proc/[0-9]*/environ 2>/dev/null); do
+    p=${p#/proc/}; kill -s KILL "${p%%/*}" 2>/dev/null
+  done
+}
+
+snapshot() { # prints git's tree of all files that are not ignored; $index is a copy of the project's
+  GIT_INDEX_FILE=$index git -c core.safecrlf=false -c advice.addEmbeddedRepo=false add -A && GIT_INDEX_FILE=$index git write-tree
+}
+
+self_test() {
+  self_test_command || { say 'No self-test yet: write its command on the "- self-test" line of agent/TOOLS.md.'; exit 0; }
+  mkdir -p "$common/commit-gate" || exit 2
+  index=$common/commit-gate/index.$$ run='' found=''
+  trap 'rm -f "$index" "$index.lock"' EXIT
+  trap 'if [ -n "$run" ]; then kill "$run" 2>/dev/null; end_run; fi; say "gate: self-test ended from outside, nothing recorded"; exit 130' INT TERM HUP
+  # -p: git tells a file changed in the moment its index was written by the index's own time
+  cp -p "$(git rev-parse --git-path index)" "$index" 2>/dev/null
+  tree=$(snapshot) || { say 'gate: git could not read the files (see above), so the self-test did not run'; exit 2; }
+  limit=${COMMIT_GATE_LIMIT:-1800} start=$(date +%s) mark=$$-$start
+  shell=sh; [ ! -x /bin/bash ] || shell=/bin/bash # both by their paths: Windows has others of these names
+  if [ -x /usr/bin/timeout ]; then set -- /usr/bin/timeout -k 10 "$limit"; else set --; fi
+  (unset GIT_PREFIX $(git rev-parse --local-env-vars)
+    COMMIT_GATE_RUN=$mark; export COMMIT_GATE_RUN; exec "$@" $shell -c "$command") </dev/null &
+  run=$!
+  wait $run; code=$?
+  set -- $(date -u '+%Y-%m-%dT%H:%M:%SZ %s'); seconds=$(($2 - start)) result=fail
+  [ $code = 0 ] && result=pass
+  case $code in 124 | 137) end_run ;; esac
+  { tail -n 19 "$record" 2>/dev/null; printf "1\t$result\t$tree\t$1\t$seconds\t$code\n"; } >"$record.$$" &&
+    mv -f "$record.$$" "$record" || { rm -f "$record.$$"; say "gate: the result ($result) could not be recorded; run it again"; exit 2; }
+  after=$(snapshot 2>/dev/null) && [ "$after" != "$tree" ] &&
+    found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$tree" "$after" | LC_ALL=C awk "$SEARCH" | grep '^[CD] ')
+  rm -f "$changes"
+  if [ -n "$found" ]; then
+    printf '%s\n' "$found" >"$changes"
+    say "gate: while it ran, these files changed, so they do not match the record: $(sed -n '1s/^..//p; 2,5s/^../, /p; 6s/.*/ and others/p' "$changes" | tr -d '\n'). $GENERATED"
+  fi
+  if [ $result = pass ]; then say "gate: self-test passed ($seconds s), recorded for the files as they were at its start"
+  elif [ $code = 124 ] || [ $code = 137 ]; then say "gate: self-test ended after $seconds s, the limit is $limit s: recorded as failed"
+  else say "gate: self-test failed (exit $code, $seconds s), recorded"; fi
+  exit $code
+}
+
+ours() { { read -r _ && read -r l; } <"$1" 2>/dev/null; case $l in '# commit-gate'*) [ ! -L "$1" ] ;; *) return 1 ;; esac; }
+
+unset_ours() { # what mine() set, where it still is as it was set
+  for l in $(git config --local --get-all gate.set); do
+    case $l=$(git config --local "$l") in pull.ff=true | branch.*=--no-ff) git config --local --unset "$l" ;; esac
+  done
+  git config --local --unset-all gate.set
+}
+mine() { git config --local "$1" "$2" && git config --local --add gate.set "$1" || exit 2; }
+
+setup() { # install | refresh | status
+  gate='' main='' alias='' path='' lost='' same=1 set='' free='' pull='' apart='' ff='' put=''
+  while IFS=$T read -r scope l; do
+    case $scope:$l in
+      command:*) ;; # the caller's own `-c`, not the project's
+      *:core.hookspath*) path=1 ;;
+      *:'alias.selftest '*) alias=${l#* }; case $alias in "$ALIAS") ;; "$ALIAS_1") alias='' ;; *) lost=' selftest' ;; esac ;;
+      local:'gate.state '*) gate=${l#* } ;;
+      local:'gate.main '*) main=${l#* } ;;
+      *:branch.*.mergeoptions*) k=${l%% *} k=${k#branch.} k=${k%.mergeoptions} set="$set $k"; case $l in *--no-ff*) ;; *) free="$free $k" ;; esac ;;
+      *:pull.ff*) pull=1 ;;
+      *:merge.ff*) ff=${l#* } ;;
+      local:gate.set*) put=1 ;;
+    esac
+  done <<EOT
+$(git config --show-scope --get-regexp '^(core\.hookspath|alias\.selftest|gate\.(state|main)|branch\..*\.mergeoptions|(pull|merge)\.ff|gate\.set)$')
+EOT
+  for h in $HOOKS; do
+    f=$common/hooks/$h l=''
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! ours "$f"; then lost="$lost $h"; continue; fi
+    [ -x "$f" ] && cmp -s "$0" "$f" || same=''
+  done
+  [ "$1$gate" = installoff ] || [ "$gate" != off ] || { echo 'gate: off'; exit 3; }
+  cmp -s "$0" "$common/commit-gate/gate" || same=''
+  if [ -n "$ff" ]; then # the user's own choice for every merge: nothing of ours beside it
+    [ -z "$put" ] || same=''
+    [ "$ff" = false ] || apart=' fast-forward'
+  else
+    for h in main master $main; do
+      case "$set " in *" $h "*) ;; *) same='' ;; esac
+      case "$free " in *" $h "*) apart=' fast-forward' ;; esac
+    done
+    [ -n "$pull" ] || same=''
+  fi
+  own=''
+  case $lost in *pre-commit*pre-merge-commit*pre-push*) own="hooks of its own" ;; ?*) [ "$gate" = on ] || own="its own$lost" ;; esac
+  [ -z "$path" ] || own='core.hooksPath'
+  [ -z "$own" ] || { echo "gate: own hooks — this project has $own, which stays as it is"; exit 4; }
+  [ "$1" = install ] || [ "$gate" = on ] || { echo 'gate: not installed'; exit 3; }
+  if [ -z "$same" ] || [ -z "$alias" ] || [ "$gate" != on ]; then
+    [ "$1" != status ] || { echo 'gate: needs a refresh'; exit 1; }
+    mkdir -p "$common/hooks" "$common/commit-gate" || exit 2
+    for h in $HOOKS gate; do
+      case "$lost " in *" $h "*) continue ;; esac
+      f=$common/hooks/$h; [ $h != gate ] || f=$common/commit-gate/gate
+      cp "$0" "$f.$$" && chmod +x "$f.$$" && mv -f "$f.$$" "$f" || { rm -f "$f.$$"; say "gate: $f could not be written"; exit 2; }
+    done
+    l=$(git symbolic-ref -q --short HEAD)
+    case $main$l in main | master | '') ;; *) [ -n "$main" ] || [ -n "$(git for-each-ref refs/heads/main refs/heads/master)" ] || { main=$l; git config --local gate.main "$l" || exit 2; } ;; esac
+    # git runs no hook for a merge that only moves main forward: here each merge into main makes a commit, a pull does not.
+    # gate.set names what was set, for remove: a value of the user's own stays, and is never taken away
+    if [ -n "$ff" ]; then unset_ours
+    else
+      for h in main master $main; do
+        case "$set " in *" $h "*) ;; *) mine "branch.$h.mergeOptions" --no-ff ;; esac
+      done
+      [ -n "$pull" ] || mine pull.ff true
+    fi
+    case $lost in *selftest*) ;; *) git config --local alias.selftest "$ALIAS" || exit 2 ;; esac
+    git config --local gate.state on || exit 2
+    for h in $HOOKS; do # a drive that keeps no permissions: git skips such a hook without a word that stops anything
+      case "$lost " in *" $h "*) ;; *) [ -x "$common/hooks/$h" ] || { echo 'gate: off — this drive cannot mark a file as a program, so git runs no hooks here'; exit 3; } ;; esac
+    done
+  fi
+  [ -z "$lost$apart" ] || { echo "gate: partly on — without$lost$apart"; exit 5; }
+  echo 'gate: on'
+}
+
+remove() {
+  for h in $HOOKS; do
+    f=$common/hooks/$h
+    [ ! -e "$f" ] || ! ours "$f" || rm -f "$f" || exit 2
+  done
+  case $(git config --local alias.selftest) in "$ALIAS" | "$ALIAS_1") git config --local --unset alias.selftest || exit 2 ;; esac
+  unset_ours
+  rm -rf "$common/commit-gate" && git config --local gate.state off || exit 2
+  echo 'gate: off'
+}
+
+case ${0##*/}:${1-} in
+  pre-commit: | pre-merge-commit: | pre-push:*) common=${0%/*}/.. ;;
+  *) common=$(git rev-parse --git-common-dir) || exit 2 ;;
+esac
+record=$common/commit-gate/results changes=$common/commit-gate/changed made=''
+case ${0##*/}:${1-}:$# in
+  pre-commit::0 | pre-merge-commit::0) on_commit "${0##*/}" ;;
+  pre-push:*) on_push ;;
+  *:selftest:1) self_test ;;
+  *:install:1 | *:refresh:1 | *:status:1) setup "$1" ;;
+  *:remove:1) remove ;;
+  *) say 'usage: git selftest (no arguments), or gate install | refresh | status | remove'; exit 2 ;;
+esac
