@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 
 ### Added
