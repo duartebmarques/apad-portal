@@ -123,6 +123,7 @@ const author = (name: string, email = "apad-notes@invalid") => ({ GIT_AUTHOR_NAM
  *  addresses never share an id: where the joined form could be read two ways, or is too long, a hash of the address
  *  is part of it. */
 export function addressOf(origin: string): { id: string; address: string } | null {
+  { const base = testSwitch("APAD_TEST_GITHUB_BASE"); if (base && origin.startsWith(base)) origin = `https://github.com${origin.slice(base.length).replaceAll("\\", "/")}`; } // a private copy made in a test: remoteUrl's way back
   const u = origin.trim(), m = u.match(/^(https?|ssh|git):\/\/(?:[^/@]*@)?([^/:@]+)(?::(\d+))?\/+(.+)$/i) ?? (/:\/\//.test(u) ? null : u.match(/^()(?:[^/@:\\]+@)?([^/:@\\]{2,}):()(?!\\)(.+)$/));
   if (!m) return null;
   const web = /^http/i.test(m[1] ?? ""), port = web && m[3] && m[3] !== (m[1].toLowerCase() === "https" ? "443" : "80") ? `:${m[3]}` : "";

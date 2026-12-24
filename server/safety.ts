@@ -18,7 +18,7 @@ export interface PartState { on: boolean; answered: boolean; wants?: boolean; so
 export interface Sign { state: "ok" | "none" | "waits"; /** the account in use; "" = none, or not known whose it is */ login: string; /** the account that waits */ now?: string }
 export interface Held { name: string; path: string }
 /** How far the parts are. A `problem` stops its part until the user, or GitHub, does something. */
-export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; offline?: boolean }; pages: { problem?: string; offline?: boolean } }
+export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; offline?: boolean }; pages: { settled: boolean; problem?: string; offline?: boolean } }
 /** How the last yes went: the first of these that is so. */
 export interface Result { kind: "signin" | "account" | "offline" | "held" | "pages" | "notes" | "working" | "done"; why?: string; copied?: number; held?: Held[]; /** the parts of that yes that are on */ on?: Part[] }
 export interface SafetyView { ask: Part[]; parts: Record<Part, PartState>; login: string; sign: Sign["state"]; now?: string; result: Result | null }
@@ -38,7 +38,7 @@ export function resultOf(pending: Part[], parts: Record<Part, PartState>, sign: 
   if (of.some(github) && sign !== "ok") return { kind: sign === "none" ? "signin" : "account" };
   if ((has("backup") && at.backup.offline) || (has("notes") && at.notes.offline) || (has("pages") && at.pages.offline)) return { kind: "offline" };
   const count = has("backup") ? { copied: at.backup.copied } : {}, on = of.filter((p) => parts[p].on);
-  if ((has("backup") && !at.backup.settled) || (has("notes") && !at.notes.settled && !at.notes.problem)) return { kind: "working" };
+  if ((has("backup") && !at.backup.settled) || (has("notes") && !at.notes.settled && !at.notes.problem) || (has("pages") && !at.pages.settled && !at.pages.problem)) return { kind: "working" };
   if (has("backup") && at.backup.held.length) return { kind: "held", held: at.backup.held, ...count, on };
   if (has("notes") && at.notes.problem) return { kind: "notes", why: at.notes.problem, ...count, on };
   if (has("pages") && at.pages.problem) return { kind: "pages", why: at.pages.problem, ...count, on };

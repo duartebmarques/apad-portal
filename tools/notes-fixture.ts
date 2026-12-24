@@ -10,7 +10,7 @@ import { startTestServer, type TestServer } from "./test-server";
 import { CAP_MS, until } from "./wait";
 
 const J = JSON.stringify;
-export interface Dev { name: string; root: string; store: string; machine: string; cfg: string; state: string; s: TestServer; call: (route: string, body?: unknown) => Promise<{ status: number; j: any }>; start: (extra?: Record<string, string>) => Promise<void>; stop: () => Promise<void> }
+export interface Dev { name: string; root: string; store: string; machine: string; cfg: string; state: string; s: TestServer; call: (route: string, body?: unknown) => Promise<{ status: number; j: any }>; start: (extra?: Record<string, string>, args?: string[]) => Promise<void>; stop: () => Promise<void> }
 
 export function notesFixture(base: string) {
   const gh = githubStandIn(), GB = join(base, "github"), TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
@@ -18,7 +18,7 @@ export function notesFixture(base: string) {
   const put = (d: string, files: Record<string, string>) => { for (const [f, t] of Object.entries(files)) { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
   const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]);
   gh.setLogin("ann");
-  gh.onCreate((r) => { const d = join(GB, r.owner.login, `${r.name}.git`), w = join(base, `seed-${r.owner.login}-${r.name}`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); mkdirSync(w); G(w, "init", "-q", "-b", "main"); put(w, { "README.md": "x\n" }); G(w, "add", "-A"); G(w, "commit", "-q", "-m", "Initial commit"); G(w, "push", "-q", d, "main"); });
+  gh.onCreate((r) => { const d = join(GB, r.owner.login, `${r.name}.git`), w = join(base, `seed-${r.owner.login}-${r.name}`); mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); if (r.name !== "apad-private-notes") return; mkdirSync(w); G(w, "init", "-q", "-b", "main"); put(w, { "README.md": "x\n" }); G(w, "add", "-A"); G(w, "commit", "-q", "-m", "Initial commit"); G(w, "push", "-q", d, "main"); });
   gh.contents((o, n, p) => { const d = join(GB, o, `${n}.git`); if (!existsSync(d)) return null; if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; }
     const r = G(d, "show", `HEAD:${p}`), raw = r.raw; return r.code === 0 ? raw : null; });
   const REPO = "ann/apad-private-notes", NB = join(GB, "ann", "apad-private-notes.git");
@@ -37,7 +37,7 @@ export function notesFixture(base: string) {
     const d: Dev = { name, root, machine, cfg, state, store: join(personal, "notes"), s: null as any,
       call: async (route, body) => { const r = await fetch(`${d.s.base}/api/notes${route ? `/${route}` : ""}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body === undefined ? {} : { body: J(body) }), signal: AbortSignal.timeout(CAP_MS) }), t = await r.text(); answers.push(t); return { status: r.status, j: JSON.parse(t) }; },
       // git's trace as it is set now, not as it was when the device was made: gitTrace() (tools/git-trace.ts) sees the servers started after it
-      start: async (extra = {}) => { const trace = Object.fromEntries(["GIT_TRACE2_EVENT", "GIT_TRACE2_REDACT"].map((k) => [k, process.env[k]])); d.s = await startTestServer({ config: cfg, state, env: { ...env, ...trace, ...extra }, onProc: (p) => procs.push(p) }); },
+      start: async (extra = {}, args = []) => { const trace = Object.fromEntries(["GIT_TRACE2_EVENT", "GIT_TRACE2_REDACT"].map((k) => [k, process.env[k]])); d.s = await startTestServer({ config: cfg, state, args, env: { ...env, ...trace, ...extra }, onProc: (p) => procs.push(p) }); },
       stop: async () => { d.s.proc.kill("SIGTERM"); await d.s.proc.exited; } };
     return d;
   }

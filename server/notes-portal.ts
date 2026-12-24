@@ -346,7 +346,7 @@ export class NotesPortal {
     if (!this.s.want || this.s.on || this.stopping || this.over || !signIn(this.o.token(), this.o.gh)) return Promise.resolve();
     return this.wanting ??= (async () => {
       this.wantWhy = null; if (!this.lookedAt) await this.look();
-      for (let i = 0; i < 5 && this.s.want && !this.s.on; i++) if (!((await this.turnOn({ name: this.suggest() }, () => this.s.want)).body as any)?.sameAs) break; // a name another device has: now the list is known, and the next one is free
+      for (let i = 0; i < 5 && this.s.want && !this.s.on; i++) if (!((await this.turnOn({ name: this.suggest() || freeName(this.main.devices, deviceId(), "Computer") }, () => this.s.want)).body as any)?.sameAs) break; // a name another device has: now the list is known, and the next one is free
     })().catch((e) => { this.wantWhy = { text: "APAD could not finish this.", offline: false }; console.error(`apad: private notes: ${(e as Error).message}`); })
       .finally(() => { this.wanting = null; this.wantNext = Date.now() + ((this.wantWhy as { offline: boolean } | null)?.offline ? 60_000 : 3600_000); this.changed(); this.o.told?.(); });
   }

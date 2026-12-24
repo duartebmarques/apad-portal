@@ -303,7 +303,7 @@ export class Artifacts {
     const v = ix[p.id].versions, msg = `${w}: ${folder.replace(/^.*\/|--[0-9a-f]+$/g, "")}${v ? ` v${v}` : ""}`;
     const C = this.commit(tip, put, g.drop.map((d) => `${folder}/${d}`), msg);
     if (!C || this.g(["update-ref", `refs/heads/${BRANCH}`, C, ...(tip ? [tip] : [])]).code !== 0) return failed;
-    return { ok: true, text: "", commit: C, folder };
+    this.waits = true; return { ok: true, text: "", commit: C, folder };
   }
 
   /** Replay one unsent commit on `onto`: its own files win, index.json entries merged. */
@@ -325,10 +325,13 @@ export class Artifacts {
   /** Send what is recorded here: sign-in → the repository (found or created, private) → fetch → unsent commits
    *  replayed on GitHub's tip → push. Never a force push; pushed commits are never rewritten. */
   async send(): Promise<Sent> {
-    const s = await this.sending(); this.failed = s.sent || s.off ? null : { text: s.why, offline: /could not be reached|did not answer in time/.test(s.why) }; return s;
+    const s = await this.sending(); if (s.sent) this.waits = false; this.failed = s.sent || s.off ? null : { text: s.why, offline: /could not be reached|did not answer in time/.test(s.why) }; return s;
   }
   /** Why the last send did not work; null = it did, or none was tried. */
   failed: { text: string; offline: boolean } | null = null;
+  /** Is a copy here that GitHub does not have yet? Kept, so that asking costs nothing. */
+  get waiting(): boolean { return this.waits ??= this.unsent(); }
+  private waits: boolean | null = null;
   private async sending(): Promise<Sent> {
     if (!this.c.on()) return { ...OFF };
     const known = this.repo ? { owner: this.repo.owner, name: this.repo.name } : {};

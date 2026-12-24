@@ -435,8 +435,8 @@ const safety = new Safety({ state: STATE, ready: () => account.ready(),
     const [k, sec, v] = p === "gate" ? ["project_gate", "Projects", a === "yes" ? "yes" : a === "no" ? "new" : "no"] : [p === "backup" ? "project_backup" : "artifact_copies", "GitHub", a === "yes" ? "yes" : "no"];
     if (p === "backup" && a === "yes") backupDone = null; setConfigValues(CONFIG_PATH, k, [v], sec);
   },
-  apply: () => { configState.mtime = -1; pollConfig(); },
-  progress: () => { const n = notes.asked(); return { backup: { settled: !!backupDone || !BACKUP_MS, copied: backupDone?.copied ?? 0, held: backupDone?.held ?? [], offline: copiesOffline() }, notes: n, pages: artifacts.failed ? { problem: artifacts.failed.text, offline: artifacts.failed.offline } : {} }; } });
+  apply: () => { configState.mtime = -1; pollConfig(); void artifacts.retry().then(safetySoon); },
+  progress: () => { const n = notes.asked(); return { backup: { settled: !!backupDone || !BACKUP_MS, copied: backupDone?.copied ?? 0, held: backupDone?.held ?? [], offline: copiesOffline() }, notes: n, pages: { settled: !artifacts.waiting, ...(artifacts.failed ? { problem: artifacts.failed.text, offline: artifacts.failed.offline } : {}) } }; } });
 let safetySent = "";
 /** Tell the pages, when what they show of it changed. */
 function safetySoon() { const t = JSON.stringify(safety.view()); if (t !== safetySent) { safetySent = t; broadcast({ type: "config", info: configInfo() }); } }
@@ -1426,7 +1426,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
     setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
-    if (b.key === "github_token") void account.ready();
+    if (b.key === "github_token") void account.ready().then(signInCounts);
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
