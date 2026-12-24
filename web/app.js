@@ -525,7 +525,7 @@
       return;
     }
     if (!s || s.running) { banner(""); return; }
-    if (s.quickExit && s.state === "ended") { // R12: Claude Code stopped right away
+    if (s.quickExit && s.state === "ended" && !(s.reached && s.canResume)) { // R12: Claude Code stopped right away (after a message had reached it, Resume goes on with the conversation)
       // QG-15: point to Health only when Health has something to say; otherwise say what APAD knows
       const c = info.claude || {}, healthSays = c.state !== "ok" || (c.reduced || []).length || c.settingsIssue || c.configDirIssue || c.statusLineBlocked;
       banner(`Claude Code stopped right away${s.reduced ? " (even without APAD's extras)" : ""} (${exitReason(s)}) — its last output is above.${healthSays ? " APAD menu → Health shows what is wrong." : ""}`,
@@ -726,10 +726,12 @@
     $("current").title = `${fullTitle(current)}\n${current.path}`;
   }
 
-  const unsaidTold = new Set();
+  const unsaidTold = new Set(), leftTold = new Set();
   function attach(s) {
     detach();
     if (s.unsaid && !unsaidTold.has(s.id)) { unsaidTold.add(s.id); actionTopnote("This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Type what you want Claude to do.", []); }
+    if (s.running && (s.leftOut || []).length && !leftTold.has(s.id)) { leftTold.add(s.id); const o = s.leftOut.filter((x) => x.startsWith("-"));
+      actionTopnote(`${s.leftOut.length > o.length ? "This session goes on without giving Claude its first message again." : ""}${o.length ? ` APAD left out ${o.map(esc).join(", ")}: the text after it may be a first message, which Claude must not get twice. To keep such an option, start a session with it written as --option=value.` : ""}`.trim(), []); }
     closeSelect(); showCode(""); current = s; gsOpen = false; try { renderGetStarted(); } catch {}
     wantOpen = true;
     $("placeholder").hidden = true;

@@ -5,7 +5,7 @@
 import { TASKS } from "./tasks";
 import { playbookDir } from "./playbook";
 import type { ServerWebSocket } from "bun";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, writeAtomic, ResizeSpare, startable, WIN } from "./os";
@@ -77,13 +77,14 @@ export function takeAppend(extra: string[]): { rest: string[]; own: OwnAppend[] 
 function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   const rest: string[] = [], own: string[] = [];
   for (let i = 0; i < extra.length; i++) {
-    const m = extra[i].match(/^--disallowed-?tools(?:=(.*))?$/i);
-    if (!m) { rest.push(extra[i]); continue; }
-    if (m[1] !== undefined) { own.push(m[1]); continue; }
+    const [k, ...v] = extra[i].split("=");
+    if (!DISALLOWED.test(k)) { rest.push(extra[i]); continue; }
+    if (v.length) { own.push(v.join("=")); continue; }
     while (i + 1 < extra.length && !extra[i + 1].startsWith("-")) own.push(extra[++i]);
   }
   return { rest, own };
 }
+import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { transcriptPath } from "./projects";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, type UsageStore } from "./usage";
 import { TURN_EVENTS, type Turn } from "./turnmark";
@@ -179,12 +180,12 @@ export interface Meta {
   noRc?: boolean; retryOf?: string;
   /** Windows, a script of somebody's own as the Claude command: the first message could not be given to it */
   unsaid?: boolean;
+  /** what a later start of the session left out (server/options.ts), in words for the page; `reached`: a quick exit came after a message had reached Claude */
+  leftOut?: string[]; reached?: boolean;
   /** The first message of a new session, from a button of the page (not repeated on resume) */
   say?: string;
 }
 
-// Flags that pick which conversation runs; APAD's own mode flags must not be combined with them.
-const SESSION_FLAGS = new Set(["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr", "--teleport"]);
 const takesValue = (a: string) => a === "--session-id";
 export const hasSessionFlag = (extra: string[]) => extra.some((a) => SESSION_FLAGS.has(a.split("=")[0]));
 /** Drop conversation-selection flags (for resume of a session launched with e.g. --continue). */
@@ -222,6 +223,15 @@ export function parseExtra(x: unknown): { args: string[] } | { error: string } {
 }
 // control chars + bidi overrides/isolates (QB-12): a label must display as typed
 export const cleanLabel = (l: unknown) => (typeof l === "string" ? l.replace(/[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80) : "");
+
+/** Does this conversation hold a user's entry from `start` on? Its last 256 KB tell: what follows a message is said later still. */
+function saidSince(file: string, start: number): boolean {
+  let fd = -1;
+  try {
+    fd = openSync(file, "r"); const size = fstatSync(fd).size, b = Buffer.alloc(Math.min(size, 256 * 1024)); readSync(fd, b, 0, b.length, size - b.length);
+    return b.toString("utf8").split("\n").some((l) => { try { const j = JSON.parse(l); return j.type === "user" && Date.parse(j.timestamp) >= start; } catch { return false; } });
+  } catch { return false; } finally { if (fd >= 0) closeSync(fd); }
+}
 
 export class Session {
   meta: Meta;
@@ -380,6 +390,7 @@ export class Session {
     // let the last PTY output drain to viewers before closing it and announcing the exit
     setTimeout(() => {
       try { this.proc?.terminal?.close(); } catch {}
+      if (this.meta.quickExit) this.meta.reached = this.reached();
       if (!this.mgr.stopping) this.mgr.saveScreen(this); // on shutdown the pre-kill screen was saved
       this.mgr.changed();
       const msg = JSON.stringify({ type: "exit", code, state: this.meta.state });
@@ -532,17 +543,27 @@ export class Session {
     return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].find((t) => !!t && existsSync(t)) ?? null;
   }
 
+  /** Did a message reach Claude in this run? Its prompt hook left a mark; or a new conversation is there at all; or, where
+   *  hooks are off, one that was there holds something said since the start (not known which one: any of the project's). */
+  reached(): boolean {
+    const m = this.meta; if (this.mgr.usage.turn(this.id)) return true;
+    const own = this.transcriptFile(); if (m.mode === "new" || !!m.integrate && !m.resumeId) return !!own;
+    let files = own ? [own] : [], start = Date.parse(m.startedAt);
+    if (!m.claudeSessionId) { const d = dirname(transcriptPath(this.mgr.cfg, m.path, "x")); try { files = readdirSync(d).filter((n) => n.endsWith(".jsonl")).map((n) => join(d, n)); } catch {} }
+    return files.some((f) => saidSince(f, start));
+  }
+
   info() {
     const m = this.meta;
     return { id: m.id, name: this.name, path: m.path, label: m.label, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.running && this.turn ? { s: this.turn.s, at: this.turn.at, what: this.turn.what ?? null } : null,
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 
-export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string }
+export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; leftOut?: string[] }
 
 export class SessionManager {
   readonly sessions = new Map<string, Session>();
@@ -906,7 +927,10 @@ export class SessionManager {
       s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
       s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
     } else {
-      s = this.create({ path: m.path, name: m.name, cols, rows, mode: m.mode === "resume" ? "resume" : m.mode, resumeId: m.resumeId, extra: m.extra, label: m.label, say: m.say, reduced: true });
+      // a first message that never arrived goes again; one that did stays out, and its conversation goes on where there is one
+      const o = { path: m.path, name: m.name, cols, rows, label: m.label, reduced: true };
+      s = this.create(!old.reached() ? { ...o, mode: m.mode, resumeId: m.resumeId, extra: m.extra, say: m.say }
+        : { ...o, ...(old.canResume() ? { mode: "resume" as Mode, resumeId: m.claudeSessionId } : { mode: m.mode, resumeId: m.resumeId }), ...this.later(m.extra) });
       void this.remove(id);
     }
     s.meta.reducedEvidence = evidence;
@@ -918,7 +942,9 @@ export class SessionManager {
     const old = this.sessions.get(id);
     if (!old || old.running) return null;
     const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
-    const meta: Meta = { ...m, id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
+    const reached = old.reached();
+    if (fresh && reached) return null; // Claude Code took the option and the message: its end has another cause, and Resume continues it
+    const meta: Meta = { ...m, ...(reached ? this.later(m.extra) : {}), id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
       claudeSessionId: fresh ? crypto.randomUUID() : m.claudeSessionId, transcriptPath: fresh ? null : m.transcriptPath };
     const argv = this.buildArgv(meta);
     const s = new Session(meta, this, old.cols, old.rows);
@@ -951,6 +977,15 @@ export class SessionManager {
     this.sessions.set(meta.id, s);
     this.changed();
     return [s, true];
+  }
+
+  /** What the installed Claude Code's own help says of each option's words (set from the probe) */
+  takes: ReadonlyMap<string, Words> = new Map();
+  /** The options for a start after the first one, and what was left out of them (said in the page and in the log, never with a text of the user's). */
+  private later(extra: string[]): { extra: string[]; leftOut: string[] } {
+    const { keep, left } = optionsOnly(extra, this.takes);
+    if (left.length) console.error(`APAD: a session goes on without ${left.join(", ")}`);
+    return { extra: keep, leftOut: left };
   }
 
   /** The exact argv a launch would run (QB-02: shown in the launch dialog before anything runs). */
@@ -989,11 +1024,12 @@ export class SessionManager {
       // otherwise it is learnt from the first status-line capture.
       claudeSessionId: mode === "new" && !hasSessionFlag(extra) ? crypto.randomUUID() : mode === "resume" ? o.resumeId! : null,
       transcriptPath: null,
-      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}),
+      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}), ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
     };
   }
 
-  /** Relaunch a non-live session as `claude --resume <its claude session id>`; replaces the old entry. */
+  /** Relaunch a non-live session as `claude --resume <its claude session id>`; replaces the old entry. Its options come
+   *  along, a first message among them (also in an entry an earlier version saved) does not: the conversation has it. */
   async resume(id: string, cols?: unknown, rows?: unknown): Promise<Session> {
     const old = this.sessions.get(id);
     if (!old) throw Object.assign(new Error("no such session"), { status: 404 });
@@ -1004,7 +1040,7 @@ export class SessionManager {
       return s;
     }
     const s = this.create({ path: old.meta.path, name: old.meta.name, cols, rows, mode: "resume", resumeId: old.meta.claudeSessionId,
-      extra: old.meta.extra, label: old.meta.label });
+      ...this.later(old.meta.extra), label: old.meta.label });
     await this.remove(id);
     return s;
   }

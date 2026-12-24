@@ -2,7 +2,7 @@
 // ~5 s: the rule after each hook event, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
 import { checker } from "./suite";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
@@ -116,6 +116,75 @@ try {
   await stop(); srv = await start("");
   const old = await launch();
   check("a Claude Code that does not know the events gets none of these hooks (it would hold the start with a warning)", !!old.hooks.Stop && EV.every((e) => !(e in old.hooks)), JSON.stringify(Object.keys(old.hooks)));
+  await stop();
+  { // a first message among the options (another session starts one so): given once, whatever starts the conversation again
+    const { optionsOnly, optionWords } = await import("../server/options"), { transcriptPath } = await import("../server/projects"), msg = "Do the job, then report.";
+    const cases: [string[], string[], string[]?][] = [
+      [[msg], []], [["--model", "sonnet", msg], ["--model", "sonnet"]], [[msg, "--model", "sonnet"], ["--model", "sonnet"]], [["--model=sonnet", msg], ["--model=sonnet"]],
+      [["--dangerously-skip-permissions", "continue"], ["--dangerously-skip-permissions"]], [["--add-dir", "../a", "b c", "--verbose", msg], ["--add-dir", "../a", "b c", "--verbose"]],
+      [["--allowedTools", "Bash(git *)", "Read", "--append-system-prompt", "- be brief", msg], ["--allowedTools", "Bash(git *)", "Read", "--append-system-prompt", "- be brief"]],
+      [["--debug", "api", msg, "-n", "my job"], ["--debug", "api", "-n", "my job"]], [["--tools=Read", msg], ["--tools=Read"]], [["--verbose", "--", msg, "--x"], ["--verbose"]],
+      [["--disallowedtools", "Bash", "Edit"], ["--disallowedtools", "Bash", "Edit"]], [["--Disallowed-Tools=Bash", msg], ["--Disallowed-Tools=Bash"]], [["--disallowedTools", "--verbose", msg], ["--disallowedTools", "--verbose"]],
+      [["--disallowedTools", "A", "--model", "x", "--disallowed-tools", "B c"], ["--disallowedTools", "A", "--model", "x", "--disallowed-tools", "B c"]],
+      [["--not-known", "a", "b", msg, "--not-known-2", "--not-known=a b"], ["--not-known", "a", "b", "--not-known-2", "--not-known=a b"], ["the first message"]], [["--not-known", msg, "--verbose"], ["--verbose"], ["--not-known"]],
+      [["--newer", "Bash(rm *)", msg], ["--newer", "Bash(rm *)"], ["the first message"]], [["--newer-list", "a b", "c d", "--flag-of-it", msg], ["--newer-list", "a b", "c d", "--flag-of-it"], ["the first message"]],
+      [["--cloud", msg, "--remote=x"], [], ["--cloud", "--remote"]], [["--resume", "old", "-c", "--model", "x"], ["--model", "x"], []], [[], [], []]];
+    const help = optionWords("Usage: claude [options]\n\nOptions:\n  --newer <rule>       One rule, like\n                       --not-known is not an option here\n  -q, --newer-list, --newer_list <rules...>\n      Several\n  --flag-of-it         On\n  --maybe [x]          Perhaps\n");
+    const wrong = cases.map(([i, o, l]) => ({ i, o, l, g: optionsOnly(i, help) })).filter(({ o, l, g }) => JSON.stringify(g.keep) !== JSON.stringify(o) || (l && JSON.stringify(g.left) !== JSON.stringify(l)) || JSON.stringify(optionsOnly(o, help)) !== JSON.stringify({ keep: o, left: [] }));
+    check("the options without a first message: each keeps its own values in every spelling a start takes, also one only the installed Claude Code's help lists; a text on its own goes, and what goes is named without its text", !wrong.length && JSON.stringify([...help]) === JSON.stringify([["--newer", "one"], ["-q", "many"], ["--newer-list", "many"], ["--newer_list", "many"], ["--flag-of-it", "none"], ["--maybe", "may"]]), JSON.stringify([wrong, [...help]]));
+
+    const prog3 = join(base, "prog3.sh"), cfg3 = join(base, "c3.md"), state3 = join(base, "state3"), extra = ["--add-dir", "../x", "--model", "sonnet", msg, "--disallowedtools", "Bash"], opts = "--add-dir ../x --model sonnet";
+    const die = join(base, "die").replace(/\\/g, "/"), sh = (f: string) => f.replace(/\\/g, "/"), dirOf = join(transcriptPath({ configDir: home } as any, proj, "x"), "..");
+    writeFileSync(prog3, `case " $* " in *' --model sonnet '*) printf '%s\\n' "$@" > '${argv}.tmp' && mv '${argv}.tmp' '${argv}'
+if [ -f '${die}' ]; then
+  while [ $# -gt 0 ]; do [ "$1" = --session-id ] && sid=$2; shift; done
+  [ "$(cat '${die}')" = said ] && mkdir -p '${sh(dirOf)}' && echo '{"type":"user"}' > '${sh(dirOf)}'/"$sid.jsonl"
+  exit 3
+fi;; esac
+exec cat > /dev/null
+`);
+    writeFileSync(cfg3, readFileSync(cfg, "utf8").replace("prog.sh", "prog3.sh"));
+    const quick = join(base, "quick-ms"); writeFileSync(quick, "600000"); const up = () => startTestServer({ config: cfg3, state: state3, env: { ...process.env, APAD_TEST: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_RC: "on", APAD_TEST_QUICK_FILE: quick } });
+    // what one start gave Claude Code: how often the message, whether the options are whole, and which conversation
+    const begin = async (path: string, body: unknown) => { rmSync(argv, { force: true }); const r = await api(path, "POST", body); if (!r.session) return { id: "", sid: "", got: `refused: ${r.error}` };
+      const ran = await until(() => existsSync(argv), 20_000), a = ran ? readFileSync(argv, "utf8").split("\n") : [], at = a.indexOf("--resume");
+      return { id: r.session.id as string, sid: r.session.claudeSessionId as string, got: `${a.filter((x) => x === msg).length} ${` ${a.join(" ")} `.includes(` ${opts} `) && (/reduced/.test(path) || a.slice(a.indexOf("--disallowedTools")).includes("Bash")) ? "options" : "no options"}${at >= 0 ? ` resume ${a[at + 1]}` : ""}` }; };
+    const end = async (id: string) => { await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => !(await api("/api/sessions")).sessions.find((s: any) => s.id === id)?.running, 10_000); };
+    const talk = (sid: string) => { const f = transcriptPath({ configDir: home } as any, proj, sid); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), sessionId: sid, message: { role: "user", content: msg } }) + "\n"); };
+    srv = await up();
+    const one = await begin("/api/sessions", { path: proj, args: extra }); talk(one.sid); await end(one.id);
+    const two = await begin(`/api/sessions/${one.id}/resume`, {}); await end(two.id);
+    const three = await begin(`/api/sessions/${two.id}/resume`, {}); await end(three.id);
+    check("a session started with its first message among the options gives it once: not when it is resumed, nor resumed again; its options stay", one.got === "1 options" && two.got === `0 options resume ${one.sid}` && three.got === two.got, JSON.stringify([one, two, three]));
+
+    const lost = await begin("/api/sessions", { path: proj, args: extra }); await end(lost.id); const again = await begin(`/api/sessions/${lost.id}/retry-reduced`, {}); await end(again.id);
+    const came = await begin("/api/sessions", { path: proj, args: extra }); talk(came.sid); await end(came.id); const on = await begin(`/api/sessions/${came.id}/retry-reduced`, {}); await end(on.id);
+    const cont = await begin("/api/sessions", { path: proj, args: extra, mode: "continue" }); writeFileSync(turnFile(join(state3, "usage"), cont.id), JSON.stringify({ s: "work", at: Date.now() })); await end(cont.id); const cont2 = await begin(`/api/sessions/${cont.id}/retry-reduced`, {}); await end(cont2.id);
+    check("the retry without APAD's extras gives the message again only when it never reached Claude; when it did, the conversation goes on without it", lost.got === "1 options" && again.got === "1 options" && on.got === `0 options resume ${came.sid}` && cont.got === "1 options" && cont2.got === "0 options", JSON.stringify([lost, again, came, on, cont, cont2]));
+
+    // hooks and status line off: what the conversations hold tells it; a conversation only opened again holds nothing new
+    const dir3 = join(transcriptPath({ configDir: home } as any, proj, "x"), ".."); rmSync(dir3, { recursive: true, force: true });
+    const c1 = await begin("/api/sessions", { path: proj, args: extra, mode: "continue" }); talk(crypto.randomUUID()); await end(c1.id); const c2 = await begin(`/api/sessions/${c1.id}/retry-reduced`, {}); await end(c2.id);
+    const past = crypto.randomUUID(); talk(past); await Bun.sleep(5);
+    const p1 = await begin("/api/sessions", { path: proj, args: extra, mode: "resume", resumeId: past }); appendFileSync(join(dir3, `${past}.jsonl`), JSON.stringify({ type: "mode", timestamp: new Date().toISOString() }) + "\n"); await end(p1.id); const p2 = await begin(`/api/sessions/${p1.id}/retry-reduced`, {}); await end(p2.id);
+    check("where hooks are off, a message said in a continued conversation is not given again; one that a resumed conversation does not hold is", c2.got === "0 options" && p2.got === `1 options resume ${past}`, JSON.stringify([c1, c2, p1, p2]));
+
+    { // Claude Code ends with an error at once: before the message reached it → once more without Remote Control; after → Resume
+      const now = async () => (await api("/api/sessions")).sessions as any[]; rmSync(argv, { force: true });
+      const quit = async (said: boolean) => { writeFileSync(die, said ? "said" : "unsaid"); const id = (await api("/api/sessions", "POST", { path: proj, args: extra })).session.id as string; let s: any, next: any;
+        await until(async () => { const l = await now(); s = l.find((x) => x.id === id) ?? s; next = l.find((x) => x.retryOf === id); return !!next || !!s?.reached; }, 20_000); rmSync(die, { force: true }); return { rc: s?.rc?.on, next: !!next, quick: s?.quickExit, reached: s?.reached, can: s?.canResume, id }; };
+      const after = await quit(true), go = await begin(`/api/sessions/${after.id}/resume`, {}), left = (await now()).find((x) => x.id === go.id)?.leftOut; await end(go.id); const before = await quit(false);
+      check("a session that ends at once is started again without Remote Control only when its message had not reached Claude; else Resume goes on, and says what it left out", after.rc && !after.next && after.quick && after.reached && after.can && /^0 options resume /.test(go.got) && JSON.stringify(left) === '["the first message"]' && before.next, JSON.stringify([after, go, left, before]));
+    }
+    { const h = await api("/api/helper", "POST", {}); await end(h.session?.id ?? ""); const n = (await api("/api/sessions")).sessions.length, r = await api(`/api/sessions/${h.session?.id}/retry-reduced`, "POST", {}), m = (await api("/api/sessions")).sessions.length;
+      check("a helper is never started without APAD's options, so its opening message cannot go out again that way", !!h.session && !r.session && /PERSONAL folder/.test(r.error ?? "") && n === m, JSON.stringify([h.session?.mode ?? h, r, n, m])); }
+
+    // an entry as an earlier version saved it, live when that version was stopped for its update
+    await stop(); const sid = crypto.randomUUID(), old3 = crypto.randomUUID(), file = join(state3, "sessions.json"), saved = JSON.parse(readFileSync(file, "utf8")); talk(sid);
+    saved.sessions = [{ id: old3, path: proj, name: "demo", label: "", mode: "new", resumeId: null, extra, claudeSessionId: sid, transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" }]; writeFileSync(file, JSON.stringify(saved));
+    srv = await up(); const was = await begin(`/api/sessions/${old3}/resume`, {});
+    check("a session saved by an earlier version with the message among its options, resumed after the update: the message is not given again, the options are", was.got === `0 options resume ${sid}`, JSON.stringify(was));
+  }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
 finally { ws?.close(); await stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 const bad = results.filter((x) => !x).length;

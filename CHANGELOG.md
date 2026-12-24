@@ -23,6 +23,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - The button *Choose in Claude Code…* is gone; the project's dialog lists its past conversations, and *Show older* brings all of them.
 
 ### Fixed
+- **A session started with a first message** got it again at each *Resume*. It no longer does, older sessions included.
 - **On Windows, sessions did not start when Claude Code was installed with npm.** Now they do, also with a start script of your own. Where Windows cannot start such a script, APAD says why and what to choose instead.
 - An update that could not start because of a setting now names the setting instead of telling you to restart the computer.
 - The page you see when you are signed out no longer sends you to a menu you cannot reach from there.

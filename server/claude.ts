@@ -1,6 +1,7 @@
 // R12: APAD must work on machines with a missing, old or misconfigured Claude Code. This module probes the
 // configured `claude` without spending model tokens (only --version, --help, `auth status`) and reports
 // what works, what is reduced and what the portal can offer. OS-neutral: per-OS install locations.
+import { optionWords, type Words } from "./options";
 import { limit } from "./testswitch";
 import { hasEnded, killAll, startable } from "./os";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
@@ -42,7 +43,7 @@ export const CAP_EFFECT: Record<Cap, string> = {
 export interface Probe {
   configured: string; path: string | null; candidates: string[];
   state: "ok" | "missing" | "not-runnable" | "hangs" | "error" | "rejects-flags";
-  detail: string; version: string | null; caps: Record<Cap, boolean>; missingCaps: Cap[];
+  detail: string; version: string | null; caps: Record<Cap, boolean>; missingCaps: Cap[]; takes?: Map<string, Words>;
   signIn: { state: "machine" | "token" | "api_key" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null; note?: string };
   /** D113: with a portable token, this computer's own login (null = not asked: no token, an API key, or no `auth status`) */
   machineSignIn?: { state: "machine" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null } | null;
@@ -141,6 +142,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       const h = await run([r.path, ...cfg.command.slice(1), "--help"], env);
       const help = h.out + "\n" + h.err;
       for (const k of Object.keys(CAP_FLAGS) as Cap[]) caps[k] = CAP_FLAGS[k].test(help);
+      r.takes = optionWords(help);
       if (caps.appendSystemPromptFile) caps.appendSystemPrompt = caps.appendSystemPrompt || true;
       r.missingCaps = (Object.keys(caps) as Cap[]).filter((k) => !caps[k]);
       // a wrapper that swallows or rejects APAD's options: --version with them answers without starting a

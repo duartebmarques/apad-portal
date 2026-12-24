@@ -650,7 +650,7 @@ function reprobe(): Promise<void> {
       addUserBin(); // E2E-11: Claude Code installed while APAD runs (its official place) is reached by everything from now on
       claudeProbe = await probeClaude(cfg, childEnv(cfg));
       const apply = process.env.APAD_PROBE_CAPS !== "off"; // tests with fake programs keep every flag unless they test reduced mode
-      sessions.caps = apply && (claudeProbe.state === "ok" || claudeProbe.state === "rejects-flags") ? claudeProbe.caps : {};
+      sessions.caps = apply && (claudeProbe.state === "ok" || claudeProbe.state === "rejects-flags") ? claudeProbe.caps : {}; if (claudeProbe.takes) sessions.takes = claudeProbe.takes;
       sessions.rejectsFlags = apply && claudeProbe.state === "rejects-flags";
       sessions.signIn = claudeProbe.signIn; sessions.machineSignIn = claudeProbe.machineSignIn ?? null;
       // D95: Remote Control only when this Claude Code lists it and takes APAD's options; a new version tries again
