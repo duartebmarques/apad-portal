@@ -307,10 +307,10 @@ export function spawnDetached(argv: string[], log: string, env: Record<string, s
   } finally { closeSync(fd); }
 }
 
-/** Python 3 (at least PY_MIN) for the playbook's tools, one that actually runs: Windows `py -3`, else `python` /
- *  `python3` (never the Microsoft Store stand-in in WindowsApps, which opens the Store instead of running); Linux
- *  `python3`, else `python`; then the one APAD installed for this user (D105). null = none. */
-export function pythonArgv(): string[] | null {
+/** Every program here that may be a Python 3, in the order to ask them: Windows `py -3`, `python`, `python3` (never the
+ *  Microsoft Store stand-in in WindowsApps, which opens the Store instead of running); Linux `python3`, `python`; then
+ *  the one APAD installed for this user (D105). */
+export function pythonCandidates(): string[][] {
   // every folder on the search path in turn (the first `python3` found may be one that does not run or is too old)
   const sp = systemSearchPath(), dirs = (sp ?? (process.env.PATH ?? process.env.Path ?? "")).split(WIN ? ";" : ":").filter(Boolean);
   const which = (n: string) => dirs.map((d) => Bun.which(n, { PATH: d })).filter((p): p is string => !!p);
@@ -321,8 +321,11 @@ export function pythonArgv(): string[] | null {
     for (const n of ["python", "python3"]) for (const p of which(n)) if (ok(p)) add([p]);
   } else for (const n of ["python3", "python"]) for (const p of which(n)) add([p]);
   const ap = apadPython(); if (ap) tries.push([ap]);
-  return tries.find((a) => pythonVersion(a)) ?? null;
+  return tries;
 }
+/** Python 3 (at least PY_MIN) for the playbook's tools: the first candidate that runs and says so. null = none. `late` is
+ *  called for each one that is there but did not answer in time: then it is not known that this computer has none. */
+export const pythonArgv = (late?: () => void): string[] | null => pythonCandidates().find((a) => pythonVersion(a, late)) ?? null;
 
 /** Windows: is this command a program of the MSYS or Cygwin runtime (Git Bash, MSYS2)? Judged by the runtime's own
  *  file beside the program; Git's bin\bash.exe is a starter for the one in usr\bin. */

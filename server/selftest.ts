@@ -27,7 +27,7 @@ if (!process.env.APAD_SELFTEST_TMP) {
   } else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);
 }
-const RUN_TMP = process.env.APAD_SELFTEST_TMP;
+const RUN_TMP = process.env.APAD_SELFTEST_TMP, OWN_ENV = process.env;
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_TEST_LIMIT_X ??= "20"; // no healthy program runs into a time limit of APAD, however loaded the computer (server/testswitch.ts)
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
@@ -158,7 +158,7 @@ const fakeBuilt = (() => {
         writeFileSync(src, `import { readFileSync } from "node:fs";
   const k = JSON.parse(readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));
   const a = process.argv.slice(2);
-  if (k.hang) await Bun.sleep(600_000);
+  if (k.hang || (k.hangHelp && a[0] === "--help")) await Bun.sleep(600_000);
   if (k.eatFlags && ["--settings", "--session-id", "--append-system-prompt-file", "--allowedTools"].includes(a[0])) { console.error("error: unknown option " + a[0]); process.exit(2); }
   if (k.eatLaunch && a.some((x: string) => x === "--continue" || x === "--resume")) { console.error("error: unknown option"); process.exit(2); }
   if (k.eatRc && a.includes("--remote-control")) { console.error("error: unknown option '--remote-control'"); process.exit(1); }
@@ -484,6 +484,7 @@ async function run() {
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", () => suitePhase("python"));
     await timed("sweep (after the others: several hundred requests)", sweepPhase);
     const never = PHASE_IDS.filter((x) => !begun.has(x) && !(["rules", "gate", "guards", "project-update"].includes(x) && !existsSync(join(APAD_DIR, "agent"))));
+    check("selftest: no phase put a copy in the place of process.env, which every phase shares (on Windows a copy has no PATH, only Path)", process.env === OWN_ENV);
     check("selftest: every phase of the --only list is started by the run", !never.length, never.join(", ")); }
 }
 
@@ -1415,14 +1416,15 @@ async function m6() {
   // QC-04: dry run predicts the no-identity skip; QC-16: bump without identity; QC-09: not a git repository
   const pI = join(r6, "pI"); mkdirSync(pI, { recursive: true }); w(join(pI, "CLAUDE.md"), `Playbook: ${gone}\n`);
   g(pI, "init", "-q"); g(pI, "add", "-A"); g(pI, "commit", "-qm", "i");
-  const saved = { ...process.env };
-  for (const k of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[k];
+  // put back name by name: a plain copy in the place of process.env has no PATH on Windows (its key is Path there), and every phase beside this one shares it
+  const saved = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_GLOBAL"].map((k) => [k, process.env[k]] as const);
+  for (const [k] of saved) delete process.env[k];
   process.env.GIT_CONFIG_GLOBAL = join(base, "empty.gitconfig");
   const dI = (await PB.repoint(cfg, true)).files.find((f: any) => f.project === "pI");
   w(join(subPb, "n2.md"), "n\n"); g(subPb, "add", "-A"); g(subPb, "commit", "-qm", "lesson: n2");
   Bun.spawnSync(["git", "-C", sup, "config", "--unset", "user.name"]);
   const bI = await PB.bump(subPb);
-  process.env = saved;
+  for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   check("dry run predicts the no-git-identity skip (QC-04)", dI?.status === "skipped" && /no git name\/e-mail/.test(dI?.reason ?? ""), JSON.stringify(dI));
   check("playbook bump without identity: plain message, nothing staged (QC-16)", !bI.ok && /no git name\/e-mail/.test(bI.msg) && g(sup, "diff", "--cached", "--name-only") === "x.txt", `${bI.msg} [${g(sup, "diff", "--cached", "--name-only")}]`);
   const plain = join(base, "plainpb", "agentic-pipeline-playbook"); w(join(plain, "README.md"), "x\n");
@@ -2512,7 +2514,8 @@ ${o.eatLaunch ? 'for a in "$@"; do case "$a" in --continue|--resume) echo "error
 ${o.eatRc ? 'for a in "$@"; do [ "$a" = --remote-control ] && { echo "error: unknown option \'--remote-control\'" >&2; exit 1; }; done' : ''}
 for a in "$@"; do [ "$a" = --version ] && { echo "${o.version ?? "2.1.325"} (Claude Code)"; exit 0; }; done
 case "$1" in
-  --help) printf '${help}\\n'; exit 0;;
+  --help) ${(o as any).hangHelp ? "exec sleep 600" : ""}
+    printf '${help}\\n'; exit 0;;
   auth) ${(o as any).authHangOnce ? `[ -e '${join(base, name + ".once")}' ] || { touch '${join(base, name + ".once")}'; exec sleep 600; }` : ''}
     echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
 esac
@@ -2589,11 +2592,12 @@ console.log("stand-in installer: claude placed");`);
     check("no Claude Code on this computer: APAD installs it by itself (installer task), finds it in the user's .local/bin and it is usable in the same run — no click (D63a)", okI && ranTask && existsSync(join(binI, exe)), JSON.stringify({ state: last?.state, usable: last?.usable, path: last?.path, ranTask }));
   }
   if (!WINS) { // a sign-in check that does not answer once (a slow start of Claude Code) is asked again before it counts as unknown
-    const once = await P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)), 10_000); // its other answers come long before
+    const [once, noHelp] = await Promise.all([P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)), 10_000), P(cfgWith(fake("help-hangs", { hangHelp: true } as any)), 10_000)]); // their other answers come long before
+    check("probe: a Claude Code whose list of options does not come in time is slow, not one without those options (nothing to install or update)", noHelp.state === "hangs" && noHelp.reduced.length === 0 && noHelp.missingCaps.length === 0 && noHelp.rejected.length === 0, JSON.stringify([noHelp.state, noHelp.reduced, noHelp.rejected]));
     check("probe: a sign-in check that does not answer in time is asked once more, so one slow start does not make the sign-in unknown", once.state === "ok" && once.signIn.state === "machine", JSON.stringify(once.signIn));
   }
   check("probe: missing / not runnable / hangs / ok — plain details, no model request (R12)", missing.state === "missing" && /not installed/.test(missing.detail)
-    && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /did not answer within/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
+    && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /is slow to answer/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
     JSON.stringify([missing.state, notexec.state, hangs.state, `${hangs.detail}, path ${hangs.path}`, good.state, good.usable, good.signIn, good.configDirIssue]));
   // too old: each capability missing in turn → named effect
   const lacking: string[] = [];
@@ -2622,6 +2626,13 @@ console.log("stand-in installer: claude placed");`);
   check("config_dir that is a file is a Health issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
   const homeBin = join(env.HOME, ".local", "bin"), CN = WINS ? "claude.exe" : "claude"; mkdirSync(homeBin, { recursive: true }); fs.copyFileSync(fake("x"), join(homeBin, CN)); fs.chmodSync(join(homeBin, CN), 0o755); if (WINS) fs.copyFileSync(join(base, "x.json"), join(homeBin, "claude.json")); // the compiled fake's knobs
   const off = await CL.probeClaude(cfgWith("claude"), { ...env, PATH: WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin" });
+  { // slow is only the program the configured command reaches: one at a usual place that never answers leaves it missing, and is not offered
+    const hS = join(base, "home-slow"), at = join(hS, ".local", "bin", CN); mkdirSync(join(hS, ".local", "bin"), { recursive: true }); fs.copyFileSync(fake("slow-there", { hang: true }), at); fs.chmodSync(at, 0o755); if (WINS) fs.copyFileSync(join(base, "slow-there.json"), join(hS, ".local", "bin", "claude.json"));
+    const there = await CL.probeClaude(cfgWith(join(base, "nope", "claude")), { ...env, HOME: hS, USERPROFILE: hS }, { timeoutMs: 1500 }), named = await CL.probeClaude(cfgWith(at), { ...env, HOME: hS, USERPROFILE: hS }, { timeoutMs: 1500 });
+    // (a computer may have a working one of its own outside any home folder: that one is offered)
+    check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
+      && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
+  }
   check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that

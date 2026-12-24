@@ -343,6 +343,8 @@ dialog#menu::backdrop { background: #0008; }
 #getstarted .fix { border: 1px solid var(--field); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
 #getstarted li:first-child .fix:first-of-type { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; } /* the one next step */
 #getstarted > .act { position: absolute; top: 4px; right: 6px; }
+#getstarted li:only-child { border-bottom: 0; }
+@media (max-width: 720px), (pointer: coarse) { #getstarted .fix, #getstarted > .act { min-height: 44px; } #getstarted > .act { min-width: 44px; top: 0; right: 0; } #getstarted > b { display: block; padding-right: 40px; } #getstarted ol { margin-top: 14px; } } /* a finger hits both, and neither lies on the other */
 #integ-list li.integ { margin: 8px 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); list-style: none; }
 p.warn { color: var(--warn); }
 

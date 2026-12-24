@@ -1357,6 +1357,7 @@
     else if (installed) {}
     else if (c.state === "missing" && (c.candidates || []).length) step("Install Claude Code", `${c.detail}.`, [[`Use ${c.candidates[0]}`, async () => { try { await api("/api/claude/use", { method: "POST", body: JSON.stringify({ path: c.candidates[0] }) }); } catch (e) { alert(e.message); } }], install]);
     else if (c.installing) step("Installing Claude Code", "Installing Claude Code (Anthropic's official installer)…", [["Watch", () => { const s = lastSessions.find((x) => x.taskId === "install-claude" && x.running); if (s) attach(s); }]]); // E2E-09
+    else if (c.state === "hangs") step("Claude Code is slow to answer.", "It is installed. Wait a moment, then choose Check again.", [["Check again", () => { api("/api/claude?fresh=1").catch((e) => alert(e.message)); }]]); // there, so nothing to install; the answer comes with the live updates
     else step(c.state === "missing" ? "Install Claude Code" : "Claude Code does not start", c.state === "missing" ? "Claude Code is not installed yet." : `${c.detail}.`, [c.state === "missing" ? install : ["Reinstall Claude Code…", install[1]]]);
     const si = c.signIn || {};
     // QG-01: a sign-in state that cannot be read must not trap the user: "I am signed in — continue" (remembered here
@@ -1364,7 +1365,7 @@
     let assumed = false; try { assumed = si.state === "unknown" && localStorage.getItem("apad-assume-signed-in") === "1"; if (si.state !== "unknown") localStorage.removeItem("apad-assume-signed-in"); } catch {}
     const signedIn = ["machine", "token", "api_key"].includes(si.state) || assumed;
     const signIn = [["Sign in…", () => confirmTask("claude-login")], ["Other ways…", () => openKeys()]];
-    if (!signedIn) step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
+    if (!signedIn && c.state !== "hangs") step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
       !installed ? [] : si.state === "unknown" ? [...signIn, ["I am signed in", () => { try { localStorage.setItem("apad-assume-signed-in", "1"); } catch {} renderGetStarted(); }]] : signIn);
     if (c.onboardingPending && ["token", "api_key"].includes(si.state)) step("Skip Claude's first questions", "Claude Code would ask for a theme and a sign-in in every session, although you are signed in.", [["Skip them", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return;
         try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Done.${r.backup ? " A backup was kept." : " (The file did not exist before.)"} Undo it now?`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
@@ -3230,18 +3231,18 @@
   async function loadHealth() {
     const gen = ++healthGen; // a second check started meanwhile (Check again, a reopening) owns the list
     const ul = $("health"), okUl = $("health-ok"); ul.replaceChildren(); okUl.replaceChildren(); const l0 = li("empty"); l0.textContent = "checking…"; ul.append(l0);
-    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = true;
+    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = $("health-again").hidden = true;
     try {
       const r = await api("/api/health");
       if (gen !== healthGen) return;
       ul.replaceChildren(); okUl.replaceChildren();
-      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0;
+      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0, slow = 0;
       for (const x of r.results) {
         const l = li("h-" + (x.ok === true ? "ok" : x.optional ? "opt" : x.ok === "warn" ? "warn" : "fail")); l.dataset.check = x.name;
         const gone = /^folder:(.+)/.exec(x.fix || "");
         const t = document.createElement("span"); const name = gone ? missingText(gone[1]) : HEALTH_NAME[x.name] || x.name;
         const det = gone ? "Its projects are not in the list." : plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " (is )?", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
-        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone ? "." : ":"}</b> <span class="h-d">${esc(det)}</span>`; t.title = x.detail; l.append(t);
+        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone ? "." : ":"}${x.slow ? " slow to answer." : ""}</b> <span class="h-d">${esc(x.slow ? det.replace(/^slow to answer\. /, "") : det)}</span>`; t.title = x.detail; l.append(t);
         if (x.fix && x.ok !== true) {
           const ix = x.fix.indexOf(":"), kind = ix < 0 ? x.fix : x.fix.slice(0, ix), rest = ix < 0 ? "" : x.fix.slice(ix + 1), [a, b] = rest.split(":");
           if (kind === "folder") l.append(btn("fix", FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(rest)));
@@ -3255,19 +3256,22 @@
           else if (kind === "form" && a === "update") l.append(btn("fix", "Go to Update", "Open Update", () => menuGo("update")));
           else if (kind === "form" && a === "secrets") l.append(btn("fix", "Go to Sign-in & secrets", "Open Sign-in & secrets", () => openKeys()));
         }
-        if (x.ok === true) { ok++; okUl.append(l); } else if (x.optional) optUl.append(l); else { if (x.ok === false) bad++; else warn++; ul.append(l); }
+        if (x.slow) { slow++; l.dataset.slow = "1"; }
+        if (x.ok === true) { ok++; okUl.append(l); } else if (x.optional) optUl.append(l); else { if (x.slow) {} else if (x.ok === false) bad++; else warn++; ul.append(l); }
       }
       runtimeLine(r.runtime);
-      const n = bad + warn, tone = bad ? "h-sum-bad" : warn ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
-      $("health-sum").textContent = !n ? "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.querySelector(".fix")) ? (n === 1 ? " Its fix is next to it." : " Each has its fix next to it.") : "");
+      const n = bad + warn, tone = bad ? "h-sum-bad" : warn || slow ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
+      const late = !slow ? "" : `${slow === 1 ? "1 program is" : `${slow} programs are`} slow to answer. Nothing to install: choose Check again in a moment.`; // every slow row counts here, an optional one too, and none as "does not work"
+      $("health-again").hidden = !slow;
+      $("health-sum").textContent = !n ? late || "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " Its fix is next to it." : " Each has its fix next to it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
-      $("nav-health").textContent = !n ? "everything works" : `${n} need${n > 1 ? "" : "s"} a look`;
+      $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "everything works";
       $("nav-health").className = tone; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
     finally { if (gen === healthGen) $("health-recheck").disabled = false; } // D100: no second run while one runs
   }
-  $("health-recheck").onclick = () => loadHealth();
+  $("health-recheck").onclick = $("health-again-go").onclick = () => loadHealth();
   // a task (a fixed command run as a visible session): a focused modal says what it does; the command only under "Show details"
   async function confirmTask(id) {
     if (!tasks.length) await loadTasks();

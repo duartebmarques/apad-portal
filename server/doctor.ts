@@ -3,10 +3,10 @@
 // Never prints a secret in full (at most a token's last 4 characters, when it has 12 or more; no key, no account e-mail).
 import { existsSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
-import { canWriteIn, NO_PERMISSIONS_FS, privacyReport, pythonArgv, WIN as WINOS } from "./os";
+import { canWriteIn, NO_PERMISSIONS_FS, privacyReport, pythonCandidates, run as runProgram, WIN as WINOS } from "./os";
 import { APAD_DIR, loadConfig, resolvePath } from "./config";
 import { kind, where } from "./layout";
-import { PY_MIN_TEXT, pythonAutoMarker, pythonVersion } from "./python";
+import { PY_MIN_TEXT, pythonAutoMarker, versionIn } from "./python";
 import { playbookDir, playbookMissingMsg } from "./playbook";
 import { featuresLine, probeClaude } from "./claude";
 import { childEnv } from "./sessions";
@@ -44,19 +44,18 @@ const JSON_OUT = args.includes("--json");
 // D123 test switch (test runs only): the health program crashes, as a defect of its own would
 if (testSwitch("APAD_TEST_FAULT") === "health") (function healthTestFault() { throw new TypeError("test fault switch: the health check crashed"); })();
 // `optional`: works without it, so it is no fault: grey in the page, never counted
-const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string; optional?: boolean }[] = [];
+// `slow`: it is there but gave no answer in time (D115): the page counts it apart from what does not work
+const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string; optional?: boolean; slow?: boolean }[] = [];
 const line = (ok: boolean | "warn", name: string, detail: string, fix?: string, optional = false) => {
   if (ok === false) problems++;
   results.push({ ok, name, detail, ...(fix ? { fix } : {}), ...(optional && ok === "warn" ? { optional } : {}) });
   if (!JSON_OUT) console.log(`${ok === true ? "ok  " : ok === "warn" ? "warn" : "FAIL"} ${name.padEnd(10)} ${detail}`);
 };
-const run = (argv: string[], env?: Record<string, string>) => {
-  try {
-    // a check that hangs must not hang the health list: 6 s, then a plain line
-    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, timeout: limit(6000), windowsHide: true } as any);
-    return { ok: r.exitCode === 0, out: r.stdout.toString().trim(), err: r.exitCode === null || (r as any).signalCode ? `${argv[0].split("/").pop()} did not answer within 6 seconds` : r.stderr.toString().trim() };
-  } catch { return { ok: false, out: "", err: "not found" }; }
-};
+// a program that hangs must not hang the health list: 6 s each, asked side by side (the whole check has 20 s, D115)
+const slow = (name: string, detail = SLOW, optional = false) => { line("warn", name, detail, undefined, optional); results[results.length - 1].slow = true; };
+const run = async (argv: string[]) => { const r = await runProgram(argv, { env: process.env, timeout: limit(6000), quiet: true }); return { ok: r.code === 0, out: r.out.trim(), said: r.out + r.err, late: r.killed }; };
+// D115: a program that is there and gives no answer in time is slow, never missing: a warning without a button
+const SLOW = "slow to answer. It is installed; nothing to install.";
 const which = (c: string) => Bun.which(c);
 
 { // D136: the version with its date and commit, which the rest of the page leaves out (a development folder has none)
@@ -73,10 +72,13 @@ line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runt
   if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude", true);
 }
 // Claude Code (R12): found? runs? which options? signed in? — no model tokens spent
+const git = which("git"), gh = which("gh"), pythons = pythonCandidates();
+const asked = { git: git && run([git, "--version"]), gh: gh && run([gh, "auth", "status"]), python: Promise.all(pythons.map((a) => run([...a, "--version"]))) };
 const pr = await probeClaude(cfg, childEnv(cfg));
 const home = (x: string) => x.replace(process.env.HOME ?? "\0", "~");
 if (pr.state === "missing") line(false, "claude", pr.detail, pr.candidates.length ? `claude-use:${pr.candidates[0]}` : "task:install-claude");
-else if (pr.state === "not-runnable" || pr.state === "hangs" || pr.state === "error") line(false, "claude", `${pr.detail} (${home(pr.path ?? "")})`, "task:install-claude");
+else if (pr.state === "hangs") { slow("claude", `slow to answer. It is installed (${home(pr.path ?? "")}); nothing to install.`); problems++; } // no session is sure to start: never "ready"
+else if (pr.state === "not-runnable" || pr.state === "error") line(false, "claude", `${pr.detail} (${home(pr.path ?? "")})`, "task:install-claude");
 else {
   line(pr.state === "ok" ? true : "warn", "claude", `${pr.state === "ok" ? `Claude Code ${pr.version}` : pr.detail} (${home(pr.path!)})`, pr.state === "ok" ? undefined : "helper-settings");
   if (pr.reduced.length) line("warn", "features", featuresLine(pr, cfg.command), pr.rejected.length ? "helper-settings" : "task:install-claude");
@@ -95,27 +97,31 @@ if (pr.configDirIssue) line(false, "login dir", pr.configDirIssue, existsSync(cf
 // R14: Claude HUD (status bar with your usage) — file reads only; the fix opens its own dialog in the portal
 { const hp = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: W.state, claudeUsable: ["ok", "rejects-flags"].includes(pr.state) });
   if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" ? undefined : "hud", true); }
-const git = which("git");
+const gitSaid = await asked.git, pb = playbookDir(), pbOk = existsSync(join(pb, "bin", "new-project"));
+// the name and e-mail git holds, null = not asked. One program, one row: a git late with either answer is slow, and nothing is said about the names
+const identity = async (dir: string) => { if (!gitSaid || gitSaid.late || !existsSync(join(dir, ".git"))) return null; const r = await Promise.all(["user.email", "user.name"].map((k) => run([git!, "-C", dir, "config", "--get", k]))); return { id: r.every((x) => x.out), late: r.some((x) => x.late) }; };
+const [pbId, apadId] = await Promise.all([pbOk ? identity(pb) : null, identity(APAD_DIR)]), gitLate = gitSaid?.late || pbId?.late || apadId?.late;
 // R11: git is optional — without it new projects are plain folders and there is no project status
-line(git ? true : "warn", "git", git ? run(["git", "--version"]).out : `not installed: new projects become plain folders without version history, and there is no project status${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined, true);
-const gh = which("gh");
-if (!gh) line("warn", "gh", "not installed: needed for private copies of your projects, private notes and publishing on GitHub", WINOS ? "task:install-gh" : undefined, true);
-else { const ghOk = run(["gh", "auth", "status"]).ok; line(ghOk ? true : "warn", "gh", ghOk ? "signed in" : "not signed in: needed for private copies of your projects, private notes and publishing on GitHub", ghOk ? undefined : "task:gh-login", true); }
+if (gitLate) slow("git", SLOW, true);
+else line(git ? true : "warn", "git", gitSaid ? gitSaid.out : `not installed: new projects become plain folders without version history, and there is no project status${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined, true);
+const ghSaid = await asked.gh;
+if (!ghSaid) line("warn", "gh", "not installed: needed for private copies of your projects, private notes and publishing on GitHub", WINOS ? "task:install-gh" : undefined, true);
+else if (ghSaid.late) slow("gh", SLOW, true);
+else { const ghOk = ghSaid.ok; line(ghOk ? true : "warn", "gh", ghOk ? "signed in" : "not signed in: needed for private copies of your projects, private notes and publishing on GitHub", ghOk ? undefined : "task:gh-login", true); }
 // D105: the playbook's tools are Python scripts that sessions run all the time — no longer optional
-{ const py = pythonArgv(), canInstall = WINOS || process.platform === "linux", tried = existsSync(pythonAutoMarker(stateDir));
-  line(py ? true : "warn", "python", py ? `Python ${pythonVersion(py)}` : `not installed: the playbook's tools that sessions run need Python ${PY_MIN_TEXT} or newer.${!canInstall ? " Install it with your system's own installer." : tried ? " APAD's own install did not finish; Install Python tries again." : " APAD installs it by itself when this computer is online; Install Python does it now."}`, !py && canInstall ? "task:install-python" : undefined); }
-const pb = playbookDir();
-const pbOk = existsSync(join(pb, "bin", "new-project"));
+{ const said = await asked.python, py = said.map((r) => (r.ok ? versionIn(r.said) : null)).find(Boolean), canInstall = WINOS || process.platform === "linux", tried = existsSync(pythonAutoMarker(stateDir));
+  if (!py && said.some((r) => r.late)) slow("python");
+  else line(py ? true : "warn", "python", py ? `Python ${py}` : `not installed: the playbook's tools that sessions run need Python ${PY_MIN_TEXT} or newer.${!canInstall ? " Install it with your system's own installer." : tried ? " APAD's own install did not finish; Install Python tries again." : " APAD installs it by itself when this computer is online; Install Python does it now."}`, !py && canInstall ? "task:install-python" : undefined); }
 // a copy without its history works for reading, but is not "all good": said as a warning with its way out (UX-02)
 if (pbOk && !existsSync(join(pb, ".git"))) line("warn", "playbook", "read-only: this copy came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared. Update APAD, or copy a whole APAD folder that has the full playbook", "form:update");
 else line(pbOk, "playbook", pbOk ? "in place" : playbookMissingMsg(), pbOk ? undefined : existsSync(join(APAD_DIR, ".git")) ? "task:playbook-fetch" : undefined);
-if (pbOk && git && existsSync(join(pb, ".git"))) {
+if (pbId && !gitLate) {
   // commits to the playbook (projects distilling lessons, the sync session) need an identity
-  const id = run(["git", "-C", pb, "config", "--get", "user.email"]).out && run(["git", "-C", pb, "config", "--get", "user.name"]).out;
+  const { id } = pbId;
   line(id ? true : "warn", "git id", id ? "set for saving playbook lessons" : "no name and e-mail for saving playbook lessons yet: lessons, and the updates of projects' rules files, cannot be saved", id ? undefined : "form:git-identity:playbook");
 }
-if (git && existsSync(join(APAD_DIR, ".git"))) { // APAD's own commits (recording the playbook version)
-  const id = run(["git", "-C", APAD_DIR, "config", "--get", "user.email"]).out && run(["git", "-C", APAD_DIR, "config", "--get", "user.name"]).out;
+if (apadId && !gitLate) { // APAD's own commits (recording the playbook version)
+  const { id } = apadId;
   line(id ? true : "warn", "git id", id ? "set for saving changes to APAD itself" : "no name and e-mail for saving changes to APAD itself (developers only)", id ? undefined : "form:git-identity:apad", true);
 }
 // QG-17: offer the guided helper only when it can run (a working Claude Code); else the Settings form
@@ -143,5 +149,6 @@ else { line(false, "state", "APAD cannot save your settings and sessions: its pr
   }
 }
 if (JSON_OUT) { console.log(JSON.stringify({ problems, results, runtime: runtimeReport })); process.exit(0); }
-console.log(problems ? `doctor: ${problems} problem(s) — fix the FAIL lines above (or use Health in the portal's APAD menu)` : "doctor: OK — ready");
+const failed = results.some((r) => r.ok === false), stuck = pr.state === "hangs" ? "Claude Code is slow to answer" : "";
+console.log(problems ? `doctor: ${problems} problem(s) — ${[stuck, failed && "fix the FAIL lines above (or use Health in the portal's APAD menu)"].filter(Boolean).join("; ")}` : "doctor: OK — ready");
 process.exit(problems ? 1 : 0);
