@@ -235,7 +235,7 @@ try {
     /** the server with what lies behind a staged state: its folders, stops, last results; never the texts */
     const serverOf = (st: any) => {
       const projects: any[] = st.projects, q: any = new NotesPortal({ apad: base, store: join(base, "staged"), token: () => TOKEN, gh: null, projects: () => projects.map((p) => ({ path: p.project, name: p.name })), resolve: (x) => projects.map((p) => ({ path: p.project, name: p.name })).find((p) => p.path === x) ?? null, deviceName: () => st.suggest, exclusive: (f) => f(), push: () => {}, available: st.available });
-      const repo = st.repo?.name ?? null; q.s = { v: 1, on: st.on, want: false, declined: false, every: st.every, name: "", account: st.on ? st.account : null, repo: st.on ? repo : null, last: st.last, projects: {}, results: {} }; q.seenAccount = st.account; q.seenRepo = repo; q.signin = st.signin; q.lookedAt = Date.now(); q.trouble = st.trouble ? { kind: st.trouble.kind, text: RAW[st.trouble.kind] ?? "" } : null;
+      const repo = st.repo?.name ?? null; q.s = { v: 1, on: st.on, want: st.want, declined: false, every: st.every, name: "", account: st.on ? st.account : null, repo: st.on ? repo : null, last: st.last, projects: {}, results: {} }; q.seenAccount = st.account; q.seenRepo = repo; q.signin = st.signin; q.wantWhy = st.why ? { text: st.why, offline: false } : null; q.lookedAt = Date.now(); q.trouble = st.trouble ? { kind: st.trouble.kind, text: RAW[st.trouble.kind] ?? "" } : null;
       if (!st.on && projects.length) q.s.repo = repo;
       q.main = { devices: st.devices.map((d: any) => ({ id: d.id === DESK ? me : d.id, name: d.name, system: d.system, seen: d.seen, was: [] })), projects: {}, others: {} };
       for (const p of projects) {

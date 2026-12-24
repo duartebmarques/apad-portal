@@ -713,18 +713,22 @@
       if (fail) fail(e.message); else actionTopnote(esc(e.message), []); return false;
     }
   }
-  /** A later yes: the card as a dialog, for these parts; true = said and kept. Guardrails alone need no words: nothing leaves the computer. */
-  async function safeLater(parts) {
-    if (!parts.some((p) => p !== "gate")) return safeAnswer("yes", parts);
-    let more; try { const r = await api("/api/safety"); more = r.more; info.safety = r.safety; } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); return false; }
+  /** A later yes: the card as a dialog, for these parts; true = said and kept. Guardrails alone need no words: nothing leaves the computer.
+   *  `fail`: says why the card cannot come, on the page that asked. */
+  async function safeLater(parts, fail) {
+    if (!parts.some((p) => p !== "gate")) return safeAnswer("yes", parts, "", fail);
+    let more; try { const r = await api("/api/safety"); more = r.more; info.safety = r.safety; } catch (e) { if (e.message !== "unauthorized") { if (fail) fail(artWhy(e)); else actionTopnote(esc(artWhy(e)), []); } return false; }
     return new Promise((done) => {
-      const d = $("safe"), draw = () => { $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
+      let account = ""; // the one the text names: the yes is for that one, whatever this page learned meanwhile
+      const d = $("safe"), draw = () => { account = info.safety.login; $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
       const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
       $("safe-err").textContent = ""; draw(); d.onclose = () => end(false); $("safe-no").onclick = () => end(false);
-      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, info.safety.login, (why) => { $("safe-err").textContent = why; draw(); }); $("safe-yes").disabled = false; if (ok) end(true); };
+      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, account, (why) => { $("safe-err").textContent = why; draw(); }); $("safe-yes").disabled = false; if (ok) end(true); };
       d.showModal(); $("safe-yes").focus();
     });
   }
+  let safeWhy = ""; // why the last answer on the start page's card was not taken: said on the card, which is drawn again as things are now
+  async function safeCard(answer, parts, account) { safeWhy = ""; return safeAnswer(answer, parts, account, (why) => { safeWhy = why; setInfo(info); }); }
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
     const r = info.safety && info.safety.result; if (!r) return null;
@@ -750,14 +754,14 @@
     if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); box.append(l); }
     for (const [p, name, help] of SAFE_UI) {
       const x = s.parts[p], row = setRow(`safe-${p}`, name, help, "yes", safeOn(p), async (want) => {
-        let why = ""; const ok = want ? await safeLater([p]) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
+        let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
         safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; return said.textContent;
       });
       if (p === "gate" && x.some && !x.on) { const m = document.createElement("small"); m.append("On only in the projects made with APAD. ", btn("banner-act quiet", "Turn off there too", "Guardrails: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
       if (p === "notes") { const m = document.createElement("small"); m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
     }
-    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn("primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", async () => { await safeLater(off); safeDrawn = ""; renderSafety(); })); box.append(r); }
+    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn("primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", async () => { let why = ""; await safeLater(off, (m) => { why = m; }); safeDrawn = ""; renderSafety(); if (why) { const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); } })); box.append(r); }
     if (had && had.startsWith("safe-") && $(had)) $(had).focus();
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
@@ -1521,7 +1525,7 @@
       topnote(...safeResult());
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       const parts = safeAsk(), account = info.safety.login;
-      topnote(`<b>Keep my work safe?</b> ${safeText(parts)}`, [{ label: "Yes, keep it safe", run: () => safeAnswer("yes", parts, account) }, { label: "No thanks", quiet: true, run: async () => { if (await safeAnswer("no", parts)) actionTopnote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>.", []); } }]);
+      topnote(`<b>Keep my work safe?</b> ${safeWhy ? `<span class="safe-why" role="alert">${esc(safeWhy)}</span> ` : ""}${safeText(parts)}`, [{ label: "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, { label: "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>.", []); } }]);
     } else topnote("");
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
@@ -2661,7 +2665,7 @@
   }
   $("art-retry").onclick = () => loadArtifacts();
   $("art-signin").onclick = goGitHub;
-  $("art-on").onclick = async () => { if (await safeLater(["pages"])) loadArtifacts(); };
+  $("art-on").onclick = async () => { if (await safeLater(["pages"], (why) => { $("art-msg").textContent = why; $("art-msg").className = "err"; })) loadArtifacts(); };
 
   // ---- Private notes (D101): the notes of each project, the same on all the user's devices. The server builds one state
   // object (GET /api/notes, and `notes` messages); this page draws it and keeps only what is open. Project, note and
@@ -2670,7 +2674,7 @@
   let notes = null, nSeq = 0, nLost = false; // nLost: the page could not be loaded, so nothing of an earlier state is shown
   // open: the open row · list, devices: the folded parts that are open · left: the open lines of files not sent
   // err: { k, text } beside the control it came from · busy: the control at work · clash: { id, name, free } the name asked for is that other device's, `free` is one no device has
-  const N_CLOSED = () => ({ view: "main", open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Set(), every: null });
+  const N_CLOSED = () => ({ open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Set(), every: null });
   const nUi = { ...N_CLOSED(), busy: null };
   const nReset = () => { Object.assign(nUi, N_CLOSED()); $("notes-say").textContent = ""; nDraw(); };
   const nEl = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((x) => x !== null && x !== undefined && x !== "")); return e; };
@@ -2705,7 +2709,7 @@
     try {
       const r = await api(nav ? "/api/notes?nav=1" : "/api/notes"); if (nav && menuPage === "notes") return;
       if (seq !== nSeq) return;
-      if (nav && !r.on) { nFound(); notes = null; $("nav-notes-go").hidden = !r.available; $("nav-notes").textContent = "off"; $("nav-notes").className = ""; } else nSet(r);
+      if (nav && !r.on) { nFound(); notes = null; $("nav-notes-go").hidden = !r.available; $("nav-notes").textContent = nIdle(r); $("nav-notes").className = ""; } else nSet(r);
     } catch (e) {
       if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq) return;
       if (e.status === 404) { nFound(); notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
@@ -2719,8 +2723,9 @@
     if (!s || !Array.isArray(s.projects)) return;
     if (!nFound() && JSON.stringify(s) === JSON.stringify(notes)) return;
     const was = notes; notes = s;
-    const t = s.trouble && s.trouble.text, onPage = menuPage === "notes" && $("menu").open;
-    if (onPage && t && !(was && was.trouble && was.trouble.text === t)) nSay(t);
+    const t = (s.trouble && s.trouble.text) || s.why, onPage = menuPage === "notes" && $("menu").open;
+    if (onPage && t && !(was && ((was.trouble && was.trouble.text) || was.why) === t)) nSay(t);
+    if (onPage && was && was.want && s.on && !t) nSay("Private notes are on.");
     if ((was && was.trouble && was.trouble.account) !== (s.trouble && s.trouble.account)) nUi.clash = nUi.name = null; // the question it belonged to is gone
     nDraw();
   }
@@ -2737,6 +2742,8 @@
     if (failed) await failed(bad); else nDraw(k);
   }
 
+  /** the menu's word while they are not on: off, or a yes that waits (D138) */
+  const nIdle = (n) => (!n.want ? "off" : n.signin === "none" ? "needs your GitHub sign-in" : n.why ? "needs you" : "starting");
   const N_STOPPED = "stopped for now", nHalted = () => !!notes.trouble && notes.trouble.kind !== "offline"; // a trouble that stops everything
   function nNav() {
     const on = !!(notes && notes.available), s = $("nav-notes");
@@ -2744,7 +2751,7 @@
     $("nav-notes-go").hidden = !on;
     if (!on) return;
     const t = notes.on && notes.trouble;
-    s.textContent = !notes.on ? "off" : !t ? "on" : t.kind === "offline" ? "waiting for GitHub" : N_STOPPED;
+    s.textContent = !notes.on ? nIdle(notes) : !t ? "on" : t.kind === "offline" ? "waiting for GitHub" : N_STOPPED;
     s.className = !t ? "" : t.kind === "offline" ? "notes-warn" : "notes-bad";
   }
   /** Draws the page; `focus` = the control to go to, else the focus stays where it was. */
@@ -2789,19 +2796,17 @@
   }
   const nName = (k, account) => [nErr("clash"), nUi.clash && nUi.clash.free ? nEl("p", "", `This computer will be called ${nUi.clash.free}. You can change that.`) : null, nNameField("name", nMyName(), (v) => { nUi.name = v; }, () => nTurnOn(k, account)), nErr("name")];
   const nSame = (k, account) => (nUi.clash && nUi.clash.id ? nBtn("It is the same computer, set up again", { k: "same", post: true }, () => nTurnOn(k, account, nUi.clash)) : null);
+  /** Off: turning on is the one card of "Keep my work safe", for the notes alone (D138); a yes that waits says for what. */
   function nOff() {
     const lead = nTop(nEl("p", "m-lead", N_LEAD));
-    if (notes.signin === "none") return [lead, nBox("", nEl("p", "", `To turn this on, APAD needs a GitHub sign-in, and there is none on ${nMe()}.`), nRow(nBtn("Sign in to GitHub…", { k: "signin", main: true }, goGitHub)))];
-    if (nUi.view !== "on") return [lead, nRow(nBtn("Turn on private notes", { k: "on", main: true }, () => { nUi.view = "on"; nDraw("on-top"); }))];
-    const head = nEl("h4", "", "Turn on private notes"); head.tabIndex = -1; nKey(head, "on-top");
-    const acc = notes.account, repo = notes.repo ? notes.repo.name : acc ? `${acc}/${N_REPO}` : N_REPO;
-    const stopped = notes.projects.filter((p) => p.state === "out").map((p) => p.name);
-    return [lead, head,
-      nEl("p", "", nEl("b", "", `The working notes of every project on this computer, now and later, are sent to the private GitHub repository ${repo} of ${acc ? `the account ${acc}` : "your account"}.`)),
-      nEl("p", "", "Only you and people you give access to it can read them there. Files that look like they hold a password or key are left out. Sending starts when you turn this on. You can stop any project afterwards; notes already sent stay in the repository."),
-      stopped.length ? nEl("p", "", `Still stopped, as you chose: ${nNames(stopped.slice(0, 3), stopped.length)}.`) : null,
-      ...nName("on-yes", acc), nErr("on-yes"),
-      nRow(nBtn("Turn on", { k: "on-yes", main: true, post: true, wait: "Turning on…" }, () => nTurnOn("on-yes", acc)), nSame("on-yes", acc), nBtn("Cancel", { k: "on-no" }, () => { nReset(); nDraw("on"); }))];
+    if (!notes.want) return [lead, nErr("on"), nRow(nBtn("Turn on private notes…", { k: "on", main: true }, async () => {
+      nUi.err = null; await safeLater(["notes"], (why) => { nUi.err = { k: "on", text: why }; }); nDraw("on"); }))];
+    if (notes.signin === "none") { const w = info.githubWaits && info.githubWaits.now;
+      return [lead, nBox("", nEl("p", "", "Your yes is kept. Private notes start by themselves once APAD has your GitHub sign-in."), nRow(nBtn(w ? `Use ${w}…` : "Sign in to GitHub…", { k: "signin", main: true }, () => goGitHub())))]; }
+    if (!notes.why) return [lead, nEl("p", "", "Your yes is kept. APAD is turning private notes on.")];
+    return [lead, nBox("art-bad", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", "Your yes is kept, and APAD tries again by itself."), nErr("want"), nRow(nBtn("Try again", { k: "want", main: true, post: true, wait: "Trying…" }, async () => {
+      nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], info.safety ? info.safety.login : "", () => { no = true; }); nUi.busy = null; nDraw("want");
+      if (no) { await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); } })))]; // not taken, for example as the account is another one now: the card says where the notes would go
   }
 
   // ---- on: one line that says how it stands, and the projects in a folded list ----

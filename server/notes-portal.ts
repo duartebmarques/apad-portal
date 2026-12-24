@@ -35,7 +35,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
-export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
+export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
 const ownerOf = (repo: string) => repo.split("/")[0];
@@ -183,7 +183,7 @@ export class NotesPortal {
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
         sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
-    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
+    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: !!this.round_, last: this.s.last,
       trouble: this.trouble && this.s.on ? troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
   }
@@ -333,7 +333,7 @@ export class NotesPortal {
   want() {
     if (!this.available || this.s.on) return; const was = { ...this.s };
     Object.assign(this.s, { want: true, declined: false }); try { this.save(); } catch (e) { this.s = was; throw e; }
-    this.wantNext = 0; this.changed(); void this.begin();
+    this.wantNext = 0; if (!this.wanting) this.wantWhy = null; this.changed(); void this.begin();
   }
   /** "No thanks", where nothing was ever answered. */
   decline() { if (this.asked().answered) return; this.s.declined = true; try { this.save(); } catch (e) { this.s.declined = false; throw e; } }

@@ -891,5 +891,6 @@ dialog#rules::backdrop { background: #0008; }
   body:not(.usage-open) #u-account .u-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; } body:not(.usage-open) #u-account .m-bar { width: 56px; }
 }
 /* D138: one yes for all that keeps the user's work safe: its card on the start page and as a dialog */
+.safe-why { color: var(--bad); }
 .safe-list { margin: 6px 0; padding-left: 20px; text-align: left; white-space: normal; } .safe-list li { margin: 3px 0; }
 #safe { max-width: 560px; } #safe .link-btn { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
