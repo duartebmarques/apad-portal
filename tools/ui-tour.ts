@@ -430,11 +430,15 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   // the other dialogs
   const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('data-tools')).click(); 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
   // D131: the list of sessions with one of each state, as their hooks would have said it, and the offer of notifications
-  { const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what); }, all = (await s.api("/api/sessions")).sessions as any[], live = all.find((x) => x.running), at = Date.now(), row = (id: string, label: string, turn: unknown) => ({ ...live, id, label, turn, startedAt: new Date(at - 600_000).toISOString() });
-    if (live) await shoot(p, "session-states", "the sidebar with one session of each state: a question, a permission, finished, working; beside Sessions the offer to be notified", async (q) => {
+  { const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what); }, all = (await s.api("/api/sessions")).sessions as any[], live = all.find((x) => x.running), at = Date.now(), row = (id: string, name: string, label: string, turn: unknown) => ({ ...live, id, name, label, turn, startedAt: new Date(at - 600_000).toISOString() });
+    if (live) await shoot(p, "session-states", "the sidebar with one session of each state: a question, a permission, finished, working; two with names of their own, two without; beside Sessions the offer to be notified", async (q) => {
       await q.ev(closeAll); await q.ev(`Object.defineProperty(window,'Notification',{configurable:true,value:class{static permission='default'}}); 1`);
-      await q.ev(fake({ "/api/sessions": { sessions: [row("turn-1", "sign-up page", { s: "ask", at, what: "question" }), row("turn-2", "release notes", { s: "ask", at, what: "permission" }), row("turn-3", "data import", { s: "done", at, what: null }), row("turn-4", "fix the tests", { s: "work", at, what: null })] } }));
+      const us = await s.api("/api/usage"), nums = (ctxPct: number, costUsd: number) => ({ ...us.sessions[live.id], ctxPct, costUsd });
+      await q.ev(fake({ "/api/usage": { ...us, sessions: { ...us.sessions, "turn-1": nums(23, 1.84), "turn-2": nums(61, 12.3), "turn-3": nums(8, 0.42), "turn-4": nums(35, 3.07) } }, "/api/sessions": { sessions: [row("turn-1", "garden-planner", "sign-up page", { s: "ask", at, what: "question" }), row("turn-2", "recipes", "", { s: "ask", at, what: "permission" }), row("turn-3", "garden-planner", "", { s: "done", at, what: null }), row("turn-4", "recipes", "fix the tests", { s: "work", at, what: null })] } }));
       await q.ev(`document.getElementById('refresh').click(); document.body.classList.toggle('rail-open',innerWidth<720); 1`); need(await q.waitFor(`/has a question for you/.test(document.getElementById('sessions').textContent)`, 5000), "the session states are not shown"); await still(q);
+      const rows = await q.ev(`[...document.querySelectorAll('#sessions li.sess')].map((l)=>l.querySelector('.nm').textContent+'/'+(l.querySelector('.own')?.textContent??'')+'/'+(l.querySelector('.mini')?.textContent??'')).join(', ')+' '+[...document.querySelectorAll('#rail-tools button')].map((x)=>x.id).join()`);
+      need(await q.ev(`new Set([...document.querySelectorAll('#sessions .bit')].map((x)=>Math.round(x.getBoundingClientRect().height))).size===1`), "a state, a time or the numbers of a session break over two lines");
+      need(rows === "garden-planner/sign-up page/23% context · $1.84, recipes//61% context · $12.30, garden-planner//8% context · $0.42, recipes/fix the tests/35% context · $3.07 pb-open,apad-menu", `the sidebar's rows are not project, name and numbers, or its Tools are others: ${rows}`);
     }, "#rail-scroll");
     await p.ev(`location.reload(); 1`); await Bun.sleep(300); need(await p.waitFor(`document.body && !document.body.classList.contains('locked') && document.querySelector('#projects .item')`, 15000), "the page did not come back"); }
   await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), "#launch");
@@ -499,7 +503,7 @@ async function healthyTour() {
     writeFileSync(join(dir, `${id}.jsonl`), J({ type: "user", cwd: P(name), sessionId: id, message: { role: "user", content: label } }) + "\n");
     must(await until(async () => (await now())?.canResume), `the closed ${name} session cannot be resumed`);
   }
-  const live = (await s.api("/api/sessions", { method: "POST", body: J({ path: P("garden-planner"), label: "days until harvest", cols: 100, rows: 30 }) })).session;
+  const live = (await s.api("/api/sessions", { method: "POST", body: J({ path: P("garden-planner"), label: "harvest date", cols: 100, rows: 30 }) })).session;
   // Remote Control connected, in Claude Code's own list, under the id the session was started with
   must(await until(async () => { const x = (await list()).find((y) => y.id === live.id); if (x?.claudeSessionId) writeFileSync(join(hCfgDir, "sessions", "4242.json"), J({ pid: 4242, sessionId: x.claudeSessionId, bridgeSessionId: "session_01Healthy" })); return x?.rc?.link; }, 0, 500), "Remote Control is not connected");
   // Health: the server's own answer; only the rows about the computer the tour runs on may differ, and they are shown as fine

@@ -13,8 +13,10 @@ APAD is easier to read and quicker to act on: the start page shows which session
 ### Changed
 - **Settings are short.** Each has a few words and one line of help. Switches and choices are saved as you change them; only texts have a Save button.
 - **Health marks only what does not work.** What is optional is grey and no longer counts.
-- **On a phone** the bar at the top is higher and shows the session's name, and the usage takes one line; tap it for the rest.
-- Sessions on the left show name, project and state. Ended ones are folded into one line. A project names its branch only when it is not the main one.
+- **On a phone** the bar at the top is higher and shows the project and the session's name, and the usage takes one line; tap it for the rest.
+- **Sessions on the left** all read the same way: the project in bold, the session's own name beside it, and below them what it is doing, the time, the context used and the cost. Ended ones are folded into one line.
+- **Settings has one place**: APAD menu → Settings. The second entry for it on the left is gone.
+- A project names its branch only when it is not the main one.
 - *Restart APAD* and *Stop APAD* always stay in view in the APAD menu.
 - Plainer words: "this computer", "password for this page", "APAD is not answering". The list you see before the first session says what it is about, for example "Sign in again".
 - **On an Android phone, *Stop Android's questions* is gone.** With it on, the phone could be refused on APAD's page, and APAD had no safe way to prevent that. Where it was on, this version turns it off by itself. Android then asks about each program that opens a port, as before. If the phone is refused on APAD's page, open the Terminal app's settings, then Security, Port control, and switch on APAD's port (7717).

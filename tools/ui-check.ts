@@ -224,7 +224,7 @@ try {
   await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
   check("layout (D72): Projects header on one line, no horizontal overflow on desktop and phone, every meter on screen; home panel lists sessions and projects",
     dL.oneLine && dL.h < 26 && dL.docW <= dL.vw && dL.uOver <= 0 && !dL.meterOut && pL.docW <= pL.vw && pL.uOver <= 0 && !pL.meterOut && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
-  // D81: the sidebar's Tools (Playbook, Settings, APAD menu) stay on screen however long the lists above them and however
+  // D81: the sidebar's Tools (Playbook, APAD menu) stay on screen however long the lists above them and however
   // tall the bottom bar is — on the desktop and, with the sidebar open, on a phone; the lists above scroll instead
   const toolsOn = async (pg: Page) => {
     await pg.ev(`(()=>{const sc=document.getElementById('rail-scroll');const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';sc.append(pad);
@@ -241,7 +241,7 @@ try {
   await pH.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); 0`); await Bun.sleep(400);
   const tP = await toolsOn(pH);
   await pH.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click(); 0`); await pH.viewport(1280, 800); await Bun.sleep(300);
-  check("sidebar (D81): Playbook, Settings and APAD menu stay visible and clickable above the bottom bar with long lists and a tall bar, on the desktop and on a phone; the lists scroll",
+  check("sidebar (D81): Playbook and APAD menu stay visible and clickable above the bottom bar with long lists and a tall bar, on the desktop and on a phone; the lists scroll",
     tD.hit && tD.menuBottom <= tD.footTop + 1 && tD.scrolls && tP.hit && tP.menuBottom <= tP.footTop + 1 && tP.scrolls, JSON.stringify({ tD, tP }));
   await pH.close();
 
@@ -801,7 +801,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const note = await p3.ev(`document.getElementById('topnote').innerText`);
     await shot(p3, "first-launch");
     await p3.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Skip/.test(b.textContent)).click(); 0`);
-    const skipped = await p3.waitFor(`document.getElementById('topnote').textContent.includes('Using defaults') && document.getElementById('topnote').textContent.includes('Settings helper')`, 4000);
+    const skipped = await p3.waitFor(`document.getElementById('topnote').textContent.includes('Using defaults') && document.getElementById('topnote').textContent.includes('APAD menu → Settings')`, 4000);
     check("first launch: helper opens automatically, explains the trust dialog, skip says which defaults", opened && /First launch/.test(note ?? "") && /trust/.test(note ?? "") && skipped, String(note));
     await p3.close();
   } finally { fl.kill("SIGTERM"); await Promise.race([fl.exited, Bun.sleep(6000)]); }

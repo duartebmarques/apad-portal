@@ -100,7 +100,18 @@ code { background: var(--panel); padding: 0 3px; border-radius: 3px; }
 #filter { margin: 2px 12px 6px; width: calc(100% - 24px); padding: 4px 6px; background: var(--bg); color: var(--fg);
   border: 1px solid var(--field); border-radius: 4px; font: inherit; }
 #rail li.root { color: var(--dim); font-size: 11px; padding: 6px 12px 2px; text-transform: none; }
-li.sess .item { line-height: 1.25; }
+/* a session's row: project and name on the whole width, below them the state and the numbers with the buttons at their right */
+#rail li.sess .item { line-height: 1.25; padding-right: 6px; }
+#rail li.sess .s-top { display: flex; align-items: center; min-width: 0; }
+#rail li.sess .dot { flex: none; }
+#rail li.sess .nm, #rail li.sess .own { overflow: hidden; text-overflow: ellipsis; }
+#rail li.sess .nm { flex: none; max-width: 100%; font-weight: 600; } #rail li.sess .nm:not(:last-child) { max-width: calc(100% - 4em); } /* only a project's name that leaves no room is cut too */
+#rail li.sess .own { flex: 0 1 auto; min-width: 0; margin-left: 6px; color: var(--fg); }
+#rail li.sess .item small { display: block; margin: 2px calc(var(--acts) * 32px - 1px) 0 calc(14px - 1em); clip-path: inset(0 0 0 1em); }
+/* each part but the first brings its dot along at its left, in a strip that is cut off: no line starts or ends with a dot */
+#rail li.sess .bit { display: inline-block; max-width: 100%; } #rail li.sess .bit:first-child { padding-left: 1em; }
+#rail li.sess .sep { display: inline-block; width: 1em; text-align: center; }
+#rail li.sess .acts { position: absolute; right: 5px; bottom: 3px; display: flex; }
 .nm { color: var(--fg); }
 .br, .tag, .live { font-size: 11px; color: var(--dim); margin-left: 5px; }
 .br.dirty { color: var(--warn); }
@@ -377,7 +388,7 @@ li.sess .item small { white-space: normal; overflow-wrap: anywhere; }
 .home-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 #home { min-width: 0; }
 /* D73: rail rows — the whole row is selected, with a bar (not colour alone); ✎ and × apart, × turns red */
-#rail li.sess { position: relative; padding-right: 5px; }
+#rail li.sess { position: relative; }
 #rail li.sess.active { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
 #rail li.sess.active .item { background: none; }
 #rail li.sess .act + .act { margin-left: 6px; }
@@ -420,6 +431,7 @@ body.offline .u-limit, body.offline .m-lim { color: var(--dim); } /* offline num
 @media (max-width: 720px), (pointer: coarse) { /* 44 px on touch sizes, wherever a finger has to hit */
   .u-upd, .u-help, .banner-act, .n-fix, #size-fit, #rail .item, #rail .act { min-height: 44px; }
   #rail .act { min-width: 44px; } #rail li.sess .act + .act { margin-left: 8px; }
+  #rail li.sess .item { display: flex; flex-direction: column; min-height: 68px; padding-top: 8px; } #rail li.sess .acts { bottom: 0; } #rail li.sess .item small { margin-right: calc(var(--acts) * 52px - 3px); }
   #rail h2 button, #clear-ended { min-height: 44px; min-width: 44px; }
 }
 .u-limit > span { display: block; }
@@ -575,7 +587,7 @@ dialog button:disabled, #menu button:disabled { opacity: 1; color: var(--dim); b
   dialog label.inline { display: flex; gap: 10px; align-items: center; min-height: 44px; }
 }
 /* ---- D81: sidebar tools, Still failing, phone usage bar ---- */
-/* the sidebar's Tools (Playbook, Settings, APAD menu) are always on screen; sessions and projects scroll above them */
+/* the sidebar's Tools (Playbook, APAD menu) are always on screen; sessions and projects scroll above them */
 #rail { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 #rail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 0; }
 #rail-tools { flex: none; border-top: 1px solid var(--line); padding: 0 0 6px; background: var(--panel); }

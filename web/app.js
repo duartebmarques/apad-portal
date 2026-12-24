@@ -538,6 +538,8 @@
   }
 
   const sessionTitle = (s) => s.label || s.name;
+  /** the project, then the session's own name when it has one: the same order in the sidebar and in the bar */
+  const fullTitle = (s, sep = " — ") => [s.name, s.label !== s.name && s.label].filter(Boolean).join(sep);
   // ---- D95-D97: the session's chips (Remote Control, git, other sessions); a tap says more, with what can be done ----
   function chip(id, show, text, cls, title, run) {
     const c = $(id); c.hidden = !show; if (!show) return;
@@ -719,7 +721,7 @@
     renderChips(); renderParallel();
     document.body.classList.toggle("has-session", !!current);
     if (!current) { $("current").textContent = "no session"; $("current").title = ""; return; }
-    $("current").textContent = sessionTitle(current) + (current.label && current.name ? " — " + current.name : "");
+    $("current").textContent = fullTitle(current);
     $("current").title = current.path;
   }
 
@@ -1031,7 +1033,7 @@
   window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
   $("tell-me").onclick = async () => {
     const ok = await tell.set(true); renderSessions();
-    topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
+    topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
   };
 
   function renderSessions() {
@@ -1051,25 +1053,24 @@
     // the ended ones are one line until it is pressed; the one on screen always has its row
     if (ended.length) more(`${endedOpen ? "▾" : "▸"} ${ended.length} ended`, endedOpen, () => { endedOpen = !endedOpen; renderSessions(); });
     for (const s of ended) if (endedOpen || isCurrent(s)) row(s);
-    // a row says the session's name, its project and its state; an ended one also when it ended
+    // every row is built the same way: the project, then the session's own name; below it the state and the numbers
     function row(s) {
       const l = li((isCurrent(s) ? "active " : "") + "sess");
-      const t = new Date(s.startedAt), e = new Date(s.endedAt || s.startedAt), today = e.toDateString() === new Date().toDateString();
-      const when = today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" });
-      const turn = turnOf(s);
-      const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : s.state === "ended" ? `${esc(s.endReason || "ended")} · ${when}` : esc(s.state)}</span>`;
-      const sub = s.label ? `${esc(s.name)} · ` : "";
-      const tip = `${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
-      const sb = btn("item", `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(sessionTitle(s))}</span><br><small>${sub}${state}</small>`, tip, () => attach(s));
-      sb.setAttribute("aria-label", `${sessionTitle(s)} — ${turn ? turn.text : s.state}`); // accessible name = label/project (QB-10)
-      l.append(sb);
-      l.append(btn("act", "&#9998;&#xFE0E;", "Rename session", async () => {
-        const label = prompt("Session label — leave empty and OK to clear it (shows the project name)", s.label || "");
+      l.dataset.sid = s.id;
+      const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
+      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
+      const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
+      sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
+      const acts = document.createElement("span"); acts.className = "acts";
+      l.append(sb, acts);
+      acts.append(btn("act", "&#9998;&#xFE0E;", "Rename session", async () => {
+        const label = prompt("Session label — leave empty and OK to clear it (then only the project's name is shown)", s.label || "");
         if (label === null) return;
         try { await api(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label }) }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
       }));
-      if (s.canResume) l.append(btn("act", "&#8635;", "Resume this conversation (claude --resume)", () => resumeSession(s)));
-      l.append(btn("act", "&times;", s.running ? "Kill session" : "Dismiss session", async () => {
+      if (s.canResume) acts.append(btn("act", "&#8635;", "Resume this conversation (claude --resume)", () => resumeSession(s)));
+      acts.append(btn("act", "&times;", s.running ? "Kill session" : "Dismiss session", async () => {
         if (s.running) {
           // kill keeps the entry (ended, final screen viewable); a second × dismisses it
           if (!(await ask(`Close the running session "${sessionTitle(s)}"? Claude Code stops in it; once it has answered, the conversation can be continued later with Resume.`, "Close the session", true))) return;
@@ -1079,7 +1080,26 @@
         try { await api(`/api/sessions/${s.id}`, { method: "DELETE" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
         if (current && current.id === s.id) clearCurrent();
       }));
+      l.style.setProperty("--acts", acts.childElementCount); // the room the second line leaves them
       ul.append(l);
+    }
+  }
+  /** a row's second line: state · time · context · cost · how it was started; it wraps between them, and context and cost stay together */
+  function rowLine(s) {
+    const e = new Date((s.state === "ended" && s.endedAt) || s.startedAt), today = e.toDateString() === new Date().toDateString();
+    const turn = turnOf(s), su = usage && usage.sessions[s.id];
+    const nums = su ? [su.ctxPct != null && `${pct(su.ctxPct)} context`, su.costUsd != null && money(su.costUsd)].filter(Boolean).join(" · ") : "";
+    const bits = [turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`,
+      today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
+    if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
+    if (s.mode && s.mode !== "new") bits.push(s.mode === "pick" ? "resume picker" : esc(s.mode));
+    return bits.map((x, i) => `<span class="bit">${i ? `<span class="sep"> · </span>` : ""}${x}</span>`).join("");
+  }
+  /** new numbers change the rows in place: a row made anew would lose the focus and a press under way */
+  function rowNumbers() {
+    for (const l of $("sessions").querySelectorAll("li.sess")) {
+      const s = lastSessions.find((x) => x.id === l.dataset.sid), el = l.querySelector("small"), html = s && rowLine(s);
+      if (s && el._html !== html) { el.innerHTML = html; el._html = html; }
     }
   }
   let sessionsExpanded = false, endedOpen = false;
@@ -1279,7 +1299,6 @@
     try { fit.fit(); const r = await api("/api/helper", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
     catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   }
-  $("settings-helper").onclick = () => openMenu("settings");
   $("settings-ai").onclick = () => { $("menu").close(); openHelper(); };
   // E2E-07: a note asked for by the user's own action (a task's next step) outranks older pending notices until answered
   let actionNote = null;
@@ -1413,7 +1432,7 @@
       topnote("First launch: the Settings helper sets up your settings with you. Claude Code first asks whether you trust the folder it works in (its own folder inside your PERSONAL folder) — choose <b>Yes, I trust this folder</b> to continue (it is Claude's own safety check).", [{ label: "Skip — keep defaults", quiet: true, run: async () => {
         try { await api("/api/setup/skip", { method: "POST" }); } catch {}
         // what "defaults" means, and where to change it later
-        topnote("Using defaults: projects from ~/Projects, this computer only (127.0.0.1), your existing Claude login (no API key). Change any of it later with <b>Settings helper</b> in the rail.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
+        topnote("Using defaults: projects from ~/Projects, this computer only (127.0.0.1), your existing Claude login (no API key). Change any of it later in <b>APAD menu → Settings</b>.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
       } }]);
       const live = lastSessions.find((s) => s.mode === "helper" && s.running);
       if (!autoHelperTried) { autoHelperTried = true; if (live) attach(live); else openHelper(); }
@@ -1429,7 +1448,7 @@
       const n = info.backupOffer, say = (on) => async () => { try { await api("/api/backup/on", { method: "POST", body: JSON.stringify({ on }) }); info.backupOffer = 0; setInfo(info); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
       topnote(`${n === 1 ? "1 project exists" : `${n} projects exist`} only on this computer. APAD can keep a private copy of ${n === 1 ? "it" : "each"} in your GitHub account and keep it current by itself.`, [{ label: "Keep them safe", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
     } else if (info.gateOffer) { // D134, once: the guardrails for the projects that were there before
-      const n = info.gateOffer, say = (on) => async () => { try { await api("/api/gate/all", { method: "POST", body: JSON.stringify({ on }) }); info.gateOffer = 0; setInfo(info); actionTopnote(on ? "Done: APAD switches the guardrails on in these projects now." : "Fine, these projects stay as they are. You can switch it on later in Settings.", []); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
+      const n = info.gateOffer, say = (on) => async () => { try { await api("/api/gate/all", { method: "POST", body: JSON.stringify({ on }) }); info.gateOffer = 0; setInfo(info); actionTopnote(on ? "Done: APAD switches the guardrails on in these projects now." : "Fine, these projects stay as they are. You can switch it on later in APAD menu → Settings.", []); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
       topnote(`APAD can guard ${n === 1 ? "1 project" : `${n} projects`} you already have: no keys or passwords get into ${n === 1 ? "its" : "their"} history, and the main branch takes only code that passed the project's self-test. New projects have this already.${info.gateOwn ? ` ${info.gateOwn === 1 ? "One project with checks of its own stays as it is." : `${info.gateOwn} projects with checks of their own stay as they are.`}` : ""}`, [{ label: "Turn it on", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
     } else topnote("");
   }
@@ -3492,7 +3511,7 @@
   // the footer's height (key bar + usage) for what sits above it on a phone: the sidebar ends where the footer starts
   { const fh = () => document.documentElement.style.setProperty("--foot-h", ($("usage").offsetHeight + $("keys").offsetHeight) + "px");
     if (window.ResizeObserver) { const ro = new ResizeObserver(fh); ro.observe($("usage")); ro.observe($("keys")); } fh(); }
-  function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); }
+  function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); rowNumbers(); }
 
   // ---- D111 done sound: a session's Claude Code finished its turn (its Stop hook, pushed as "done") → a short
   // fanfare, C5 E5 G5 C6, made here (no sound file). Browsers let a page play sound only after the user has
