@@ -48,21 +48,22 @@ function login(s,   n, i, at, part, user, pass, host) { # an address with a pass
   }
   return 0
 }
-function real(v, quoted,   low) { # a value that looks like a password: 8 or more characters with letters and digits, but
+function real(v, quoted, signs,   low) { # a value that looks like a password: 8 or more characters with letters and digits, but
   low = tolower(v)
-  if (length(v) < 8 || v !~ /[A-Za-z]/ || v !~ /[0-9]/ || v ~ /[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*\/.]/) return 0 # code, a rule for a form, a path
-  if (low ~ /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^(test|demo|pass|secret)[a-z]*[^a-z]*$/) return 0 # a placeholder
+  if (length(v) < 8 || v !~ /[A-Za-z]/ || v !~ /[0-9]/ || (signs && length(v) >= 32 ? v ~ /[ \t\\]|:\/\/|[$#]\{|\{\{|^</ : v ~ /[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*\/.]/)) return 0
+  # above: code, a rule for a form, a path; a web framework makes its secret key of any signs
+  if (low ~ /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^django-insecure-|^(test|demo|pass|secret)[a-z]*[^a-z]*$/) return 0 # a placeholder
   if (v ~ /^[a-z][A-Za-z]*:|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^[a-z]+([A-Z][a-z]*)*[0-9]*([._\/-]([a-z]+([A-Z][a-z]*)*[0-9]*|[0-9]+))+$/) return 0 # a name of words
   if (v ~ /^[a-z]+([A-Z][a-z]*)+[0-9]*$/ && low ~ /password|secret|key|token/) return 0 # one too: mapsApiKey2
   if (low ~ /^(argon2|bcrypt|scrypt|pbkdf2|sha[-_]?[0-9]|md5|hmac|aes[-_]?[0-9]|rsa[-_]?[0-9])/) return 0 # a method
   return quoted || v !~ /^[a-z0-9]+([-.\/_][a-z0-9]+)+$/
 }
 function assigned(s, plain,   k, q, v) { # password = "..." and its like; in SQL also without a sign between
-  while (match(tolower(s), /(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["\047`]?[ \t]*(:=|=>|=|:)[ \t]*|(password|identified)([ \t]+by)?[ \t]+/)) {
+  while (match(tolower(s), /(password|passwd|pwd|secret([_-]?key([_-]?base)?)?|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["\047`]?\]?[ \t]*(:=|=>|=|:)[ \t]*|(password|identified)([ \t]+by)?[ \t]+/)) {
     k = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); q = substr(s, 1, 1)
     if (k !~ /[=:]/ && q != "\047") continue
-    if (q ~ /["\047`]/) { v = substr(s, 2); if (!index(v, q)) continue; if (real(substr(v, 1, index(v, q) - 1), 1)) return 1 }
-    else if (plain) { v = s; sub(/[ \t]+#.*/, "", v); sub(/[ \t\r]+$/, "", v); if (real(v, 0)) return 1 }
+    if (q ~ /["\047`]/) { v = substr(s, 2); if (!index(v, q)) continue; if (real(substr(v, 1, index(v, q) - 1), 1, tolower(k) ~ /^secret[_-]?key/)) return 1 }
+    else if (plain) { v = s; sub(/[ \t]+#.*/, "", v); sub(/[ \t\r]+$/, "", v); if (real(v, 0, tolower(k) ~ /^secret[_-]?key/)) return 1 }
   }
   return 0
 }

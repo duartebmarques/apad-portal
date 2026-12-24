@@ -27,18 +27,19 @@ const hasLogin = (t: string) => { for (const m of t.matchAll(LOGIN)) if (!SHOWN.
 /** A value given to a password, secret, key or token, quoted (in YAML and settings files also not), that looks like one:
  *  8 or more characters with letters and digits, but no name of words, placeholder, rule for a form or hash method. In SQL
  *  also `PASSWORD '…'`. Not in tests, examples, texts and lock files (whole parts of the path). */
-const ASSIGN = /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["'`]?[ \t]*(?::=|=>|=|:)[ \t]*|(?:password|identified)(?:[ \t]+by)?[ \t]+/gi;
+const ASSIGN = /(?:password|passwd|pwd|secret(?:[_-]?key(?:[_-]?base)?)?|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)["'`]?\]?[ \t]*(?::=|=>|=|:)[ \t]*|(?:password|identified)(?:[ \t]+by)?[ \t]+/gi;
 const NO_ASSIGN = /(^|[^a-z])(tests?|testing|testdata|conftest|specs?|fixtures?|mocks?|examples?|samples?)([^a-z]|$)|\.(md|txt|lock)$|[.-]lock\./i, NO_ASSIGN_CAMEL = /[a-z0-9](Test|Spec|Mock|Fixture|Example|Sample)s?([^a-z]|$)/;
-const PLAIN_FILE = /\.(ya?ml|ini|cfg|conf|properties|env)$|(^|\/)\.env/i, UNREAL = /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^(test|demo|pass|secret)[a-z]*[^a-z]*$/i;
+const PLAIN_FILE = /\.(ya?ml|ini|cfg|conf|properties|env)$|(^|\/)\.env/i, UNREAL = /example|change[-_]?me|^your|xxx|dummy|placeholder|sample|fake|^django-insecure-|^(test|demo|pass|secret)[a-z]*[^a-z]*$/i;
 const NAME = /^[a-z][A-Za-z]*:|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^[a-z]+([A-Z][a-z]*)*[0-9]*([._/-]([a-z]+([A-Z][a-z]*)*[0-9]*|[0-9]+))+$/, METHOD = /^(argon2|bcrypt|scrypt|pbkdf2|sha[-_]?[0-9]|md5|hmac|aes[-_]?[0-9]|rsa[-_]?[0-9])/i;
-const looksReal = (v: string, quoted: boolean) => v.length >= 8 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && !/[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*/.]/.test(v) && !UNREAL.test(v) && !NAME.test(v)
+/** `signs`: the secret key of a web framework is made of any signs. */
+const looksReal = (v: string, quoted: boolean, signs: boolean) => v.length >= 8 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && !(signs && v.length >= 32 ? /[ \t\\]|:\/\/|[$#]\{|\{\{|^</ : /[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*/.]/).test(v) && !UNREAL.test(v) && !NAME.test(v)
   && !(/^[a-z]+([A-Z][a-z]*)+[0-9]*$/.test(v) && /password|secret|key|token/i.test(v)) && !METHOD.test(v) && (quoted || !/^[a-z0-9]+([-./_][a-z0-9]+)+$/.test(v));
 function hasAssigned(line: string, plain: boolean): boolean {
   if (line.length >= 2000) return false;
   for (const m of line.matchAll(ASSIGN)) {
-    const rest = line.slice(m.index! + m[0].length), q = rest[0]; if (!/[=:]/.test(m[0]) && q !== "'") continue;
-    if (q === '"' || q === "'" || q === "`") { const end = rest.indexOf(q, 1); if (end > 0 && looksReal(rest.slice(1, end), true)) return true; }
-    else if (plain && looksReal(rest.replace(/[ \t]+#.*/, "").replace(/[ \t\r]+$/, ""), false)) return true;
+    const rest = line.slice(m.index! + m[0].length), q = rest[0], signs = /^secret[_-]?key/i.test(m[0]); if (!/[=:]/.test(m[0]) && q !== "'") continue;
+    if (q === '"' || q === "'" || q === "`") { const end = rest.indexOf(q, 1); if (end > 0 && looksReal(rest.slice(1, end), true, signs)) return true; }
+    else if (plain && looksReal(rest.replace(/[ \t]+#.*/, "").replace(/[ \t\r]+$/, ""), false, signs)) return true;
   }
   return false;
 }
