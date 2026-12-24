@@ -12,6 +12,9 @@ One yes keeps your work safe, and one page changes your mind.
 - **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
 - The switches for private copies and guardrails moved there from Settings, and *Reset settings* keeps your answers.
 
+### After updating
+Nothing to do. If some of these parts were never offered to you, the start page asks about them once.
+
 ## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 

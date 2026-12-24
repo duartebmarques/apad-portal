@@ -403,7 +403,7 @@ export class Artifacts {
       if (!r.ok) return r;
       const folder = r.folder!, entry = this.entry(r.commit!, folder);
       // the interim link names the copy's newest version, not this commit: sending may replay it as another commit
-      if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: sending copies to GitHub is off (APAD menu → Keep my work safe). Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)} (opens in APAD on this computer).` };
+      if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: sending copies to GitHub is off (APAD menu → Keep my work safe). Rendered copy in the APAD portal: ${this.portalLink(r.commit!, folder)} (opens in APAD on this computer).` };
       ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)}`);
       const s = await this.send();
       const commit = this.tip(), portal = this.portalLink(commit, folder);

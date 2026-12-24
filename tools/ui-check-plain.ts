@@ -40,6 +40,7 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
   let proc: Bun.Subprocess | null = null, p: Page | null = null;
   const size = async (pg: Page, phone: boolean) => { await (phone ? pg.viewport(390, 844, 2, true) : pg.viewport(1280, 800)); await pg.waitFor(`innerWidth === ${phone ? 390 : 1280}&&(${!phone}||document.getElementById('rail').getBoundingClientRect().right<=0)`, 5000); };
   try {
+    mkdirSync(join(state, "..", "notes"), { recursive: true }); writeFileSync(join(state, "..", "notes", "portal.json"), J({ v: 1, on: false, declined: true, projects: {}, results: {} })); // answered already, with the settings above: the start page asks nothing
     const srv = await startTestServer({ config: cfg, state, onProc: (x) => { proc = x; }, env: { ...env, APAD_TEST: "1", APAD_TEST_TURNS: "on", APAD_TEST_GH: WIN ? "none" : gh, APAD_TEST_GITHUB_API: G.url, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, APAD_NO_FETCH: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const call = async (path: string, init: RequestInit = {}) => (await fetch(srv.base + path, { ...init, headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" } })).json() as any;
     const make = async (name: string, label: string) => (await call("/api/sessions", { method: "POST", body: J({ path: join(root, name), label }) })).session.id as string;
