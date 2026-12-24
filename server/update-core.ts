@@ -12,6 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { APAD_DIR, kind, MANIFEST_NAME, programFiles, where } from "./layout";
+import { numbered, shown, versionOrder } from "./report-schema";
 import { manifest } from "./copy";
 import { spawnDetached, WIN } from "./os";
 import { leavesFolder, inside, key, real } from "./paths";
@@ -35,9 +36,11 @@ export interface Staged { id?: string; version: string; source: string; at: stri
 /** What the staged version is to the one this folder runs; null = cannot be told (no version or time on one side, or two
  *  versions of the same day without their times). */
 export type Relation = "same" | "older" | "newer" | null;
-export function relation(cur: { version?: string; committed?: string } | null, next: { version?: string; committed?: string } | null): Relation {
-  const known = (v?: string) => (v && v !== "unknown" ? v : ""), a = known(cur?.version), b = known(next?.version);
-  if (a && a === b) return "same";
+export function relation(cur: { version?: string; commit?: string; committed?: string } | null, next: { version?: string; commit?: string; committed?: string } | null): Relation {
+  const known = (v?: string) => (v && v !== "unknown" ? shown(v) : ""), a = known(cur?.version), b = known(next?.version);
+  const other = numbered(a) && !!cur?.commit && !!next?.commit && cur.commit !== next.commit; // one number on two commits (a withdrawn build): the time decides
+  if (a && a === b && !other) return "same";
+  if (a !== b && numbered(a) && numbered(b)) return versionOrder(b, a)! < 0 ? "older" : "newer"; // D136
   const t = Date.parse(next?.committed ?? "") - Date.parse(cur?.committed ?? ""); if (t) return t < 0 ? "older" : "newer"; // NaN (a time is missing) and 0 say nothing
   const day = (v: string) => v.match(/^\d{4}-\d{2}-\d{2}(?= |$)/)?.[0] ?? "", d = day(a), e = day(b);
   return d && e && d !== e ? (e < d ? "older" : "newer") : null;
@@ -122,7 +125,7 @@ function stageLocked(src: string, dir: string, o: { from?: string }): { ok: bool
   let changed = 0, added = 0, removed = 0;
   for (const f of Object.keys(next)) { const p = P(dir, f); if (!existsSync(p)) added++; else if (sha(p) !== next[f].sha256) changed++; }
   if (cur) for (const f of Object.keys(cur)) if (!next[f] && existsSync(P(dir, f))) removed++;
-  const st: Staged = { id: randomBytes(8).toString("hex"), version: readJson(join(S, MANIFEST_NAME)).version, source: o.from ?? src, at: new Date().toISOString(), changed, added, removed };
+  const st: Staged = { id: randomBytes(8).toString("hex"), version: shown(String(readJson(join(S, MANIFEST_NAME)).version)), source: o.from ?? src, at: new Date().toISOString(), changed, added, removed };
   writeFileSync(join(U, "staged.json"), JSON.stringify(st, null, 1) + "\n", { mode: 0o600 });
   if (!o.from) writeFileSync(join(U, "source.txt"), src + "\n", { mode: 0o600 }); // remembered for next time (not secret)
   return { ok: true, staged: st };
@@ -147,11 +150,11 @@ export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Iden
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
-  const cur = readJson(join(dir, MANIFEST_NAME)), version = cur?.version ?? null, why = blocked(dir, j), next = staged && readJson(join(U, "staging", MANIFEST_NAME));
+  const cur = readJson(join(dir, MANIFEST_NAME)), version = cur?.version ? shown(cur.version) : null, why = blocked(dir, j), next = staged && readJson(join(U, "staging", MANIFEST_NAME));
   let source = ""; try { source = readFileSync(join(U, "source.txt"), "utf8").trim(); } catch {}
   return {
-    version, source, staged: staged && next && !leftover(staged, j, version) ? { ...staged, relation: relation(cur, next) } : null,
-    last: j ? { kind: j.kind, state: j.state, version: j.version, fromVersion: j.fromVersion, error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null, detail: j.detail ?? null, stagedId: j.stagedId ?? null } : null,
+    version, source, staged: staged && next && !leftover(staged, j, version) ? { ...staged, version: shown(staged.version), relation: relation(cur, next) } : null,
+    last: j ? { kind: j.kind, state: j.state, version: shown(j.version), fromVersion: shown(j.fromVersion), error: j.error ?? null, file: j.file ?? null, seen: !!j.seen, at: j.at, cause: j.cause ?? null, errno: j.errno ?? null, detail: j.detail ?? null, stagedId: j.stagedId ?? null } : null,
     canUndo: !!j && j.kind === "update" && j.state === "done" && existsSync(join(U, "previous")),
     // I5 (D60): busy only while a swapper runs (or is still being started); one that died leaves it to the next start
     // also while a finished update's swapper still deletes the leftover staging: nothing can be staged meanwhile
@@ -167,7 +170,7 @@ export function status(dir = APAD_DIR) {
  *  done and this folder runs. */
 function leftover(staged: Staged, j: Journal | null, running: string | null): boolean {
   if (!j || j.kind !== "update" || j.state !== "done") return false;
-  return staged.id ? j.stagedId === staged.id : staged.version === j.version && staged.version === running;
+  return staged.id ? j.stagedId === staged.id : shown(staged.version) === shown(j.version) && shown(staged.version) === running;
 }
 export function markSeen(dir = APAD_DIR) { const j = readJournal(dir); if (j && !j.seen && (!SW().MID.includes(j.state) || blocked(dir, j) === "interrupted")) { j.seen = true; saveJournal(dir, j); } }
 
@@ -199,6 +202,6 @@ export function undo(argv: string[], pid: number, dir = APAD_DIR, id?: string): 
   const j = readJournal(dir);
   if (!j || !status(dir).canUndo) return "There is no update to undo.";
   if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was undone. Choose Undo last update again to see which version comes back." : OLD_PAGE;
-  launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: j.fromVersion, fromVersion: j.version }, join(dir, "tools", "swap.ts"));
+  launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: shown(j.fromVersion), fromVersion: shown(j.version) }, join(dir, "tools", "swap.ts"));
   return null;
 }

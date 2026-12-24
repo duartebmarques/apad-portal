@@ -25,6 +25,7 @@ import { inside, reservedOnWindows } from "./paths";
 import { WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 import { FORBIDDEN, stage, type Staged } from "./update-core";
+import { numbered, shown, TAG, VERSION_RE, versionOrder } from "./report-schema";
 
 export const PKG_EXT = ".apadpkg", SUMS = "SHA256SUMS";
 const MAGIC = Buffer.from("APADPKG1\n");
@@ -175,13 +176,15 @@ function refused(status: number, headers: Headers, a: Auth | null, repo: string)
 
 export interface Asset { name: string; size: number; url: string }
 export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null; fixes: Fix[]; suppressed: string[] }
-/** `v2026.01.02-abc1234` → version "2026-01-02 abc1234" (the manifest's own form), its date and short commit. */
+/** `v1.2.0` → version "1.2.0"; before D136 `v2026.01.02-abc1234` → "2026-01-02 abc1234" (each the manifest's own form), its date and short commit. */
 export function parseTag(tag: string): { version: string; date: string; sha7: string } {
   const m = tag.match(/^v(\d{4})\.(\d{2})\.(\d{2})-([0-9a-f]{7,40})$/);
-  return m ? { version: `${m[1]}-${m[2]}-${m[3]} ${m[4]}`, date: `${m[1]}-${m[2]}-${m[3]}`, sha7: m[4] } : { version: tag, date: "", sha7: "" };
+  return m ? { version: `${m[1]}-${m[2]}-${m[3]} ${m[4]}`, date: `${m[1]}-${m[2]}-${m[3]}`, sha7: m[4] } : { version: shown(tag), date: "", sha7: "" };
 }
-/** The release tag for a commit: `v<YYYY.MM.DD>-<short sha>` (commit date). */
+/** The date form of a commit's release tag, `v<YYYY.MM.DD>-<short sha>`: every release before 1.0.0. */
 export const tagFor = (committed: string, commit: string) => `v${committed.slice(0, 10).replace(/-/g, ".")}-${commit.slice(0, 7)}`;
+/** The release tag a program manifest stands for: its version number (D136), else the date form. */
+export const tagOf = (m: { version?: string | null; committed: string; commit: string }) => (numbered(m.version ?? "") ? `v${shown(m.version!)}` : tagFor(m.committed, m.commit));
 /** The line the release tool (tools/release-notes.ts) puts between a release's notes and the download hint, which is
  *  for the Releases page only. */
 export const PAGE_ONLY = "<!-- apad:page-only -->";
@@ -189,7 +192,6 @@ export const PAGE_ONLY = "<!-- apad:page-only -->";
  *  signature whose fix was first published in an earlier release, a pre-release, carries that release: `v1-…@<tag>`;
  *  plain = first in this release), and those its developer closed as not APAD's (or not reproducible) since the last
  *  release. */
-const TAG = "v\\d{4}\\.\\d{2}\\.\\d{2}-[0-9a-f]{7}";
 const MACHINE_RE = new RegExp(`^(?:Fixes reports:((?: v1-[0-9a-f]{12}(?:@${TAG})?)+)|Suppressed reports:((?: v1-[0-9a-f]{12})+))\\s*$`);
 export interface Fix { sig: string; /** the first release that held the fix */ in: string }
 /** The signatures of a release's notes' machine lines (exact lines only; anything else in the notes is ignored);
@@ -213,7 +215,7 @@ export function plain(s: unknown, repo = ""): string {
   const cut = t.indexOf(PAGE_ONLY); if (cut >= 0) t = t.slice(0, cut);
   const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").filter((l) => !MACHINE_RE.test(l)).map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
   while (lines.length && !lines[0].trim()) lines.shift();
-  if (lines.length && /^APAD \d{4}-\d{2}-\d{2} [0-9a-f]{7,40}( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
+  if (lines.length && /^APAD (\d{4}-\d{2}-\d{2} [0-9a-f]{7,40}|\d+\.\d+\.\d+(-pre\.\d+)?)( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
   const out = lines.join("\n").slice(0, NOTES_MAX).trim();
   return out || `This release has no notes on what changed.${repo ? ` Its Releases page on GitHub: https://github.com/${repo}/releases` : ""}`;
 }
@@ -236,7 +238,8 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   if (!tag) return { ok: false, error: "GitHub's answer names no release. Try again later. Nothing was changed." };
   const assets: Asset[] = (Array.isArray(j.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
   const pkgs = assets.filter((x) => x.name.endsWith(PKG_EXT));
-  return { ok: true, release: { tag, ...parseTag(tag), published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body, tag) } };
+  const t = parseTag(tag); if (!t.sha7 && /^[0-9a-f]{40}$/.test(String(j.target_commitish))) t.sha7 = j.target_commitish.slice(0, 7); // a version number names no commit: the release does
+  return { ok: true, release: { tag, ...t, published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body, tag) } };
 }
 
 /** D123 Q7: the program manifest of the published release `tag` of `repo`, as the update core trusts a release: its
@@ -244,7 +247,7 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
  *  to its published checksum and size; the manifest is the one in the package's header. */
 export async function releaseManifest(repo: string, tag: string, a: Auth | null, lim: Limits = LIMITS): Promise<{ ok: true; manifest: Manifest } | { ok: false; error: string; limited?: boolean }> {
   const rate = (st: number, h: Headers) => st === 429 || (st === 403 && h.get("x-ratelimit-remaining") === "0"); // GitHub asks to wait
-  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo) || !/^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40}$/.test(tag)) return { ok: false, error: "not a release of this APAD" };
+  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo) || !VERSION_RE.test(tag)) return { ok: false, error: "not a release of this APAD" };
   const g = await get(`${apiBase()}/repos/${repo}/releases/tags/${tag}`, a, "application/vnd.github+json", MB, 9000, "GitHub's answer");
   if (!g.ok) return g;
   if (g.status !== 200) return { ok: false, error: refused(g.status, g.headers, a, repo), ...(rate(g.status, g.headers) ? { limited: true } : {}) };
@@ -278,6 +281,14 @@ export async function latestTag(repo: string, a: Auth | null): Promise<{ ok: tru
   try { const t = JSON.parse(Buffer.from(g.body).toString("utf8"))?.tag_name; return typeof t === "string" && t ? { ok: true, tag: t } : { ok: false, error: "GitHub's answer names no release." }; }
   catch { return { ok: false, error: "GitHub's answer could not be read." }; }
 }
+/** The release tool: the tags of the releases of `repo` (the newest hundred), pre-releases too, and drafts (listed to who may publish). */
+export async function allReleaseTags(repo: string, a: Auth | null): Promise<{ ok: true; tags: string[] } | { ok: false; error: string }> {
+  const g = await get(`${apiBase()}/repos/${repo}/releases?per_page=100`, a, "application/vnd.github+json", 16 * MB, 30000, "GitHub's answer");
+  if (!g.ok) return g;
+  if (g.status !== 200) return { ok: false, error: refused(g.status, g.headers, a, repo) };
+  try { return { ok: true, tags: JSON.parse(Buffer.from(g.body).toString("utf8")).map((x: any) => String(x?.tag_name)) }; }
+  catch { return { ok: false, error: "GitHub's answer could not be read." }; }
+}
 export interface Installed { version: string | null; commit: string; committed: string; repo: string }
 export function installed(dir = APAD_DIR): Installed {
   const m = readJson(join(dir, MANIFEST_NAME)) ?? {};
@@ -287,7 +298,7 @@ export function installed(dir = APAD_DIR): Installed {
   // updated from (a development checkout) names it (its git origin) — else the update source stays unknown
   let repo = ok(s(m.repo)) ? m.repo : "";
   if (!repo) { try { const src = readFileSync(join(dir, "PERSONAL", "update", "source.txt"), "utf8").trim(); const r = src ? (require("./copy") as typeof import("./copy")).repoOf(src) : ""; if (ok(r)) repo = r; } catch {} }
-  return { version: s(m.version) || null, commit: s(m.commit), committed: s(m.committed), repo: repo ? movedTo(repo, dir) : repo };
+  return { version: shown(s(m.version)) || null, commit: s(m.commit), committed: s(m.committed), repo: repo ? movedTo(repo, dir) : repo };
 }
 /** D102: where a repository moved, from the program's own `server/moved.json` (`{"old/name": "new/name"}`, keys lower
  *  case): followed at most 3 hops; a loop, a bad value or a missing or unreadable file → the name as it was. */
@@ -305,8 +316,11 @@ export function movedTo(repo: string, dir = APAD_DIR): string {
   return cur;
 }
 const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
-/** current: the release is this version; older: this APAD is newer than the release; else available. */
-export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "published">): "current" | "older" | "available" {
+/** Two version numbers: by the numbers (D136). With a date version on one side, or
+ *  one number on two commits (a withdrawn build): by commit time and publication.
+ *  current: the release is this version; older: this APAD is newer than the release; else available. */
+export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "published"> & { version?: string }): "current" | "older" | "available" {
+  if (numbered(i.version ?? "") && numbered(r.version ?? "")) { const o = versionOrder(r.version!, i.version!)!; if (o || !r.sha7 || !i.commit) return o > 0 ? "available" : o < 0 ? "older" : "current"; }
   if (r.sha7 && i.commit && i.commit.startsWith(r.sha7)) return "current";
   const d = dayOf(i);
   if (r.date && d && r.date !== d) return r.date < d ? "older" : "available";
@@ -342,6 +356,7 @@ export const KEEP_MS = 3600e3;
  *  pre); not known = no. */
 export function isPrerelease(dir = APAD_DIR): boolean {
   const last = readJson(join(dir, "PERSONAL", "update", "release-check.json"));
+  const i = installed(dir); if (numbered(i.version ?? "")) return i.version!.includes("-pre.");
   return last?.commit === installed(dir).commit && last?.result?.state === "current" && last?.result?.pre === true;
 }
 export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
@@ -384,7 +399,8 @@ export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: bool
     // QK-04: exactly the program files of an installed APAD — anything else is refused, not silently dropped
     const want2 = new Set(programFiles(join(tmp, "APAD"), "install")), extra = Object.keys(u.manifest.files).filter((f) => !want2.has(f));
     if (extra.length) return no(`it carries files that are not part of an installed APAD (${extra.slice(0, 3).join(", ")}${extra.length > 3 ? ", …" : ""})`);
-    if (i.committed && cm && Date.parse(cm) < Date.parse(i.committed)) return { ok: false, error: `That release is older than this APAD (version ${i.version}). Nothing was changed.` };
+    if (numbered(r.version) && shown(String(u.manifest.version)) !== r.version) return no(`it holds version ${String(u.manifest.version).slice(0, 40)}, not ${r.version}`);
+    if (!(numbered(i.version ?? "") && numbered(r.version) && i.version !== r.version) && i.committed && cm && Date.parse(cm) < Date.parse(i.committed)) return { ok: false, error: `That release is older than this APAD (version ${i.version}). Nothing was changed.` };
     return await stage(join(tmp, "APAD"), dir, { from: `GitHub release ${r.tag}` });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }

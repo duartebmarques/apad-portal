@@ -378,6 +378,11 @@ try {
     check("a fix first released on the same day as this version by another commit (order not decided) neither blocks the row nor says Update; one listed by the release this install runs is held: \"Fixed in\" never names the running version",
       sdSaid === false && own === false && sd0?.state === "ready" && sd0?.canSend === true && !sd0?.fixedIn && sd1?.state === "ready" && sd1?.canSend === true && !sd1?.fixedIn && !sdl.rows.some((x: any) => x.fixedIn === "v2026.12.10-ddddddd"),
       JSON.stringify({ sdSaid, own, sd0, sd1 }));
+    { // D136: a fix first released in a version number, seen from a date version, from an older, the same and a newer number
+      const seen = await Promise.all(["v2026.12.23-62bf8d0", "v1.9.0", "v1.10.0-pre.1", "v1.10.0", "v1.11.0"].map(async (version) => { const x = reporter({ recs: [uniq()], facts: { version } }); x.r.setMode("ask");
+        const said = x.r.learnRelease({ state: "available", tag: "v1.12.0", fixes: [fix(x.sigs[0], "v1.10.0")] }); return `${said}:${((await x.r.list()) as any).rows[0]?.fixedIn ?? ""}`; }));
+      check("\"Fixed in\" with version numbers: a date version and every lower number are told to update, the version that brought the fix and later ones are not", seen.join() === "true:v1.12.0,true:v1.12.0,true:v1.12.0,false:,false:", seen.join());
+    }
     const said = a.r.learnRelease({ state: "available", tag: V_FIX, fixes: [fix(fx), fix("v1-000000000000"), fix("not a signature"), { sig: fx.replace(/.$/, "0"), in: "later" }], suppressed: [sp] });
     const at = gh.seen.length, l: any = await a.r.list(), row = l.rows.find((x: any) => x.sig === fx), rsp = l.rows.find((x: any) => x.sig === sp);
     const pv = a.r.preview(fx), s = await a.r.send(fx, us(a.r, fx)), undo = await a.r.dismiss(sp, "one", true), auto = await a.r.send(fx, { user: false });

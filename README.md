@@ -23,7 +23,7 @@ The pictures show sample data: the projects, the conversation and the numbers ar
 3. Unpack it into a place where you can save files, for example your home folder: you get a folder named `APAD`.
 4. Double-click `APAD` in that folder (on Windows: **Start APAD (Windows)**, see *First start*).
 
-Published versions are all on the Releases page (https://github.com/duartebmarques/apad-portal/releases). An installed APAD finds and takes them itself: APAD menu → Update APAD. Developers clone the code with its submodule (see *For developers*).
+Published versions are all on the Releases page (https://github.com/duartebmarques/apad-portal/releases); each has a number, and the higher one is always the newer. An installed APAD finds and takes them itself: APAD menu → Update APAD. Developers clone the code with its submodule (see *For developers*).
 
 ## First start
 **Linux**

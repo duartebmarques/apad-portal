@@ -1,12 +1,13 @@
 // Release notes for users (SPEC D122) — the release tool's (tools/release.ts) source and checks of the notes.
 // The notes are the newest section of the tracked CHANGELOG.md, written for users:
-//   ## APAD <YYYY-MM-DD>
+//   ## APAD next                       (D136: not released yet; a released one: ## APAD <version> (<date>))
 //   <one summary sentence>
 //   ### Added / ### Changed / ### Fixed   (each optional, never empty)
 //   ### After updating                    (required; "Nothing to do." when so)
 // The checks (form and wording) give one plain sentence per problem, naming the file and the line.
 import { flags } from "./text-rules";
 import { NOTES_MAX, PAGE_ONLY } from "../server/release";
+import { newestVersion, numbered, versionOrder } from "../server/report-schema";
 
 export const CHANGELOG = "CHANGELOG.md";
 export const SECTIONS = ["Added", "Changed", "Fixed", "After updating"];
@@ -76,10 +77,30 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
   return out;
 }
 
-/** Problems of the newest section, heading included. */
-export const sectionProblems = (sec: Section): string[] => [...(/^## APAD \d{4}-\d{2}-\d{2}\s*$/.test(sec.heading) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD <YYYY-MM-DD>"`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
+/** Problems of the newest section, heading included; `release`: about to be released, so it has no number yet. */
+export const sectionProblems = (sec: Section, release = false): string[] => [...(/^## APAD next\s*$/.test(sec.heading) || (!release && /^## APAD \d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}\)\s*$/.test(sec.heading)) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD next"${release ? "" : ' (once released "## APAD <version> (<YYYY-MM-DD>)")'}`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
 /** Problems of the changelog as a document: it has a section, and the newest one is fit to publish. */
 export function changelogProblems(text: string): string[] { const sec = newestSection(text); return sec ? sectionProblems(sec) : [`${CHANGELOG} has no section (a line starting with "## APAD ")`]; }
+
+/** D136: the number of the release about to be made, from every `tag` ever used (those of another form are left out) and its
+ *  notes: "### Added" there → the next minor version, else the next patch; `major` on the maintainer's word; the first
+ *  is 1.0.0. A pre-release counts up below the release it leads to, and that release is never numbered below it. */
+export function nextVersion(tags: string[], notes: string, o: { major?: boolean; pre?: boolean } = {}): string {
+  const all = tags.filter(numbered).map((t) => t.replace(/^v/, "")), top = (xs: string[]) => newestVersion(xs.map((x) => `v${x}`))?.slice(1), last = top(all.filter((v) => !v.includes("-")));
+  const [a, b, c] = (last ?? "0.0.0").split(".").map(Number);
+  let next = !last ? "1.0.0" : o.major ? `${a + 1}.0.0` : /^### Added\s*$/m.test(notes) ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
+  const led = top(all)?.split("-")[0]; if (led && versionOrder(led, next)! > 0) next = led;
+  const pres = all.filter((v) => v.startsWith(`${next}-pre.`)).map((v) => Number(v.split("-pre.")[1]));
+  return o.pre ? `${next}-pre.${Math.max(0, ...pres) + 1}` : next;
+}
+
+/** The bullets of a section that the section of the last release holds too (After updating aside). */
+export function repeated(body: string, last: string): string[] {
+  const bullets = (t: string) => t.replace(/\r\n?/g, "\n").split(/^### After updating\s*$/m)[0].split("\n").filter((l) => /^[-*] /.test(l)).map((l) => l.trim()), had = new Set(bullets(last));
+  return bullets(body).filter((l) => had.has(l));
+}
+/** D136: the changelog once its newest section, `## APAD next`, is released. */
+export const numberSection = (changelog: string, version: string, date: string) => changelog.replace(/^## APAD next[ \t]*(?=\r?$)/m, `## APAD ${version} (${date})`);
 
 /** Below the notes on the Releases page only (What is new drops it, server/release.ts `plain()`): which file to take. */
 export const downloadHint = (tag: string) => `${PAGE_ONLY}
@@ -87,11 +108,12 @@ APAD is an agentic development portal fueled by Claude Code: all your projects' 
 
 **Which file to download:** \`APAD-${tag}.zip\` is APAD itself: unpack it and follow *First start* on the front page. \`apad-${tag}.apadpkg\` is what an installed APAD downloads to update itself (APAD menu → Update APAD); \`SHA256SUMS\` holds the checksums of both. *Source code* is for developers and cannot update itself.`;
 
-/** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint, then (D123 h)
+/** The text published as the release's notes: (a pre-release's first line,) the notes, then the hint, then `made` (the
+ *  version with its date and commit, D136), then (D123 h)
  *  the machine lines of the problem reports it fixes or suppresses, below the page-only marker (What is new drops them;
  *  an install's update check reads them: server/release.ts reportLines). */
-export const compose = (o: { tag: string; first?: string; notes?: string; machine?: string[] }) =>
-  [o.first, o.notes?.trim(), downloadHint(o.tag), o.machine?.length ? o.machine.join("\n") : ""].filter((x) => x).join("\n\n") + "\n";
+export const compose = (o: { tag: string; first?: string; notes?: string; made?: string; machine?: string[] }) =>
+  [o.first, o.notes?.trim(), downloadHint(o.tag), o.made, o.machine?.length ? o.machine.join("\n") : ""].filter((x) => x).join("\n\n") + "\n";
 
 /** The front page's headings the download hint sends readers to, and those of them the given front page lacks. */
 export const hintHeadings = () => [...downloadHint("v0").matchAll(/\*([^*\n]+)\* on the front page/g)].map((m) => m[1]);

@@ -457,7 +457,7 @@ const reporter = new Reporter({
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}),
   facts: () => {
     const R = require("./release") as typeof import("./release"), i = R.installed(APAD_DIR), v = claudeProbe?.version?.match(/\d+\.\d+\.\d+/)?.[0];
-    return { version: kind(APAD_DIR) === "dev" ? "dev" : R.tagFor(i.committed, i.commit), prerelease: kind(APAD_DIR) !== "dev" && R.isPrerelease(APAD_DIR),
+    return { version: kind(APAD_DIR) === "dev" ? "dev" : R.tagOf(i), prerelease: kind(APAD_DIR) !== "dev" && R.isPrerelease(APAD_DIR),
       os: WIN ? "windows" : process.platform === "darwin" ? "macos" : "linux", arch: process.arch, bun: Bun.version, claudeCode: v ?? "unknown" };
   },
 });

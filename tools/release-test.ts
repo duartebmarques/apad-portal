@@ -18,7 +18,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
-import { headSources, vocabText } from "../server/report-schema";
+import * as S from "../server/report-schema";
+const { headSources, vocabText } = S;
 import { FIXTURE_PLAYBOOK } from "./report-fixture";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -69,7 +70,7 @@ function rawPkg(entries: any[], datas: Uint8Array[], manifestFiles?: Record<stri
 }
 const one = (path: string, type = "file") => rawPkg([{ path, size: 3, exec: false, type }], [Buffer.from("abc")]);
 const empty = (d: string) => !existsSync(d) || readdirSync(d).length === 0;
-let gShim: string | null = null;
+let gShim: string | null = null, hostedStop: (() => void) | null = null;
 
 try {
   // ---- the package format ----
@@ -131,6 +132,23 @@ try {
   gh.publish("v2025.12.01-3333333", "", []);
   const c3 = keep(await R.check(A, o)), d3 = keep(await R.download(A, o));
   check("check: a release older than this APAD → said so, Download refused", c3.state === "older" && !d3.ok && /nothing to download/.test(d3.error!) && !existsSync(STAGING), JSON.stringify([c3, d3]));
+  { // D136 version numbers: by the numbers between two of them; with a date version on one side by commit time and publication
+    const at = (version: string, committed: string, commit = "a1b2c3d".padEnd(40, "0")) => ({ version, commit, committed, repo: "o/r" }), re = (version: string, published = "2026-05-02T00:00:00Z") => ({ ...R.parseTag(`v${version}`), published });
+    const v = [R.compare(at("1.2.0", "2026-05-01T00:00:00Z"), re("1.10.0")), R.compare(at("1.10.0", "2026-01-01T00:00:00Z"), re("1.2.0")), R.compare(at("1.2.0", "2026-05-01T00:00:00Z"), re("1.2.0")), R.compare(at("1.3.0-pre.2", "2026-05-01T00:00:00Z"), re("1.3.0")), R.compare(at("1.3.0", "2026-05-01T00:00:00Z"), re("1.3.0-pre.2")),
+      R.compare(at("2026-05-01 a1b2c3d", "2026-05-01T00:00:00Z"), re("1.0.0")), R.compare(at("2026-05-03 a1b2c3d", "2026-05-03T00:00:00Z"), re("1.0.0")), R.compare(at("2026-05-01 a1b2c3d", "2026-05-01T00:00:00Z"), { ...re("1.0.0"), sha7: "a1b2c3d" }),
+      R.compare(at("1.1.0", "2026-05-01T00:00:00Z"), { ...re("1.1.0"), sha7: "d4e5f60" }), R.compare(at("1.1.0", "2026-05-03T00:00:00Z"), { ...re("1.1.0"), sha7: "d4e5f60" })];
+    check("version numbers (D136): 1.10.0 is newer than 1.2.0, a pre-release older than its release; against a date version the time decides; the same commit under its old form is up to date; one number on two commits (a withdrawn build): the time decides", v.join() === "available,older,current,available,older,available,older,current,available,older", v.join());
+    // the order of GitHub's Releases page: the day of the release's commit, newest first, then the version, highest first
+    const page = (xs: [string, string][]) => [...xs].sort((a, b) => (a[1] !== b[1] ? (a[1] < b[1] ? 1 : -1) : -(S.versionOrder(a[0], b[0]) ?? (a[0] < b[0] ? -1 : 1)))).map((x) => x[0]);
+    const made: [string, string][] = [["v2026.12.23-b4fc102", "2026-12-23"], ["v2026.12.23-62bf8d0", "2026-12-23"], ["v1.0.0", "2026-12-24"], ["v1.1.0-pre.1", "2026-12-24"], ["v1.1.0-pre.2", "2026-12-24"], ["v1.1.0", "2026-12-24"], ["v1.1.1", "2026-12-25"], ["v1.9.0", "2026-12-26"], ["v1.10.0", "2026-12-26"], ["v2.0.0", "2026-12-26"]];
+    const mixed = page([...made].sort((a, b) => (a[0] < b[0] ? 1 : -1)));
+    check("a made-up list of old and new tags stands on the Releases page in the order the releases were made, those of one day too", mixed.join(" ") === "v2.0.0 v1.10.0 v1.9.0 v1.1.1 v1.1.0 v1.1.0-pre.2 v1.1.0-pre.1 v1.0.0 v2026.12.23-b4fc102 v2026.12.23-62bf8d0", mixed.join(" "));
+    const N = await import("./release-notes"), old = ["v2026.12.23-62bf8d0"], add = "S.\n\n### Added\n- x", fix = "S.\n\n### Fixed\n- x";
+    const n = [N.nextVersion(old, fix), N.nextVersion(old, add, { pre: true }), N.nextVersion([...old, "v1.0.0-pre.1"], add), N.nextVersion([...old, "v1.0.0", "v1.0.1"], fix), N.nextVersion(["v1.9.4"], add), N.nextVersion(["v1.9.4"], add, { major: true }), N.nextVersion(["v1.2.0"], add, { pre: true }), N.nextVersion(["v1.2.0", "v1.3.0-pre.9", "v1.3.0-pre.10"], "", { pre: true }), N.nextVersion(["v1.2.0", "v1.3.0-pre.1"], fix)];
+    check("the next number (D136): the first is 1.0.0; Added → minor, else patch, --major → major; pre-releases count up and their release is never numbered below them", n.join() === "1.0.0,1.0.0-pre.1,1.0.0,1.0.2,1.10.0,2.0.0,1.3.0-pre.1,1.3.0-pre.11,1.3.0", n.join());
+    const bad = ["v1.0", "v01.0.0", "v1.0.0-pre.0", "v1.0.0-beta", "v2026.12.23", "1.0.0", "v1.0.0 "].filter((t) => S.VERSION_RE.test(t));
+    check("a tag of another form is no release tag", !bad.length && ["v1.0.0", "v1.2.3-pre.4", "v2026.12.23-62bf8d0"].every((t) => S.VERSION_RE.test(t)), bad.join());
+  }
   const noRepo = join(base, "no-repo"); mkdirSync(noRepo); writeFileSync(join(noRepo, "program-manifest.json"), JSON.stringify({ version: "x", files: {} }));
   const c4 = keep(await R.check(noRepo, o));
   check("check: an install that does not know its repository → the plain way (Update from a folder… once)", c4.state === "error" && c4.text === R.NO_REPO && !/\.\/apad|terminal/.test(c4.text));
@@ -252,7 +270,7 @@ try {
   check("sign-in: no token in the settings → the GitHub CLI's (`gh auth token`), sent the same way; settings win when set", au?.from === "gh" && au.token === GH_TOKEN_FAKE && JSON.parse(read(ghRec)).join(" ") === "auth token" && c5.state === "available" && gh.seen.every((s) => s.host !== "api" || s.auth === `Bearer ${GH_TOKEN_FAKE}`) && R.auth("mine", [process.execPath, fakeGh])?.from === "settings" && R.auth("", null) === null, JSON.stringify([au?.from, c5.state]));
 
   // ---- the release tool: a development checkout of its own (a copy of these program files, committed, "pushed") ----
-  const T = join(base, "dev"), O = join(base, "origin.git"), hooks = join(base, "no-hooks"); mkdirSync(hooks);
+  const T = join(base, "dev"), O = join(base, "remote", "test-owner", "APAD.git"), hooks = join(base, "no-hooks"); mkdirSync(hooks);
   const env: Record<string, string> = { ...process.env as any, APAD_RELEASE_USAGE_CHECK: "off", APAD_NO_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "APAD_TEST_GITHUB_API"]) delete env[k];
   const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() + r.stderr.toString() }; };
@@ -271,7 +289,7 @@ try {
   env[PATHK] = shimDir + delimiter + (env[PATHK] ?? "");
   const rel = (...a: string[]) => { const r = Bun.spawnSync([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); const out = r.stdout.toString().trim().split("\n").pop() ?? ""; let j: any = {}; try { j = JSON.parse(out); } catch {} return { code: r.exitCode, j, err: r.stderr.toString() }; };
   const n1 = rel("--dry-run", "--out", join(base, "n1"));
-  g(base, "init", "-q", "--bare", O); g(T, "remote", "add", "origin", O); g(T, "push", "-q", "origin", "HEAD:refs/heads/main"); g(T, "fetch", "-q", "origin");
+  mkdirSync(dirname(O), { recursive: true }); g(base, "init", "-q", "--bare", O); g(T, "remote", "add", "origin", O); g(T, "push", "-q", "origin", "HEAD:refs/heads/main"); g(T, "fetch", "-q", "origin");
   g(T, "remote", "set-url", "origin", "https://github.com/test-owner/APAD.git");
   const n2 = rel("--dry-run", "--out", join(base, "n2"));
   const gd = resolve(T, g(T, "rev-parse", "--git-dir").out.split("\n")[0]), tree = g(T, "rev-parse", "HEAD^{tree}").out.split("\n")[0];
@@ -324,14 +342,42 @@ try {
     check("release tool (D103): when the hosted checks of HEAD cannot be confirmed green, nothing is published and the reason is named", wr.code === 1 && /hosted checks are not ready/.test(wr.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(wr.j).slice(0, 400));
   }
   const notes = join(base, "notes.txt"); writeFileSync(notes, "What is new in short.\n\n### After updating\n- Nothing to do.\n");
-  const pr = rel("--notes", notes, "--out", join(base, "release-out-2")), argv = JSON.parse(read(ghArgv) || "[]");
+  // a real release asks GitHub: the stand-in, with green hosted runs of HEAD before it; `onList` = once the tags were read for the number
+  let onList: (() => void) | null = null, lists = 0;
+  const hosted = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const u = new URL(req.url), p = u.pathname, j = (x: unknown) => new Response(JSON.stringify(x), { headers: { "content-type": "application/json" } });
+    if (/^\/repos\/(?!test-owner\/)[^/]+\/[^/]+\/releases\/latest$/.test(p)) return j({ tag_name: "v0" });
+    if (p.endsWith("/actions/workflows")) return j({ workflows: readdirSync(join(T, ".github", "workflows")).map((f, i) => ({ id: i + 1, path: `.github/workflows/${f}` })) });
+    if (/\/workflows\/\d+\/runs$/.test(p)) return j({ workflow_runs: [{ id: 1, head_sha: g(T, "rev-parse", "HEAD").out.split("\n")[0], status: "completed", conclusion: "success", html_url: "x" }] });
+    if (/\/runs\/\d+\/jobs$/.test(p)) return j({ jobs: [] });
+    if (p.endsWith("/releases") && ++lists === 1) onList?.();
+    return fetch(gh.url + p + u.search, { headers: req.headers });
+  } });
+  hostedStop = () => hosted.stop(true);
+  const real = async (...a: string[]) => { rmSync(ghArgv, { force: true }); lists = 0;
+    const p = Bun.spawn([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env: { ...env, APAD_TEST: "1", APAD_TEST_GITHUB_API: `http://127.0.0.1:${hosted.port}`, APAD_TEST_GITHUB_BASE: join(base, "remote"), GH_TOKEN: "fake-token-for-the-stand-in" }, stdout: "pipe", stderr: "pipe" });
+    const [o1, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); const code = await p.exited; let j: any = {}; try { j = JSON.parse(o1.trim().split("\n").pop() ?? ""); } catch {} return { code, j, err: e, argv: JSON.parse(read(ghArgv) || "null") }; };
+  gh.setMode("ok"); gh.publish("v2026.01.01-1111111", "", []);
+  const off = rel("--notes", notes, "--out", join(base, "release-out-off"));
+  check("release tool (D136): a real release that may not ask GitHub (APAD_NO_FETCH) is refused, nothing published", off.code === 1 && /version number is not certain/.test(off.j.error ?? "") && !existsSync(ghArgv), JSON.stringify(off.j));
+  const pr = await real("--notes", notes, "--out", join(base, "release-out-2")), argv = pr.argv ?? [];
   const tag = pr.j.tag, ver = pr.j.version;
   { // D90
     const pd = rel("--dry-run", "--prerelease", "--out", join(base, "release-out-3"));
     check("release tool --prerelease: gh gets --prerelease and a title that says so; without the option neither", pd.code === 0 && pd.j.prerelease === true && pd.j.gh.includes("--prerelease") && pd.j.gh[pd.j.gh.indexOf("--title") + 1] === `APAD ${pd.j.version} (pre-release)` && pr.j.prerelease === false && !pr.j.gh.includes("--prerelease"), JSON.stringify([pd.j, pd.err.slice(-200)]));
   }
   check("release tool: the stand-in gh gets `release create <tag> <package> <zip> SHA256SUMS --repo <origin> --target <HEAD> --title … --notes-file …`",
-    pr.code === 0 && /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(tag) && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.zip, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", pr.j.notes]) && read(pr.j.notes).startsWith("What is new in short.") && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
+    pr.code === 0 && tag === "v1.0.0" && JSON.stringify(argv) === JSON.stringify(["release", "create", tag, pr.j.package, pr.j.zip, pr.j.sums, "--repo", "test-owner/APAD", "--target", head, "--title", `APAD ${ver}`, "--notes-file", pr.j.notes, "--latest"]) && read(pr.j.notes).startsWith("What is new in short.") && pr.j.package.endsWith(`apad-${tag}.apadpkg`), JSON.stringify({ argv, j: pr.j, err: pr.err.slice(-300) }));
+  { // D136: a number once used is never used again
+    g(O, "tag", "v1.4.0", "main"); // only on origin: a withdrawn release keeps its tag
+    const a1 = await real("--dry-run", "--notes", notes, "--out", join(base, "used-1")); gh.publish("v1.6.0", "", [], { draft: true, also: true });
+    const a2 = await real("--dry-run", "--notes", notes, "--out", join(base, "used-2"));
+    onList = () => g(O, "tag", "v1.6.1", "main"); const a3 = await real("--notes", notes, "--out", join(base, "used-3")); onList = null; g(O, "tag", "-d", "v1.4.0"); g(O, "tag", "-d", "v1.6.1");
+    renameSync(O, `${O}.away`); const a4 = await real("--notes", notes, "--out", join(base, "used-4")); renameSync(`${O}.away`, O);
+    gh.fail("GET", /\/repos\/test-owner\/APAD\/releases$/, 500, {}, 9); const a5 = await real("--notes", notes, "--out", join(base, "used-5")); gh.clearFails(); gh.publish("v2026.01.01-1111111", "", []);
+    check("release tool (D136): the number counts on from a tag only origin has and from a draft; a tag made while it packaged, tags of origin or releases that cannot be read → refused, nothing published",
+      a1.j.tag === "v1.4.1" && a2.j.tag === "v1.6.1" && a3.code === 1 && /the tag v1\.6\.1 was made meanwhile/.test(a3.j.error) && !a3.argv && a4.code === 1 && /tags of origin could not be read/.test(a4.j.error) && !a4.argv && a5.code === 1 && /not certain/.test(a5.j.error) && !a5.argv, JSON.stringify([a1.j.tag, a1.j.error, a2.j.tag, a2.j.error, a3.j.error, a4.j.error, a5.j.error]));
+  }
   { // D102: a release from a repository that moved is refused without --bridge
     const key = Object.keys(JSON.parse(read(join(T, "server", "moved.json")) || "{}"))[0];
     if (key) {
@@ -345,7 +391,7 @@ try {
     const N = await import("./release-notes");
     const nf = read(dr.j.notes ?? ""), sec = N.newestSection(read(join(T, "CHANGELOG.md")));
     check("release tool (D122) --dry-run: prints the notes it would publish (the newest CHANGELOG.md section, then the download hint below the page-only marker), says that What is new hides the hint, and gives them to gh as --notes-file",
-      dr.code === 0 && !!sec && dr.j.notesFrom === `CHANGELOG.md line ${sec.line}` && nf === N.compose({ tag: dr.j.tag, notes: sec.body }) && nf.indexOf(sec.body) < nf.indexOf(R.PAGE_ONLY) && nf.includes(`APAD-${dr.j.tag}.zip`)
+      dr.code === 0 && !!sec && dr.j.notesFrom === `CHANGELOG.md line ${sec.line}` && nf === N.compose({ tag: dr.j.tag, notes: sec.body, made: nf.match(/^Version 1\.0\.0, made \d{4}-\d{2}-\d{2} from commit [0-9a-f]{7}\.$/m)?.[0] ?? "-" }) && nf.indexOf(sec.body) < nf.indexOf(R.PAGE_ONLY) && nf.includes(`APAD-${dr.j.tag}.zip`)
         && dr.err.includes("the notes it would publish") && dr.err.includes(`What is new in the portal hides the line ${R.PAGE_ONLY} and everything below it`) && dr.err.includes(sec.body.split("\n")[0]) && dr.j.gh.includes("--notes-file") && dr.j.gh[dr.j.gh.indexOf("--notes-file") + 1] === dr.j.notes,
       JSON.stringify({ j: dr.j, err: dr.err.slice(-600) }));
     const bad: [string, string, RegExp][] = [
@@ -365,7 +411,7 @@ try {
       const hp = honest.map(one), dp = dev.map(one);
       check("release notes wording (D122): plurals and hyphen-joined team words and the spec's own ids are refused; ordinary words and short forms (M1, D1, R2, bunny) pass", hp.every((x) => x.length === 0) && dp.every((x) => x.length === 1), JSON.stringify({ hp, dp })); }
     { const long = (n: number) => { const head = "Fixes things.\n### Fixed\n- ", tail = "\n### After updating\n- Nothing to do."; return head + "a".repeat(n - head.length - tail.length) + tail; };
-      const e = N.changelogProblems("# Changelog\n\n## APAD 2026-01-02\n\n## APAD 2026-01-01\nOld.\n"), at = N.notesProblems(long(R.NOTES_MAX), "f.md"), over = N.notesProblems(long(R.NOTES_MAX + 1), "f.md");
+      const e = N.changelogProblems("# Changelog\n\n## APAD next\n\n## APAD 1.0.0 (2026-01-01)\nOld.\n"), at = N.notesProblems(long(R.NOTES_MAX), "f.md"), over = N.notesProblems(long(R.NOTES_MAX + 1), "f.md");
       check("release notes (D122): an empty section is refused with the line of its own heading, not the next section's; notes as long as What is new shows pass, one character more is refused",
         e.length === 1 && e[0].startsWith("CHANGELOG.md line 3: the notes are empty") && at.length === 0 && over.length === 1 && over[0].includes(`${R.NOTES_MAX + 1} characters`), JSON.stringify([e, at, over])); }
     // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
@@ -383,15 +429,16 @@ try {
     const relA = async (...a: string[]) => { const p = Bun.spawn([process.execPath, join(T, "tools", "release.ts"), ...a], { cwd: T, env, stdout: "pipe", stderr: "pipe" }); // the stand-in answers from this process: never block it
       const [o1, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); const code = await p.exited; let j: any = {}; try { j = JSON.parse(o1.trim().split("\n").pop() ?? ""); } catch {} return { code, j, err: e }; };
     const e1 = await relA("--dry-run", "--out", join(base, "notes-e1")), e2 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e2")), e2n = read(e2.j.notes ?? "");
-    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace(/\n## APAD \d{4}-\d{2}-\d{2}/, "\n## APAD 2026-01-31")); push("date only");
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace(/\n## APAD next/, "\n## APAD 1.0.0 (2026-01-31)")); push("date only");
     const e1d = await relA("--dry-run", "--out", join(base, "notes-e1d"));
+    writeFileSync(join(T, "CHANGELOG.md"), cl0); push("heading back");
     const prevApi = env.APAD_TEST_GITHUB_API; env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; // GitHub cannot be asked
     const e4 = await relA("--dry-run", "--out", join(base, "notes-e4")), e5 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e5")), e5n = read(e5.j.notes ?? ""); env.APAD_TEST_GITHUB_API = prevApi;
     gh.setMode("none"); const e6 = await relA("--dry-run", "--out", join(base, "notes-e6")); gh.setMode("ok");
     check("release tool (D122): a section whose only change is its heading's date is not new; when GitHub cannot be asked, or shows no regular release, the output says the notes were not compared (a pre-release then keeps its one line when a release tag here has the section)",
       e1d.code === 1 && (e1d.j.error ?? "").includes(`already published with ${oldTag}`) && e4.code === 0 && /could not be compared/.test(e4.err) && e5.code === 0 && e5n.startsWith(`APAD ${e5.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`)
         && e6.code === 0 && /shows no regular release/.test(e6.err), JSON.stringify([e1d.j.error, e4.err.slice(0, 300), e5n.slice(0, 120), e6.err.slice(0, 300)]));
-    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace("\n## ", "\n## APAD 2026-02-02\nA newer version with one fix.\n\n### Fixed\n- A window no longer flickers.\n\n### After updating\n- Nothing to do.\n\n## ")); push("new section");
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace("\n## ", "\n## APAD next\nA newer version with one fix.\n\n### Fixed\n- A window no longer flickers.\n\n### After updating\n- Nothing to do.\n\n## ")); push("new section");
     const e3 = await relA("--dry-run", "--out", join(base, "notes-e3")), e3n = read(e3.j.notes ?? "");
     env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; const e7 = await relA("--dry-run", "--prerelease", "--out", join(base, "notes-e7")), e7n = read(e7.j.notes ?? "");
     check("release tool (D122): a pre-release that cannot ask GitHub still takes a section no release tag here has, under its first line, and says so",
@@ -400,6 +447,24 @@ try {
     check("release tool (D122): a section byte-equal to the newest one at the last regular release's tag is refused for a regular release (naming the tag) and left out of a pre-release; a new section at the top is taken",
       e1.code === 1 && (e1.j.error ?? "").includes(`already published with ${oldTag}`) && e2.code === 0 && !e2n.includes(sec?.body.split("\n")[0] ?? "-")
         && e3.code === 0 && e3.j.notesFrom === "CHANGELOG.md line 4" && e3n.startsWith("A newer version with one fix."), JSON.stringify([e1.j, e2.j.error, e2n.slice(0, 200), e3.j.error, e3.err.slice(-300)]));
+    { // D136: published from the changelog → its section gets the number; a new section that still holds a line of it is refused
+      const cl1 = read(join(T, "CHANGELOG.md")), day = g(T, "log", "-1", "--format=%cI").out.slice(0, 10); gh.setMode("ok"); gh.publish(oldTag, "", []);
+      const p1 = await real("--out", join(base, "sec-1")), after = read(join(T, "CHANGELOG.md"));
+      g(T, "tag", "v1.0.0"); gh.publish("v1.0.0", "", []);
+      writeFileSync(join(T, "CHANGELOG.md"), cl1.replace("### Fixed\n", "### Fixed\n- A new fix.\n")); push("a new line in the old section");
+      const p2 = await real("--dry-run", "--out", join(base, "sec-2"));
+      writeFileSync(join(T, "CHANGELOG.md"), after.replace("\n## ", "\n## APAD next\nOne more fix.\n\n### Fixed\n- A new fix.\n\n### After updating\n- Nothing to do.\n\n## ")); push("a section of its own");
+      const p3 = await real("--dry-run", "--out", join(base, "sec-3"));
+      check("release tool (D136): a published section is named with its number and day in the checkout, nothing else changed; a section that repeats a line of the last release is refused, naming the line; a new one above it is taken",
+        p1.code === 0 && after === cl1.replace("## APAD next", `## APAD 1.0.0 (${day})`) && p2.code === 1 && /repeats what v1\.0\.0 already told/.test(p2.j.error) && p2.j.error.includes("- A window no longer flickers.") && !p2.j.error.includes("A new fix") && p3.code === 0 && p3.j.tag === "v1.0.1", JSON.stringify([p1.j.error, p1.err.slice(-300), after.slice(0, 200), p2.j.error, p3.j.tag, p3.j.error]));
+      g(T, "tag", "-d", "v1.0.0"); writeFileSync(join(T, "CHANGELOG.md"), cl1); push("as before");
+    }
+    { // D136: a development folder's copy has the number at exactly the release's commit, else the date form (the published tag also makes the tool count on)
+      const { manifest } = await import("../server/copy"), ver = () => manifest(T, T, []).version, a0 = ver();
+      g(T, "tag", "v1.4.0"); const a1 = ver(), pd = rel("--dry-run", "--out", join(base, "num-1")), log = read(join(T, "CHANGELOG.md"));
+      writeFileSync(join(T, "CHANGELOG.md"), log + "\nx\n"); const a2 = ver(); writeFileSync(join(T, "CHANGELOG.md"), log); g(T, "tag", "-d", "v1.4.0");
+      check("a copy of a development folder is version 1.4.0 at exactly the commit v1.4.0, and the date form before and with changes; the next release counts on from the tag", /^\d{4}-\d{2}-\d{2} [0-9a-f]{7}$/.test(a0) && a1 === "v1.4.0" && a2 === a0 && pd.j.tag === "v1.4.1", JSON.stringify([a0, a1, a2, pd.j.tag, pd.j.error]));
+    }
     // What is new (server/release.ts plain): the hint and the marker never shown; an old release without notes says so
     const body = N.compose({ tag: "v2026.03.03-bbbbbbb", notes: "Summary sentence.\n\n### Fixed\n- **A fix** in `Share APAD`.\n\n### After updating\n- Nothing to do." });
     const rp = "test-owner/APAD";
@@ -411,11 +476,11 @@ try {
     gh.publish("v2026.03.03-bbbbbbb", body.replace(/\n/g, "\r\n"), []); const c9 = keep(await R.check(A, o));
     check("What is new (D122): the notes without the download hint or marker, headings and emphasis as plain words; a release whose notes only name it says it has no notes and points to its Releases page",
       p1 === "Summary sentence.\n\nFixed\n- A fix in Share APAD.\n\nAfter updating\n- Nothing to do." && c9.notes === p1
-        && p2 === `This release has no notes on what changed. Its Releases page on GitHub: https://github.com/${rp}/releases` && p3 === p2, JSON.stringify([p1, p2, p3, c9.notes]));
+        && p2 === `This release has no notes on what changed. Its Releases page on GitHub: https://github.com/${rp}/releases` && p3 === p2 && R.plain("APAD 1.0.0", rp) === p2 && R.plain("APAD 1.1.0-pre.2 — pre-release: checked on Linux only, not yet on Windows", rp) === p2, JSON.stringify([p1, p2, p3, c9.notes]));
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
-  gh.stop();
+  gh.stop(); hostedStop?.();
   for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
 }
 const badN = results.filter((x) => !x).length;

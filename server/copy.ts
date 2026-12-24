@@ -9,6 +9,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { newestVersion, numbered } from "./report-schema";
 import { APAD_DIR, CONFIG_NAME, MANIFEST_NAME, MARKER, PERSONAL_NAME, programFiles, programList, where } from "./layout";
 import { fsTypeOf, NO_PERMISSIONS_FS, run, syncedFolder, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
@@ -53,7 +54,7 @@ function copyTree(src: string, dst: string, skip: (name: string) => boolean = ()
 }
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
-/** The manifest of a copy: version (commit date + short hash when known), commit, its time, the GitHub repository
+/** The manifest of a copy: version (a development folder: its release's number at exactly that commit, else commit date + short hash), commit, its time, the GitHub repository
  *  its releases come from (D68: `owner/name` of the program's own origin; carried from the source's manifest when
  *  the source is no checkout), every program file. */
 /** "owner/name" of a git checkout's origin on GitHub, else "". */
@@ -68,7 +69,10 @@ export function manifest(dir: string, target: string, files: string[]) {
   try { const m = JSON.parse(readFileSync(join(dir, MANIFEST_NAME), "utf8")); commit = m.commit ?? ""; version = m.version ?? version; committed = m.committed ?? ""; repo = m.repo ?? ""; } catch {}
   if (existsSync(join(dir, ".git")) && Bun.which("git")) {
     const r = Bun.spawnSync(["git", "-C", dir, "log", "-1", "--format=%H %cs %cI"], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
-    const [h, d, ci] = r.stdout.toString().trim().split(" "); if (h) { commit = h; version = `${d} ${h.slice(0, 7)}`; committed = ci ?? ""; }
+    const [h, d, ci] = r.stdout.toString().trim().split(" "); if (h) { commit = h; version = `${d} ${h.slice(0, 7)}`; committed = ci ?? "";
+      const g = (...a: string[]) => { const x = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.exitCode === 0 ? x.stdout.toString().trim() : null; };
+      const tag = newestVersion((g("tag", "--points-at", "HEAD", "--list", "v*") ?? "").split(/\r?\n/)); // D136: exactly a release's commit carries its number
+      if (tag && numbered(tag) && g("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all") === "") version = tag; }
     repo = repoOf(dir);
   }
   const out: Record<string, { sha256: string; size: number; exec: boolean }> = {};

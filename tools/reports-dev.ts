@@ -36,7 +36,7 @@ export const PLAYBOOK_DIR = join(APAD_DIR, "agentic-pipeline-playbook");
 export const FIXED_MARK = "<!-- apad-fixed v1 ";
 export const MAINTAINER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,49}$/, LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-const RELEASED_RE = /^Released in (v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7})( \(pre-release\))?\s*$/m;
+const RELEASED_RE = new RegExp(`^Released in (${R.TAG})( \\(pre-release\\))?\\s*$`, "m");
 const FIXED_RE = /^<!-- apad-fixed v1 sig=(v1-[0-9a-f]{12}) commit=([0-9a-f]{40}) -->$/m;
 export type Component = "apad" | "playbook";
 
@@ -137,7 +137,7 @@ export function summarize(repo: string, is: GhIssue, cs: GhComment[], vs: Vocabs
   return { ...base, valid: true, fields: c.fields, sig: c.sig, reporters: new Set(who.map((x) => x.login)).size, versions: [...new Set(who.map((x) => x.version))].sort(), oses: [...new Set(who.map((x) => x.os))].sort(), counted };
 }
 const short = (repo: string) => repo.split("/")[1] ?? repo;
-const newest = (s: Summary) => s.versions.filter((v) => R.VERSION_RE.test(v)).sort().pop() ?? (s.versions.includes("dev") ? "dev" : "-");
+const newest = (s: Summary) => R.newestVersion(s.versions) ?? (s.versions.includes("dev") ? "dev" : "-");
 /** One line of `list` (fields of the validator only). */
 export function line(s: Summary): string {
   const st = s.labels.filter((l) => !l.startsWith("kind:") && !l.startsWith("os:") && !l.startsWith("version:") && l !== "apad-report");

@@ -6,12 +6,13 @@ Your projects can now guard themselves against keys and broken code, mockups tha
 
 ### Added
 - **Guardrails for your projects, by themselves.** In each project you make with APAD, a commit with a key or a password in it is refused, and the main branch takes only code that passed the project's own test. Claude reads why and solves it; unfinished work is saved on another branch. A project's dialog says how that test stands, and a project whose test failed is marked in the project list. For the projects you already have, APAD asks once. A project with commit checks of its own is left alone, and one click in its dialog switches the guardrails of a project off (*Settings*: of all projects).
-- A new project starts with a list of files that never belong in its history (installed packages, logs, `.env`), and on the branch `main`.
 - **Your mockups in Penpot, by themselves.** Penpot is a free design tool. Save a token of your Penpot account once in APAD menu → Sign-in & secrets, and every mockup made in your projects appears there after Claude's turn, with texts and boxes you can change, each state at desktop and phone width. The next session learns what you changed. A new version never overwrites your changes: your version stays beside it under a name of its own. The project's dialog says how many mockups are there, with a link. Your own Penpot works too (Settings → More settings). Without a token nothing is sent. It needs Chrome, Chromium, Brave or Edge on this computer.
+- A new project starts with a list of files that never belong in its history (installed packages, logs, `.env`), and on the branch `main`.
 
 ### Changed
 - **An open page is quieter.** It used to look through all your projects every few seconds. Now it does so when you come back to it, when Claude finishes a turn and after what you do yourself; a change made elsewhere shows within about half a minute.
 - **Long work goes on by itself.** Downloading an update, making a copy of APAD, sending a playbook suggestion and getting the newer playbook may take as long as they need. A page you open meanwhile shows that it runs, and then the result.
+- **Versions have a number**, starting with 1.0.0: the higher number is always the newer version. *Health* in the APAD menu also says the day yours was made.
 - **Private notes: a single note on the list of what to leave out is now left out**, as a listed folder is, also when it was sent before. What was sent stays on GitHub, and the Private notes page names the note.
 - The log keeps its newest megabyte instead of growing for good.
 

@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { canWriteIn, NO_PERMISSIONS_FS, privacyReport, pythonArgv, WIN as WINOS } from "./os";
 import { APAD_DIR, loadConfig, resolvePath } from "./config";
-import { where } from "./layout";
+import { kind, where } from "./layout";
 import { PY_MIN_TEXT, pythonAutoMarker, pythonVersion } from "./python";
 import { playbookDir, playbookMissingMsg } from "./playbook";
 import { featuresLine, probeClaude } from "./claude";
@@ -58,6 +58,10 @@ const run = (argv: string[], env?: Record<string, string>) => {
 };
 const which = (c: string) => Bun.which(c);
 
+{ // D136: the version with its date and commit, which the rest of the page leaves out (a development folder has none)
+  const i = kind(APAD_DIR) === "dev" ? null : (await import("./release")).installed();
+  if (i?.version && i.commit) line(true, "apad", `version ${i.version}${i.committed ? `, made ${i.committed.slice(0, 10)}` : ""} from commit ${i.commit.slice(0, 7)}`);
+}
 const vendored = process.execPath.startsWith(join(APAD_DIR, "runtime"));
 line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runtime", process.platform === "win32" ? "bun.exe" : "bun")}` : process.execPath.replace(process.env.HOME ?? "\0", "~")})`);
 { // D77: the folder starts on both systems (quiet when it does: one passed check)

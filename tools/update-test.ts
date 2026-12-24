@@ -170,8 +170,10 @@ try {
   }
   { // what the staged version is to the running one, from the two lists of program files
     const R = (await import("../server/update-core")).relation, d = (version: string, committed = "") => ({ version, committed });
-    const got = [R(d("2026-01-02 aaaaaaa"), d("2026-01-02 aaaaaaa")), R(d("2026-01-02 aaaaaaa"), d("2026-01-01 bbbbbbb")), R(d("2026-01-02 aaaaaaa"), d("2026-01-03 bbbbbbb")), R(d("2026-01-02 a", "2026-01-02T10:00:00Z"), d("2026-01-02 b", "2026-01-02T09:00:00Z")), R(d("2026-01-02 a"), d("2026-01-02 b")), R(d("unknown"), d("unknown")), R(null, d("2026-01-02 a"))];
-    check("the staged version against the running one: same, older, newer, older within a day by its time, and not told when it is not known", JSON.stringify(got) === JSON.stringify(["same", "older", "newer", "older", null, null, null]), JSON.stringify(got));
+    const got = [R(d("2026-01-02 aaaaaaa"), d("2026-01-02 aaaaaaa")), R(d("2026-01-02 aaaaaaa"), d("2026-01-01 bbbbbbb")), R(d("2026-01-02 aaaaaaa"), d("2026-01-03 bbbbbbb")), R(d("2026-01-02 a", "2026-01-02T10:00:00Z"), d("2026-01-02 b", "2026-01-02T09:00:00Z")), R(d("2026-01-02 a"), d("2026-01-02 b")), R(d("unknown"), d("unknown")), R(null, d("2026-01-02 a")),
+      R(d("1.2.0", "2026-01-02T10:00:00Z"), d("1.10.0", "2026-01-01T10:00:00Z")), R(d("1.3.0"), d("1.3.0-pre.2")), R(d("1.2.0"), d("1.2.0")), R(d("2026-01-02 a", "2026-01-02T10:00:00Z"), d("1.0.0", "2026-01-03T10:00:00Z")), R(d("1.0.0", "2026-01-03T10:00:00Z"), d("2026-01-02 a", "2026-01-02T10:00:00Z")),
+      R(d("v1.0.0"), d("1.0.0")), ...["2026-01-02", "2026-01-04"].map((x) => R({ ...d("v1.0.0", "2026-01-03T10:00:00Z"), commit: "a" }, { ...d("v1.0.0", `${x}T10:00:00Z`), commit: "b" }))]; // D136
+    check("the staged version against the running one: same, older, newer, older within a day by its time, and not told when it is not known", JSON.stringify(got) === JSON.stringify(["same", "older", "newer", "older", null, null, null, "newer", "older", "same", "newer", "older", "same", "older", "newer"]), JSON.stringify(got));
   }
   check("stage: nothing of the install changed yet", diff(T0, tree(A)).length === 0, diff(T0, tree(A)).join(", "));
   if (WIN) check("windows: the staged files carry no mark of the web (byte copy)", !["web/index.html", "server/main.ts", "Start APAD (Windows).vbs"].some((f) => hasMark(join(U, "staging", ...f.split("/")))));
@@ -206,19 +208,19 @@ try {
   {
     const R = await import("../server/release"), { programFiles } = await import("../server/layout");
     const GMARK = "<!-- update-test: a GitHub release -->";
-    const G = newer("release G", "2099-01-01 abcdef1", (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
-    const commit = "abcdef1".padEnd(40, "0"), tag = R.tagFor("2099-01-01T00:00:00Z", commit);
-    const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: "2099-01-01 abcdef1", commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
+    const G = newer("release G", "1.0.0", (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
+    const commit = "abcdef1".padEnd(40, "0"), tag = "v1.0.0";
+    const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: "v1.0.0", commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
     gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
     const said: unknown[] = [];
     const a1 = await api("/api/update?auto=1"); said.push(a1.j);
-    check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === "2099-01-01 abcdef1", JSON.stringify(a1.j));
+    check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === "1.0.0", JSON.stringify(a1.j));
     const c1 = await api("/api/update"); said.push(c1.j);
-    check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 2099-01-01 abcdef1 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
+    check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === "Version 1.0.0 is available." && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
-    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 2099-01-01 abcdef1 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
+    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === "Version 1.0.0 is ready. Restart to update." && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
     const okG = await restartVia("/api/update/apply", "done");
-    check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "2099-01-01 abcdef1" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
+    check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === "v1.0.0" && (await api("/api/update/core")).j.version === "1.0.0" && (await api("/api/info")).j.update?.version === "1.0.0" && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
     const a2 = await api("/api/update?auto=1"); said.push(a2.j);
     check("github: after the restart the page opening asks afresh: up to date, nothing offered (D118)", a2.j.release?.state === "current", JSON.stringify(a2.j));
     const c2 = await api("/api/update"); said.push(c2.j);

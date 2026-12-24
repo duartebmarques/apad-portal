@@ -277,9 +277,10 @@ try {
     const pl: R.Places = { apadDir: g, playbookDir: join(g, "none"), text: () => "export function api() {}" };
     const rep = R.build(input({ version: `v2026.11.30-${old.slice(0, 7)}`, frames: ["server/x.ts:api"], message: "zebra frobnicated quietly" }), oldV, pl);
     const without = X.judge(rep.title, rep.body, X.vocabsFrom(headV, null)), withH = X.judge(rep.title, rep.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep)));
+    G("tag", "v1.2.0", old); const num = R.build(input({ version: "v1.2.0", frames: ["server/x.ts:api"], message: "zebra frobnicated quietly" }), oldV, pl), numOk = X.judge(num.title, num.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep))).ok; // D136: by its tag
     const unknown = R.build(input({ version: "v2026.11.30-0000000", frames: ["server/x.ts:api"], message: "zebra frobnicated quietly" }), oldV, pl);
     check("--history: a report whose words left the program since its release is refused by today's vocabulary and accepted by its release's; an unknown release commit falls back to today's only",
-      rep.body.includes("`zebra frobnicated quietly`") && !without.ok && withH.ok && !X.judge(unknown.title, unknown.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep))).ok && X.vocabAt(g, "zzzzzzz", keep) === null,
+      rep.body.includes("`zebra frobnicated quietly`") && !without.ok && withH.ok && numOk && X.newest(["v2026.12.23-62bf8d0", "v1.10.0", "v1.9.0", "v1.10.0-pre.2", "dev"], () => true) === "v1.10.0" && !X.judge(unknown.title, unknown.body, X.vocabsFrom(headV, (h) => X.vocabAt(g, h, keep))).ok && X.vocabAt(g, "zzzzzzz", keep) === null,
       `${JSON.stringify(without)} ${JSON.stringify(withH).slice(0, 200)}`);
   }
   { // a run that fails between any two requests: the next run of the issue and the sweep finish it

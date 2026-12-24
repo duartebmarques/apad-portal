@@ -27,8 +27,8 @@ import { join } from "node:path";
 import { checkWrite, kind as folderKind, MANIFEST_NAME, programList, walk } from "./layout";
 import { writeAtomic } from "./os";
 import { api, type Answer } from "./github";
-import { auth as authOf, movedTo, releaseManifest, tagFor, type Auth } from "./release";
-import { build, buildComment, securitySite, validate, validTitle, VERSION_RE, type Input, type Vocab } from "./report-schema";
+import { auth as authOf, movedTo, releaseManifest, tagOf, type Auth } from "./release";
+import { build, buildComment, securitySite, validate, validTitle, TAG, VERSION_RE, versionOrder, type Input, type Vocab } from "./report-schema";
 import { STATE_TEXT as FAULT_TEXT, type FaultJournal, type Row as FaultRow } from "./faults";
 import { homeForms, localValues, Scanner } from "../tools/leak-check";
 import * as Rules from "./report-rules";
@@ -159,7 +159,7 @@ const SUPPRESS = ["not-apad", "cannot-reproduce", "invalid-report"];
  *  nothing about the problem): it counts as no issue (report-rules Known "withdrawn"), never suppresses, never fixes. */
 export const WITHDRAWN = "withdrawn";
 const withdrawn = (i: { state: string; labels: string[] }) => i.state === "closed" && i.labels.includes(WITHDRAWN);
-const SIG = /^v1-[0-9a-f]{12}$/;
+const SIG = /^v1-[0-9a-f]{12}$/, RELEASED_RE = new RegExp(`^Released in (${TAG})\\b`, "m");
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
@@ -167,7 +167,7 @@ const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("
  *  release to check against: the files are judged by the published manifest (unmodified). */
 export function installRelease(dir: string): { tag: string; commit: string; repo: string } | null {
   let m: any; try { m = JSON.parse(readFileSync(join(dir, MANIFEST_NAME), "utf8")); } catch { return null; }
-  const commit = String(m?.commit ?? ""), tag = tagFor(String(m?.committed ?? ""), commit);
+  const commit = String(m?.commit ?? ""), tag = tagOf({ version: String(m?.version ?? ""), committed: String(m?.committed ?? ""), commit });
   return /^[0-9a-f]{40}$/.test(commit) && VERSION_RE.test(tag) ? { tag, commit, repo: REPO.test(String(m?.repo ?? "")) ? movedTo(m.repo, dir) : "" } : null;
 }
 /** Q7: do this folder's program files match the PUBLISHED release's manifest `files` (path → sha256): every listed
@@ -427,14 +427,14 @@ export class Reporter {
   /** What the release notes the update check saw say of `sig` for this version (report-rules Listed). */
   private listed(sig: string): Rules.Listed { const x = this.s.fixed[sig]; return x ? this.judge(x.tag, x.first) : "no"; }
   /** A fix listed by release `tag`, first held by release `first`, for the running version: the release this version
-   *  is (the one that lists it, or the first) holds it; a first release of a strictly later day is ahead; an earlier
-   *  day holds it; another commit of the same day: unknown (the order of two tags of one day is not decided). */
+   *  is (the one that lists it, or the first) holds it; a newer first release is ahead (versionOrder); an older one
+   *  holds it; another commit of the same day: unknown (the order of two tags of one day is not decided). */
   private judge(tag: string, first: string): Rules.Listed {
     const v = this.d.facts().version;
     if (!VERSION_RE.test(v) || !VERSION_RE.test(first)) return "no";
     if (v === tag || v === first) return "held";
-    const vd = v.slice(1, 11), fd = first.slice(1, 11);
-    return fd > vd ? "ahead" : fd < vd ? "held" : "unknown";
+    const o = versionOrder(first, v);
+    return o === null ? "unknown" : o > 0 ? "ahead" : "held";
   }
   /** The release to update to for a fix this version does not hold yet; "" = none. */
   private fixedIn(sig: string): string { return this.listed(sig) === "ahead" ? this.s.fixed[sig].tag : ""; }
@@ -456,7 +456,7 @@ export class Reporter {
     const fixes = (Array.isArray(c.fixes) ? c.fixes : []).slice(0, 2000).flatMap((x: any) => (SIG.test(String(x?.sig)) && VERSION_RE.test(String(x?.in)) ? [{ sig: String(x.sig), first: String(x.in) }] : []));
     for (const x of fixes) {
       const had = this.s.fixed[x.sig];
-      if (had && had.tag >= c.tag && had.first === x.first) continue; // known from this release or a later one
+      if (had && (versionOrder(had.tag, c.tag) ?? 0) >= 0 && had.first === x.first) continue; // known from this release or a later one
       this.s.fixed[x.sig] = { tag: c.tag, first: x.first }; changed = true;
       if (this.judge(c.tag, x.first) === "ahead") this.unqueue(x.sig);
     }
@@ -554,12 +554,12 @@ export class Reporter {
     for (const c of r.json) if (["OWNER", "MEMBER", "COLLABORATOR"].includes(c?.author_association)) {
       const body = String(c?.body ?? "");
       if (body.startsWith("<!-- apad-fixed v1 ")) { tag = ""; continue; } // a new fix: its own first release counts
-      const m = body.match(/^Released in (v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7})\b/m); if (m && !tag) tag = m[1];
+      const m = body.match(RELEASED_RE); if (m && !tag) tag = m[1];
     }
     return tag;
   }
-  /** Is this install's version newer than the release `tag` (a later commit day; `dev` never is)? */
-  private newerThan(tag: string): boolean { const v = this.d.facts().version; return VERSION_RE.test(v) && VERSION_RE.test(tag) && v.slice(1, 11) > tag.slice(1, 11); }
+  /** Is this install's version newer than the release `tag` (versionOrder; `dev` never is)? */
+  private newerThan(tag: string): boolean { const v = this.d.facts().version; return VERSION_RE.test(v) && VERSION_RE.test(tag) && (versionOrder(v, tag) ?? 0) > 0; }
 
   /** POST /api/reports/send (`user` + `hash`: the user chose Send after seeing exactly this text; that is also the
    *  first confirmation), the automatic mode and the outbox (an entry keeps who chose it and, for the user's, the hash).

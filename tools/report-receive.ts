@@ -148,7 +148,7 @@ export function restGh(base: string, repo: string, token: string): Gh {
 /** The vocabularies a body is checked against, in order: the default branch's, then (for a release version) the one
  *  of that release's commit. */
 export type Vocabs = (version: string | null) => R.Vocab[];
-const versionIn = (body: string) => body.replace(/\r\n/g, "\n").match(/^\| version \| (v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}|dev) \|$/m)?.[1] ?? null;
+const versionIn = (body: string) => body.replace(/\r\n/g, "\n").match(new RegExp(`^\\| version \\| (${R.TAG}|dev) \\|$`, "m"))?.[1] ?? null;
 /** A body and its title judged: the fields, or the first refusal's reason (this file's or the schema's fixed text). */
 export function judge(title: string, body: string, vocabs: Vocabs): R.Checked<R.Fields> {
   let first: string | null = null;
@@ -161,8 +161,8 @@ export function judge(title: string, body: string, vocabs: Vocabs): R.Checked<R.
 }
 export const isBot = (u: User | null) => !!u && u.login === BOT && u.type === "Bot";
 interface Reporter { login: string; version: string; os: string }
-/** The newest of these versions that is a release tag of this checkout (tags start with their date), else null. */
-export const newest = (vs: string[], isTag: (v: string) => boolean) => vs.filter((v) => R.VERSION_RE.test(v) && isTag(v)).sort().pop() ?? null;
+/** The newest of these versions that is a release tag of this checkout, else null. */
+export const newest = (vs: string[], isTag: (v: string) => boolean) => R.newestVersion(vs.filter(isTag)) ?? null;
 const tally = (xs: string[]) => [...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([x, k]) => (k > 1 ? `${x} ×${k}` : x)).join(", ");
 export const DUP_RE = /^<!-- apad-dup v1 issue=(\d+) login=(\S+) version=(\S+) os=(\S+) sig=(v1-[0-9a-f]{12}) -->/;
 
@@ -301,10 +301,10 @@ export async function sweep(ctx: Ctx): Promise<string[]> {
   return did;
 }
 
-/** The vocabulary of the commit `hex` (7 hex of a release tag) names in the checkout at `dir`: APAD's files that
+/** The vocabulary of the commit `hex` (7 hex of a date tag, or `refs/tags/<tag>` of a version number) names in the checkout at `dir`: APAD's files that
  *  `keep` takes, the playbook it points at when that commit is here; null = not in this history or not usable. */
 export function vocabAt(dir: string, hex: string, keep: (rel: string) => boolean): R.Vocab | null {
-  if (!/^[0-9a-f]{7}$/.test(hex)) return null;
+  if (!/^[0-9a-f]{7}$/.test(hex) && !(hex.startsWith("refs/tags/") && R.VERSION_RE.test(hex.slice(10)))) return null;
   const r = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--verify", "--quiet", `${hex}^{commit}`], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
   const commit = r.exitCode === 0 ? r.stdout.toString().trim() : "";
   if (!/^[0-9a-f]{40}$/.test(commit)) return null;
@@ -315,7 +315,7 @@ export function vocabAt(dir: string, hex: string, keep: (rel: string) => boolean
 export function vocabsFrom(head: R.Vocab, history: ((hex: string) => R.Vocab | null) | null): Vocabs {
   const memo = new Map<string, R.Vocab | null>();
   return (version) => {
-    const hex = history && version && R.VERSION_RE.test(version) ? version.slice(-7) : null;
+    const hex = history && version && R.VERSION_RE.test(version) ? (R.numbered(version) ? `refs/tags/${version}` : version.slice(-7)) : null;
     if (!hex) return [head];
     if (!memo.has(hex)) memo.set(hex, history!(hex));
     const old = memo.get(hex);

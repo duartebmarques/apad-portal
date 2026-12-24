@@ -1,5 +1,5 @@
 // Making a release (D68, C12) — developer tooling only, never in the portal.
-//   ./apad release [--dry-run] [--prerelease] [--bridge] [--notes FILE] [--out DIR]
+//   ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR]
 // Notes for users (D122): the newest section of CHANGELOG.md at HEAD (or --notes FILE), judged by tools/release-notes.ts;
 // a regular release is refused without a new one. A pre-release takes a new section under its first line. The download
 // hint follows the notes below a marker line, for the Releases page only.
@@ -17,18 +17,22 @@
 // manifest, under one folder `APAD`, for people to download and unpack by hand) + `SHA256SUMS` (one line each) are written. --dry-run stops there and
 // prints what it would publish; otherwise `gh release create <tag> <files> --repo <owner/name> --target <sha> …`.
 // Before publishing: tools/workflow-check.ts --release (D103: HEAD's hosted runs green and warning-free, actions current).
-// Tag: v<commit date YYYY.MM.DD>-<short sha> (the manifest's version "YYYY-MM-DD <short sha>"). One JSON line last.
+// Tag (D136): v<major>.<minor>.<patch>, a pre-release v…-pre.<n>; the manifest's version is the same without the v. The
+// number is made here (release-notes.ts nextVersion) from the published tags and the notes; --major only on the
+// maintainer's word. One JSON line last.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
 import { parseRepoLink } from "../server/integrate";
-import { auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, tagFor, unpack, type PkgFile } from "../server/release";
-import { CHANGELOG, compose, newestSection, notesOfFile, notesProblems, sectionProblems } from "./release-notes";
+import { allReleaseTags, auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, unpack, type PkgFile } from "../server/release";
+import { CHANGELOG, compose, newestSection, nextVersion, notesOfFile, notesProblems, numberSection, repeated, sectionProblems } from "./release-notes";
 import { zip } from "./zip";
 import { quietNetSelf } from "../server/os";
-import { headSources, vocabText } from "../server/report-schema";
+import { remoteUrl } from "../server/notes";
+import { testSwitch } from "../server/testswitch";
+import { headSources, VERSION_RE, vocabText } from "../server/report-schema";
 import * as Reports from "./reports-dev";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
@@ -36,8 +40,8 @@ const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); 
 const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");
 const die = (msg: string): never => { console.error(`release: ${msg}`); console.log(JSON.stringify({ ok: false, error: msg })); process.exit(1); };
 { // an argument it does not know (a typo, --help) refuses before anything runs: it never publishes by surprise
-  const flags = ["--dry-run", "--prerelease", "--bridge"], valued = ["--notes", "--out"];
-  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--bridge] [--notes FILE] [--out DIR]`); }
+  const flags = ["--dry-run", "--prerelease", "--major", "--bridge"], valued = ["--notes", "--out"];
+  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR]`); }
 }
 const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout, err: r.stderr.toString() }; };
 
@@ -55,11 +59,9 @@ if (!("owner" in link)) die("origin is not a GitHub repository");
 const repo = `${(link as any).owner}/${(link as any).repo}`;
 const moved = movedTo(repo, APAD_DIR);
 if (moved !== repo && !a.includes("--bridge")) die(`server/moved.json sends the installs of ${repo} on to ${moved}: a release here moves every install that takes it. Release from ${moved} instead, or pass --bridge for the one planned bridge release (SPEC D102)`);
-const [cs, committed] = git("log", "-1", "--format=%cs %cI", "HEAD").out.trim().split(" ");
-const version = `${cs} ${commit.slice(0, 7)}`, tag = tagFor(committed, commit);
+const committed = git("log", "-1", "--format=%cI", "HEAD").out.trim();
 
 // ---- the notes for users (D122): the newest section of CHANGELOG.md at HEAD, or --notes FILE; judged before packaging ----
-const PRE_LINE = `APAD ${version} — pre-release: checked on Linux only, not yet on Windows`;
 /** the changelog at `rev`; null = that commit has none. Any other git failure stops the release with git's reason:
  *  it is not "no notes" (CQ5) */
 const changelogAt = (rev: string) => {
@@ -94,23 +96,44 @@ if (notesFile) {
       const was = git("rev-parse", "-q", "--verify", `refs/tags/${lt.tag}`).code === 0 ? changelogAt(`refs/tags/${lt.tag}`) : undefined;
       if (was === undefined) { notCompared = `the tag ${lt.tag} of the last regular release is not in this checkout and could not be fetched, so the notes could not be compared with it`; say(notCompared); }
       else if (was === null) say(`${lt.tag} has no ${CHANGELOG}: the notes were not compared with it`);
-      else { const old = newestSection(was); if (old && same(old.body, sec.body)) fresh = false; }
-      if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
+      else {
+        const old = newestSection(was); if (old && same(old.body, sec.body)) fresh = false;
+        const again = old && fresh ? repeated(sec.body, old.body) : [];
+        if (again.length) die(`the newest section of ${CHANGELOG} (line ${sec.line}) repeats what ${lt.tag} already told its users. Give that release's text its own section below ("## APAD <version> (<date>)") and leave only what is new under "## APAD next". Repeated:\n${again.map((l) => l.slice(0, 120)).join("\n")}`);
+      }
+      if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD next", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
     }
   }
   if (sec && notCompared && pre) { // GitHub gave no answer: a pre-release takes the section unless a release tag in this checkout already has it
-    const tags = git("tag", "--list", "v*").out.split("\n").filter((t) => /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/.test(t));
+    const tags = git("tag", "--list", "v*").out.split("\n").filter((t) => VERSION_RE.test(t));
     const had = tags.find((t) => { const old = newestSection(changelogAt(`refs/tags/${t}`) ?? ""); return !!old && same(old.body, sec.body); });
     fresh = !had;
     say(had ? `the newest section of ${CHANGELOG} is already in ${had}: the pre-release keeps its one line` : `none of the ${tags.length} release tags in this checkout has the newest section of ${CHANGELOG}: the pre-release takes it`);
   }
-  if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD <date>", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
+  if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD next", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
   if (sec && fresh) {
-    const probs = sectionProblems(sec);
+    const probs = sectionProblems(sec, true);
     if (probs.length) die(`the notes cannot be published as they are:\n${probs.join("\n")}`);
     notesBody = sec.body; notesFrom = `${CHANGELOG} line ${sec.line}`;
   }
 }
+
+// ---- D136 the number: a number once used is never used again, so every tag counts: this checkout's, origin's, and the
+// releases' (a draft or a withdrawn one too) ----
+async function usedTags(): Promise<{ tags: string[]; unread: string }> {
+  const tags = git("tag", "--list", "v*").out.split("\n").filter(Boolean), base = testSwitch("APAD_TEST_GITHUB_BASE");
+  if (process.env.APAD_NO_FETCH && (!process.env.APAD_TEST_GITHUB_API || !base)) return { tags, unread: "GitHub is not asked (APAD_NO_FETCH)" };
+  const ls = git("ls-remote", "--tags", "--refs", base ? remoteUrl(repo.split("/")[0], repo.split("/")[1]) : "origin");
+  if (ls.code !== 0) return { tags, unread: `the tags of origin could not be read (git: ${ls.err.trim().split("\n")[0] || `exit ${ls.code}`})` };
+  tags.push(...ls.out.split("\n").filter(Boolean).map((l) => l.split("refs/tags/")[1]));
+  const envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "", gh = Bun.which("gh");
+  const pt = await allReleaseTags(repo, envTok ? { token: envTok, from: "settings" } : auth("", gh ? [gh] : null));
+  return pt.ok ? { tags: [...tags, ...pt.tags], unread: "" } : { tags, unread: pt.error };
+}
+const used = await usedTags(), uncertain = (why: string) => `the version number is not certain, not every number used so far is known: ${why}`;
+if (used.unread) console.error(`release${dry ? " (dry run)" : ""}: ${uncertain(used.unread)}`);
+const version = nextVersion(used.tags, notesBody, { major: a.includes("--major"), pre }), tag = `v${version}`;
+const PRE_LINE = `APAD ${version} — pre-release: checked on Linux only, not yet on Windows`;
 
 // ---- HEAD's tracked program files, from git objects ----
 const entries = programList(APAD_DIR).filter((e) => e.tag === "program");
@@ -139,7 +162,7 @@ if (!vsrc.playbook) die("the playbook at the commit HEAD points at is not here (
 files.push({ path: VOCAB, data: Buffer.from(vocabText(vsrc)), exec: false });
 
 // ---- the package, checked as it will be unpacked ----
-const { pkg, manifest } = pack(files, { version, commit, committed, repo });
+const { pkg, manifest } = pack(files, { version: tag, commit, committed, repo });
 const out = opt("--out") ? resolve(opt("--out")!) : mkdtempSync(join(tmpdir(), "apad-release-"));
 mkdirSync(out, { recursive: true });
 const chk = join(out, "unpacked");
@@ -179,10 +202,10 @@ else {
   if (reportsNot) console.error(`release${dry ? " (dry run)" : ""}: the problem reports could not be looked up: ${reportsNot}`);
 }
 const machine = Reports.machineLines(reportFixes, reportSuppressed);
-const notesText = compose({ tag, first: pre ? PRE_LINE : undefined, notes: notesBody, machine }), notesPath = join(out, "NOTES.md");
+const notesText = compose({ tag, first: pre ? PRE_LINE : undefined, notes: notesBody, made: `Version ${version}, made ${committed.slice(0, 10)} from commit ${commit.slice(0, 7)}.`, machine }), notesPath = join(out, "NOTES.md");
 writeFileSync(notesPath, notesText);
 const notes = ["--notes-file", notesPath];
-const argv = ["release", "create", tag, pkgPath, zipPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, ...(pre ? ["--prerelease"] : [])];
+const argv = ["release", "create", tag, pkgPath, zipPath, sumsPath, "--repo", repo, "--target", commit, "--title", `APAD ${version}${pre ? " (pre-release)" : ""}`, ...notes, pre ? "--prerelease" : "--latest"];
 const summary: Record<string, unknown> = { reports: { fixes: reportFixes.map((f) => `${f.repo}#${f.n} ${f.sig}`), suppressed: reportSuppressed }, ok: true, dryRun: dry, prerelease: pre, tag, version, commit, repo, files: Object.keys(manifest.files).length, bytes: pkg.length, sha256: hash, package: pkgPath, zip: zipPath, zipSha256: zipHash, sums: sumsPath, notes: notesPath, notesFrom: notesFrom || null, gh: argv };
 if (dry) {
   console.error(`release (dry run): would publish ${tag}${pre ? " as a pre-release" : ""} of ${repo} at ${commit.slice(0, 7)} — ${summary.files} files, ${(pkg.length / 1024).toFixed(0)} KB, sha256 ${hash}`);
@@ -199,6 +222,10 @@ if (dry) {
   const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
 }
+{ // the packaging took its time: asked again right before publishing
+  const now = await usedTags(); if (used.unread || now.unread) die(uncertain(used.unread || now.unread));
+  if (now.tags.includes(tag)) die(`the tag ${tag} was made meanwhile, and a version number is never used twice. Nothing was published; run the release again`);
+}
 if (notCompared && !pre) die(notCompared); // a pre-release was compared with the release tags of this checkout instead
 if (reportsNot) die(`the problem reports could not be looked up, so the release would not tell installs which of them it fixes: ${reportsNot}`);
 const gh = Bun.which("gh"); if (!gh) die("the GitHub CLI (gh) is not installed");
@@ -210,5 +237,9 @@ if (reportFixes.length) { // D123 h: each fixed report says where its fix came o
   for (const l of m.lines) console.error(`release: ${l}`);
   for (const l of m.failed) console.error(`release: WARNING — not marked released: ${l} (the release is published; mark it by hand: a "Released in ${tag}${pre ? " (pre-release)" : ""}" comment and the released label)`);
   summary.reportsMarked = m.failed.length === 0;
+}
+if (!pre && notesFrom.startsWith(CHANGELOG)) { // D136: published, so its section has a number now; for the next commit
+  const f = join(APAD_DIR, CHANGELOG); writeFileSync(f, numberSection(readFileSync(f, "utf8"), version, committed.slice(0, 10)));
+  console.error(`release: ${CHANGELOG} now names its newest section ${version}: commit that line`);
 }
 console.log(JSON.stringify(summary));

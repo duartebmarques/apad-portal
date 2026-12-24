@@ -21,7 +21,7 @@ try {
   check("this checkout's documents pass everything the selftest asks of them: rules files, tool list, imports, front page, newest release notes", real.length === 0, real.join(" | "));
   const R = "# RULES — x\n- allowed: a\n- RU1 WHEN a -> b.\n", C = `x @${RULES} y\n@${PRIVATE_RULES} z\n`;
   const pics = Object.keys(PICTURES).map((f) => `<img src="${PICTURE_DIR}/${f}" alt="${"what is seen ".repeat(4)}">\n`).join("") + "They show sample data.\n";
-  const F = `# x\n${pics}${hintHeadings().map((h) => `## ${h}\n`).join("")}## For developers\n./apad start\n`, N = "# log\n\n## APAD 2026-01-01\nOne sentence.\n\n### After updating\nNothing to do.\n";
+  const F = `# x\n${pics}${hintHeadings().map((h) => `## ${h}\n`).join("")}## For developers\n./apad start\n`, N = "# log\n\n## APAD next\nOne sentence.\n\n### After updating\nNothing to do.\n";
   const probs = (o: Record<string, string | null>) => docProblems((rel) => ({ [RULES]: R, "CLAUDE.md": C, "README.md": F, "CHANGELOG.md": N, ...o } as any)[rel] ?? null);
   const fill = (n: number, t = R) => t + `- WHEN a -> ${"b".repeat(n - Buffer.byteLength(t) - 13)}\n`;
   const at = fill(RULES_CAP), over = fill(RULES_CAP + 1), pat = fill(PRIVATE_RULES_CAP), pover = fill(PRIVATE_RULES_CAP + 1);

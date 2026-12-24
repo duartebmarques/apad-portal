@@ -27,7 +27,27 @@ export const ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOENT", "EBUSY",
   "ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "UnableToConnect"] as const; // the last four: older Bun's fetch codes
 export const OSES = ["linux", "windows", "macos"] as const, ARCHES = ["x64", "arm64"] as const;
 export const COUNT_BUCKETS = ["1", "2-5", "6-20", "20+"] as const, DAY_BUCKETS = ["0", "1-7", "8-30", "30+"] as const;
-export const VERSION_RE = /^v\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/, TOOL_VERSION_RE = /^\d+\.\d+\.\d+$/, CLASS_RE = /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/;
+/** A release's tag (D136): `v1.2.0`, a pre-release `v1.2.0-pre.1`; before 1.0.0 `v<commit date>-<short commit>`. */
+export const TAG = "v(?:\\d{4}\\.\\d{2}\\.\\d{2}-[0-9a-f]{7}|[1-9]\\d{0,2}\\.(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})(?:-pre\\.[1-9]\\d{0,3})?)";
+const NUMBER_RE = /^v?([1-9]\d{0,2})\.(\d{1,4})\.(\d{1,4})(?:-pre\.(\d{1,4}))?$/;
+/** A version as people see it: a program manifest names a numbered one by its tag, "v1.2.0" (so that an install from
+ *  before D136 knows the version it downloaded as the one it was offered). */
+export const shown = (v: string) => (NUMBER_RE.test(v) ? v.replace(/^v/, "") : v);
+/** Is this version (or tag) a version number, not a date version? */
+export const numbered = (v: string) => NUMBER_RE.test(v);
+/** Which of two release tags or versions is newer: > 0 = `a`, < 0 = `b`, 0 = the same, null = not decided (two date
+ *  versions of one day). Numbers by the numbers, a pre-release below its release; every number is newer than every date
+ *  version (none was made after 1.0.0); date versions by their day. */
+export function versionOrder(a: string, b: string): number | null {
+  const x = a.match(NUMBER_RE), y = b.match(NUMBER_RE);
+  if (x && y) { for (let i = 1; i <= 4; i++) { const d = Number(x[i] ?? 1e9) - Number(y[i] ?? 1e9); if (d) return d; } return 0; }
+  if (x || y) return x ? 1 : -1;
+  const day = (v: string) => v.replace(/^v/, "").replace(/[-.]/g, "").slice(0, 8), d = day(a), e = day(b);
+  return a === b ? 0 : d === e ? null : d > e ? 1 : -1;
+}
+/** The newest of these tags (two of one day: by their text), undefined = none. */
+export const newestVersion = (vs: string[]): string | undefined => vs.filter((v) => VERSION_RE.test(v)).sort((a, b) => versionOrder(a, b) ?? (a < b ? -1 : 1)).pop();
+export const VERSION_RE = new RegExp(`^${TAG}$`), TOOL_VERSION_RE = /^\d+\.\d+\.\d+$/, CLASS_RE = /^[A-Z][A-Za-z]{2,40}(Error|Exception)$/;
 export const IDENT_RE = /^[A-Za-z_$][\w$]{0,60}$/, RULE_RE = /^[A-Z]{2,3}\d{1,3}$/, SIG_RE = /^v1-[0-9a-f]{12}$/;
 export const MAX_FRAMES = 8, MAX_MESSAGE = 160;
 /** Q2: a fault with any frame here, or an agent's report about one of these files, goes only as a private vulnerability report (`fns` absent = the whole file). The

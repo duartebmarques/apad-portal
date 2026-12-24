@@ -3090,7 +3090,7 @@
   $("apad-menu").onclick = () => openMenu();
   $("menu-close").onclick = () => $("menu").close();
   // D76: plain names for the checks; problems first with their fix, the passed ones folded away; long paths shortened
-  const HEALTH_NAME = { bun: "APAD's runtime", claude: "Claude Code", features: "Claude Code features", "sign-in": "Claude sign-in", "first run": "Claude Code first start", "claude cfg": "Claude Code settings",
+  const HEALTH_NAME = { apad: "This APAD", bun: "APAD's runtime", claude: "Claude Code", features: "Claude Code features", "sign-in": "Claude sign-in", "first run": "Claude Code first start", "claude cfg": "Claude Code settings",
     usage: "Plan usage", "login dir": "Claude login folder", "claude hud": "Claude HUD", git: "Git", gh: "GitHub tools", python: "Python", playbook: "Playbook", "git id": "Your name on saved work",
     config: "Settings", projects: "Project folders", state: "Saved sessions", secrets: "Privacy of your secrets", systems: "Linux and Windows", "old claude": "Old Claude Code copy" };
   const pathTail = (m) => "…" + (m.match(/[\\/][^\\/]+[\\/]?$/) || [m])[0];
