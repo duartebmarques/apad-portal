@@ -1070,7 +1070,7 @@
       const l = li((isCurrent(s) ? "active " : "") + "sess");
       l.dataset.sid = s.id;
       const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const how = { new: "", pick: "resume picker" }[s.mode] ?? s.mode, tip = `${fullTitle(s)}\n${s.path}${how ? `\n${how}` : ""}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
       const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
       const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
       sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
@@ -1096,7 +1096,7 @@
       ul.append(l);
     }
   }
-  /** a row's other two lines: the state alone, then time · context · cost · how it was started */
+  /** a row's other two lines: the state alone, then time · context · cost */
   function rowLine(s) {
     const e = new Date((s.state === "ended" && s.endedAt) || s.startedAt), today = e.toDateString() === new Date().toDateString();
     const turn = turnOf(s), su = usage && usage.sessions[s.id];
@@ -1104,7 +1104,6 @@
     const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
     const bits = [today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
     if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
-    if (s.mode && s.mode !== "new") bits.push(s.mode === "pick" ? "resume picker" : esc(s.mode));
     return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
   }
   /** new numbers change the rows in place: a row made anew would lose the focus and a press under way */
