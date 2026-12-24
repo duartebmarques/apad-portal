@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+Mockups reach your Penpot on a busy Windows computer too.
+
+### Fixed
+- **Mockups in Penpot on a busy Windows computer.** After the first mockup the next ones could stop with "Something went wrong", because the browser that had drawn it still held some of its files. That no longer stops the next one, and what stays behind is cleared away.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.0.0 (2026-12-24)
 Your projects can now guard themselves against keys and broken code, mockups that Claude makes can appear in your Penpot by themselves, and an open APAD page costs your computer much less while nothing happens.
 

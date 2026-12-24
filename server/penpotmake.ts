@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { killTreeAsync } from "./os";
+import { bornMark, killTreeAsync, sameProcess } from "./os";
 import { limit } from "./testswitch";
 
 const BOARDS = [{ key: "desktop", name: "Desktop", w: 1280, h: 800, x: 0 }, { key: "phone", name: "Phone", w: 390, h: 844, x: 1400 }];
@@ -75,7 +75,13 @@ export async function openBrowser(cmd: string[], profile: string) {
       return { send, ev, size, refused, close: async () => { heard.delete(hear); await raw("Target.closeTarget", { targetId }); } };
     },
     /** It ends by itself, also with a page that hangs; ended hard in the middle of that, it could crash. */
-    async close() { const over = () => p.exitCode !== null || p.signalCode !== null, end = Date.now() + 8000; raw("Browser.close").catch(() => {}); while (!over() && Date.now() < end) await Bun.sleep(30); if (p.pid && !over()) await killTreeAsync(p.pid); },
+    async close() {
+      // Windows: its helper processes can outlive it and hold the profile's files; nothing leads to them once it has ended, so it names them first
+      const info = process.platform === "win32" ? await Promise.race([raw("SystemInfo.getProcessInfo"), Bun.sleep(3000)]).catch(() => null) : null, helpers = ((info as any)?.processInfo ?? []).filter((x: any) => x.id !== p.pid).map((x: any) => ({ id: Number(x.id), mark: bornMark(Number(x.id)) }));
+      const over = () => p.exitCode !== null || p.signalCode !== null, wait = async (f: () => boolean, ms: number) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await Bun.sleep(30); };
+      raw("Browser.close").catch(() => {}); await wait(over, 8000); if (p.pid && !over()) await killTreeAsync(p.pid);
+      const alive = () => helpers.filter((h: any) => sameProcess(h.id, h.mark)); await wait(() => !alive().length, 2000); for (const h of alive()) try { process.kill(h.id); } catch {}
+    },
   };
 }
 
@@ -262,7 +268,7 @@ async function make(htmlFile: string, out: string, title: string, library: strin
       }
       ctx.closePage?.();
     }
-  } finally { await b.close(); for (let i = 0; i < 10; i++) try { rmSync(profile, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } } // Windows: held for a moment
+  } finally { await b.close(); for (let i = 0; i < 10; i++) try { rmSync(profile, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } } // Windows: held for a moment; what stays, penpot.ts clears away
   ctx.closeFile(); writeFileSync(out, await penpot.exportAsBytes(ctx)); writeFileSync(`${out}.map.json`, JSON.stringify({ shapes }));
   return { lost: [...lost], shapes: Object.keys(shapes).length };
 }

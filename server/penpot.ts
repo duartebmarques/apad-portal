@@ -8,7 +8,7 @@
 // failure is said on the project's own line and tried again after the next turn. The token goes only into the
 // Authorization header, and never along with a redirect.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { run, writeAtomic } from "./os";
@@ -21,7 +21,7 @@ import { inTestRun, limit, testSwitch } from "./testswitch";
 export const PENPOT_URL = "https://design.penpot.app", MOCKUPS = "agent/review/runs/mockups";
 /** Penpot's own library, one file (MPL-2.0): fetched on first use from the npm registry, never part of APAD. */
 const LIBRARY = { version: "1.3.0", url: "https://registry.npmjs.org/@penpot/library/-/library-1.3.0.tgz", sha256: "a1d094f4601c54ffa5d42528f79066961f8988f2b14bd64f369bb19efab85631", file: "package/target/library/penpot.js" };
-const MAX_HTML = 20 << 20, MAX_FILE = 300 << 20, sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
+const MAX_HTML = 20 << 20, MAX_FILE = 300 << 20, MAX_HELD = 10, sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 /** A file APAD made: `made` = all that Penpot said of it right after the import (not known: it is never deleted), `revn` = the one compared
  *  last, `told` = the changes already told. */
@@ -171,7 +171,10 @@ export class Penpot {
     throw new Wait("The download of Penpot's library was not the expected file, so APAD does not use it.");
   }
   private async make(html: Buffer, title: string): Promise<{ bytes: Uint8Array; map: string; lost: string[] } | { error: string }> {
-    const lib = await this.library(), work = join(this.d.state, "penpot", "work"), f = join(work, "mockup.html"), out = join(work, "mockup.penpot"); rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true, mode: 0o700 }); writeFileSync(f, html, { mode: 0o600 });
+    // a folder of its own: what the browser before still holds (Windows, a busy computer) stops nothing, and is cleared away here the next time
+    const lib = await this.library(), all = join(this.d.state, "penpot", "work"); mkdirSync(all, { recursive: true, mode: 0o700 }); let held = 0; for (const n of readdirSync(all)) try { rmSync(join(all, n), { recursive: true, force: true }); } catch { held++; }
+    if (held >= MAX_HELD) { console.error(`apad: ${held} folders of earlier mockups cannot be deleted (${all}): a program still holds them`); throw new Wait(`A mockup could not be measured. ${AGAIN}`); }
+    const work = mkdtempSync(join(all, "m-")), f = join(work, "mockup.html"), out = join(work, "mockup.penpot"); writeFileSync(f, html, { mode: 0o600 });
     try { // it ends by itself after 60 s, its browser with it
       const x = await run([process.execPath, join(import.meta.dir, "penpotmake.ts"), f, out, title, lib, work], { env: process.env, timeout: limit(70_000), started: (p) => { this.child = p; } }); let r: any = null; try { r = JSON.parse(x.out.trim().split("\n").pop()!); } catch {}
       if (r?.kind === "browser") throw new Wait("This needs Chrome, Chromium, Brave or Edge on this computer. The mockups work without it, as pages you open.");

@@ -3,7 +3,7 @@
 // real browser of this computer: what a mockup becomes, a new version, what the user changed there, every way Penpot can
 // fail, and where the token went. Without a browser only what needs none is checked. `--real <file.html> <out>`: one file
 // with the real library, fetched from npm (by hand; needs the internet). Selftest phase `penpot` reads the lines.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
@@ -30,7 +30,14 @@ const put = (d: string, rel: string, html: string) => { const f = join(d, ...MOC
 const engine = (name: string, o: { token?: string; url?: string; secrets?: string[] } = {}) => {
   const x = { token: o.token ?? TOKEN, url: o.url ?? pen.url, state: join(base, `state-${name}`), views: [] as (View | null)[], live: new Set<string>(), ends: 0 };
   const e = new Penpot({ state: x.state, url: () => x.url, token: () => x.token, secrets: () => [TOKEN, ...(o.secrets ?? [])], ending: () => false, running: (id) => x.live.has(id), say: (_, v) => { x.views.push(v); if (v?.state !== "working") x.ends++; } });
-  return Object.assign(x, { e, async look(d: string, session?: string, start = false) { const n = x.ends; e.look(d, session, start); if (!await until(() => x.ends > n, 60_000)) throw new Error("the look did not end"); return e.view(d); }, told: (id: string) => takeNote(x.state, id)?.text ?? "" });
+  return Object.assign(x, { e, async look(d: string, session?: string, start = false) { const n = x.ends; e.look(d, session, start); if (!await until(() => x.ends > n, 60_000)) throw new Error("the look did not end"); const v = e.view(d); if (/Something went wrong/.test(v?.why ?? "")) check("a round ends without an error nobody foresaw", false, said.slice(-3).join("\n")); return v; }, told: (id: string) => takeNote(x.state, id)?.text ?? "" });
+};
+/** One part's error ends that part alone. */
+const part = async (name: string, f: () => Promise<void>) => { try { await f(); } catch (e) { check(`${name}: ran to the end`, false, String((e as Error).stack ?? e)); } };
+/** Something in the folder `d` that cannot be deleted, as while a browser that has not ended holds it; gives the end of that. */
+const hold = async (d: string): Promise<() => Promise<void>> => {
+  mkdirSync(d, { recursive: true }); writeFileSync(join(d, "held"), "x"); if (process.platform !== "win32") { chmodSync(d, 0o500); return async () => chmodSync(d, 0o700); }
+  const p = spawn([process.execPath, "-e", "console.log(1); setInterval(() => {}, 1000)"], { cwd: d, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true } as any); await (p.stdout as any).getReader().read(); return async () => { p.kill(); await p.exited; };
 };
 let srv: Awaited<ReturnType<typeof startTestServer>> | null = null;
 try {
@@ -55,7 +62,13 @@ try {
     const card = by(/^box of card$/)[0], bar = by(/^left line of card$/)[0]; check("a card with one other border keeps its corners and its shadow; ::before is text; a choice has its arrow; an icon is a picture", card?.type === "frame" && card.r1 === 12 && card.shadow?.[0]?.blur === 8 && bar?.parentId === card.id && bar.width === 5 && text("NEW text").length + text("NEW ").length > 0 && by(/^arrow of/).length === 2 && by(/^picture of pic/).length === 2 && by(/^picture of pic/)[0].fills[0].fillImage, [card, bar]);
     const note = x.told("s1"); check("what could not be carried is told to the session, not to the user", /all\.html differs/.test(note) && /loads from elsewhere/.test(note) && !v?.why, [note, v]);
   }
-  const x = engine("life"), d = project("life"); { // versions, and the user's changes
+  await part("held", async () => { // a folder the browser before still holds (Windows under load) stops nothing, and goes later
+    const h = engine("held"), d = project("held"), work = join(h.state, "penpot", "work"), free = await hold(join(work, "before")); let v1: View | null = null, v2: View | null = null;
+    try { put(d, "h.html", PAGE("<p>1</p>")); v1 = await h.look(d, "s1"); put(d, "h.html", PAGE("<p>2</p>")); v2 = await h.look(d, "s1"); } finally { await free(); }
+    const ls = () => { try { return readdirSync(work); } catch { return []; } }, left = ls(); put(d, "h.html", PAGE("<p>3</p>")); const v3 = await h.look(d, "s1"), after = ls();
+    check("a leftover that cannot be deleted stops no mockup; once it can, the next mockup clears it away, and nothing is left", [v1, v2, v3].every((v) => v?.state === "ok" && v.n === 1) && left.join() === "before" && after.length === 0, [v1, v2, v3, left, after]);
+  });
+  await part("versions", async () => { const x = engine("life"), d = project("life"); // versions, and the user's changes
     put(d, "a.html", PAGE(BUTTON)); const v1 = await x.look(d, "s1"), f1 = pen.find("a")!; f1.revn = 1; const n = pen.seen.length; await x.look(d, "s1"); const quiet = pen.seen.length === n;
     pen.files.set("mine", { id: "mine", name: "a", project: f1.project, revn: 9, bytes: f1.bytes }); put(d, "a.html", PAGE(BUTTON + "<p>Second</p>")); const v2 = await x.look(d, "s1"), f2 = [...pen.files.values()].find((f) => f.name === "a" && f.id !== "mine")!;
     check("nothing new: no request; a new version takes the place of the old one; a file APAD did not make is untouched", v1?.n === 1 && quiet && v2?.n === 1 && f2.id !== f1.id && !pen.files.has(f1.id) && pen.files.get("mine")?.name === "a" && !x.told("s1"), [quiet, v2, [...pen.files.keys()]]);
@@ -68,8 +81,8 @@ try {
     put(d, "a.html", PAGE("<h1>Third</h1>")); await x.look(d, "s6"); const names = [...pen.files.values()].filter((f) => f.project === f2.project && f.id !== "mine").map((f) => f.name).sort(); check("a new version beside the one the user changed, which stays under a name of its own", names.length === 2 && names[0] === "a" && /^a \(your changes, \d+ \w+ \d{4}\)$/.test(names[1]) && pen.files.get(f2.id)?.name === names[1] && /stays beside it as "a \(your changes/.test(x.told("s6")) && x.e.view(d)?.n === 1, names);
     const f3 = [...pen.files.values()].find((f) => f.name === "a" && f.id !== "mine")!; pen.edit(f3.id, (s) => { if (s.name === 'text "Third"') s.fills = []; s.hidden = s.name === 'text "Third"' || undefined; }); put(d, "a.html", PAGE("<h1>Fourth</h1>")); await x.look(d, "s6"); check("changed there just before a new version: found, kept and told too", pen.files.has(f3.id) && /hidden: /.test(x.told("s6")));
     const f4 = [...pen.files.values()].filter((f) => f.name === "a" && f.id !== "mine").at(-1)!; pen.files.delete(f4.id); await x.look(d, "s6", true); const same = ![...pen.files.values()].some((f) => f.name === "a" && f.id !== "mine"), none0 = x.e.view(d)?.n; put(d, "a.html", PAGE("<h1>Fifth</h1>")); await x.look(d); check("deleted there by the user: it stays away and is not counted, until there is a new version", same && none0 === 0 && x.e.view(d)?.n === 1 && [...pen.files.values()].some((f) => f.name === "a" && f.id !== "mine"));
-  }
-  { // the user's work is never deleted: what the comparison does not see, comments, edits at the very moment
+  });
+  await part("kept", async () => { // the user's work is never deleted: what the comparison does not see, comments, edits at the very moment
     const z = engine("keep"), w = project("keep"), file = () => [...pen.files.values()].filter((f) => f.name === "c").at(-1)!; let i = 0; const next = async () => { put(w, "c.html", PAGE(`<h1>Version ${++i}</h1>`)); await z.look(w, "k1"); return file(); };
     const kept = (f: { id: string }) => /^c \(your changes, /.test(pen.files.get(f.id)?.name ?? ""); let f = await next();
     pen.edit(f.id, (s) => { if (s.type === "text") s.content.children[0].children[0].children[0].fontStyle = "italic"; s.opacity = 0.5; }); let n = await next(); const note = z.told("k1"); check("italic, opacity: the comparison is blind to them, the file is kept all the same and the note names it", kept(f) && /design "c" that APAD cannot name/.test(note) && /stays beside it/.test(note), note);
@@ -85,8 +98,8 @@ try {
     f = n; pen.setMode(/get-comment-threads/, "slow"); const ends = z.ends; put(w, "c.html", PAGE("<h1>Last</h1>")); z.e.look(w, "k1"); await until(() => pen.seen.at(-1)?.cmd === "get-comment-threads", 60_000); z.token = ""; await until(() => z.ends > ends, 60_000); pen.setMode(null); const same = pen.files.has(f.id) && !kept(f), last = pen.seen.at(-1)?.cmd; z.token = TOKEN; pen.edit(f.id, () => {}); await z.look(w, "k1", true);
     check("the token taken out in the middle: nothing more is asked; the old file, changed since, is kept when it goes on", last === "get-comment-threads" && same && kept(f), [last, same, pen.files.get(f.id)?.name]);
     f = file(); const seen = pen.seen.length; pen.setMode(/get-projects/, "slow"); const e2 = z.ends; put(w, "c.html", PAGE("<h1>Moved</h1>")); z.e.look(w, "k1"); await until(() => pen.seen.length === seen + 2, 60_000); z.url = "http://127.0.0.1:9"; await until(() => z.ends > e2, 60_000); pen.setMode(null); check("another address in the middle: the old one is asked nothing more", pen.seen.length === seen + 2 && file().id === f.id, pen.seen.slice(seen).map((q) => q.cmd));
-  }
-  { // failures
+  });
+  await part("failures", async () => { // failures
     const fails: [string, RegExp, any, RegExp][] = [["a problem of its own", /get-projects/, "500", /problem of its own/], ["an answer that breaks off", /import-binfile/, "broken", /broke off/], ["an error in the stream", /import-binfile/, "error", /did not take it/], ["a page instead of an answer", /get-profile/, "html", /does not answer as a Penpot/]];
     const y = engine("fail"), p = project("fail"); put(p, "b.html", PAGE("<p>b</p>"));
     for (const [name, cmd, how, re] of fails) { pen.setMode(cmd, how); const v = await y.look(p, "s1"); check(`${name}: the line says why`, v?.state === "waits" && v.n === 0 && re.test(v.why ?? ""), v); }
@@ -99,7 +112,7 @@ try {
     put(p, "k.html", PAGE(`<p>${["gh", "p_", "A1b2C3d4E5".repeat(4)].join("")}</p>`)); const k = await y.look(p); check("a mockup with what looks like a key is held back", /key is in it/.test(k?.why ?? "") && !pen.find("k"), k);
     process.env.APAD_TEST_PENPOT_LIB = pen.lib.replace(/.{4}$/, "0000"); const lib = engine("lib"), q = project("lib"); put(q, "l.html", PAGE("<p>l</p>")); const lv = await lib.look(q); process.env.APAD_TEST_PENPOT_LIB = pen.lib; check("another library than the pinned one is not used", /not the expected file/.test(lv?.why ?? "") && !pen.find("l"), lv);
     put(p, "b.html", PAGE("<p>e</p>")); rmSync(join(p, ...MOCKUPS.split("/"), "k.html")); await y.look(p); const had = pen.find("b")!; pen.setWho("user-2"); pen.projects.length = 1; const other = await y.look(p, undefined, true), now = [...pen.files.values()].filter((f) => f.name === "b"); check("another account: a project of its own, every mockup anew, and nothing of the first account is touched", other?.n === 1 && pen.projects[1]?.name === "APAD - fail" && now.length === 2 && now[1].project === pen.projects[1].id && pen.files.has(had.id), [other, now.length]); pen.setWho("user-1");
-  }
+  });
   { // the server: the token saved in the page, a session's turn, a session's start
     const served = join(base, "served"), n = join(served, "novel"), cfg = join(base, "settings.md"), state = join(base, "state"), prog = join(base, "prog.ts"); put(n, "one.html", PAGE(BUTTON)); writeFileSync(prog, "if (process.argv[2] === \"agents\") process.exit(0); setInterval(() => {}, 1000);\n");
     writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${served}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${base}\n`);
@@ -117,6 +130,13 @@ try {
   { // the token
     srv.proc.kill("SIGTERM"); await srv.proc.exited; said.push(srv.log()); srv = null; const held: string[] = []; const walk = (p: string) => { for (const f of readdirSync(p)) { const q = join(p, f), s = statSync(q); if (s.isDirectory()) walk(q); else if (s.size < 5e6 && readFileSync(q, "utf8").includes(TOKEN)) held.push(basename(q).replace(/\d.*/, "")); } }; walk(base);
     const other = pen.seen.filter((s) => s.auth !== `Token ${TOKEN}`).map((s) => s.cmd); check("the token is in no program's arguments, no log, no answer and no file but the settings and their backup; Penpot alone got it, as a header, not its file store nor the library's server", argvs.length > 5 && !argvs.some((a) => a.includes(TOKEN)) && !said.some((t) => t.includes(TOKEN)) && held.every((f) => /^settings/.test(f)) && other.every((c) => /^(store|library\.tgz|get-profile)$/.test(c)) && other.includes("store"), [held, other, argvs.length]);
+  }
+  { // the browsers' processes: each names its profile, which lies in this run's folder
+    const cmd = process.platform === "win32" ? ["powershell", "-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*user-data-dir*${basename(base)}*' } | ForEach-Object { "$($_.ProcessId) (parent $($_.ParentProcessId)) $($_.Name) $([regex]::Match($_.CommandLine, '--type=\\S+').Value)" }`] : ["pgrep", "-af", `user-data-dir=.*${basename(base)}`];
+    const list = async () => { const p = spawn(cmd, { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return (await new Response(p.stdout as any).text()).split(/\r?\n/).filter(Boolean).map((l) => l.slice(0, 160)); };
+    let l = await list(); for (let i = 0; l.length && i < 10; i++) { await Bun.sleep(1000); l = await list(); }
+    const kept = readdirSync(base).filter((n) => n.startsWith("state-")).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => `${n}/${q}`); } catch { return []; } });
+    check("no browser of these mockups still runs, and no folder of theirs is left", !l.length && !kept.length, { running: l, kept });
   }
   if (Bun.which("coredumpctl")) { // Linux: a crash of the browser is a notification on the user's screen
     await Bun.sleep(1000); const r = Bun.spawnSync(["coredumpctl", "info", "--no-pager", `--since=@${began}`], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").filter((l) => l.includes("Command Line:") && l.includes(base)); check("no browser crashed", r.length === 0, r.join("\n"));
