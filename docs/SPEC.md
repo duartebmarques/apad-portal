@@ -149,7 +149,7 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D122 Release notes for users. [spec/D122.md](spec/D122.md)
 - D123 Problem reports from installs. [spec/D123.md](spec/D123.md)
 - D124 Rules files kept current (replaces D107's behaviour). [spec/D124.md](spec/D124.md)
-- D125 Port requests on this device (Android's Linux terminal only). [spec/D125.md](spec/D125.md)
+- D125 Port requests on this device (Android's Linux terminal only): withdrawn; APAD never restarts the VM's agent service. [spec/D125.md](spec/D125.md)
 - D126 Rules that hold. [spec/D126.md](spec/D126.md)
 - D127 Code review with a portable sign-in token. Question: Claude Code removes `CLAUDE_CODE_OAUTH_TOKEN` from every process it starts, so the playbook's reviewer, run from a session's shell, has no sign-in on an APAD that signs in only with the settings' token; how does it review? Decision: such a session also gets the token as `PLAYBOOK_REVIEW_SIGNIN_TOKEN` (only sessions, and only when the token is that session's sign-in: not with an API key, a helper on a machine login or Remote Control on the machine login; portal tasks, plugin commands, the usage check and the probes never get it); the reviewer moves it back to `CLAUDE_CODE_OAUTH_TOKEN` for its own run. Why: the token is already the session's sign-in; without it the review cannot run. Cost: commands in such a session can read the token.
 - D128 Tests do not depend on time or load. [spec/D128.md](spec/D128.md)

@@ -17,6 +17,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - Sessions on the left show name, project and state. Ended ones are folded into one line. A project names its branch only when it is not the main one.
 - *Restart APAD* and *Stop APAD* always stay in view in the APAD menu.
 - Plainer words: "this computer", "password for this page", "APAD is not answering". The list you see before the first session says what it is about, for example "Sign in again".
+- **On an Android phone, *Stop Android's questions* is gone.** It could cut the phone off from APAD's page, and APAD had no safe way to prevent that. Where it was on, this version turns it off by itself. Android then asks about each program that opens a port, as before.
 - The button *Choose in Claude Code…* is gone; the project's dialog lists its past conversations, and *Show older* brings all of them.
 
 ### Fixed
@@ -28,7 +29,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - The line about its private copy could be missing in a project's dialog that was open before the project's first commit. It now appears by itself.
 
 ### After updating
-Nothing to do.
+Nothing to do. If you had *Stop Android's questions* on, Android's questions come back the next time you close and open its Terminal.
 
 ## APAD 1.0.0 (2026-12-24)
 Your projects can now guard themselves against keys and broken code, mockups that Claude makes can appear in your Penpot by themselves, and an open APAD page costs your computer much less while nothing happens.

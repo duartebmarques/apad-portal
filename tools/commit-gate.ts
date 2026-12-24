@@ -39,7 +39,7 @@ export function treeOf(dir: string, files: boolean): string {
   const copy = join(tmpdir(), `apad-gate-index-${process.pid}-${Math.random().toString(36).slice(2)}`), env = { GIT_INDEX_FILE: copy };
   try {
     if (existsSync(index)) { copyFileSync(index, copy); const t = statSync(index); utimesSync(copy, t.atime, t.mtime); } // git rereads files changed at or after the index's own time
-    if (files) need(dir, ["add", "-A"], env);
+    if (files) need(dir, ["add", "-A", "--", ".", `:(exclude)${PLAYBOOK}`], env); // the playbook stays as the index names it: some versions of git (2.47) stage its folder here despite `ignore = all`
     return need(dir, ["write-tree"], env);
   } finally { rmSync(copy, { force: true }); rmSync(copy + ".lock", { force: true }); }
 }
