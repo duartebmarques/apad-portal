@@ -78,7 +78,9 @@ if (notesFile) {
   notesBody = nf.body; notesFrom = notesFile;
 } else {
   const cl = changelogAt("HEAD"), sec = cl === null ? null : newestSection(cl);
-  const missing = cl === null ? `there is no ${CHANGELOG} at HEAD` : !sec ? `${CHANGELOG} has no section (a line starting with "## APAD ")` : "";
+  // a heading with a number is the last release's: nothing is written for the next one yet
+  const released = sec?.heading.match(/^## APAD (\d+\.\d+\.\d+) \(/)?.[1];
+  const missing = cl === null ? `there is no ${CHANGELOG} at HEAD` : !sec ? `${CHANGELOG} has no section (a line starting with "## APAD ")` : released ? `the newest section of ${CHANGELOG} (line ${sec.line}) is that of ${released}, which is released` : "";
   // the newest section is new unless its body equals (spaces aside) the newest section's body at the last regular release's
   // tag: a section whose only change is its heading's date is not new
   let fresh = !!sec;
@@ -110,6 +112,7 @@ if (notesFile) {
     fresh = !had;
     say(had ? `the newest section of ${CHANGELOG} is already in ${had}: the pre-release keeps its one line` : `none of the ${tags.length} release tags in this checkout has the newest section of ${CHANGELOG}: the pre-release takes it`);
   }
+  if (released) fresh = false;
   if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD next", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
   if (sec && fresh) {
     const probs = sectionProblems(sec, true);

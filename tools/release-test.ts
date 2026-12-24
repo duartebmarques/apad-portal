@@ -275,6 +275,8 @@ try {
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "APAD_TEST_GITHUB_API"]) delete env[k];
   const g = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", `core.hooksPath=${hooks}`, "-c", "init.defaultBranch=main", ...a], { cwd, env, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString().trim() + r.stderr.toString() }; };
   for (const f of programFiles(APAD_DIR, "dev")) { const d = join(T, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, readFileSync(join(APAD_DIR, ...f.split("/")))); if (!WIN && (statSync(join(APAD_DIR, ...f.split("/"))).mode & 0o111)) chmodSync(d, 0o755); }
+  // its own newest section is the unreleased one: right after a release this checkout has none
+  writeFileSync(join(T, "CHANGELOG.md"), read(join(T, "CHANGELOG.md")).replace(/^## APAD .*$/m, "## APAD next"));
   { // D123: its playbook (the stand-in of tools/report-fixture.ts, a repository of its own) is what the report vocabulary is made from
     const P = join(T, "agentic-pipeline-playbook");
     for (const [f, t] of Object.entries(FIXTURE_PLAYBOOK)) { const d = join(P, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, t); }
@@ -423,6 +425,11 @@ try {
       m1.code === 1 && /notes for users are needed/.test(m1.j.error ?? "") && /CHANGELOG\.md/.test(m1.j.error ?? "") && !existsSync(join(base, "notes-m1"))
         && m2.code === 0 && m2n.startsWith(`APAD ${m2.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`), JSON.stringify([m1.j, m2.j, m2n.slice(0, 200)]));
     // the newest section is the one the last regular release had (GitHub's "latest", the stand-in): refused until a new one is written
+    writeFileSync(join(T, "CHANGELOG.md"), cl0.replace(/^## APAD next$/m, "## APAD 7.1.0 (2026-01-31)")); push("just released");
+    const j1 = rel("--dry-run", "--out", join(base, "notes-j1")), j2 = rel("--dry-run", "--prerelease", "--out", join(base, "notes-j2")), j2n = read(j2.j.notes ?? "");
+    check("release tool (D122, D136): right after a release, with no section for the next one yet, a regular release is refused in one sentence that says so and what to write; a pre-release has its one line, not the released notes again",
+      j1.code === 1 && /^notes for users are needed: the newest section of CHANGELOG\.md \(line \d+\) is that of 7\.1\.0, which is released\. Write a section at the top of CHANGELOG\.md: "## APAD next"/.test(j1.j.error ?? "") && !j1.j.error.includes("\n") && !existsSync(join(base, "notes-j1"))
+        && j2.code === 0 && j2n.startsWith(`APAD ${j2.j.version} — pre-release: checked on Linux only, not yet on Windows\n\n${R.PAGE_ONLY}`), JSON.stringify([j1.j, j2.j, j2n.slice(0, 200)]));
     writeFileSync(join(T, "CHANGELOG.md"), cl0); push("section back");
     const oldTag = "v2026.01.01-aaaaaaa"; g(T, "tag", oldTag); gh.setMode("ok"); gh.publish(oldTag, "old notes", []);
     const prevE = { api: env.APAD_TEST_GITHUB_API, tok: env.GH_TOKEN }; env.APAD_TEST_GITHUB_API = gh.url; env.GH_TOKEN = "fake-token-for-the-stand-in";
