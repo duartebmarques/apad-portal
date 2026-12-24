@@ -440,7 +440,8 @@ const safety = new Safety({ state: STATE, ready: () => account.ready(),
 let safetySent = "";
 /** Tell the pages, when what they show of it changed. */
 function safetySoon() { const t = JSON.stringify(safety.view()); if (t !== safetySent) { safetySent = t; broadcast({ type: "config", info: configInfo() }); } }
-if (!SAFE) void account.ready(); // whose the sign-in is, before the first thing that needs it
+const asksGithub = () => !SAFE && safety.view().ask.some((p) => p !== "gate"); // its card names the account
+if (!SAFE) void account.ready(asksGithub()); // whose the sign-in is, before the first thing that needs it
 sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
@@ -578,7 +579,7 @@ function tellUpdateResult() {
 }
 /** What the page of "Keep my work safe" and a later yes say beside the switches: was a part on before, and which projects did the user stop. */
 async function safetyMore() {
-  const n = await notes.get(), own = (x: Listed) => ({ name: x.name, path: x.path }), listed = projects.names().filter((x) => DEV || !samePath(x.path, APAD_DIR));
+  await account.ready(); const n = await notes.get(), own = (x: Listed) => ({ name: x.name, path: x.path }), listed = projects.names().filter((x) => DEV || !samePath(x.path, APAD_DIR));
   const more: Record<Part, { earlier: boolean; stopped: Held[] }> = { gate: { earlier: false, stopped: [] }, pages: { earlier: artifacts.unsent(), stopped: [] },
     backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: x.project })) } };
   return { safety: safety.view(), more };
@@ -1426,7 +1427,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
     setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
-    if (b.key === "github_token") void account.ready().then(signInCounts);
+    if (b.key === "github_token") void account.ready(asksGithub()).then(signInCounts);
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read

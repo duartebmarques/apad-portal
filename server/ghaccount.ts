@@ -61,8 +61,9 @@ export class GitHubAccount {
     })().finally(() => { this.meeting = null; this.o.told(); });
   }
   /** Before something the user asked for: the comparison, where one is due, is waited for. */
-  async ready() {
-    const t = this.token(); if (t) { if (!this.login()) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) this.known(t, m.login); } return; }
+  /** `named`: also whose a saved token is, which works without knowing it. */
+  async ready(named = true) {
+    const t = this.token(); if (t) { if (named && !this.login()) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) this.known(t, m.login); } return; }
     const c = this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c);
   }
   /** The account in use, by name; "" = there is no sign-in, one that waits for the user's yes, or it is not known yet whose it is. */

@@ -5,6 +5,7 @@
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
+import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -89,7 +90,7 @@ for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTE
 const procs: Bun.Subprocess[] = []; // every server this tour started, ended in `finally` whatever happens
 async function startServer(state: string, more: Record<string, string> = {}, config = cfg) {
   // D95's one-time Remote Control note is shot once on its own ("home-remote-control-notice"), not over every screen
-  mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n");
+  mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n"); safetyAnswered(state, config);
   const { proc, base, token } = await startTestServer({ config, state, env: { ...env, ...more }, onProc: (p) => procs.push(p) });
   const api = (p: string, o: RequestInit = {}) => fetch(base + p, { ...o, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
   return { proc, base, token, api, url: `${base}/?token=${encodeURIComponent(token)}` };
@@ -577,7 +578,7 @@ async function fullTour() {
     await shoot(p, "rail-self-test-fails", "the sidebar with the tag \"self-test fails\" on a project whose last self-test failed (D134)", async (q, size) => { await q.ev(failing(true)); if (size === "phone") await q.ev(rail(true)); await q.waitFor(`!!document.querySelector('.gate-due')`, 5000); await q.ev(`document.querySelector('.gate-due').scrollIntoView({block:'center'}); 1`); });
     await p.ev(rail(false)); await p.ev(failing(false)); }
   { const held = (on: boolean) => `(()=>{const p=${J(P("website"))};window.apad.setCopy(p,${on ? `{path:p,state:'found',needs:true,why:'The history holds what looks like a key.'}` : "null"});window.apad.withInfo({safety:${on ? `{ask:[],parts:{gate:{on:true},backup:{on:true},pages:{on:true},notes:{on:true}},login:'ann',sign:'ok',result:{kind:'held',copied:2,on:['backup'],held:[{name:'website',path:p}]}}` : "null"}});return 1})()`;
-    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/now have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
+    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/projects have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
     const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
     if (sizes.length) { await shoot(p, "rail-private-copy-tag", "phone: the sidebar with the tag \"not backed up\" on that project", async (q) => { await q.ev(held(true)); await q.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); document.querySelector('.copy-due').scrollIntoView({block:'center'}); 1`); }); await p.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click()`); }
     sizes.splice(0, sizes.length, ...wide); await p.ev(held(false)); }

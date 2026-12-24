@@ -4,6 +4,7 @@
 // Covers: QA-01 (query replies once per query: reload replays, two tabs), QA-02 (server restart →
 // tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
+import { safetyAnswered } from "./safety-answered";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -83,7 +84,7 @@ let srvLogText = "";
 const srvLog = (t: string) => { srvLogText = (srvLogText + t).slice(-3000); };
 async function startServer() {
   // D95's one-time note has its own check (the migration server); here it would appear mid-test and resize the terminal
-  mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
+  mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n"); safetyAnswered(state, cfg);
   const s = await startTestServer({ config: cfg, state, onLog: srvLog,
     env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_TEST_TURNS: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
   return { proc: s.proc, base: s.base, token: s.token };
@@ -722,7 +723,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const md = join(tmp, "mig"), mcfg = join(tmp, "cfg-mig.md"); mkdirSync(join(md, "state"), { recursive: true });
     writeFileSync(mcfg, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n`);
     writeFileSync(join(md, "migration.json"), JSON.stringify({ at: new Date().toISOString(), moved: ["state", "settings"], aside: ["settings"], strays: 2, pending: [], backups: "PERSONAL/backups/261115-120000", seen: false }));
-    const mpS = await startTestServer({ config: mcfg, state: join(md, "state"), args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
+    safetyAnswered(join(md, "state"), mcfg); const mpS = await startTestServer({ config: mcfg, state: join(md, "state"), args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
     const mp = mpS.proc;
     try {
       const pm = await b.page(mpS.url);
