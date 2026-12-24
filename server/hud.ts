@@ -226,7 +226,7 @@ export function probeHud(c: HudCtx): HudProbe {
     if (!cmd && sl == null && mkt !== "foreign") {
       if (choice.off) return out("blocked", "Claude HUD is not installed (your choice).", ["choice"], changesFor(["not-installed"]).slice(0, 1), true);
       if (recent && fail) return out("blocked", fail.text, [fail.code], ["Install Claude HUD and set it as Claude Code's status line."], true);
-      return out("install", "Claude HUD is not installed yet (optional: a status line in each session with its context and your plan usage). APAD installs it for your Claude Code.", ["install"], ["Install Claude HUD (its newest version, from its public source) and set it as Claude Code's status line."]);
+      return out("install", "Claude HUD is not installed. It shows a session's context and your plan usage in a line under it.", ["install"], ["Install Claude HUD (its newest version, from its public source) and set it as Claude Code's status line."]);
     }
     const reasons = ["not-installed", ...(mkt === "foreign" ? ["source"] : [])];
     return adjustOrLeave(out, choice, reasons);

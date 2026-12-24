@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { APAD_DIR, type Config } from "./config";
 import { WIN } from "./os";
 
-export interface Task { id: string; title: string; description: string; action?: string; argv: (cfg: Config) => string[] }
+export interface Task { id: string; title: string; description: string; action?: string; argv: (cfg: Config) => string[]; /** beside the usual environment */ env?: Record<string, string> }
 const apad = (...a: string[]) => () => [process.execPath, join(APAD_DIR, "server", "cli.ts"), ...a];
 
 export const TASKS: Task[] = [
@@ -17,12 +17,15 @@ export const TASKS: Task[] = [
     argv: () => [process.execPath, join(APAD_DIR, "server", "python.ts"), "install"] }] : []),
   ...(WIN ? [{ id: "install-git", title: "Install Git for Windows (optional)", description: "Gives new projects a version history. It also makes Claude Code's status bar and APAD's usage numbers faster on a slow computer. Installed with Windows' own package manager.", action: "Install Git",
     argv: () => ["winget", "install", "--id", "Git.Git", "-e", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"] },
-  { id: "install-gh", title: "Install GitHub tools (optional)", description: "Only needed to publish projects to GitHub from a session. Windows installs them for you; then sign in to GitHub (its own row in Health).", action: "Install GitHub tools",
+  { id: "install-gh", title: "Install GitHub tools", description: "Needed to sign in to GitHub. Windows installs them for you; then sign in (APAD menu → Sign-in & secrets).", action: "Install GitHub tools",
     argv: () => ["winget", "install", "--id", "GitHub.cli", "-e", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"] }] : []),
   { id: "claude-login", title: "Sign in to Claude", description: "Claude Code's own sign-in: a browser page asks you to confirm.", action: "Sign in", argv: (c) => [...c.command, "auth", "login"] },
   { id: "setup-token", title: "Create a portable sign-in token", description: "Opens Claude's sign-in page in your browser; the session then shows a token valid for one year. Copy it into Sign-in & secrets.", action: "Create the token",
     argv: (c) => [...c.command, "setup-token"] },
-  { id: "gh-login", title: "Sign in to GitHub", description: "Needed for private copies of your projects and your private notes on GitHub, and to publish projects from a session.", action: "Sign in to GitHub", argv: () => ["gh", "auth", "login"] },
+  // The GitHub CLI's own sign-in asks for `repo` (private repositories, making them too), `read:org` and `gist`; `workflow` too, or GitHub
+  // refuses a private copy of a project that holds GitHub Actions files. Without its questions (GH_PROMPT_DISABLED) and
+  // without --git-protocol it writes its own sign-in alone: no git protocol, no git settings of the user's, no SSH key
+  { id: "gh-login", title: "Sign in to GitHub", description: "One sign-in for everything APAD does on GitHub: private copies of your projects, private notes, copies of published pages, and private projects you add. APAD shows a code to type on GitHub's page.", action: "Sign in to GitHub", argv: () => ["gh", "auth", "login", "--hostname", "github.com", "--web", "--scopes", "workflow"], env: { GH_PROMPT_DISABLED: "1" } },
   { id: "playbook-fetch", title: "Download the playbook", description: "Downloads the playbook that belongs to this APAD.", action: "Download it", argv: apad("playbook", "fetch") },
   { id: "doctor", title: "Health check (full report)", description: "The same checks as the Health list, with every detail, as text you can copy.", action: "Show the report", argv: apad("doctor") },
   // D77: both systems' runtime is filled in by itself; this is the "now" button of its Health line

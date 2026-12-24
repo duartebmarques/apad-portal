@@ -113,9 +113,17 @@ export function unpack(gz: Uint8Array, dest: string, lim: Limits = LIMITS): { ok
 
 // ---------------- sign-in ----------------
 export interface Auth { token: string; from: "settings" | "gh" }
-/** The settings' GitHub token, else the GitHub CLI's when it is signed in (`gh` argv replaceable for tests), else null. */
-export function auth(settingsToken: string, gh: string[] | null = Bun.which("gh") ? [Bun.which("gh")!] : null): Auth | null {
+/** The settings' GitHub token, else the GitHub CLI's when it is signed in and may be used (`guardCli`; `gh` argv replaceable for
+ *  tests), else null. */
+export function auth(settingsToken: string, gh?: string[] | null): Auth | null {
   if (settingsToken) return { token: settingsToken, from: "settings" };
+  const a = cliAuth(gh); return a && guard && !guard(a) ? null : a;
+}
+let guard: ((a: Auth) => boolean) | null = null;
+/** Asked for every use of the CLI's sign-in in this process: whose it is was compared (server/ghaccount.ts). */
+export const guardCli = (g: typeof guard) => { guard = g; };
+/** The GitHub CLI's sign-in as it is, whoever's: only to find out whose. */
+export function cliAuth(gh: string[] | null = Bun.which("gh") ? [Bun.which("gh")!] : null): Auth | null {
   if (!gh) return null;
   const k = gh.join("\0"), hit = ghCache.get(k); if (hit && Date.now() - hit.at < 10 * 60e3) return hit.auth; // QK-02: the lookup blocks; once per 10 min
   const put = (x: Auth | null) => { ghCache.set(k, { at: Date.now(), auth: x }); return x; };
@@ -127,6 +135,8 @@ export function auth(settingsToken: string, gh: string[] | null = Bun.which("gh"
 }
 /** The GitHub CLI was signed in or out just now: ask it again. */
 export const forgetSignIn = () => ghCache.clear();
+/** What GitHub said about a sign-in, for whoever keeps it (server/ghaccount.ts): refused with 401, or whose it is. */
+export const heard = { refused: (_: Auth) => {}, login: (_: Auth, _login: string) => {} };
 const ghCache = new Map<string, { at: number; auth: Auth | null }>();
 
 // ---------------- talking to GitHub ----------------
@@ -144,6 +154,7 @@ async function get(url: string, a: Auth | null, accept: string, max: number, ms:
       if (a && new URL(url).origin === origin) h.authorization = `Bearer ${a.token}`;
       const r = await fetch(url, { headers: h, redirect: "manual", signal });
       if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { url = new URL(r.headers.get("location")!, url).href; await r.body?.cancel(); continue; }
+      if (r.status === 401 && a) heard.refused(a);
       const len = Number(r.headers.get("content-length") || 0);
       if (len > max) { await r.body?.cancel(); return { ok: false, error: big }; }
       const parts: Uint8Array[] = []; let n = 0;
@@ -167,8 +178,8 @@ function refused(status: number, headers: Headers, a: Auth | null, repo: string)
     const at = reset > Date.now() ? ` after ${new Date(reset).toTimeString().slice(0, 5)}` : " later";
     return `GitHub is limiting how often APAD may ask right now. Try again${at}. Nothing was changed.`;
   }
-  if (status === 401) return a?.from === "gh" ? `GitHub did not accept the GitHub sign-in found on this computer. Enter a GitHub token in ${SETTINGS}, then try again.` : `GitHub did not accept your GitHub token (it may have expired). Enter a new one in ${SETTINGS}, then try again.`;
-  if (status === 403) return `GitHub refused access to the releases of ${repo} with your GitHub token. Check that the token can read that repository (${SETTINGS}), then try again.`;
+  if (status === 401) return a?.from === "gh" ? `GitHub did not accept the GitHub sign-in found on this computer. Sign in to GitHub again in ${SETTINGS}, then try again.` : `GitHub did not accept your GitHub token (it may have expired). Enter a new one in ${SETTINGS}, then try again.`;
+  if (status === 403) return `GitHub refused access to the releases of ${repo} with your GitHub token. Check that the token can read that repository, or choose Use the sign-in instead (${SETTINGS}), then try again.`;
   if (status === 404) return a ? `GitHub has no release of ${repo} that your GitHub token can open: none is published yet, or the token cannot read that repository (${SETTINGS}).`
     : `GitHub shows no release of ${repo} without a sign-in: none is published yet, or the repository is private. If it is private, enter a GitHub token that can read it in ${SETTINGS}, then try again.`;
   return `GitHub answered with an error (HTTP ${status}). Try again later. Nothing was changed.`;

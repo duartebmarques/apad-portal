@@ -16,7 +16,7 @@ import { basename, dirname, join } from "node:path";
 import { APAD_DIR, loadConfig } from "./config";
 import { claudeDir } from "./usage";
 import { childEnv } from "./sessions";
-import { samePath, WIN, writeAtomic } from "./os";
+import { samePath, startable, WIN, writeAtomic } from "./os";
 import { inside, real } from "./paths";
 import { setupProblem, launcherSource, findRuntimes, runtimesFor, nodeVersion, NODE_MIN, HUD_ID, HUD_MIN_CLAUDE, HUD_MKT, HUD_REPO, hudDir, installRecord, launcherPath, marketplaceState, noGitSource, optionFiles, probeHud, readChoice, readHudJournal, setupCommand, statusShell, type Choice } from "./hud";
 import { limit, testSwitch } from "./testswitch";
@@ -44,14 +44,14 @@ const push = (s: Step) => { journal!.steps.push(s); saveJ(); };
 
 /** the Claude CLI, its own output passing through to the task's terminal */
 function claude(...a: string[]): { ok: boolean; out: string } {
-  const r = Bun.spawnSync([...cfg.command, ...a], { env: env as any, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: limit(300000), windowsHide: true } as any);
+  const r = Bun.spawnSync(startable([...cfg.command, ...a], env as any).argv, { env: env as any, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: limit(300000), windowsHide: true } as any);
   const out = r.stdout.toString() + r.stderr.toString();
   if (out.trim()) process.stdout.write(out.endsWith("\n") ? out : out + "\n");
   return { ok: r.exitCode === 0, out };
 }
 const ver = (s: string) => (s.match(/(\d+)\.(\d+)\.(\d+)/) ?? []).slice(1, 4).map(Number);
 const older = (a: number[], b: number[]) => { for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0); return false; };
-function claudeVersion(): number[] { const r = Bun.spawnSync([...cfg.command, "--version"], { env: env as any, stdout: "pipe", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any); return ver(r.stdout.toString()); }
+function claudeVersion(): number[] { const r = Bun.spawnSync(startable([...cfg.command, "--version"], env as any).argv, { env: env as any, stdout: "pipe", stderr: "ignore", timeout: limit(30000), windowsHide: true } as any); return ver(r.stdout.toString()); }
 
 /** One key of Claude Code's settings.json: the rest of the file stays as it is (no copy of the file anywhere);
  *  a symlinked file is written through, its mode kept; a file changed while writing is merged again once. */

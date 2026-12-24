@@ -4,7 +4,7 @@
 // goes only into the Authorization header to the API origin — never into argv, a log, an answer or a session.
 // Requests honour APAD_NO_FETCH (no request at all unless a stand-in is named, as in every test run) and, in a test run (APAD_TEST=1), APAD_TEST_GITHUB_API (the stand-in).
 import { inTestRun, limit, testSwitch } from "./testswitch";
-import { apiBase, auth, type Auth } from "./release";
+import { apiBase, auth, heard, type Auth } from "./release";
 
 const REAL_REPO = "apad-private-notes", other = testSwitch("APAD_TEST_NOTES_REPO");
 /** The one repository. A test run may name another one, only ever `apad-private-notes-…`: the check on the real GitHub. */
@@ -30,6 +30,7 @@ export async function api(method: string, path: string, a: Auth | null, body?: u
   try {
     const r = await fetch(`${apiBase()}${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(limit(15000)) });
     const t = await r.text(); let json: any = null; try { json = t ? JSON.parse(t) : null; } catch {}
+    if (a && r.status === 401) heard.refused(a); else if (a && r.status === 200 && path === "/user" && typeof json?.login === "string") heard.login(a, json.login);
     return { ok: true, status: r.status, json };
   } catch (e) { return { ok: false, why: (e as any)?.name === "TimeoutError" ? "GitHub did not answer in time." : NO_ANSWER }; }
 }

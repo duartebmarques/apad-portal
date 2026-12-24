@@ -90,3 +90,4 @@
 - A rule broken that no check saw: `python3 agentic-pipeline-playbook/bin/breaches add <rule id>`; without arguments it prints the counts. `./apad __session` prints the line each session starts with.
 - Before blaming a test, Bun or Windows for lost terminal input: `bun tools/pty-probe.ts [--tries N] [--only <text>] [--json FILE]` — how many typed lines reach a program damaged after a resize, per reader and path; opens no window; all conditions about 25 min, `--only "APAD | bash raw"` about 1 min. Conditions, when to rerun: `agent/tools/suites.md`
 - `bun tools/ui-check-notes.ts [--shots DIR]` — D101, a part of uicheck, also alone: the Private notes page against staged answers (`tools/ui-notes-states.ts`). `agent/tools/screens.md`
+- `bun tools/ui-check-plain.ts [--shots DIR]` — D137, a part of uicheck, also alone (~30 s): start page, session rows, Health, Settings, GitHub row, a phone's bar and usage line, the locked page. `agent/tools/screens.md`

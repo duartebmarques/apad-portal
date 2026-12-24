@@ -2,7 +2,7 @@
 // configured `claude` without spending model tokens (only --version, --help, `auth status`) and reports
 // what works, what is reduced and what the portal can offer. OS-neutral: per-OS install locations.
 import { limit } from "./testswitch";
-import { hasEnded, killAll } from "./os";
+import { hasEnded, killAll, startable } from "./os";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -24,7 +24,7 @@ export const CAP_FLAGS: Record<Cap, RegExp> = {
 // what each missing capability costs the user (plain words)
 export const CAP_EFFECT: Record<Cap, string> = {
   settings: "the usage strip (APAD cannot read Claude Code's status updates)",
-  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through the usage strip; otherwise use Choose in Claude Code… in the project's dialog)",
+  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through the usage strip; otherwise the project's dialog lists its past conversations)",
   resume: "Resume and \"pick a past conversation\"",
   continue: "\"Continue last\"",
   appendSystemPromptFile: "the Settings helper's instructions file (falls back to passing the text directly, if possible)",
@@ -83,7 +83,7 @@ export function endProbes(): void { for (const p of live) if (!hasEnded(p)) kill
 type RunResult = { code: number | null; out: string; err: string; hung: boolean; spawnError?: string };
 async function run(argv: string[], env: Record<string, string>, ms = limit(6000), cwd?: string): Promise<RunResult> {
   let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
-  try { p = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env, cwd, windowsHide: true } as any); }
+  try { p = Bun.spawn(startable(argv, env).argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env, cwd, windowsHide: true } as any); }
   catch (e) { return { code: null, out: "", err: "", hung: false, spawnError: (e as any)?.code ?? (e as Error).message }; }
   // on timeout answer at once: a grandchild may keep the output pipes open long after the program is killed
   let timer: Timer | undefined;
@@ -185,9 +185,9 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   try { JSON.parse(readFileSync(join(sdir, "settings.json"), "utf8")); } catch (e) { if (existsSync(join(sdir, "settings.json"))) r.settingsIssue = "Claude Code's own settings file is not valid JSON, so Claude Code may ignore your settings (including your status line). APAD does not edit it; a Claude session can repair it if you ask."; }
   try { const m = JSON.parse(readFileSync(managedSettingsPath(), "utf8")); if (m.statusLine) r.statusLineBlocked = "this computer's managed Claude Code settings set their own status line, so APAD cannot read usage"; } catch {}
   if (cfg.configDir) {
-    if (!existsSync(cfg.configDir)) r.configDirIssue = `the Claude login folder set in APAD (${cfg.configDir}) does not exist`;
-    else if (!statSync(cfg.configDir).isDirectory()) r.configDirIssue = `the Claude login folder set in APAD (${cfg.configDir}) is a file, not a folder`; // QG-08
-    else { try { accessSync(cfg.configDir, constants.W_OK); } catch { r.configDirIssue = `the Claude login folder set in APAD (${cfg.configDir}) is not writable`; } }
+    if (!existsSync(cfg.configDir)) r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) does not exist`;
+    else if (!statSync(cfg.configDir).isDirectory()) r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) is a file, not a folder`; // QG-08
+    else { try { accessSync(cfg.configDir, constants.W_OK); } catch { r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) is not writable`; } }
   }
   // what is reduced, in plain words
   if (r.state === "ok" || r.state === "rejects-flags") {

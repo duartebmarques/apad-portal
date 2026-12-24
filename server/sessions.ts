@@ -2,12 +2,13 @@
 // with a scrollback ring replayed on (re)attach. Sessions outlive their viewers.
 // M2: metadata persisted in PERSONAL/state/sessions.json, final screens in PERSONAL/state/screens/<id>.bin, so ended
 // and interrupted (server restart / ./apad stop) sessions stay viewable and resumable.
+import { TASKS } from "./tasks";
 import { playbookDir } from "./playbook";
 import type { ServerWebSocket } from "bun";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { workDir, killTreeAsync, writeAtomic, ResizeSpare, WIN } from "./os";
+import { workDir, killTreeAsync, writeAtomic, ResizeSpare, startable, WIN } from "./os";
 import { fromError, logFault, noteFault, plainFault } from "./faults";
 import { testSwitch } from "./testswitch";
 import { apadPython } from "./python";
@@ -176,6 +177,10 @@ export interface Meta {
   rc?: { on: boolean; name?: string; why?: string; own?: boolean; link?: string | null; machineLogin?: boolean };
   /** R10-01: started again without Remote Control after Claude Code stopped right away with it */
   noRc?: boolean; retryOf?: string;
+  /** Windows, a script of somebody's own as the Claude command: the first message could not be given to it */
+  unsaid?: boolean;
+  /** The first message of a new session, from a button of the page (not repeated on resume) */
+  say?: string;
 }
 
 // Flags that pick which conversation runs; APAD's own mode flags must not be combined with them.
@@ -252,7 +257,9 @@ export class Session {
   spawn(argv: string[], cfg: Config) {
     this.argv = argv; this.turns = argv.some((a) => a.includes("turnhook.ts")); // D131
     this.spare = ResizeSpare.for(argv);
-    this.proc = Bun.spawn(argv, {
+    const env = this.envFor(cfg), at = cfg.command.length, st = this.meta.rawArgv ? startable(argv, env) : startable(argv, env, { words: at, put: (json) => { const f = this.mgr.settingsFile(this.id); writeAtomic(f, json); return f; } });
+    if (st.unsaid) this.meta.unsaid = true;
+    this.proc = Bun.spawn(st.argv, {
       cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
       env: this.envFor(cfg),
       terminal: {
@@ -275,6 +282,7 @@ export class Session {
     // report-defect take `--component apad`
     const faultDir = join(this.mgr.usageDir, `${this.id}.faults`);
     try { mkdirSync(faultDir, { recursive: true, mode: 0o700 }); env.PLAYBOOK_FAULT_DIR = faultDir; env.PLAYBOOK_FAULT_PRODUCT = "apad"; this.mgr.faultDirs.add(this.id); } catch { delete env.PLAYBOOK_FAULT_DIR; delete env.PLAYBOOK_FAULT_PRODUCT; }
+    if (this.meta.mode === "task") Object.assign(env, TASKS.find((t) => t.id === this.meta.taskId)?.env);
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
@@ -504,7 +512,7 @@ export class Session {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
     if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — open a new one from the rail";
-    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; Choose in Claude Code… in the project's dialog lists Claude's own conversations"; // QG-10: same promise as Health
+    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Health
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
@@ -528,11 +536,11 @@ export class Session {
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.running && this.turn ? { s: this.turn.s, at: this.turn.at, what: this.turn.what ?? null } : null,
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 
-export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string }
+export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string }
 
 export class SessionManager {
   readonly sessions = new Map<string, Session>();
@@ -686,6 +694,8 @@ export class SessionManager {
   notesTold: (path: string) => boolean = () => false;
   /** The merged instructions of each session (`<state>/prompts/<id>.md`), removed when the session is dismissed. */
   promptFile(id: string) { return join(this.state, "prompts", `${id}.md`); }
+  /** The settings a session got as a file (Windows, a script as the Claude command), removed with it. */
+  settingsFile(id: string) { const d = join(this.state, "prompts"); mkdirSync(d, { recursive: true, mode: 0o700 }); return join(d, `${id}.settings.json`); }
   /** Q4: exactly one append option per session, whatever adds instructions — in order the helper's own file (setup,
    *  integration, playbook sync), the user's own `--append-system-prompt[-file]` options, APAD's prompts/artifact-copy.md
    *  and prompts/private-notes.md.
@@ -818,7 +828,8 @@ export class SessionManager {
     const { rest: r0, own } = takeDisallowed(meta.extra); // the owner's own list is merged into the guard's
     const { rest, own: ownApp } = takeAppend(r0); // the owner's own instructions are merged into the one append option
     // the append option before the user's own options (a variadic one of theirs would take it as a value)
-    return [...this.cfg.command, "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta), ...this.appendArg(meta, null, ownApp, write),
+    // `say` goes first, as the helpers' opening does: nothing variadic can swallow it
+    return [...this.cfg.command, ...(meta.say && meta.mode === "new" ? [meta.say] : []), "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta), ...this.appendArg(meta, null, ownApp, write),
       ...rest, ...mode, "--disallowedTools", ...own, ...deny];
   }
 
@@ -893,7 +904,7 @@ export class SessionManager {
       s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
       s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
     } else {
-      s = this.create({ path: m.path, name: m.name, cols, rows, mode: m.mode === "resume" ? "resume" : m.mode, resumeId: m.resumeId, extra: m.extra, label: m.label, reduced: true });
+      s = this.create({ path: m.path, name: m.name, cols, rows, mode: m.mode === "resume" ? "resume" : m.mode, resumeId: m.resumeId, extra: m.extra, label: m.label, say: m.say, reduced: true });
       void this.remove(id);
     }
     s.meta.reducedEvidence = evidence;
@@ -976,7 +987,7 @@ export class SessionManager {
       // otherwise it is learnt from the first status-line capture.
       claudeSessionId: mode === "new" && !hasSessionFlag(extra) ? crypto.randomUUID() : mode === "resume" ? o.resumeId! : null,
       transcriptPath: null,
-      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced,
+      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}),
     };
   }
 
@@ -1072,7 +1083,7 @@ export class SessionManager {
     this.sessions.delete(id);
     for (const v of s.viewers) v.close(1000, "session removed");
     rmSync(join(this.screens, `${id}.bin`), { force: true });
-    rmSync(this.promptFile(id), { force: true });
+    rmSync(this.promptFile(id), { force: true }); rmSync(join(this.state, "prompts", `${id}.settings.json`), { force: true });
     this.faultDirs.delete(id);
     this.usage.forget(id);
     this.changed();

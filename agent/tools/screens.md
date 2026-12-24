@@ -24,3 +24,6 @@
 
 ## ui-check-notes
 - uicheck part `tools/ui-check-notes.ts` (D101), also alone: `bun tools/ui-check-notes.ts [--shots DIR]` — the Private notes page with every answer of `/api/notes` staged in the browser (`tools/ui-notes-states.ts`: the states, `stage(state, { on, fail })`; the tour uses the same). Each state is measured at both sizes (width, overlaps, names and 44 px of controls, contrast, words); then the status line, menu line and list summary of each state, files not sent, turning on (also as another account), stop and sync again, devices, focus, names holding HTML. A new state of the page: add it to `STATES`, a line to `has`, a shot to `notesTour`.
+
+## ui-check-plain
+- uicheck part `tools/ui-check-plain.ts` (D137), also alone: `bun tools/ui-check-plain.ts [--shots DIR]` (~30 s) — what a person sees first, against a server of its own with seven sessions, a projects folder that is gone and a stand-in Claude Code: the start page and both lists' order, the ring of a waiting dot, Restart and Stop at both sizes, Health, the folder put right by one pick, Settings, the GitHub row, what is still to do (staged through `window.apad.withInfo`), a phone's bar and usage line, the locked page and an APAD that stopped. A run ended from outside leaves its browser running: its profile folder is `apad-uiplain-*` in the system's temp folder.

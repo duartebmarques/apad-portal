@@ -1009,7 +1009,7 @@ async function configChecks() {
     const H = { authorization: `Bearer ${sw.token}`, "content-type": "application/json" };
     const info = await (await fetch(`${sw.base}/api/info`, { headers: H })).json() as any;
     const w = (info.warnings ?? []).join(" | ");
-    check("config: warnings name the line (missing/empty projects folder) and reach the portal", /line 5: the projects folder .*nope does not exist/.test(w)
+    check("config: warnings name the line (missing/empty projects folder) and reach the portal", /line 5: projects folder not found: .*nope /.test(w)
       && /line 6: an empty projects folder line is ignored/.test(w), w.slice(0, 200));
     const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
     const be = (await bc.json() as any).error ?? "";
@@ -2816,8 +2816,8 @@ console.log("stand-in installer: claude placed");`);
   await post(`/api/sessions/${se.id}/kill`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
-  const pickBtn = /id="launch-pick"[^>]*>Choose in Claude Code…</.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8"));
-  check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to Choose in Claude Code…) (QG-10)", !!ended && ended.canResume === false && /Choose in Claude Code…/.test(ended.resumeWhy ?? "") && /Choose in Claude Code…/.test(promise) && !/falls back/.test(promise) && pickBtn,
+  const listed = /<h3>Resume a past conversation<\/h3>\s*<ul id="launch-convs">/.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's dialog lists its past conversations/;
+  check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
     JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
   // QG-04: the Settings helper never starts without its safeguards
   const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
@@ -3130,7 +3130,7 @@ console.log(JSON.stringify(r));`;
       const r = await (await fetch(`${sv.base}/api/personal`, { headers: { authorization: `Bearer ${sv.token}` } })).json() as any;
       const raw = JSON.stringify(r);
       check("personal-statement: counts match the folder (secrets named, never their values; sessions, screens, settings backups, other computers)", r.parts?.sessions === 2 && r.parts.screens === 2 && r.parts.backups === 1 && r.parts.otherComputers === 1
-        && /Claude sign-in token/.test(r.text) && /portal access token/.test(r.text) && !/API key|GitHub token/.test(r.text) && /2 sessions and 2 saved screens/.test(r.text) && /1 settings backup/.test(r.text) && /1 other computer/.test(r.text)
+        && /Claude sign-in token/.test(r.text) && /password for this page/.test(r.text) && !/API key|GitHub token/.test(r.text) && /2 sessions and 2 saved screens/.test(r.text) && /1 settings backup/.test(r.text) && /1 other computer/.test(r.text)
         && /use Claude as you/.test(r.text) && !raw.includes(acc) && !raw.includes(oat) && !raw.includes(sv.token), raw.slice(0, 500));
     } finally { await stopServer(sv); }
   });

@@ -281,9 +281,9 @@ async function notesTour(p: Page) {
   const W = "/sample/website", menu = "APAD menu → Private notes";
   const shots: [string, string, (pg: Page) => Promise<void>][] = [
     ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
-    ["nosignin", "off, with no GitHub sign-in on this machine: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
-    ["turnon", "turning on: what happens, the name of this machine (filled in), Turn on", at(STATES.off, ["on"])],
-    ["clash", "turning on with a name another device has: the reason, the free name it will have, or It is the same machine", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, state: { ...STATES.off, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["nosignin", "off, with no GitHub sign-in on this computer: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
+    ["turnon", "turning on: what happens, the name of this computer (filled in), Turn on", at(STATES.off, ["on"])],
+    ["clash", "turning on with a name another device has: the reason, the free name it will have, or It is the same computer", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, state: { ...STATES.off, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
     ["offagain", "turned off after use", at(STATES.offagain)],
     ["turnon-again", "turning on again: also which project stays stopped", at(STATES.offagain, ["on"])],
     ["on", "on: one line says how many projects are in sync and how many are not sent; the list of projects is folded", at(STATES.on)],
@@ -296,7 +296,7 @@ async function notesTour(p: Page) {
     ["empty", "on, no project has notes yet", at(STATES.empty)],
     ["waiting", "a change waits to be sent, the list opened", at(STATES.waiting, ["list"])],
     ["account", "signed in to GitHub as another account: nothing is sent; the way to Sign-in & secrets to go on as before, or turning on for it", at(STATES.account)],
-    ["account-clash", "turning on for the other account, where another device has this machine's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, state: { ...STATES.account, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["account-clash", "turning on for the other account, where another device has this computer's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, state: { ...STATES.account, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
     ["offline", "GitHub cannot be reached: changes wait here, Try again", at(STATES.offline)],
     ["public", "the repository is public: everything stopped, what to do", at(STATES.public)],
     ["right", "the sign-in is not allowed to save to the repository", at(STATES.right)],
@@ -313,8 +313,8 @@ async function notesTour(p: Page) {
     ["many", "14 projects: how many are in sync, no project's name", at(STATES.many)],
     ["many-list", "the list of 14 projects opened, two with a very long name, with a search field", at(STATES.many, ["list"])],
     ["many-open", "a project with a very long name opened", at(STATES.many, ["list", `row:/sample/${LONG}`])],
-    ["devices", "Your devices opened: Rename on this machine, Remove on the others", at(STATES.on, ["devices"])],
-    ["rename", "Rename on this machine; two of the other devices share a name", at(STATES.twins, ["devices", "rename"])],
+    ["devices", "Your devices opened: Rename on this computer, Remove on the others", at(STATES.on, ["devices"])],
+    ["rename", "Rename on this computer; two of the other devices share a name", at(STATES.twins, ["devices", "rename"])],
     ["error", "APAD does not answer while the page loads: the error and Try again only", async (pg) => { await at(STATES.on)(pg); await pg.ev(`(()=>{window.__notes.fail=true;document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(`!document.getElementById('notes-err').hidden`); }],
   ];
   try {
@@ -428,14 +428,14 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "gitid-dialog", "Health → Set name and e-mail… (the name and e-mail saved with lessons)", async (pg) => { await pg.ev(`(()=>{const b=[...document.querySelectorAll('#health button.fix')].find((x)=>/Set name/.test(x.textContent));if(b)b.click();return !!b})()`); await still(pg); await pg.ev(`document.getElementById('gitid').scrollIntoView({block:'end'}); 1`); await still(pg); });
   await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('health-recheck').click();return 1})()`); await still(p);
   await shoot(p, "menu-update-folder", "APAD menu → Update → Advanced → Update from another APAD folder…", menuAt("update", true, "document.getElementById('upd-folder').click()"), PAGES);
-  await shoot(p, "menu-signin-token", "Sign-in & secrets → Signing in on another computer → Create a portable sign-in token… (its steps)", menuAt("signin", false, "document.getElementById('token-new').click()"), PAGES);
+  await shoot(p, "menu-signin-token", "Sign-in & secrets → Signing in on another computer → Create a portable sign-in token… (its steps)", menuAt("signin", false, "document.getElementById('secrets-more').open=true;document.getElementById('token-new').click()"), PAGES);
   // D77: Health when this folder is not ready for the other system yet (offline) and still holds an old Claude Code copy
   // (two result lines added to the real answer, as a folder from before D77 on an offline computer gets them)
   await shoot(p, "menu-health-d77", "APAD menu → Health on an offline computer, in an APAD folder from before D77: the other system's runtime is not there yet, and an old copy of Claude Code is", async (pg) => {
     await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!String(u).includes('/api/health'))return r;const j=await r.clone().json();j.results=(j.results||[]).filter((x)=>x.name!=='systems').concat([{ok:'warn',name:'systems',detail:'Not ready for ${WIN ? "Linux" : "Windows"} yet. APAD adds the files ${WIN ? "Linux" : "Windows"} needs (about 55 MB) by itself the next time this computer is online',fix:'task:runtime-keep'},{ok:'warn',name:'old claude',detail:"This folder still holds an old copy of Claude Code (about 230 MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space",fix:'task:remove-old-claude'}]);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};document.getElementById('health-recheck').click();return 1})()`);
     await menuAt("health")(pg); await pg.ev(`document.getElementById('health-recheck').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000);
   }, PAGES);
-  await shoot(p, "confirm-oldclaude", "APAD menu → Health → Remove the old Claude Code copy… (the confirmation)", async (pg) => { await pg.ev(`(()=>{const b=document.querySelector('#health li[data-check="old claude"] button.fix');if(b)b.click();return !!b})()`); await still(pg); });
+  await shoot(p, "confirm-oldclaude", "APAD menu → Health → Remove the old Claude Code copy… (the confirmation)", async (pg) => { await pg.ev(`(()=>{const b=document.querySelector('#health-sec li[data-check="old claude"] button.fix');if(b)b.click();return !!b})()`); await still(pg); });
   await p.ev(`(()=>{if(window.__realFetch){window.fetch=window.__realFetch;}document.getElementById('task-confirm').close();return 1})()`);
   const copyTo = join(tmp, "USB stick", "APAD");
   await shoot(p, "menu-copy-done", "Share APAD after Make the copy (a clean copy, both systems)", async (pg) => {
@@ -448,16 +448,16 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "confirm-stop", "APAD menu → Stop APAD: the confirmation (one session is running)", confirmOf("health", "#menu-stop"));
   await shoot(p, "confirm-restart", "APAD menu → Restart APAD: the confirmation", confirmOf("health", "#menu-restart"));
   await p.ev(closeAll); await menuAt("health")(p);
-  const fixes = JSON.parse(String(await p.ev(`JSON.stringify([...document.querySelectorAll('#health li')].map((l)=>[l.dataset.check,l.querySelector('button.fix')&&l.querySelector('button.fix').textContent,l.querySelector('b')&&l.querySelector('b').textContent.replace(/^\\W+/,'')]).filter((x)=>x[1]))`) || "[]")) as [string, string, string][];
+  const fixes = JSON.parse(String(await p.ev(`JSON.stringify([...document.querySelectorAll('#health li, #health-opt li')].map((l)=>[l.dataset.check,l.querySelector('button.fix')&&l.querySelector('button.fix').textContent,l.querySelector('b')&&l.querySelector('b').textContent.replace(/^\\W+/,'')]).filter((x)=>x[1]))`) || "[]")) as [string, string, string][];
   let fixN = 0;
-  for (const [check, label, row] of fixes) await shoot(p, `confirm-healthfix${++fixN}`, `APAD menu → Health → the row "${row}" → its button "${label}" (what it opens)`, confirmOf("health", `#health li[data-check=${J(check)}] button.fix`));
+  for (const [check, label, row] of fixes) await shoot(p, `confirm-healthfix${++fixN}`, `APAD menu → Health → the row "${row}" → its button "${label}" (what it opens)`, confirmOf("health", `#health-sec li[data-check=${J(check)}] button.fix`));
   const tasks = JSON.parse(String(await p.ev(`JSON.stringify([...document.querySelectorAll('#menu .m-page [data-task]')].filter((b)=>!b.hidden&&!/upd-(go|stash)/.test(b.id)).map((b)=>[b.closest('.m-page').dataset.page,b.dataset.task,b.textContent]))`) || "[]")) as [string, string, string][];
   for (const [pg, id, label] of tasks) await shoot(p, `confirm-task-${id}`, `APAD menu → ${pg} → Advanced → "${label}": its confirmation`, confirmOf(pg, `#menu [data-task=${J(id)}]`, true));
   await shoot(p, "confirm-task-details", "a task confirmation with \"Show details\" opened", async (q) => { await confirmOf("health", "#menu [data-task=doctor]", true)(q); await q.ev(`document.querySelector('#task-confirm details').open=true; 1`); });
   await shoot(p, "confirm-reset-settings", "APAD menu → Settings → Advanced → Reset all settings to defaults…: the confirmation", confirmOf("settings", "#settings-reset", true));
   await shoot(p, "confirm-remove-key", "APAD menu → Sign-in & secrets → Remove (a saved GitHub token): the confirmation", async (q) => { await menuAt("signin")(q); await q.waitFor(`[...document.querySelectorAll('#secrets li[data-key=github_token] button')].some((b)=>b.textContent==='Remove')`, 5000); await q.ev(`[...document.querySelectorAll('#secrets li[data-key=github_token] button')].find((b)=>b.textContent==='Remove').click(); 1`); await still(q); });
   await shoot(p, "playbook-repoint", "APAD menu → Playbook → Advanced → Find project files that point to an old playbook…", async (q) => { await confirmOf("playbook", "#pbm-repoint", true)(q); await q.waitFor(`!/checking/.test(document.getElementById('repoint-msg').textContent)`, 10000); }, "#repoint");
-  if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Health → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health li[data-check="claude hud"] button.fix`)(q); await still(q); }, "#hud");
+  if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Health → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health-sec li[data-check="claude hud"] button.fix`)(q); await still(q); }, "#hud");
   // the other dialogs
   const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('data-tools')).click(); 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
   // D131: the list of sessions with one of each state, as their hooks would have said it, and the offer of notifications
@@ -468,7 +468,8 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
       await q.ev(`document.getElementById('refresh').click(); document.body.classList.toggle('rail-open',innerWidth<720); 1`); need(await q.waitFor(`/has a question for you/.test(document.getElementById('sessions').textContent)`, 5000), "the session states are not shown"); await still(q);
     }, "#rail-scroll");
     await p.ev(`location.reload(); 1`); await Bun.sleep(300); need(await p.waitFor(`document.body && !document.body.classList.contains('locked') && document.querySelector('#projects .item')`, 15000), "the page did not come back"); }
-  await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): two past conversations to continue or pick", (q) => proj(q), "#launch");
+  await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), "#launch");
+  await shoot(p, "project-dialog-older", "the end of its list of past conversations: Show older brings the next ones", async (q) => { await proj(q); await q.waitFor(`!!document.querySelector('#launch-convs li.more')`, 8000); await q.ev(`document.querySelector('#launch-convs li.more').scrollIntoView({block:'end'}); 1`); });
   await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('#launch details'))d.open=true;return 1})()`), "#launch");
   await shoot(p, "project-dialog-not-set-up", "the dialog of a project without a history (git) that is not set up for Claude yet: Set it up, with the box for a history", async (q) => { await q.ev(closeAll); await q.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('notes-app')).click(); 1`); await q.waitFor(`document.getElementById('launch-git').getClientRects().length > 0`, 5000); }, "#launch");
   // D132: the answers about the private copies staged (a tour never reaches GitHub): the page's own render of each state
@@ -476,7 +477,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     [...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!document.getElementById('launch-copy').hidden`, 5000); await q.ev(`window.fetch=window.__realFetch; 1`); };
   const at = new Date(); at.setHours(18, 2, 0, 0); const web = "https://github.com/sample-user/website";
   await shoot(p, "project-dialog-copy", "a project's dialog with private copies on: its copy is up to date, with the address and Stop", copyLine({ state: "ok", at: at.getTime(), url: web, branch: "main" }), "#launch");
-  await shoot(p, "project-dialog-copy-found", "the same when the history holds what looks like a key: it waits, and why, with the way past it", copyLine({ state: "found", needs: true, head: "1a2b3c4", why: "The history holds what looks like a key or a password file: config.ini (commit 1a2b3c4). If it is a real one, a Claude session in this project can help take it out of the history." }), "#launch");
+  await shoot(p, "project-dialog-copy-found", "the same when the history holds what looks like a key: it waits, and why; Claude can take it out, or it is sent as it is", copyLine({ state: "found", needs: true, claude: "-", head: "1a2b3c4", why: "The history holds what looks like a key or a password file: config.ini (commit 1a2b3c4)." }), "#launch");
   await shoot(p, "project-dialog-copy-waits", "the same when GitHub cannot be reached: it waits and tries again by itself", copyLine({ state: "waits", why: "GitHub could not be reached (no internet connection?)." }), "#launch");
   await shoot(p, "project-dialog-copy-stopped", "the same after Stop: Start again", copyLine({ state: "stopped", at: at.getTime(), url: web }), "#launch");
   await shoot(p, "project-dialog-copy-off", "the same with private copies switched off in Settings: when the last copy was made", copyLine({ state: "off", at: at.getTime(), url: web }), "#launch");
@@ -578,6 +579,7 @@ async function fullTour() {
       writeFileSync(f, [{ type: "user", cwd: P("data-tools"), sessionId: id, message: { role: "user", content: prompt } }, { type: "last-prompt", lastPrompt: prompt, sessionId: id }].map((x) => JSON.stringify(x)).join("\n") + "\n");
       const at = (Date.now() - ago) / 1000; utimesSync(f, at, at); };
     conv("00000000-0000-4000-8000-000000000002", "Add input validation to the form", 2 * 86400e3);
+    for (let i = 1; i <= 26; i++) conv(`00000000-0000-4000-9000-0000000000${String(i).padStart(2, "0")}`, `Earlier talk ${i}`, (10 + i) * 86400e3); // more than one page of them
     if (tNow?.claudeSessionId) conv(tNow.claudeSessionId, "Rename the config keys", 20 * 60e3);
     if (!(await s.api("/api/sessions")).sessions.find((x: any) => x.id === t.id)?.canResume) throw new Error("the sample's closed data-tools session is not resumable"); }
   const p = await b.page(s.url);
@@ -610,6 +612,8 @@ async function fullTour() {
   await p.ev(`[...document.querySelectorAll('#sessions .item')].find((e) => e.textContent.includes('apad')).click()`);
   await p.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
   await shoot(p, "session-normal", "a live session open (Claude Code's screen in the terminal area); top bar: the Remote Control chip, asked for and not connected yet (D95)");
+  await shoot(p, "session-github-code", "Sign in to GitHub while it waits (staged over this session): the code from the GitHub CLI, one button that copies it and opens GitHub, what to do then", async (q) => { await q.ev(`window.apad.showCode("W7KD-93QX"); 1`); });
+  await p.ev(`window.apad.showCode(""); window.apad.attachId(${JSON.stringify(live.id)}); 0`); await still(p);
   // D92 select view: its bar, after All, after Copy
   const selOpen = async (q: Page) => { await q.ev(`(()=>{const v=document.getElementById('selview');if(!v||v.hidden)document.querySelector('#keys [data-k=select]').click();return 1})()`); await q.waitFor(`document.getElementById('selview') && !document.getElementById('selview').hidden`, 5000); };
   await shoot(p, "session-select", "the session's Select (key bar): its text as page text to select, with All, Copy and Done", selOpen);
@@ -638,6 +642,10 @@ async function fullTour() {
   await p.ev(`document.getElementById('u-account').click()`);
   await p.waitFor(`/97/.test(document.getElementById('u-account').textContent)`, 8000);
   await shoot(p, "session-nearlimit", "a session open; 5h 92%, week 97%, Fable week 100% (limit reached)");
+  { const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
+    if (sizes.length) { await shoot(p, "session-chips-open", "phone: the one chip tapped: every chip of the session", async (q) => { await q.ev(`document.body.classList.contains('chips-open') || document.getElementById('all-chip').click(); 1`); }); await p.ev(`document.body.click(); 1`);
+      await shoot(p, "session-usage-open", "phone: the usage line tapped: every limit and the session's numbers", async (q) => { await q.ev(`document.body.classList.contains('usage-open') || document.getElementById('u-more').click(); 1`); }); await p.ev(`document.getElementById('u-more').click(); 1`); }
+    sizes.splice(0, sizes.length, ...wide); }
   // offline: the server is gone (killed, not stopped from the menu) while the page stays open
   s.proc.kill("SIGKILL"); await s.proc.exited;
   await p.waitFor(`document.body.classList.contains('offline')`, 8000);
@@ -788,7 +796,7 @@ async function fullTour() {
       await shoot(pU, "rules-save-result", "Save my change done (the answer staged): what was saved and where, then the update that followed, with the sentence on the playbook's folder path (a project with a git server)", async (pg, size) => { await dlg("delta")(pg, size); await pg.ev(save(`${cur};const p='/home/sample/APAD/agentic-pipeline-playbook';Object.assign(e,{state:'up-to-date',cause:null,sentence:null,unsaved:[],last:{at:new Date().toISOString(),how:'automatic',backup:'x',commit:'0'.repeat(40),branch:'main',note:null,planHash:'x',pathNote:'CLAUDE.md names the playbook’s folder on this computer ('+p+'). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.',files:[{path:'CLAUDE.md',action:'update',reason:'the \`Playbook state:\` line is missing from CLAUDE.md',changes:4,taken:0,existed:true,before:'a',after:'b'}]}});${reply(200, `{saved:{files:['CLAUDE.md'],branch:'main'},project:e}`)}`)); await seen(pg, `!document.getElementById('rules-result').hidden`, "the result of Save my change"); }, "#rules");
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       const merging = join(delta, ".git", "MERGE_HEAD"); writeFileSync(merging, "0".repeat(40) + "\n"); await sU.api("/api/project-update/check", { method: "POST", body: J({ path: delta }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
-      await shoot(pU, "rules-row-checked", "Check now on a row: alpha's tag \"rules checked\" and, while a merge is in progress in it, delta's \"Checked just now.\" for a few seconds", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("delta")}.querySelector('.rd-now').click(); 1`); await pg.ev(`${row("alpha")}.querySelector('.rd-ok').click(); 1`); await pg.waitFor(`/checked/.test((${row("alpha")}.querySelector('.rd-ok')||{}).textContent||'') && /Checked/.test((${row("delta")}.querySelector('.rd-word')||{}).textContent||'')`, 15000); });
+      await shoot(pU, "rules-row-checked", "Check now on a row: while a merge is in progress in it, delta's \"Checked just now.\" for a few seconds", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("delta")}.querySelector('.rd-now').click(); 1`); await pg.waitFor(`/Checked/.test((${row("delta")}.querySelector('.rd-word')||{}).textContent||'')`, 15000); });
       rmSync(merging, { force: true }); await sU.api("/api/project-update/check", { method: "POST", body: J({ path: delta }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       await shoot(pU, "rules-path-note", "eps's plan (staged) when the project has a git server: the sentence on the playbook's folder path under Will change", async (pg, size) => { await rail(pg, size);
         await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.json();j.groups.change=[{id:'a',path:'CLAUDE.md',kind:'block-line',action:'add',reason:'the \`Playbook missing:\` line is missing from CLAUDE.md',safe:true,new:'Playbook missing: …'}];j.pathNote='CLAUDE.md will name the playbook’s folder on this computer (/home/sample/APAD/agentic-pipeline-playbook). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.';return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};${row("eps")}.querySelector('.rules-due').click();return 1})()`); await seen(pg, `!!document.querySelector('#rules .rg-path')`, "the path sentence"); }, "#rules");
@@ -866,8 +874,8 @@ async function fullTour() {
   { const sF = await startServer(join(tmp, "stateF"));
     for (let i = 0; i < 10; i++) { const x = (await sF.api("/api/sessions", { method: "POST", body: J({ path: P(["apad", "data-tools", "notes-app", "website"][i % 4]), label: `sample session ${i + 1}` }) })).session; await Bun.sleep(150); await sF.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); }
     const pF = await b.page(sF.url); await pF.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pF);
-    await shoot(pF, "home-full", "ten sessions closed by the user: the lists fold after six (show all)");
-    await shoot(pF, "home-full-expanded", "the same after \"show all 10 sessions\"", async (q) => { await q.ev(`(()=>{const b=[...document.querySelectorAll('#sessions li.more button, #home-sessions li.more button')].find((x)=>x.getClientRects().length);if(b&&/show all/.test(b.textContent))b.click();return 1})()`); await still(q); });
+    await shoot(pF, "home-full", "ten sessions closed by the user: one line in the sidebar");
+    await shoot(pF, "home-full-expanded", "the same after \"10 ended\" was pressed (a phone: in the opened sidebar)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)document.body.classList.add('rail-open');const b=document.querySelector('#sessions li.more button');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
 }
 

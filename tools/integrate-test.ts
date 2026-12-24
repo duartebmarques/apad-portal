@@ -63,7 +63,7 @@ try {
     && e("fatal: could not read Username for 'https://github.com': terminal prompts disabled") === "no-access" && e("remote: Write access to repository not granted.\nfatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403", true) === "no-access"
     && e("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com") === "offline" && e("fatal: something else") === "other"
     && pih.cloneError("", false, true).kind === "no-git" && /not installed/.test(pih.cloneError("", false, true).message)
-    && /GitHub token/.test(pih.cloneError("remote: Repository not found.", false).message) && !/fatal/.test(pih.cloneError("fatal: x y", false).message.slice(0, 5)));
+    && /sign in to GitHub first/.test(pih.cloneError("remote: Repository not found.", false).message) && !/fatal/.test(pih.cloneError("fatal: x y", false).message.slice(0, 5)));
 
   // ---- 3. clone from a local bare repository standing in for GitHub ----
   const gh = join(base, "gh"), seed = join(base, "seed");
@@ -74,7 +74,7 @@ try {
   const sub = join(base, "subrepo"); mkdirSync(sub); g(sub, "init", "-q"); writeFileSync(join(sub, "x"), "x"); g(sub, "add", "x"); g(sub, "commit", "-qm", "x");
   g(seed, "add", "-A"); g(seed, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendored"); g(seed, "commit", "-qm", "seed");
   mkdirSync(join(gh, "octo"), { recursive: true }); g(base, "clone", "-q", "--bare", seed, join(gh, "octo", "demo.git"));
-  mkdirSync(join(gh, "me-owner"), { recursive: true }); g(base, "clone", "-q", "--bare", seed, join(gh, "me-owner", "mine.git")); // E2E-15: the token owner's own repository
+  mkdirSync(join(gh, "me-owner"), { recursive: true }); for (const n of ["mine", "own-too"]) g(base, "clone", "-q", "--bare", seed, join(gh, "me-owner", `${n}.git`)); // E2E-15: the token owner's own repository
   process.env.APAD_TEST_GITHUB_BASE = gh;
   const link = pih.parseRepoLink("https://github.com/octo/demo") as pih.Link, dest = join(base, "root", "demo");
   let shown = "";
@@ -87,6 +87,50 @@ try {
   check("clone: no git on this computer → says Git is not installed", !c3.ok && c3.kind === "no-git", JSON.stringify(c3));
   const c4 = await pih.clone({ link, dest });
   check("clone: never into an existing folder", !c4.ok && /already exists/.test(c4.message));
+  { // D137 (g): the account APAD works with: a saved token and the GitHub CLI's sign-in, which can become another account's
+    const { githubStandIn } = await import("./github-standin"), { compared, GitHubAccount, usable } = await import("../server/ghaccount"), { whoami, signIn } = await import("../server/github"), { cliAuth, forgetSignIn, guardCli, heard } = await import("../server/release");
+    const G = githubStandIn(), was = [process.env.APAD_TEST_GITHUB_API, process.env.APAD_NO_FETCH, process.env.APAD_TEST]; process.env.APAD_TEST = "1"; process.env.APAD_TEST_GITHUB_API = G.url;
+    const tok = (n: string) => [n, "token", "of", "the", "test", "0123456789"].join("_"), SAVED = tok("saved"), ANN = tok("cli_ann"), BEA = tok("cli_bea"), shows = join(base, "gh-shows"), prog = join(base, "gh-prog.ts"); G.setToken(ANN, "Ann"); G.setToken(BEA, "bea");
+    writeFileSync(prog, `const t = require("node:fs").readFileSync(${JSON.stringify(shows)}, "utf8"); if (!t) process.exit(1); console.log(t);\n`); const gh = [process.execPath, prog], before = { ...heard }; let saved = "", owners: string[] = [], n = 0;
+    const cliIs = (t: string) => { writeFileSync(shows, t); forgetSignIn(); }, asked = () => G.seen.filter((x) => x.path === "/user" && x.auth !== `Bearer ${saved}`).length;
+    const fresh = (name = `account-${++n}`) => { const st = join(base, name); mkdirSync(st, { recursive: true }); let told = 0; const T = new GitHubAccount({ state: st, saved: () => saved, cli: () => cliAuth(gh), before: () => owners, told: () => { told++; }, again: 150 });
+      guardCli((a) => T.allows(a)); heard.refused = (a) => { if (a.from === "settings") void T.look(a.token); }; heard.login = (a, l) => { if (a.from === "settings") T.known(a.token, l); };
+      // as every user of the sign-in asks for it; the comparison it starts is waited for, and it is asked again
+      const use = async () => { const first = signIn(T.token(), gh)?.token ?? ""; await (T as any).meeting; const then = signIn(T.token(), gh); if (then) await whoami(then); await (T as any).looking; return [first, signIn(T.token(), gh)?.token ?? ""]; };
+      return { T, st, use, told: () => told, helper: () => { const a = cliAuth(gh); return !!a && compared(st)(a); } }; };
+    try {
+      { // the CLI alone
+        cliIs(ANN); const x = fresh(), one = await x.use(), n1 = asked(); for (let i = 0; i < 5; i++) signIn("", gh); const quiet = asked() === n1 + 0 && x.T.note() === null;
+        cliIs(BEA); const two = await x.use(), note = x.T.note(), helper = x.helper(), n2 = asked(); for (let i = 0; i < 5; i++) await x.use(); const once = asked() === n2;
+        check("the GitHub CLI's sign-in: compared before its first use and then not asked about again; when it becomes another account's nothing gets it, helper processes neither, and the page names both accounts", one.join() === `,${ANN}` && quiet && two.join() === "," && JSON.stringify(note) === '{"kind":"switch","was":"Ann","now":"bea"}' && !helper && once, JSON.stringify([one, quiet, two, note, helper, once]));
+        x.T.answered(); const no = [x.T.note(), x.T.waits()?.now, (await x.use())[1]], later = fresh("account-1"), still = [(await later.use())[1], later.T.note(), later.T.waits()?.now]; cliIs(ANN); const back = [signIn("", gh)?.token === ANN, later.T.note(), later.T.waits()];
+        cliIs(""); const out = [signIn("", gh), later.T.note(), later.T.waits()]; cliIs(BEA); await later.use(); const ask = await later.T.use(), other = await later.T.use("ann"), yes = await later.T.use("bea"), now = [signIn("", gh)?.token === BEA, later.helper(), later.T.note()]; cliIs(ANN); const turned = [(await later.use())[1], later.T.note()?.was];
+        check("the question: No holds for that account, also after a restart, and nothing is sent; the first account back goes on at once; signed out there is nothing to ask; Yes counts for the account it named, and the first one is then the other", no.join() === ",bea," && still.join() === ",,bea" && back.join() === "true,," && out.join() === ",," && /as bea\. Until now APAD worked with Ann, another account\. Use bea from now on\?.*what Ann has stays there/.test(ask.ask ?? "") && ask.now === "bea" && !!other.ask && yes.done === true && now.join() === "true,true," && turned.join() === ",bea", JSON.stringify([no, still, back, out, ask, other, yes, now, turned]));
+      }
+      { // "Not now" is for that change alone; a state folder that cannot be written
+        cliIs(ANN); const x = fresh(); await x.use(); cliIs(BEA); await x.use(); x.T.answered(); const hid = x.T.note(); cliIs(ANN); await x.use(); G.setMode("500"); cliIs(BEA); await x.use(); const u1 = x.T.note()?.kind; x.T.answered(); const u2 = x.T.note(); G.setMode("ok"); await until(() => x.T.waits()?.now === "bea", 10_000); const again = x.T.note()?.kind;
+        const cliN = `${BEA}_2`; G.setToken(cliN, "bea"); await x.T.use("bea"); G.setMode("500"); cliIs(cliN); await x.use(); const u3 = x.T.note()?.kind; G.setMode("ok"); await until(async () => (await x.use())[1] === cliN, 10_000);
+        const SHUT = tok("cli_shut"), shutAsked = () => G.seen.filter((q) => q.path === "/user" && q.auth === `Bearer ${SHUT}`).length; G.setToken(SHUT, "ann"); cliIs(SHUT); const st = join(base, "account-shut"); writeFileSync(st, "a file, no folder"); const loud = console.error; console.error = () => {}; const S = new GitHubAccount({ state: st, saved: () => "", cli: () => cliAuth(gh), told: () => { if (shutAsked() < 50) signIn("", gh); }, again: 150 }); guardCli((a) => S.allows(a)); signIn("", gh); await Bun.sleep(600); for (let i = 0; i < 5; i++) signIn("", gh); await Bun.sleep(200); console.error = loud; const n1 = shutAsked(), shut = signIn("", gh);
+        check("the question: a No is for that change alone, so the same account later is asked about again, and so is a sign-in GitHub does not name; where the account cannot be noted GitHub is asked once, and nothing is used", hid === null && u1 === "unsure" && u2 === null && again === "switch" && u3 === "unsure" && n1 === 1 && shut === null, JSON.stringify([hid, u1, u2, again, u3, n1, shut])); }
+      { // a saved token passed over, then the CLI switches
+        cliIs(ANN); saved = SAVED; G.setToken(saved, "ann"); const x = fresh(); const first = await x.use(); G.setToken(saved, null); await x.use(); const over = [(await x.use())[1] === ANN, x.T.note()?.kind, usable(x.st, saved)], kept = read(join(x.st, "github-account.json")); x.T.answered();
+        cliIs(BEA); const sw = [(await x.use()).join(), x.T.note()?.kind, x.T.note()?.was, x.helper()], again = fresh(x.st.slice(base.length + 1)), re = [(await again.use()).join(), again.T.note()?.kind]; cliIs(ANN); const back = (await again.use())[0] === ANN;
+        check("a saved token GitHub no longer takes is passed over for the sign-in of the same account, said once; the CLI switched after that is another account's: asked, never used, also after a restart; back again it goes on", first[1] === saved && over.join() === "true,over," && sw.join("|") === ",|switch|Ann|false" && re.join("|") === ",|switch" && back && ![SAVED, ANN, BEA].some((t) => kept.includes(t)), JSON.stringify([first, over, sw, re, back, kept]));
+      }
+      { // a saved token of another account, or nobody's
+        cliIs(ANN); saved = `${SAVED}2`; G.setToken(saved, "bea"); const x = fresh(); await x.use(); G.setToken(saved, null); await x.use(); const other = [(await x.use())[1] === saved, x.T.note()], q = await x.T.use();
+        saved = `${SAVED}3`; G.setToken(saved, null); const y = fresh(); await y.use(); const unknown = [(await y.use())[1] === saved, y.T.note()?.kind, y.T.note()?.was], q3 = await y.T.use();
+        saved = `${SAVED}4`; G.setToken(saved, "ann"); const z = fresh(); await z.T.look(saved, true); const both = z.T.note()?.kind, free = await z.T.use();
+        saved = `${SAVED}5`; G.setToken(saved, "bea"); cliIs(ANN); const w = fresh(); saved = ""; await w.use(); saved = `${SAVED}5`; await w.use(); saved = ""; const removed = [(await w.use()).join(), w.T.note()?.was];
+        check("a refused token of another account, or of an unknown one, is not replaced unasked; one that works stays in use; taken out, the CLI's sign-in of another account is asked about first", other[0] === true && JSON.stringify(other[1]) === '{"kind":"ask","was":"bea","now":"Ann"}' && /saved token is bea's, another account/.test(q.ask ?? "") && unknown.join() === "true,ask," && /cannot tell/.test(q3.ask ?? "") && both === "choice" && free.done === true && removed.join("|") === ",|bea", JSON.stringify([other, q, unknown, q3, both, free, removed]));
+      }
+      { // GitHub does not answer; copies made before the account was noted
+        saved = ""; cliIs(ANN); const x = fresh(); await x.use(); cliIs(BEA); G.setMode("500"); const blind = [(await x.use()).join(), x.T.note()?.kind]; G.setMode("ok"); const heals = await until(() => x.T.note()?.kind === "switch", 10_000);
+        owners = ["ann"]; cliIs(BEA); const o = fresh(), old = [(await o.use()).join(), o.T.note()?.was]; owners = ["Bea"]; const p = fresh(), fine = (await p.use())[1] === BEA; owners = [];
+        check("a sign-in GitHub does not say the owner of is not used, and is asked about again by itself; private copies made before the account was noted count as its account", blind.join("|") === ",|unsure" && heals && old.join("|") === ",|ann" && fine, JSON.stringify([blind, heals, old, fine]));
+      }
+    } finally { guardCli(null); Object.assign(heard, before); forgetSignIn(); G.stop(); ["APAD_TEST_GITHUB_API", "APAD_NO_FETCH", "APAD_TEST"].forEach((k, i) => { if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]; }); }
+  }
   // the token: a stand-in git records its argv and environment
   const fakeGit = join(base, "fake-git.ts"), rec = join(base, "fake-git.json");
   writeFileSync(fakeGit, `require("node:fs").writeFileSync(${JSON.stringify(rec)}, JSON.stringify({ argv: process.argv.slice(2), env: process.env })); console.error("remote: echo ${TOKEN}"); console.error("fatal: Authentication failed for 'https://github.com/octo/demo.git/'"); process.exit(128);`);
@@ -267,6 +311,9 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
   const ghApi = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => new URL(r.url).pathname === "/user" && r.headers.get("authorization") === `Bearer ${TOKEN}` ? Response.json({ login: "me-owner" }) : new Response("{}", { status: 401 }) });
   const env = { ...process.env, HOME: home, USERPROFILE: home, APAD_HUD_AUTO: "off", APAD_NO_FETCH: "1", APAD_CONFIG_POLL_MS: "300", GH_TOKEN: TOKEN, APAD_TEST_GITHUB_BASE: gh, APAD_TEST_GITHUB_API: `http://127.0.0.1:${ghApi.port}`, APAD_TEST_WRITE_TRACE: "" } as Record<string, string>;
   delete env.APAD_PROBE_CAPS;
+  // a GitHub CLI that is signed in, for the check without a token in the settings; it notes each time it is asked
+  const cli = join(base, process.platform === "win32" ? "fake-gh.cmd" : "fake-gh"), cliAsked = join(base, "fake-gh.log"); env.APAD_TEST_GH = cli;
+  writeFileSync(cli, process.platform === "win32" ? `@echo off\r\necho asked>>"${cliAsked}"\r\necho ${TOKEN}\r\n` : `#!/bin/sh\necho asked >> '${cliAsked}'\necho '${TOKEN}'\n`, { mode: 0o755 });
   let log = ""; const { proc: srv } = await startTestServer({ config: conf, state: st, env, onLog: (t) => { log += t; } });
   const api = async (p: string, method = "GET", b?: unknown) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { authorization: "Bearer fake-int-test-token-0123456789", "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(CAP_MS) }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
   const recOf = async (id: string) => (await api("/api/integrations")).j.integrations?.find((r: any) => r.id === id);
@@ -287,6 +334,14 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
       await until(async () => (await recOf(m1.j.integration?.id))?.state !== "preparing", 30000);
       const mr = await recOf(m1.j.integration?.id);
       check("the token owner's own repository counts as yours without setting a GitHub user (GitHub says who the token belongs to)", mr?.state === "ready" && mr.untrusted === false && !/no-push/.test(g(join(projects, "mine"), "remote", "get-url", "--push", "origin").out), JSON.stringify(mr) + g(join(projects, "mine"), "remote", "-v").out); }
+    { // the plain sign-in to GitHub (its CLI) does the same without a token in the settings: asked by the server and by the download
+      const none = existsSync(cliAsked), kept = read(conf); await api("/api/secrets", "POST", { key: "github_token", value: null }); const m1 = await api("/api/integrate", "POST", { source: "github", link: "https://github.com/me-owner/own-too" });
+      await until(async () => (await recOf(m1.j.integration?.id))?.state !== "preparing", 30000);
+      const mr = await recOf(m1.j.integration?.id), from = (await api("/api/secrets")).j.github_from, times = existsSync(cliAsked) ? read(cliAsked).trim().split("\n").length : 0; writeFileSync(conf, kept);
+      check("without a token in the settings the GitHub CLI's sign-in brings in a private project, and your own counts as yours", !none && mr?.state === "ready" && mr.untrusted === false && from === "gh" && times >= 2, JSON.stringify([none, mr, from, times])); }
+    { // the GitHub CLI's sign-in writes nothing of the user's but itself: it is asked no question and given no git protocol
+      const t = (await import("../server/tasks")).TASKS.find((x) => x.id === "gh-login")!, argv = t.argv({} as any).join(" ");
+      check("the sign-in to GitHub: no git protocol, no question that could write git settings or an SSH key; it asks for the right to send Actions files", argv === "gh auth login --hostname github.com --web --scopes workflow" && t.env?.GH_PROMPT_DISABLED === "1", argv + JSON.stringify(t.env)); }
     check("someone else's repository: this copy cannot push back", /no-push/.test(g(cl, "remote", "get-url", "--push", "origin").out) && g(cl, "remote", "get-url", "origin").out.endsWith("demo.git"), g(cl, "remote", "-v").out);
     const h1 = await api("/api/integrate/helper", "POST", { id });
     await until(() => runs().length > 0, 10000);

@@ -162,11 +162,11 @@ try {
   // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (about half a minute; at once on focus) ----
   const order0 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
   writeFileSync(join(oldProj, "wip.txt"), "x\n");
-  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.querySelector('.br.dirty'))`, 35000);
+  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.dataset.git==='changes')`, 35000);
   check("git info: new uncommitted change shown by itself, no ↻", dirtySeen);
   { // an idle page costs little: its timer (here 150 times as fast) never makes the server look into the folders, and draws nothing that is the same
     const pi = await b.page(url, `(()=>{const f=window.fetch,s=window.setInterval;window.__asked=[];window.fetch=(u,o)=>{window.__asked.push(String(u));return f(u,o)};window.setInterval=(g,ms,...a)=>s(g,ms>=10000&&ms<=20000?100:ms,...a)})()`);
-    const drawn = await pi.waitFor(`document.querySelectorAll('#projects li.proj .br.dirty').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
+    const drawn = await pi.waitFor(`document.querySelectorAll('#projects li.proj[data-git=changes]').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
     await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['projects','pb-info','pb-state'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
     // ten answers in a row without anything drawn: a change that really came (the checks before leave some) only makes the next ten count
     const n = (w: string) => `window.__asked.filter((u)=>u.startsWith('${w}')).length`; let idle = { fresh: -1, drawn: -1 }, enough = false;
@@ -580,7 +580,7 @@ try {
   const down = await p1.ev(`document.getElementById('banner').innerText`);
   const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('#sessions .dot.live')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(163, 230, 53)')`, 6000);
   check("server down: no green live dots in the rail", offDots);
-  check("restart: while down the terminal is dimmed and says so", /connection lost/.test(down ?? ""), String(down));
+  check("restart: while down the terminal is dimmed and says so", /APAD is not answering/.test(down ?? ""), String(down));
   srv = await startServer();
   const back = await until(async () => /interrupted/.test((await p1.ev(`document.getElementById('banner').innerText`)) ?? ""), 8000);
   const ban = await p1.ev(`document.getElementById('banner').innerText`);
@@ -655,7 +655,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
       const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('projects').textContent})`)));
       const wide = await strip(p); await shot(p, "home-first-desktop");
       await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`, 5000);
-      const phone = await strip(p); await shot(p, "home-first-phone");
+      await p.ev(`document.getElementById('u-more').click(); 0`); const phone = await strip(p); await shot(p, "home-first-phone"); await p.ev(`document.getElementById('u-more').click(); 0`);
       await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
       await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
       check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the sidebar says \"projects folder\"",
@@ -709,7 +709,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const ncS = await startFl(join(tmp, "no-such-claude"), "state-nc"); const nc = ncS.proc;
   try {
     const p4 = await b.page(ncS.url);
-    const gs = await p4.waitFor(`!document.getElementById('getstarted').hidden && /Get started/.test(document.getElementById('getstarted').textContent) && /not installed/.test(document.getElementById('getstarted').textContent) && [...document.querySelectorAll('#getstarted button')].some(b=>/Install Claude Code/.test(b.textContent))`, 10000);
+    const gs = await p4.waitFor(`!document.getElementById('getstarted').hidden && /^Install Claude Code/.test(document.getElementById('getstarted').textContent) && /not installed/.test(document.getElementById('getstarted').textContent) && [...document.querySelectorAll('#getstarted button')].some(b=>/Install Claude Code/.test(b.textContent))`, 10000);
     const noHelper = await p4.ev(`!/Settings helper/.test(document.getElementById('current').textContent)`);
     await shot(p4, "get-started");
     await p4.ev(`[...document.querySelectorAll('#getstarted button')].find(b=>/Install Claude Code/.test(b.textContent)).click(); 0`);
@@ -761,7 +761,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
-    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /reduced/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && /Plan usage unavailable/.test(document.getElementById('u-account').textContent)`, 10000);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && /Plan usage unavailable/.test(document.getElementById('u-account').textContent)`, 10000);
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
@@ -786,7 +786,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const folded = await p6.waitFor(`(()=>{const t=document.getElementById('term').getBoundingClientRect(), g=document.getElementById('getstarted'), c=document.getElementById('gs-chip');
       const over=(e)=>{if(!e||e.hidden||!e.offsetParent)return false;const r=e.getBoundingClientRect();return r.width>0&&r.left<t.right&&r.right>t.left&&r.top<t.bottom&&r.bottom>t.top;};
       const bf=window.apad.term.buffer.active;let tx='';for(let i=0;i<bf.length;i++){const l=bf.getLine(i);tx+=l?l.translateToString(true):'';}
-      return /HELPER-STANDIN/.test(tx) && !!c && !c.hidden && /reduced/.test(c.textContent) && !over(g) && !over(c);})()`, 10000);
+      return /HELPER-STANDIN/.test(tx) && !!c && !c.hidden && /^Claude Code works in part/.test(c.textContent) && !over(g) && !over(c);})()`, 10000);
     await shot(p6, "getstarted-folded");
     await p6.ev(`document.getElementById('gs-chip').click(); 0`);
     const reopened = await p6.waitFor(`!document.getElementById('getstarted').hidden && /usage strip/.test(document.getElementById('getstarted').textContent)`, 4000);
@@ -813,7 +813,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Health runs PowerShell checks (drive type, ACL)
   await shot(p1, "menu-health");
   // every Health row shows its name and what was found (a row with only its fix button says nothing)
-  const hRows = JSON.parse(String(await p1.ev(`JSON.stringify([...document.querySelectorAll('#health li, #health-ok li')].map((l)=>({ c: l.dataset.check, b: (l.querySelector('b')||{}).textContent||'', d: (l.querySelector('.h-d')||{}).textContent||'' })))`))) as { c: string; b: string; d: string }[];
+  const hRows = JSON.parse(String(await p1.ev(`JSON.stringify([...document.querySelectorAll('#health li, #health-opt li, #health-ok li')].map((l)=>({ c: l.dataset.check, b: (l.querySelector('b')||{}).textContent||'', d: (l.querySelector('.h-d')||{}).textContent||'' })))`))) as { c: string; b: string; d: string }[];
   const hBad = hRows.filter((r) => r.b.trim().length < 3 || !r.d.trim());
   check("Health: every row shows its name and its detail text", hRows.length > 3 && hBad.length === 0, JSON.stringify(hBad.slice(0, 4)));
   // D79: Health → Advanced names the runtime's versions (what runs, what the folder carries)
@@ -945,18 +945,23 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.ev(`document.getElementById('menu').close(); 0`);
   const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
   check("task end: worded as a task with a Check again action, no Claude-session wording (QE-05/14)", taskBanner, String(await p1.ev(`document.getElementById('banner').textContent`)));
+  await p1.ev(`document.getElementById('settings-form').replaceChildren(); 0`); // the rows waited for are those of this opening, not of an earlier one about to be drawn anew
   await p1.click("#apad-menu");
   // Settings form: refused value shows the check-config reason; a valid one saves in place
   await p1.waitFor(`document.querySelectorAll('#settings-form .set-row').length >= 10`, 5000);
+  // a switch is saved as it is changed, a text by its Save; the word that says so stands in the row
+  const flip = (k: string, on: boolean) => p1.ev(`(()=>{const i=document.getElementById('set-${k}');i.checked=${on};i.onchange();return 1})()`);
+  const setSays = (k: string) => `document.getElementById('set-${k}').closest('.set-row').querySelector('.set-ok').textContent`;
+  const setIs = (k: string) => p1.ev(`(()=>{const i=document.getElementById('set-${k}'),r=i&&i.closest('.set-row');return i?{on:i.type==='checkbox'&&i.checked,label:r.querySelector('label').textContent,help:r.querySelector('small').textContent}:null})()`) as Promise<any>;
   // record each Settings request (status + time) for the failure detail
   await p1.ev(`(()=>{ if (window.__st) return; window.__st = []; const of = window.fetch; window.fetch = (u, o) => { const t = Date.now(), pr = of(u, o); if (String(u).includes('/api/settings')) pr.then((r) => window.__st.push([String(u).split('/api/')[1], (o && o.method) || 'GET', r.status, Date.now() - t, document.querySelectorAll('#settings-form .set-row').length]), (e) => window.__st.push(['error', String(e)])); return pr; }; })()`);
   // the form may re-render on a config push between typing and clicking: retry the attempt (not the expectation)
   let refusedMsg = false;
   for (let i = 0; i < 3 && !refusedMsg; i++) {
     await p1.ev(`(()=>{document.getElementById('set-port').value='abc'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-port')).querySelector('button').click()})()`);
-    refusedMsg = await p1.waitFor(`/not a number from 0 to 65535/.test(document.getElementById('settings-msg').textContent)`, 4000);
+    refusedMsg = await p1.waitFor(`/^Not saved: .*not a number from 0 to 65535/.test(${setSays("port")})`, 4000);
   }
-  await p1.ev(`(()=>{document.getElementById('set-playbook_sync').value='auto'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-playbook_sync')).querySelector('button').click()})()`);
+  await flip("playbook_sync", true);
   const tSave = Date.now();
   const savedSync = await until(() => /- playbook_sync: auto/.test(readFileSync(cfg, "utf8")), 4000);
   let lateSave = "";
@@ -964,18 +969,18 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const late = await until(() => /- playbook_sync: auto/.test(readFileSync(cfg, "utf8")), 20000);
     lateSave = JSON.stringify({ late, after: Date.now() - tSave, fetches: await p1.ev(`JSON.stringify(window.__st || [])`), server: srvLogText.slice(-800) });
   }
-  check("Settings form: invalid value refused with the reason, valid value saved into the config (no Claude, no file editing)", refusedMsg && savedSync, JSON.stringify([refusedMsg, savedSync, await p1.ev(`document.getElementById("settings-msg").textContent`), `${Date.now() - tSave} ms`, savedSync ? "" : (readFileSync(cfg, "utf8").match(/^- playbook_sync:.*$/m) ?? ["no playbook_sync line"])[0], lateSave]));
+  check("Settings form: invalid value refused with the reason, valid value saved into the config (no Claude, no file editing)", refusedMsg && savedSync, JSON.stringify([refusedMsg, savedSync, await p1.ev(`document.getElementById("settings-form").innerText.slice(0, 600)`), `${Date.now() - tSave} ms`, savedSync ? "" : (readFileSync(cfg, "utf8").match(/^- playbook_sync:.*$/m) ?? ["no playbook_sync line"])[0], lateSave]));
   // D95: Remote Control's row says Yes by default and saves No
-  const rcRow = await p1.ev(`(()=>{const i=document.getElementById('set-remote_control');return i?{v:i.value,shown:i.options[i.selectedIndex].textContent,label:i.closest('.set-row').querySelector('label').textContent}:null})()`) as any;
-  await p1.ev(`(()=>{document.getElementById('set-remote_control').value='no'; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-remote_control')).querySelector('button').click()})()`);
+  const rcRow = await setIs("remote_control"), plainRows = JSON.parse(String(await p1.ev(`JSON.stringify([...document.querySelectorAll('#settings-form .set-row')].map((r)=>[r.querySelector('label').textContent,r.querySelectorAll('small').length,[...r.querySelectorAll('button')].some((b)=>b.textContent==='Save'),!!r.querySelector('textarea, input[type=text]')]))`))) as [string, number, boolean, boolean][];
+  check("Settings: every row has a label of at most five words and one line of help; only a text field has a Save", plainRows.length >= 15 && plainRows.every(([l, h, save, text]) => l.split(" ").length <= 5 && h === 1 && save === text), JSON.stringify(plainRows));
+  await flip("remote_control", false); const rcSaid = await p1.waitFor(`/^✓ Saved/.test(${setSays("remote_control")})`, 4000);
   const rcSaved = await until(() => /- remote_control: no/.test(readFileSync(cfg, "utf8")), 4000);
-  await p1.ev(`(()=>{document.getElementById('set-remote_control').value=''; [...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-remote_control')).querySelector('button').click()})()`);
+  await flip("remote_control", true);
   const rcBack = await until(() => !/- remote_control: no/.test(readFileSync(cfg, "utf8")), 4000);
-  check("Settings: Remote Control shows Yes by default with what it means; No is saved, and back to the default (D95)", rcRow?.v === "" && rcRow.shown === "Yes" && /other devices/.test(rcRow.label) && rcSaved && rcBack, JSON.stringify({ rcRow, rcSaved, rcBack }));
+  check("Settings: Remote Control is on by default with what it means; off is saved as it is switched, with a word that says so, and back to the default (D95)", rcRow?.on === true && /other devices/.test(rcRow.help) && rcSaved && rcSaid && rcBack, JSON.stringify({ rcRow, rcSaved, rcBack }));
   // D111 done sound: the row (Yes by default, No saved, back); the fanfare as specified; a session's finished turn (the
   // mark its Stop hook writes) plays it once on the open page after a key press, and not while it is switched off
-  { const row = (k: string) => `[...document.querySelectorAll('#settings-form .set-row')].find(r=>r.querySelector('#set-${k}'))`;
-    const dsRow = await p1.ev(`(()=>{const i=document.getElementById('set-done_sound');return i?{v:i.value,shown:i.options[i.selectedIndex].textContent,label:i.closest('.set-row').querySelector('label').textContent}:null})()`) as any;
+  { const dsRow = await setIs("done_sound");
     const ref: number[] = [];
     for (const [f, d] of [[523.25, 0.13], [659.25, 0.13], [783.99, 0.13], [1046.5, 0.45]]) { const n = Math.floor(44100 * d); for (let i = 0; i < n; i++) { const t = i / 44100; let v = 0; for (let k = 1; k <= 3; k++) v += Math.sin(2 * Math.PI * f * k * t) / k; ref.push(Math.max(-1, Math.min(1, v * 0.28 * Math.min(1, i / 400) * Math.pow(1 - i / n, 0.6)))); } }
     const got = JSON.parse(String(await p1.ev(`JSON.stringify((()=>{const a=window.apad.doneSound.samples();return {n:a.length,peak:Math.max(...a.map(Math.abs)),pick:[1000,6000,12000,20000,30000,37000].map(i=>a[i])}})())`))) as { n: number; peak: number; pick: number[] };
@@ -987,14 +992,14 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const p0 = await played(); mark();
     const playedOn = await p1.waitFor(`window.apad.doneSound.played === ${p0 + 1}`, 4000);
     const asleep = await p1.waitFor(`window.apad.doneSound.state() === "suspended"`, 5000); // D114: no stream held open after it
-    await p1.ev(`(()=>{document.getElementById('set-done_sound').value='no'; ${row("done_sound")}.querySelector('button').click()})()`);
+    await flip("done_sound", false);
     const dsSaved = await until(() => /- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
     await Bun.sleep(600); mark(); await Bun.sleep(2000); const pOff = await played();
-    await p1.ev(`(()=>{document.getElementById('set-done_sound').value=''; ${row("done_sound")}.querySelector('button').click()})()`);
+    await flip("done_sound", true);
     const dsBack = await until(() => !/- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
     check("Done sound: the page's audio is suspended again shortly after the fanfare, so no audio stream stays open (D114)", asleep, String(await p1.ev(`window.apad.doneSound.state()`)));
-  check("Settings: done sound shows Yes by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
-      dsRow?.v === "" && dsRow.shown === "Yes" && /finishes/.test(dsRow.label) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,
+  check("Settings: done sound is on by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
+      dsRow?.on === true && /finished/.test(dsRow.help) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,
       JSON.stringify({ dsRow, same, got: { n: got.n, peak: got.peak }, live: !!live, p0, playedOn, dsSaved, pOff, dsBack, ctx: await p1.ev(`(()=>{try{return typeof AudioContext}catch(e){return String(e)}})()`) }));
   }
   // D131: what a session is doing, by the mark its hooks write: the row's word, the tab's title, a notification (a stand-in
@@ -1005,8 +1010,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
     const fold = (word: string) => p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.more .item')].find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
     await fold("show all"); // a session at work may be folded away; one that waits never is
-    const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return i?i.value:'none'})()`);
-    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.value='yes';i.onchange();return 0})()`);
+    const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return !i?'none':i.checked?'yes':'no'})()`);
+    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.checked=true;i.onchange();return 0})()`);
     mark({ s: "work" }); const w = await says("working", "APAD");
     mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("needs your permission", "(1) APAD"); await shot(p1, "turn-ask");
     await p1.ev(`(()=>{window.__focus=false;return 0})()`);
@@ -1015,7 +1020,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.sess')].find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
     const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
     check("Sessions: the list says working, needs your permission, finished; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
-    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.value='no';i.onchange();window.__focus=false;return 0})()`);
+    await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.checked=false;i.onchange();window.__focus=false;return 0})()`);
     mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan for you to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
     mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
     check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
@@ -1115,7 +1120,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     const listed = await p1.waitFor(`document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
     const rows = String(await p1.ev(`[...document.querySelectorAll('#art-list .art-row')].map((b)=>b.textContent).join(' | ')`));
     check("artifacts: APAD menu → Artifacts lists the copies (title, kind, version count, date; newest first), says so when there are none", emptySaid && listed && probe.ok && page.ok
-      && /^Release notes for the team.*Page · 3 versions/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /On this computer only/.test(rows) && /No GitHub token is saved/.test(String(await p1.ev(`document.getElementById('art-nosend').hidden ? '' : document.getElementById('art-nosend').textContent`))), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
+      && /^Release notes for the team.*Page · 3 versions/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /On this computer only/.test(rows) && /APAD has no GitHub sign-in/.test(String(await p1.ev(`document.getElementById('art-nosend').hidden ? '' : document.getElementById('art-nosend').textContent`))), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
     { // as a user reaches it: real pointer events (press and release at the centre of what is on top), desktop and phone;
       // on a phone the rows and the menu's buttons are at least 44 px
       const pointer = async (sel: string) => {
@@ -1186,9 +1191,9 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
   await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 5`, 5000);
   { // the GitHub token row says what it is used for: private projects and the artifact copies, with the rights they need
-    const gt = String(await p1.ev(`document.querySelector('#secrets li[data-key="github_token"] .s-label').textContent`));
-    check("Sign-in & secrets: GitHub token used for artifact copies (the private repository, the rights a fine-grained or classic token needs, no command)",
-      /private GitHub projects/.test(gt) && /copies of what Claude publishes/.test(gt) && /apad-private-notes/.test(gt) && /Contents: Read and write/.test(gt) && /Administration: Read and write/.test(gt) && /"repo"/.test(gt) && !/`|\bgh |\.\/apad|\bgit /.test(gt), gt.slice(0, 400));
+    const gt = String(await p1.ev(`document.querySelector('#secrets li[data-key="github_token"]').textContent`)), order = String(await p1.ev(`(()=>{const l=document.querySelector('#secrets li[data-key="github_token"]'),d=l.querySelector('details');return [l.querySelector('button').textContent,d.querySelector('summary').textContent,!!d.querySelector('#secret-github_token')].join()})()`));
+    check("Sign-in & secrets: GitHub is one sign-in for everything, first and plain; a token of one's own lies under Other ways, with what it is used for and the rights a fine-grained or classic one needs, no command",
+      order === "Sign in to GitHub…,Other ways,true" && /private GitHub projects/.test(gt) && /copies of what Claude publishes/.test(gt) && /apad-private-notes/.test(gt) && /Contents: Read and write/.test(gt) && /Administration: Read and write/.test(gt) && /"repo"/.test(gt) && !/`|\bgh |\.\/apad|\bgit /.test(gt), gt.slice(0, 400));
   }
   const UI_TOKEN = ["sk", "ant", "oat01", "UIFAKE", "7777"].join("-"); // assembled at run time: no token-shaped literal in the file
   const secBefore = await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent`);
@@ -1201,7 +1206,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   const privateCfg = process.platform === "win32" ? Array.isArray(others) && others.length === 0 : (require("node:fs").statSync(cfg).mode & 0o777) === 0o600;
   check("Sign-in & secrets: write-only form saves the token into the config (last 4 shown, value never displayed, file private to the user)", /not set/.test(secBefore ?? "") && saved && cfgText.includes(`- oauth_token: ${UI_TOKEN}`) && shown === false
     && privateCfg, JSON.stringify({ secBefore, saved, inCfg: cfgText.includes("UIFAKE-7777"), shown, privateCfg, others, lab: await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent + ' | ' + document.getElementById('secrets-msg').textContent`) }));
-  await p1.click("#token-new");
+  await p1.ev(`document.getElementById('secrets-more').open=true; document.getElementById('token-new').scrollIntoView({block:'center'}); 0`); await p1.click("#token-new");
   // waited for, not read once: the click is dispatched through the browser and its handler may run a moment later (CI)
   const explained = await p1.waitFor(`!document.getElementById('token-explain').hidden && /Anyone who has a copy of this folder can use your plan/.test(document.getElementById('token-explain').textContent) && /cannot cancel it early/.test(document.getElementById('token-explain').textContent)`, 5000);
   await shot(p1, "token-dialog");
@@ -1215,6 +1220,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   await (await import("./ui-check-gate")).gatePageChecks({ b, tmp, check, shot }); // D134
+  await (await import("./ui-check-plain")).plainPageChecks({ b, tmp, check, shot }); // what a person sees first
   await (await import("./ui-check-penpot")).penpotPageChecks({ b, tmp, check, shot }); // D135
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
 

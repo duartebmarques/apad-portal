@@ -109,8 +109,10 @@ export function inTheWay(e: unknown): { what: string; fix: string } | null {
 }
 /** How every failed update reads: the reason and what to do first; then what is so now. */
 export const notUpdated = (from: string, why: string, next: string) => `${why} ${next}, then choose Retry. ${from && from !== "unknown" ? `Version ${from}` : "The version you had"} still runs; nothing of yours was changed.`;
+/** What to do when a start failed because of a setting ("" = it was not that): restarting the computer would change nothing. */
+export const settingHelp = (said: string) => /no such address/.test(said) ? 'In APAD menu → Settings → More settings, set "Who can open this page" to this computer' : /already in use|APAD menu → Settings|\.md: line \d+: /.test(said) ? "Put that right in APAD menu → Settings" : "";
 /** The new version's server ended, or did not answer within the limit (it is then ended too); `said` = its own reason. */
-export const didNotStart = (from: string, o: { slow: boolean; said: string }) => notUpdated(from, o.slow ? "The new version was still not ready after 2 minutes, so it was stopped." : `The new version did not start.${o.said ? ` It left this message:\n${o.said}${/[.!?…]$/.test(o.said) ? "" : "."}\n` : ""}`, o.slow ? "Wait until the computer is less busy" : "Restart the computer").replace("\n ", "\n"); // the full stop: a portal of before D130 shows it all in one line
+export const didNotStart = (from: string, o: { slow: boolean; said: string }) => notUpdated(from, o.slow ? "The new version was still not ready after 2 minutes, so it was stopped." : `The new version did not start.${o.said ? ` It left this message:\n${o.said}${/[.!?…]$/.test(o.said) ? "" : "."}\n` : ""}`, o.slow ? "Wait until the computer is less busy" : settingHelp(o.said) || "Restart the computer").replace("\n ", "\n"); // the full stop: a portal of before D130 shows it all in one line
 /** Files that could not go back yet: why, and what finishes it (every start tries again). */
 export function notBack(e: unknown): string { const way = inTheWay(e); return `${way ? `${way.what} ${way.fix}, then quit` : codeOf(e) === "ENOSPC" ? "The drive APAD is on is full. Delete something you no longer need or empty the trash, then quit" : "APAD does not know why. Quit"} APAD and start it again: it finishes that then.`; }
 /** The sentence for an error of any kind. */

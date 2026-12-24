@@ -9,11 +9,12 @@ import { tmpdir } from "node:os";
 import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
 import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
-import { Backups } from "./backup";
+import { Backups, copyOwners } from "./backup";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
 import { signIn } from "./github";
-import { forgetSignIn } from "./release";
+import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
+import { GitHubAccount } from "./ghaccount";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
@@ -31,6 +32,8 @@ import { badPathReason, inside as insidePath, nameProblem, permPath, real as rea
 import { asksBeforeStop, childEnv } from "./sessions";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
+import { settingHelp } from "../tools/swap";
+import { sayText } from "./say";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -54,7 +57,7 @@ const logSecrets = (): string[] => { // before a value exists (early start-up li
   const v: string[] = [];
   try { v.push(cfg.accessToken, cfg.apiKey, cfg.oauthToken, cfg.penpotToken); } catch {}
   try { v.push(TOKEN); } catch {}
-  return [...v, githubToken()];
+  return [...v, savedGithub()];
 };
 let printed: string[] | null = null; // D130: what this server prints while it waits for the one a restart started (both write to the same log)
 for (const k of ["log", "error", "warn", "info"] as const) { const orig = console[k].bind(console); console[k] = (...a: unknown[]) => { const t = redact(require("node:util").format(...a), logSecrets()); printed?.push(t); orig(t); }; }
@@ -146,7 +149,7 @@ let lastCopy = ""; // D77: Share APAD → Open the folder
 installCheck();
 
 /** The GitHub token of the config (not part of Config: only the secrets form and the log redaction read it). */
-function githubToken(): string {
+function savedGithub(): string {
   try { return (parseConfigText(readFileSync(CONFIG_PATH, "utf8")).get("github.token") ?? []).map((e) => e.v).filter(Boolean)[0] ?? ""; } catch { return ""; }
 }
 /** D60: what a copy of this whole APAD folder would carry — counts and yes/no only, never a value. */
@@ -155,7 +158,7 @@ function personalStatement() {
   const walk = (p: string): { files: number; bytes: number } => { let files = 0, bytes = 0; try { const st = fs.lstatSync(p); if (!st.isDirectory()) return { files: 1, bytes: st.size }; for (const n of fs.readdirSync(p)) { const r = walk(join(p, n)); files += r.files; bytes += r.bytes; } } catch {} return { files, bytes }; };
   const ls = (d: string): string[] => { try { return fs.readdirSync(d); } catch { return []; } };
   const mb = (b: number) => (b < 1e6 ? `${Math.max(0.1, Math.round(b / 1e5) / 10)}` : `${Math.round(b / 1e5) / 10}`);
-  const secrets = [["Claude sign-in token", !!cfg.oauthToken], ["Claude API key", !!cfg.apiKey], ["GitHub token", !!githubToken()], ["portal access token", !!cfg.accessToken], ["Penpot token", !!cfg.penpotToken]].filter(([, on]) => on).map(([n]) => n as string);
+  const secrets = [["Claude sign-in token", !!cfg.oauthToken], ["Claude API key", !!cfg.apiKey], ["GitHub token", !!savedGithub()], ["password for this page", !!cfg.accessToken], ["Penpot token", !!cfg.penpotToken]].filter(([, on]) => on).map(([n]) => n as string);
   const screens = ls(join(STATE, "screens")).filter((n) => n.endsWith(".bin")), screenBytes = screens.reduce((a, n) => a + walk(join(STATE, "screens", n)).bytes, 0);
   const foreign = ls(STATE).filter((n) => n.startsWith("foreign-")), foreignBytes = foreign.reduce((a, n) => a + walk(join(STATE, n)).bytes, 0);
   const backupsDir = opt("--state") ? join(dirname(STATE), "backups") : W.backups;
@@ -217,6 +220,16 @@ const usage = new UsageStore(STATE, billing);
 // D96: is the project up to date with its git server — when a session starts (never delaying it), when its launch
 // dialog opens, and every few minutes while a session works in it (ls-remote first: a fetch only when the server moved)
 const ghCli = testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {};
+/** The one GitHub sign-in: the token of the settings, else the GitHub CLI's login (a test never uses this computer's). */
+const cliSign = () => (inTestRun() && !ghCli.gh ? null : ghCli.gh ? cliAuth(ghCli.gh) : cliAuth()), ghSign = () => signIn(githubToken(), inTestRun() && !ghCli.gh ? null : ghCli.gh);
+/** D137 (g): the account APAD works with; every use of the CLI's sign-in, here and in the helper processes, goes through it. */
+const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); } });
+guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
+const unusedSignIn = () => { const w = account.waits(); return !w ? "" : w.now ? `You are signed in to GitHub as ${w.now}, but APAD worked with ${w.was || "another account"}.` : "APAD could not ask GitHub whose the sign-in is, and tries again by itself."; };
+/** The saved GitHub token as it is to be used; "" = the plain sign-in counts. */
+function githubToken(): string { return account.token(); }
+heard.refused = (a) => { if (a.from === "settings") void account.look(a.token); };
+heard.login = (a, login) => { if (a.from === "settings") account.known(a.token, login); };
 const gitc = new GitChecker(() => githubToken() || (cfg.projectBackup ? signIn("", ghCli.gh)?.token ?? "" : ""), testSwitch("APAD_TEST_GIT") || "git");
 const GIT_MODES = new Set(["new", "continue", "resume", "pick", "integrate"]);
 const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
@@ -237,7 +250,7 @@ async function scanRules(force = false) {
 // and every 15 minutes, one project at a time. In a test only with APAD_TEST_BACKUP_MS (the wait before the first two)
 let backupOffer = 0, backupDone: { copied: number; held: { name: string; path: string }[] } | null = null;
 const BACKUP_MS = Number(testSwitch("APAD_TEST_BACKUP_MS")) || (inTestRun() || process.env.APAD_NO_FETCH ? 0 : 30_000);
-const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, on: () => cfg.projectBackup, ending: () => stopping,
+const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, on: () => cfg.projectBackup, ending: () => stopping,
   projects: () => projects.names().map((p) => p.path).filter((p) => DEV || !samePath(p, APAD_DIR)), say: (path, copy) => broadcast({ type: "backup", path, copy }),
   ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), offer: (n) => { if (n !== backupOffer) { backupOffer = n; broadcast({ type: "config", info: configInfo() }); } }, changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
   kick: (p) => { if (BACKUP_MS && !SAFE) void backups.round([p]); },
@@ -402,10 +415,11 @@ let portalOrigin = ""; // the scheme and Host of the last request that carried a
 const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
-  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => broadcast({ type: "notes", notes: s }),
+const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings") { if (s.trouble?.kind === "signin") void account.look(savedGithub()); else if (s.account && !s.trouble) account.known(savedGithub(), s.account); } broadcast({ type: "notes", notes: s }); },
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
+if (!SAFE) void account.ready(); // whose the sign-in is, before the first thing that needs it
 sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
@@ -472,7 +486,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); broadcast({ type: "config", info: configInfo() }); backupSoon(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); backupSoon(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -513,7 +527,7 @@ function migrationInfo(): { lines: string[]; legacy: boolean } | null {
 const DEV = kind(APAD_DIR) === "dev" && !opt("--config");
 const DEV_SECRETS_NOTE = "This development folder still holds your secrets. Move them to your daily APAD (APAD menu → This computer → Create my daily APAD).";
 const DEV_REFUSAL = "This is the development folder. Secrets are saved only in your daily APAD.";
-const hasSecrets = () => !!(cfg.oauthToken || cfg.apiKey || cfg.accessToken || githubToken());
+const hasSecrets = () => !!(cfg.oauthToken || cfg.apiKey || cfg.accessToken || savedGithub());
 /** The green record: the selftest's last step writes `.git/apad-green` = the tree of the working
  *  files; the daily APAD may be made only from a clean tree whose HEAD is exactly that tree. Null = OK, else why not. */
 const NOT_GREEN = "This version has not passed APAD's own tests yet. Press Run the tests (about half a minute), then press Create my daily APAD again.";
@@ -546,7 +560,7 @@ function tellUpdateResult() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -751,11 +765,12 @@ const intTask = (id: string) => `integrate-${id}`;
 let tokenLogin: { tok: string; login: string } | null = null;
 async function githubLogin(): Promise<string> {
   const u = githubUser(); if (u) return u;
-  const tok = githubToken(); if (!tok) return "";
+  await account.ready(); const a = ghSign(), tok = a?.token; if (!tok) return "";
   if (tokenLogin?.tok === tok) return tokenLogin.login;
   try {
     const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(limit(10000)) });
     const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
+    if (login) heard.login(a!, login); else if (r.status === 401) heard.refused(a!);
     tokenLogin = { tok, login }; return login;
   } catch { return ""; }
 }
@@ -1123,7 +1138,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    return json({ conversations: projects.conversations(proj.path) });
+    return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
   if (p.startsWith("/api/notes/") && req.method === "POST") { const r = await notes.call(p.slice(11), await body(req)); return json(r.body, r.status); }
@@ -1145,7 +1160,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (!b) return json({ error: "invalid JSON" }, 400);
     if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
-    for (const k of ["label", "resumeId", "mode"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
+    for (const k of ["label", "resumeId", "mode", "say"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
+    const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > 4000) return json({ error: "say must be a message of at most 4000 characters" }, 400);
     const proj = projects.resolve(b.path);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
@@ -1155,7 +1171,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if ("error" in px) return json({ error: px.error }, 400);
     const extra = px.args;
     try {
-      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label) };
+      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label), say };
       if (p.endsWith("/preview")) {
         // the fresh session id is minted at launch: shown as a placeholder; --settings JSON abbreviated in `line`
         const argv = sessions.preview(opts).map((x, i, all) => (all[i - 1] === "--session-id" ? "<new-session-id>" : x));
@@ -1366,7 +1382,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     // write-only: only set / not set and the last 4 characters
     const c = loadConfig(CONFIG_PATH), kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
     const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : k === "penpot_token" ? c.penpotToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
-    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; })));
+    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; }).concat([["github_from", (ghSign()?.from ?? null) as any], ["github_waits", account.waits() as any], ["penpot_refused", penpot.refused() as any]])));
   }
   if (p === "/api/secrets" && req.method === "POST") {
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409); // D60
@@ -1382,13 +1398,27 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (v && /[\x00-\x1f]/.test(v)) return json({ error: "the value contains control characters — copy the token again" }, 400);
     if (v && b.key === "oauth_token" && !/^sk-ant-oat/.test(v)) return json({ error: "this does not look like a portable sign-in token (they start with sk-ant-oat…)" }, 400);
     if (v && b.key === "api_key" && !/^sk-ant-/.test(v)) return json({ error: "this does not look like an Anthropic API key (they start with sk-ant-…)" }, 400);
-    if (b.key === "access_token" && v && v.length < 16) return json({ error: "the access token needs at least 16 characters" }, 400);
+    if (b.key === "access_token" && v && v.length < 16) return json({ error: "The password for this page needs at least 16 characters." }, 400);
     const cur = loadConfig(CONFIG_PATH);
     if (v && b.key === "oauth_token" && cur.apiKey) return json({ error: "An API key is set — Claude Code would use it instead and bill per token. Remove the API key first." }, 409);
     if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
     setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
+    if (b.key === "github_token") void account.ready();
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
+  }
+  if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
+    const b = await body(req);
+    if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
+    if (b?.do !== "use") return json({ error: "do must be use or seen" }, 400);
+    if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);
+    const w = await account.use(typeof b.account === "string" ? b.account : "");
+    if (w.none) return json({ error: "Sign in to GitHub first.", none: true }, 409);
+    if (w.error) return json({ error: w.error }, 502);
+    if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now }, 409); // the yes names the account it is for
+    if (savedGithub()) { setConfigValues(CONFIG_PATH, "token", null, "GitHub"); configState.mtime = -1; }
+    broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn();
+    return json({ ok: true });
   }
   if (p === "/api/faults" && req.method === "GET") return json({ faults: faults.rows(), dropped: faults.bad, pausedUntil: faults.pausedUntil() || null }); // D123: the local journal (nothing is sent)
   if (p === "/api/faults" && req.method === "POST") { // D123 S10 (G8): an error of the page itself
@@ -1580,7 +1610,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const backup = !existsSync(CONFIG_PATH) ? null : opt("--config") ? `${CONFIG_PATH}.backup-${stamp()}` : join(W.backups, `APAD.config-${stamp()}.md`);
     if (backup) { try { mkdirSync(dirname(backup), { recursive: true, mode: 0o700 }); checkWrite(backup, "settings backup"); } catch (e) { return json({ error: "could not keep a backup of the current settings, so nothing was changed" }, 500); } }
     const old = loadConfig(CONFIG_PATH);
-    const ghTok = githubToken();
+    const ghTok = savedGithub();
     if (backup) { writeFileSync(backup, readFileSync(CONFIG_PATH), { mode: 0o600 }); }
     writeFileSync(CONFIG_PATH, readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8"), { mode: 0o600 }); protect(CONFIG_PATH, false);
     for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok], ["penpot_token", "Penpot", old.penpotToken], ["penpot_url", "Penpot", old.penpotToken ? old.penpotUrl : ""]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
@@ -1863,7 +1893,7 @@ async function shutdown(sig: string, restart = false) {
       stopping = false; sessions.stopping = false; notes.resume(); runMark.running();
       writeFileSync(PIDFILE, `${process.pid}\n`, { mode: 0o600 }); writeFileSync(URLFILE, loginUrl + "\n", { mode: 0o600 });
       if (launchDir()) endStart(launchDir());
-      restartFailed = `APAD could not restart${got === "slow" ? ": it was still not ready after 2 minutes, so this attempt was stopped." : said ? `. It left this message:\n${said}\n` : "."}${said ? "" : " "}APAD is running again on the previous settings; sessions were interrupted and can be resumed. Choose Restart APAD again. If it fails again, restart the computer.`;
+      restartFailed = `APAD could not restart${got === "slow" ? ": it was still not ready after 2 minutes, so this attempt was stopped." : said ? `. It left this message:\n${said}\n` : "."}${said ? "" : " "}APAD is running again on the previous settings; sessions were interrupted and can be resumed. ${settingHelp(said) ? `${settingHelp(said)}, then choose Restart APAD again.` : "Choose Restart APAD again. If it fails again, restart the computer."}`;
       console.error("apad: " + restartFailed);
       if (args.includes("--daemon")) statusWindow(); // D69: the window comes back with the server
       return;

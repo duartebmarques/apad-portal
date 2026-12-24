@@ -22,6 +22,7 @@ export function githubStandIn() {
   let commenter = { login: "someone", assoc: "NONE" };
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
+  const tokens = new Map<string, string | null>();
   let gate: Promise<unknown> | null = null; // a slow storage host: its answers wait for this
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
@@ -81,12 +82,13 @@ export function githubStandIn() {
       const id = `GHSA-test-${advisories.length + 1}`, a = { repo: `${ri[1]}/${ri[2]}`, ghsa_id: id, summary: String(b.summary ?? ""), description: String(b.description ?? ""), html_url: `https://github.com/${ri[1]}/${ri[2]}/security/advisories/${id}` };
       advisories.push(a); return j({ ghsa_id: id, html_url: a.html_url, state: "triage" }, 201);
     }
-    if (mode === "401") return j({ message: "Bad credentials" }, 401);
+    const who = tokens.get((req.headers.get("authorization") ?? "").replace("Bearer ", ""));
+    if (mode === "401" || who === null) return j({ message: "Bad credentials" }, 401);
     if (mode === "403") return j({ message: "Resource not accessible" }, 403, { "x-ratelimit-remaining": "4999" });
     if (mode === "rate") return j({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1800) });
     if (mode === "429") return j({ message: "Too many requests" }, 429);
     if (mode === "500") return j({ message: "Server Error" }, 500);
-    if (u.pathname === "/user" && req.method === "GET") return j({ login, id: 1 });
+    if (u.pathname === "/user" && req.method === "GET") return j({ login: who ?? login, id: 1 });
     if (u.pathname === "/user/repos" && req.method === "POST") {
       let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
       const k = `${login}/${b.name}`.toLowerCase(), r: StandInRepo = { id: ++nextId, name: String(b.name), owner: { login }, private: b.private === true, description: String(b.description ?? "") };
@@ -151,6 +153,8 @@ export function githubStandIn() {
     setCommenter(login: string, assoc: string) { commenter = { login, assoc }; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */
     setLogin(x: string) { login = x; },
+    /** whose a token is; null = GitHub no longer takes it */
+    setToken(token: string, who: string | null) { tokens.set(token, who); },
     repo(owner: string, name: string, o: Partial<StandInRepo> = {}) { const r: StandInRepo = { id: ++nextId, name, owner: { login: owner }, private: true, description: "", ...o }; repos.set(`${owner}/${name}`.toLowerCase(), r); return r; },
     onCreate(f: ((r: StandInRepo) => void) | null) { onCreate = f; },
     contents(f: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null) { contents = f; },

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { quietNetSelf } from "../server/os";
-import { BACKUP_DESC, Backups, pushWhy, repoName } from "../server/backup";
+import { BACKUP_DESC, Backups, copyOwners, pushWhy, repoName } from "../server/backup";
 import { githubStandIn } from "./github-standin";
 import { gitTrace } from "./git-trace";
 import { startTestServer } from "./test-server";
@@ -167,6 +167,12 @@ try {
     const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n), s = statSync(p); if (s.isDirectory()) { if (!/^(objects|trace)$/.test(n)) walk(p); } else if (s.size < 5e6) { const x = readFileSync(p, "utf8"); if (forms.some((f) => x.includes(f))) held.push(basename(p)); } } }; walk(base);
     check("the token is in no program's arguments, no file but the settings, no answer and no log; GitHub got it only as a header", t.seen && t.of("push") > 0 && !forms.some((f) => t.has(f) || said.some((x) => x.includes(f))) && J(held) === J(["settings.md"]) && gh.seen.every((x) => (x.auth === `Bearer ${TOKEN}` || x.auth === `Bearer ${TOKEN}-2`) && !x.path.includes(TOKEN) && !(x.body ?? "").includes(TOKEN)), [t.seen, t.of("push"), held]);
     check("never a plain forced push: only the moves of a rewritten branch, each from one named commit", t.of("--force") === 0 && t.of("-f") === 0 && t.of("--force-with-lease") === 0 && t.at("--force-with-lease=main:") === 3);
+  }
+  { // D137 (g): a sign-in whose account was not compared makes and sends nothing; whose the copies are is read from the projects
+    const d = project("other-account", { "a.txt": "1\n" }), n = gh.seen.length, m = made(), { guardCli } = await import("../server/release"), prog = join(base, "gh-cli.ts"); writeFileSync(prog, `console.log("cli_token_of_the_test_0123456789");\n`); guardCli(() => false);
+    const e = new Backups({ apadDir: join(import.meta.dir, ".."), token: () => "", secrets: () => [], gh: [process.execPath, prog], unused: () => "You are signed in to GitHub as bea, but APAD worked with ann.", on: () => true, projects: () => [d], ending: () => false, say: () => {}, offer: () => {}, changed: () => {}, done: () => {}, kick: () => {} });
+    await e.round(); const held = e.view(d), none = gh.seen.length === n && made() === m; guardCli(() => true); await e.round(); const made1 = e.view(d); guardCli(null);
+    check("a sign-in of another account: no repository is made, GitHub is not asked, and the line says whose it is; once it is allowed the copy is made", held?.state === "waits" && held.signin === true && /as bea, but APAD worked with ann/.test(held.why ?? "") && none && made1?.state === "ok" && J(copyOwners([d, join(base, "nowhere")])) === '["ann"]', [held, none, made1, copyOwners([d])]);
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
 finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } gh.stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }

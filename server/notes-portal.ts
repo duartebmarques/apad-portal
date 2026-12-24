@@ -43,13 +43,13 @@ const sameRepo = (a: string | null | undefined, b: string | null | undefined) =>
  *  put right; a repository or a link is no note, and what the notes' own list leaves out is the user's choice. `names` = the first three (of a secret with its line, never the value). */
 export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
 const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown; each says what happened, that nothing is lost, and what to do. @ = KEPT, or what another device did
-  ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this machine. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key, so they are not sent; they stay on this machine. Take the password or key out of the note and it is sent."],
-  ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this machine. Rename it and it is sent.", "# files have names that do not work on Windows, so they are not sent; they stay on this machine. Rename them and they are sent."],
-  ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this machine. Rename one of the two and both are sent.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this machine. Rename them and they are sent."],
-  ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this machine. Make it smaller, or split it, and it is sent.", "# files are larger than 1 MB, so they are not sent; they stay on this machine. Make them smaller, or split them, and they are sent."],
-  ["unreadable", "1 file could not be read, so it is not sent; it stays on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at it.", "# files could not be read, so they are not sent; they stay on this machine. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at them."],
+  ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this computer. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent."],
+  ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this computer. Rename it and it is sent.", "# files have names that do not work on Windows, so they are not sent; they stay on this computer. Rename them and they are sent."],
+  ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this computer. Rename one of the two and both are sent.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this computer. Rename them and they are sent."],
+  ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this computer. Make it smaller, or split it, and it is sent.", "# files are larger than 1 MB, so they are not sent; they stay on this computer. Make them smaller, or split them, and they are sent."],
+  ["unreadable", "1 file could not be read, so it is not sent; it stays on this computer. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at it.", "# files could not be read, so they are not sent; they stay on this computer. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at them."],
   ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a Claude session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a Claude session in this project to take them off that list."],
-  ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this machine; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this machine; there is nothing to do."],
+  ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this computer; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do."],
   ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
 ];
 const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
@@ -82,11 +82,11 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
   if (!f.has && !f.attached && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
-  if (f.link) return out("cannot", "only on this machine: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
+  if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
   if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a Claude session in this project can say what they are");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
   if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself; a Claude session in this project can change that");
-  if (!f.address) return out("cannot", "only on this machine: the project has no online repository; once it has one, its notes sync");
+  if (!f.address) return out("cannot", "only on this computer: the project has no online repository; once it has one, its notes sync");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
 }
@@ -127,7 +127,7 @@ class Worker {
 }
 
 export interface PortalOpts {
-  apad: string; /** the personal folder's notes/ */ store: string; token: () => string; gh?: string[] | null; git?: string[];
+  apad: string; /** the personal folder's notes/ */ store: string; token: () => string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted (server/ghaccount.ts) */ state?: string;
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
   /** the queue of everything that works in the clone of `main` (Artifacts.exclusive) */ exclusive: <T>(f: () => Promise<T>) => Promise<T>;
   push: (s: NotesState) => void; available?: boolean;
@@ -158,7 +158,7 @@ export class NotesPortal {
   private save() { mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }); writeAtomic(this.file, JSON.stringify(this.s, null, 1) + "\n"); }
 
   // ---------------- the state ----------------
-  private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this machine (${n})` : "this machine"; }
+  private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this computer (${n})` : "this computer"; }
   private me = (): Device | undefined => this.main.devices.find((d) => d.id === deviceId());
   /** A name for this machine that no other device has. */
   private suggest() { return freeName(this.main.devices, deviceId(), suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host])); }
@@ -202,7 +202,7 @@ export class NotesPortal {
   }
 
   // ---------------- the work ----------------
-  private setting = (): Setting => ({ apad: this.o.apad, store: this.o.store, token: this.o.token(), ...(this.o.gh !== undefined ? { gh: this.o.gh } : {}), ...(this.o.git ? { git: this.o.git } : {}) });
+  private setting = (): Setting => ({ apad: this.o.apad, store: this.o.store, token: this.o.token(), ...(this.o.state ? { state: this.o.state } : {}), ...(this.o.gh !== undefined ? { gh: this.o.gh } : {}), ...(this.o.git ? { git: this.o.git } : {}) });
   /** One job in a worker of its own. */
   private async once(j: Job): Promise<any> {
     if (this.over) return { ended: true };
@@ -305,7 +305,7 @@ export class NotesPortal {
     if (route === "project") return this.answer(b);
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }
-  private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this machine a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
+  private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this computer a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
   /** `account`: the one the page named ("" = it could name none). Signed in as another one, nothing is made or sent, and
    *  the page shows where the notes would go now. */
   private async turnOn(b: any): Promise<Reply> {
@@ -329,7 +329,7 @@ export class NotesPortal {
   private async endRound() { const r = this.round_, w = this.worker; await Promise.all([w?.kill(), this.endWork()]); await r; }
   private async device(b: any): Promise<Reply> {
     if (typeof b.remove === "string") {
-      if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This device is not in the list any more.");
+      if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This computer is not in the list any more.");
       const r = await this.o.exclusive(() => this.once({ do: "remove", authors: this.main.authors, id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
     }
     const name = this.named(b); if (typeof name !== "string") return name;
@@ -374,6 +374,8 @@ export class NotesPortal {
     if (!this.available) return;
     const every = Number(testSwitch("APAD_TEST_NOTES_TICK_MS")) || 30_000, first = setTimeout(() => this.tick(), 5100), t = setInterval(() => this.tick(), every); first.unref?.(); t.unref?.(); this.timers = [first, t];
   }
+  /** Another sign-in counts now: looked at again, and what waited for one goes on. */
+  signedIn() { if (this.s.on) { if (this.trouble && ["signin", "right", "account"].includes(this.trouble.kind)) void this.round(); } else void this.look().then(() => this.changed()); }
   sessionEnded() { this.clock.sessionEnded ||= Date.now(); }
   private tick() {
     if (this.o.token() !== this.tokenThen && this.trouble) { this.tokenThen = this.o.token(); if (["signin", "right", "account"].includes(this.trouble.kind)) { if (this.s.every) void this.round(); return; } } // another sign-in: no waiting

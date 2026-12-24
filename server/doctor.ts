@@ -43,10 +43,11 @@ let runtimeReport: unknown = null; // D79: versions for Health → Advanced
 const JSON_OUT = args.includes("--json");
 // D123 test switch (test runs only): the health program crashes, as a defect of its own would
 if (testSwitch("APAD_TEST_FAULT") === "health") (function healthTestFault() { throw new TypeError("test fault switch: the health check crashed"); })();
-const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string }[] = [];
-const line = (ok: boolean | "warn", name: string, detail: string, fix?: string) => {
+// `optional`: works without it, so it is no fault: grey in the page, never counted
+const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string; optional?: boolean }[] = [];
+const line = (ok: boolean | "warn", name: string, detail: string, fix?: string, optional = false) => {
   if (ok === false) problems++;
-  results.push({ ok, name, detail, ...(fix ? { fix } : {}) });
+  results.push({ ok, name, detail, ...(fix ? { fix } : {}), ...(optional && ok === "warn" ? { optional } : {}) });
   if (!JSON_OUT) console.log(`${ok === true ? "ok  " : ok === "warn" ? "warn" : "FAIL"} ${name.padEnd(10)} ${detail}`);
 };
 const run = (argv: string[], env?: Record<string, string>) => {
@@ -67,9 +68,9 @@ line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runt
 { // D77: the folder starts on both systems (quiet when it does: one passed check)
   const R = await import("./runtimes"), st = R.runtimeState(), miss = (["linux", "windows"] as const).filter((x) => !st[x].present).map(R.SYS_NAME);
   if (!miss.length) line(true, "systems", "Ready for Linux and Windows: a copy of this folder starts on either, also without internet");
-  else line("warn", "systems", `Not ready for ${miss.join(" and ")} yet. APAD adds the files ${miss.join(" and ")} needs (about 55 MB) by itself the next time this computer is online`, miss.includes(R.SYS_NAME(R.OTHER)) ? "task:runtime-keep" : undefined);
+  else line("warn", "systems", `Not ready for ${miss.join(" and ")} yet. APAD adds the files ${miss.join(" and ")} needs (about 55 MB) by itself the next time this computer is online`, miss.includes(R.SYS_NAME(R.OTHER)) ? "task:runtime-keep" : undefined, true);
   runtimeReport = R.report();
-  if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude");
+  if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude", true);
 }
 // Claude Code (R12): found? runs? which options? signed in? — no model tokens spent
 const pr = await probeClaude(cfg, childEnv(cfg));
@@ -80,26 +81,26 @@ else {
   line(pr.state === "ok" ? true : "warn", "claude", `${pr.state === "ok" ? `Claude Code ${pr.version}` : pr.detail} (${home(pr.path!)})`, pr.state === "ok" ? undefined : "helper-settings");
   if (pr.reduced.length) line("warn", "features", featuresLine(pr, cfg.command), pr.rejected.length ? "helper-settings" : "task:install-claude");
   const si = pr.signIn;
-  if (si.state === "api_key") line("warn", "sign-in", "API key from APAD's settings — pay per token, billed to that key (not your subscription)", "form:secrets");
+  if (si.state === "api_key") line("warn", "sign-in", "API key from APAD's settings — pay per token, billed to that key (not your subscription)", "form:secrets", true);
   else if (si.state === "token") line(true, "sign-in", `portable sign-in token from APAD's settings (your subscription${tail4(cfg.oauthToken) ? `; ends …${tail4(cfg.oauthToken)}` : ""}); its validity shows only on the first request`);
   else if (si.state === "machine") line(true, "sign-in", `this computer's Claude login (${si.method === "claude.ai" ? "subscription" : si.method ?? "?"})${cfg.configDir ? " — kept in " + cfg.configDir : ""}`);
   else if (si.state === "expired") line(false, "sign-in", "the Claude sign-in on this computer has expired — sign in again", "task:claude-login");
   else if (si.state === "none") line(false, "sign-in", `not signed in${cfg.configDir ? ` (login kept in ${cfg.configDir})` : ""} — sign in on this computer, or add a portable sign-in token`, "task:claude-login");
   else line("warn", "sign-in", `unknown: ${si.note}`);
-  if (pr.onboardingPending && (si.state === "token" || si.state === "api_key")) line("warn", "first run", "Claude Code will first show its theme and login-method screens in every session (fresh login folder); APAD can mark them as done", "claude-skip-onboarding");
+  if (pr.onboardingPending && (si.state === "token" || si.state === "api_key")) line("warn", "first run", "Claude Code would ask for a theme and a sign-in in every session; APAD can skip these questions", "claude-skip-onboarding");
 }
 if (pr.settingsIssue) line("warn", "claude cfg", pr.settingsIssue);
 if (pr.statusLineBlocked) line("warn", "usage", `usage strip unavailable: ${pr.statusLineBlocked}`);
 if (pr.configDirIssue) line(false, "login dir", pr.configDirIssue, existsSync(cfg.configDir) ? "helper-settings" : "claude-config-dir");
 // R14: Claude HUD (status bar with your usage) — file reads only; the fix opens its own dialog in the portal
 { const hp = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: W.state, claudeUsable: ["ok", "rejects-flags"].includes(pr.state) });
-  if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" ? undefined : "hud"); }
+  if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" ? undefined : "hud", true); }
 const git = which("git");
 // R11: git is optional — without it new projects are plain folders and there is no project status
-line(git ? true : "warn", "git", git ? run(["git", "--version"]).out : `not installed (optional: new projects become plain folders without version history; no project status)${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined);
+line(git ? true : "warn", "git", git ? run(["git", "--version"]).out : `not installed: new projects become plain folders without version history, and there is no project status${WINOS ? " — Git for Windows also gives Claude Code its Git Bash" : " — install it with your system's software center"}`, !git && WINOS ? "task:install-git" : undefined, true);
 const gh = which("gh");
-if (!gh) line("warn", "gh", "not installed (optional: for private copies of your projects, private notes and publishing on GitHub)", WINOS ? "task:install-gh" : undefined);
-else { const ghOk = run(["gh", "auth", "status"]).ok; line(ghOk ? true : "warn", "gh", ghOk ? "logged in" : "installed, not signed in (optional)", ghOk ? undefined : "task:gh-login"); }
+if (!gh) line("warn", "gh", "not installed: needed for private copies of your projects, private notes and publishing on GitHub", WINOS ? "task:install-gh" : undefined, true);
+else { const ghOk = run(["gh", "auth", "status"]).ok; line(ghOk ? true : "warn", "gh", ghOk ? "signed in" : "not signed in: needed for private copies of your projects, private notes and publishing on GitHub", ghOk ? undefined : "task:gh-login", true); }
 // D105: the playbook's tools are Python scripts that sessions run all the time — no longer optional
 { const py = pythonArgv(), canInstall = WINOS || process.platform === "linux", tried = existsSync(pythonAutoMarker(stateDir));
   line(py ? true : "warn", "python", py ? `Python ${pythonVersion(py)}` : `not installed: the playbook's tools that sessions run need Python ${PY_MIN_TEXT} or newer.${!canInstall ? " Install it with your system's own installer." : tried ? " APAD's own install did not finish; Install Python tries again." : " APAD installs it by itself when this computer is online; Install Python does it now."}`, !py && canInstall ? "task:install-python" : undefined); }
@@ -115,14 +116,17 @@ if (pbOk && git && existsSync(join(pb, ".git"))) {
 }
 if (git && existsSync(join(APAD_DIR, ".git"))) { // APAD's own commits (recording the playbook version)
   const id = run(["git", "-C", APAD_DIR, "config", "--get", "user.email"]).out && run(["git", "-C", APAD_DIR, "config", "--get", "user.name"]).out;
-  line(id ? true : "warn", "git id", id ? "set for saving changes to APAD itself" : "no name and e-mail for saving changes to APAD itself (developers only)", id ? undefined : "form:git-identity:apad");
+  line(id ? true : "warn", "git id", id ? "set for saving changes to APAD itself" : "no name and e-mail for saving changes to APAD itself (developers only)", id ? undefined : "form:git-identity:apad", true);
 }
 // QG-17: offer the guided helper only when it can run (a working Claude Code); else the Settings form
 const fixCfg = pr.state === "ok" ? "helper" : "form:settings";
 if (cfg.errors.length) line(false, "config", `${cfgName}: ${cfg.errors.join("; ")}`, fixCfg);
-else line(cfg.warnings.length ? "warn" : true, "config", `${cfgName}${cfg.warnings.length ? ": " + cfg.warnings.join("; ") : " valid"}`, cfg.warnings.length ? fixCfg : undefined);
+// a projects folder that is gone has a line and a button of its own; one APAD makes with the first new project is no fault
+const GONE = /: projects folder not found: (.+) — /, gone = cfg.warnings.flatMap((w) => GONE.exec(w)?.[1] ?? []), other = cfg.warnings.filter((w) => !GONE.test(w));
+if (!cfg.errors.length) line(other.length ? "warn" : true, "config", `${cfgName}${other.length ? ": " + other.join("; ") : " valid"}`, other.length ? fixCfg : undefined, other.every((w) => / does not exist yet — /.test(w)));
+for (const f of gone) line("warn", "projects", `projects folder not found: ${f}`, `folder:${f}`);
 const roots = cfg.roots.map((r) => { try { const n = readdirSync(r).filter((x) => !x.startsWith(".")).length; return `${r.replace(process.env.HOME ?? "\0", "~")} (${n} project${n === 1 ? "" : "s"})`; } catch { return `${r} (missing)`; } });
-line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable projects folder");
+if (cfg.roots.length || !gone.length) line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable projects folder");
 const state = W.state, personal = W.personal;
 // D60: it never creates a folder (APAD's start does); a missing one counts when the folder that would hold it takes
 // new files. A real write probe (os.canWriteIn): fs.access cannot see a Windows deny ACL

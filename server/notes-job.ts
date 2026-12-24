@@ -10,9 +10,11 @@ import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
 import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, walkSig, type Ctx, type Facts, type Registered } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
+import { compared } from "./ghaccount";
+import { guardCli } from "./release";
 import { Guards } from "./gitsafe";
 
-export interface Setting { apad: string; store: string; token: string; gh?: string[] | null; git?: string[] }
+export interface Setting { apad: string; store: string; token: string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted: only its sign-in is used */ state?: string }
 /** What the clone of `main` on this computer says, without asking GitHub. */
 export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]>; /** commit at the tip of a project's branch → who recorded notes up to it, as git gives them (never shown) */ authors?: Record<string, string[]> }
 /** A project to sync: the id and the address it had when it was looked at, and the repository private notes are on for. */
@@ -77,7 +79,7 @@ if (import.meta.main) {
   let s: Setting | null = null;
   for await (const line of console) {
     if (!line.trim()) continue;
-    const j = JSON.parse(line); if (!s) { s = j; continue; }
+    const j = JSON.parse(line); if (!s) { s = j; if (s!.state) guardCli(compared(s!.state)); continue; }
     let r: unknown; try { r = await run(s!, j); } catch (e) { r = { failed: (e as Error).message }; }
     process.stdout.write(JSON.stringify(r) + "\n");
   }

@@ -174,7 +174,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   // one at a time, the first download included, so the lock stands beside the clone; another holder is waited for a while
   const take = () => takeLock(join(reg, ".git"), "main", join(storeOf(c), "main.lock"));
   let lock = take(); for (let i = 0; lock === "busy" && i < 100; i++) { await Bun.sleep(limit(100)); lock = take(); }
-  if (lock === "busy") return { ok: false, kind: "local", why: "Another APAD on this machine is working with the notes repository right now." };
+  if (lock === "busy") return { ok: false, kind: "local", why: "Another APAD on this computer is working with the notes repository right now." };
   if ("error" in lock) return { ok: false, kind: "local", why: `The personal folder cannot be written (${lock.error}).` };
   try {
     const m: Ctx & GitCtx = { ...c, ended: () => gitEnded(join(reg, ".git")) }; let fresh = false;

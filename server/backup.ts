@@ -10,12 +10,14 @@
 // of this APAD itself never goes. `apad.backup-off` = the user stopped this project. Every git call goes through the guard
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
-import { existsSync } from "node:fs";
+import { takeOut } from "./say";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
 import { api, getRepo, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
+import { findGitDir } from "./projects";
 import { key } from "./paths";
 import { holdsKey, KEY_FILES, maskUrls, redact } from "./redact";
 import { killTreeAsync, run } from "./os";
@@ -37,14 +39,21 @@ const gitVars = (token?: string) => ({ ...checkEnv(token), GIT_NO_REPLACE_OBJECT
 /** What a project's dialog says of its copy. `at`: when it was last found up to date; for one that is switched off or
  *  stopped, the last copy. `head`: the commit a find was made at. `needs`: nothing goes on without the user. `signin`: a
  *  GitHub sign-in is what is missing. */
-export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
+export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a Claude session can take out what is in the way: what it is asked (server/say.ts) */ claude?: string; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
 type View = Omit<CopyView, "path">;
 export interface BackupDeps {
-  apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null;
+  apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null; /** why the sign-in there is is not used ("" = there is none) */ unused?: () => string;
   /** the switch: null = never answered */ on: () => boolean | null; projects: () => string[]; ending: () => boolean; /** at least this long between two pushes of one project after turns */ gap?: number; now?: () => number;
   /** a line changed (view null = none); how many projects a yes would cover; a project's server is new or got commits */
   say: (path: string, view: CopyView | null) => void; offer: (n: number) => void; changed: (path: string) => void;
   /** the first round after the yes is over: how many projects have a copy, which ones need the user */ done: (copied: number, held: string[]) => void; /** start a look at this project now */ kick: (path: string) => void;
+}
+
+/** Whose the private copies of these projects are, as each project's own git settings note it (`apad.backup`). */
+export function copyOwners(dirs: string[]): string[] {
+  const out = new Map<string, string>();
+  for (const d of dirs) { const g = findGitDir(d); let t = ""; try { t = g ? readFileSync(join(g, "config"), "utf8") : ""; } catch {} const o = /^\s*backup = \d+ ([A-Za-z0-9-]+)\//m.exec(t.split(/^\[apad\]/m)[1]?.split(/^\[/m)[0] ?? "")?.[1]; if (o) out.set(o.toLowerCase(), o); }
+  return [...out.values()];
 }
 
 /** A folder's name as GitHub takes one for a repository: letters without accents, digits, `.`, `_` and `-`. */
@@ -55,7 +64,7 @@ interface Ready { dir: string; branch: string; head: string; remotes: string[]; 
 type Me = { a: Auth; login: string };
 interface Search { unsearched: number; found: string; own: string }
 /** Why a copy waits. `head`: it is a find at that commit; `refused`: GitHub took the whole push and said no. */
-class Wait extends Error { constructor(why: string, readonly o: { head?: string; refused?: boolean; needs?: boolean; signin?: boolean } = {}) { super(why); } }
+class Wait extends Error { constructor(why: string, readonly o: { head?: string; refused?: boolean; needs?: boolean; signin?: boolean; claude?: string } = {}) { super(why); } }
 const USER = { needs: true }, SIGN = { needs: true, signin: true };
 
 export class Backups {
@@ -151,7 +160,7 @@ export class Backups {
       if (same && this.now() - (this.seen.get(k) ?? -Infinity) < 24 * HOUR) return this.set(dir, ok(url)); // once a day GitHub is asked although nothing is new
       const h = this.held.get(k); if (was && h && h.head === r.head && h.token === (signIn(this.d.token(), this.d.gh)?.token ?? "") && this.now() < h.next) return;
       const risk = await netRisk(dir, gitVars()); if (risk) throw new Wait(`APAD leaves this project alone, for safety: ${risk}.`);
-      const me = await (this.me ??= this.account()); if (typeof me === "string") throw new Wait(me, { signin: me === NO_SIGN_IN || me === NOT_ACCEPTED, needs: me === NOT_ACCEPTED }); // one that ran out: nobody is told unless the project shows it
+      const me = await (this.me ??= this.account()); if (typeof me === "string") throw new Wait(me, { signin: me === NO_SIGN_IN || me === NOT_ACCEPTED || me === this.d.unused?.(), needs: me === NOT_ACCEPTED }); // one that ran out: nobody is told unless the project shows it
       if (!same && !h && (was?.state !== "found" || was.head !== r.head)) this.set(dir, { state: "working", ...(r.remotes.length ? { url } : {}) });
       const s = r.remotes.length ? await this.update(r, me, Number(id), repo) : await this.make(r, me);
       end = ok(s.url, s.unsearched); this.seen.set(k, this.now()); this.searched.delete(k); this.held.delete(k); if (!same) this.d.changed(dir);
@@ -159,13 +168,13 @@ export class Backups {
       if (!(e instanceof Wait)) console.error("apad: the private copy of a project:", (e as Error).message);
       this.seen.delete(k);
       if (r && e instanceof Wait && e.o.refused) { const h = this.held.get(k), token = signIn(this.d.token(), this.d.gh)?.token ?? "", tries = h && h.head === r.head && h.token === token ? h.tries + 1 : 1; this.held.set(k, { head: r.head, token, tries, next: this.now() + LATER[Math.min(tries, LATER.length) - 1] }); }
-      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
+      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, claude: e.o.claude } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
     }
     this.set(dir, !this.d.on() ? null : r && await this.stopped(r) ? await this.still(r) : end); // all switched off is no stop of this project
   }
 
   private async account(): Promise<Me | string> {
-    const a = signIn(this.d.token(), this.d.gh); if (!a) return NO_SIGN_IN;
+    const a = signIn(this.d.token(), this.d.gh); if (!a) return this.d.unused?.() || NO_SIGN_IN;
     const me = await whoami(a); if (me.ok) return { a, login: me.login };
     return me.status === 401 ? NOT_ACCEPTED : me.why;
   }
@@ -268,8 +277,8 @@ export class Backups {
     if (await usesLfs(r)) throw new Wait("This project keeps large files with Git LFS, and APAD cannot copy those, so it sends nothing.", USER);
     const of = [r.head, ...known, ...this.d.secrets()].join("\n"), k = key(r.dir), had = this.searched.get(k), s = had?.of === of ? had.got : await this.search(r, known);
     this.searched.set(k, { of, got: s });
-    if (s.own) throw new Wait(`The history holds a key that APAD itself uses (APAD menu → Sign-in & secrets), in ${s.own}. Replace that key with a new one, and let a Claude session in this project take it out of the history.`, USER);
-    if (s.found && r.reviewed !== r.head) throw new Wait(`The history holds what looks like a key or a password file: ${s.found}. If it is a real one, a Claude session in this project can help take it out of the history.`, { head: r.head, needs: true });
+    if (s.own) throw new Wait(`The history holds a key that APAD itself uses (APAD menu → Sign-in & secrets), in ${s.own}. Replace that key with a new one.`, { ...USER, claude: takeOut("own", s.own) });
+    if (s.found && r.reviewed !== r.head) throw new Wait(`The history holds what looks like a key or a password file: ${s.found}.`, { ...USER, head: r.head, claude: takeOut("key", s.found) });
     return s;
   }
 
@@ -288,7 +297,7 @@ export class Backups {
       if (Number(n) > GITHUB_MAX) huge.push(at.get(id)!); else if (Number(n) > SEARCH_MAX) unsearched++; else want.push(id);
     }
     if (seen !== at.size) throw bad;
-    if (huge.length) throw new Wait(`GitHub takes no file over 100 MB, and this project's history holds ${list([...new Set(huge)])}. A Claude session in this project can help take it out of the history.`, USER);
+    if (huge.length) throw new Wait(`GitHub takes no file over 100 MB, and this project's history holds ${list([...new Set(huge)])}.`, { ...USER, claude: takeOut("huge", list([...new Set(huge)])) });
     const sc = new Scanner(this.d.apadDir, this.d.secrets().filter((x) => x?.length >= 8), []); sc.pub = false;
     let t = performance.now(), read = 0;
     const ok = await contents(r.argv(["cat-file", "--batch"]), r.dir, want, async (id, bytes) => {

@@ -234,7 +234,7 @@ export function loadConfig(file?: string | null): Config {
     let st;
     try { st = statSync(r); } catch { // D87: not there yet but the folder it goes in is — kept for New project, which makes it
       let parentOk = false; try { parentOk = statSync(dirname(r)).isDirectory(); } catch {}
-      if (parentOk) notYet.push({ r, e }); else warnings.push(`${at(e)}: the projects folder ${e.v} does not exist — change or remove it in APAD menu → Settings`);
+      if (parentOk) notYet.push({ r, e }); else warnings.push(`${at(e)}: projects folder not found: ${e.v} — change or remove it in APAD menu → Settings`);
       continue; }
     if (!st.isDirectory()) { warnings.push(`${at(e)}: the projects folder ${e.v} is not a folder — change or remove it in APAD menu → Settings`); continue; }
     try { readdirSync(r); } catch { warnings.push(`${at(e)}: the projects folder ${e.v} cannot be read — change or remove it in APAD menu → Settings`); continue; } // empty is fine (QC-14)
@@ -255,7 +255,7 @@ export function loadConfig(file?: string | null): Config {
   for (const n of notYet) {
     const wanted = npHere.length ? npHere.some((x) => samePathHere(x, n.r)) : !roots.length && n === notYet[0];
     if (wanted) { roots.push(n.r); if (!samePathHere(n.r, resolvePath("~/Projects"))) warnings.push(`${at(n.e)}: the projects folder ${n.e.v} does not exist yet — APAD makes it with your first new project (or change it in APAD menu → Settings)`); }
-    else warnings.push(`${at(n.e)}: the projects folder ${n.e.v} does not exist — change or remove it in APAD menu → Settings`);
+    else warnings.push(`${at(n.e)}: projects folder not found: ${n.e.v} — change or remove it in APAD menu → Settings`);
   }
   if (rootEntries.some((e) => e.v) && !roots.length) warnings.push("none of your projects folders can be used — choose one in APAD menu → Settings");
   for (const e of allHere("new_projects_root", "projects")) {

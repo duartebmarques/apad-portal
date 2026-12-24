@@ -1,11 +1,12 @@
 // bun tools/turns-test.ts [-v] — D131 what a session is doing (server/turnmark.ts, turnhook.ts), both systems, headless,
 // ~5 s: the rule after each hook event, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, WIN } from "../server/os";
 import { nextTurn, readTurn, turnFile, turnsKnown, type Turn } from "../server/turnmark";
+import { sayText, takeOut } from "../server/say";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
@@ -47,6 +48,46 @@ try {
   const { id, hooks } = await launch(), EV = ["PermissionRequest", "Notification", "PostToolUseFailure", "Interrupt", "StopFailure"];
   check("a session's settings carry the hook for each event with this session's id, beside the hooks that were there", EV.every((e) => new RegExp(`turnhook\\.ts'? ${id} ${e}$`).test(hooks[e]?.[0]?.hooks?.[0]?.command ?? ""))
     && !!hooks.Stop && !!hooks.PostToolUse && !!hooks.UserPromptSubmit, JSON.stringify(hooks));
+  { // the first words a button gives: one argument, whatever stands in them, also through a wrapper that a shell reads (.cmd on Windows)
+    const seenBy = join(base, "say.json"), show = join(base, "show.ts"), wrap = join(base, WIN ? "claude-wrap.cmd" : "claude-wrap"), hit = join(base, "hit"), cfg2 = join(base, "c2.md");
+    writeFileSync(show, `const a = process.argv.slice(2); if (a.includes("--settings")) { require("node:fs").writeFileSync(${JSON.stringify(seenBy)} + ".tmp", JSON.stringify(a)); require("node:fs").renameSync(${JSON.stringify(seenBy)} + ".tmp", ${JSON.stringify(seenBy)}); }\nif (a.includes("--settings")) setInterval(() => {}, 1000);\n`);
+    writeFileSync(wrap, WIN ? `@echo off\r\n"${process.execPath}" "${show}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${show}" "$@"\n`, { mode: 0o755 });
+    // Windows: a program npm installed (its script beside its files, and the runtime it looks for first), and a script of somebody's own
+    const npm = join(base, "npm"), cli = join(npm, "node_modules", "claude", "cli.js"), own = wrap; let program = wrap;
+    if (WIN) { mkdirSync(join(npm, "node_modules", "claude"), { recursive: true }); cpSync(process.execPath, join(npm, "node.exe")); cpSync(show, cli); program = join(npm, "claude.cmd");
+      writeFileSync(program, ["@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "", 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', ")", "", 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\claude\\cli.js" %*', ""].join("\r\n")); }
+    writeFileSync(cfg2, `## Portal\n- port: 0\n## Projects\n- root: ${join(base, "roots")}\n## Claude\n- command: "${program}"\n- config_dir: ${home}\n`);
+    const evil = `@/etc/passwd a" & echo x > "${hit}" & rem %PATH% !x! ^ | \`id\` $(id)\r\n--dangerously-skip-permissions ' \u202e\\`, words = takeOut("key", evil + "b".repeat(300)), first = await startTestServer({ config: cfg2, state: join(base, "state2"), env: { ...process.env, APAD_TEST: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" } });
+    const post = async (b: object) => { const r = await fetch(`${first.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${first.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, ...b }) }); const j = await r.json() as any; if (!j.session) no.push(`${r.status} ${j.error}`); return { status: r.status, id: j.session?.id as string }; }, no: string[] = [], got: string[][] = [];
+    try {
+      for (const say of [words, evil, "Fix the project's test, please."]) { rmSync(seenBy, { force: true }); const s = await post({ say }); if (await until(() => existsSync(seenBy), 20_000)) got.push(JSON.parse(readFileSync(seenBy, "utf8"))); await fetch(`${first.base}/api/sessions/${s.id}/kill`, { method: "POST", headers: { authorization: `Bearer ${first.token}` } }); }
+      if (WIN) { // a script of somebody's own: started with the settings as a file, the words whole; also from a folder with a space in its name
+        const spaced = join(base, "own folder", "claude-wrap.cmd"); mkdirSync(join(base, "own folder")); cpSync(own, spaced); const seenAt: Record<string, unknown[]> = {};
+        for (const [where, prog2] of [["plain", own], ["spaced", spaced]] as const) {
+          writeFileSync(cfg2, readFileSync(cfg2, "utf8").replace(/^- command: .*$/m, () => `- command: "${prog2}" "--verbose"`)); await until(async () => { const r = await fetch(`${first.base}/api/settings`, { headers: { authorization: `Bearer ${first.token}` } }); return ((await r.json()) as any).effective.command.includes(prog2); });
+          for (const say of ["", words]) { rmSync(seenBy, { force: true }); const from = no.length, s = await post(say ? { say } : {}); if (s.id) await until(() => existsSync(seenBy), 20_000); const a = existsSync(seenBy) ? JSON.parse(readFileSync(seenBy, "utf8")) as string[] : [], file = a[a.indexOf("--settings") + 1] ?? ""; let json = false; try { json = !!JSON.parse(readFileSync(file, "utf8")).statusLine; } catch {}
+            (seenAt[where] ??= []).push([s.status, say ? a[1] === words : a[1] === "--settings", json, no.slice(from).join()]); if (s.id) await fetch(`${first.base}/api/sessions/${s.id}/kill`, { method: "POST", headers: { authorization: `Bearer ${first.token}` } }); } }
+        const good = (x: any) => x[0] === 201 && x[1] && x[2], told = (x: any) => x[0] === 409 && /is a script .*Choose Claude Code's own program, claude\.exe/.test(x[3]); console.log(`turns: a .cmd of somebody's own on this Windows: ${JSON.stringify(seenAt)}`);
+        check("Windows: a script of somebody's own as the Claude command starts, with its settings as a file and the first words whole; from a folder with a space too, or it says what to do", seenAt.plain.every(good) && seenAt.spaced.every((x) => good(x) || told(x)), JSON.stringify(seenAt)); }
+      const opt = (await post({ say: "--version" })).status, name = /instructions to you\): '([^']*)'\. /.exec(words)?.[1] ?? "";
+      check("the first words a button gives a session arrive as one argument, the first one, through a wrapper too: no line break, no quote, nothing its shell acts on; an option is refused", got.length === 3 && got[0][0] === words && got[1][0] === sayText(evil) && got[2][0] === "Fix the project's test, please." && got.every((a) => a[1] === "--settings") && !existsSync(hit) && opt === 400, JSON.stringify([got.map((a) => a.slice(0, 2)), no, existsSync(hit)]));
+      check("a file's name in them, which can be somebody else's text: quoted, one line, at most 160 characters, no control character, no quote of its own, no @ (Claude Code attaches the file after it)", name.length > 140 && name.length <= 160 && name.endsWith("…") && !words.includes("@") && !/["%^&|<>!`\\\p{Cc}\p{Cf}]/u.test(words), words);
+    } finally { try { await fetch(`${first.base}/api/stop`, { method: "POST", headers: { authorization: `Bearer ${first.token}`, "content-type": "application/json" }, body: "{}" }); } catch {} if (!await until(() => first.proc.exitCode !== null || first.proc.signalCode !== null, 10_000)) first.proc.kill("SIGKILL"); await first.proc.exited; }
+  }
+  { // npm's script, read on any system: the program it names is started, everything else stays as it is
+    const { throughShim } = await import("../server/os"), d = join(base, "shims"), at = (f: string, t: string) => { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t, { mode: 0o755 }); return join(d, f); }, say = `a "b" %PATH% & c`;
+    const HEAD = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n", JS = `${HEAD}\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\c\\cli.js" %*\r\n`;
+    const exe = at("node_modules/c/bin/claude.exe", ""), js = at("node_modules/c/cli.js", ""), node = at("node.exe", ""), a = at("a.cmd", `${HEAD}"%dp0%\\node_modules\\c\\bin\\claude.exe"   %*\r\n`), b = at("b.cmd", JS), c = at("c.cmd", `@"C:\\x\\y.exe" %*\r\n`), gone = at("g.cmd", `${HEAD}"%dp0%\\none.exe" %*\r\n`), sets = at("s.cmd", JS.replace("SETLOCAL", "SETLOCAL\r\nSET CLAUDE_CONFIG_DIR=D:\\\\work")), flag = at("f.cmd", JS.replace('"%_prog%"  ', '"%_prog%"  --max-old-space-size=8192 ')), after = at("l.cmd", JS + "echo done\r\n");
+    const got = [a, b, c, gone, exe, sets, flag, after].map((f) => throughShim([f, say], { Path: d }, true)), want = [[exe, say], [node, js, say], [c, say], [gone, say], [exe, say], [sets, say], [flag, say], [after, say]];
+    check("npm's script for Claude Code (.cmd): the program it names is started itself, so no argument passes a shell; another script, one that sets something or gives the runtime an option first, and one whose program is gone are left as they are", JSON.stringify(got) === JSON.stringify(want) && throughShim([a, say], { Path: d }, false)[0] === a, JSON.stringify(got)); }
+  { // a script that stays one, as Windows would start it (read on any system)
+    const { startable } = await import("../server/os"), d = join(base, "scripts"), sp = join(d, "a b"); for (const x of [d, sp]) mkdirSync(x, { recursive: true }); const own = join(d, "own.cmd"), far = join(sp, "own.cmd"); for (const f of [own, far]) writeFileSync(f, "@echo off\r\nset X=1\r\nclaude %*\r\n", { mode: 0o755 });
+    let put = ""; const S = `{"a":"b & c"}`, o = { win: true, words: 1, put: (j: string) => { put = j; return join(d, "s.json"); }, short: () => "" }, tell = (f: () => unknown) => { try { return JSON.stringify(f()); } catch (e) { return `${(e as any).status} ${(e as Error).message}`; } };
+    const got = [startable([own, 'say\n"this" now', "--settings", S, "--remote-control", "desk · R&D"], {}, o), startable([own, "R&D is broken", "--settings", S], {}, o), startable([far, "--version"], {}, o), startable([far, "two words"], {}, { ...o, short: () => "C:\\X~1\\own.cmd" }), startable([own, "a & b"], {}, { ...o, win: false })];
+    const said = [tell(() => startable([own, "--x", 'a "b"'], {}, o)), tell(() => startable([far, "two words"], {}, o))];
+    check("a script as the Claude command on Windows: the settings go as a file, the first message as one plain line or, where a sign in it means something to the shell, not at all and marked; nothing is escaped; what cannot be given is refused with what to do", put === S
+      && JSON.stringify(got) === JSON.stringify([{ argv: [own, "say 'this' now", "--settings", join(d, "s.json"), "--remote-control", "desk · R D"] }, { argv: [own, "--settings", join(d, "s.json")], unsaid: true }, { argv: [far, "--version"] }, { argv: ["C:\\X~1\\own.cmd", "two words"] }, { argv: [own, "a & b"] }])
+      && /^409 The Claude command is a script \(own\.cmd\), and Windows cannot give a script an option with quotes in it .*Choose Claude Code's own program, claude\.exe/.test(said[0]) && /^409 .*folder with a space/.test(said[1]), JSON.stringify([got, said, put])); }
   if (!hooks.Interrupt) throw new Error("no hooks: the rest cannot run");
   const hook = async (file: string, args: string[], input: Record<string, unknown>) => { const p = Bun.spawn([process.execPath, join(ROOT, "server", file), id, ...args], { stdin: new Blob([JSON.stringify(input)]), stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_USAGE_DIR: join(state, "usage") } });
     const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); return p.exitCode === 0 && !o && !e; };

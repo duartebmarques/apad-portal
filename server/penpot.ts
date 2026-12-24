@@ -95,6 +95,8 @@ export class Penpot {
   private save(s: State) { this.write(`${this.file(s.path)}.json`, JSON.stringify(s)); }
   private map(path: string, id: string) { return `${this.file(path)}-${id.replace(/[^\w-]/g, "")}.map.json`; }
   private on = () => !!this.d.token() && !this.d.ending();
+  /** Penpot does not take the saved token: only the user can put that right. */
+  refused() { return this.on() && [...this.why.values()].some((w) => /does not accept the token/.test(w)); }
 
   /** The project's line; null = none (no token, or no mockup). */
   view(path: string): View | null {

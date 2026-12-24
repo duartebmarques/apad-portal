@@ -15,7 +15,7 @@ import { lastRun } from "./projectgate";
 
 export interface Project {
   name: string; path: string; root: string;
-  git: { branch: string | null; dirty: boolean | null; /** D134: the newest recorded run of its self-test failed */ fails?: true } | null; // null = not a git repo; dirty null = unknown yet
+  git: { branch: string | null; dirty: boolean | null; /** the project's main branch is the one checked out */ main: boolean; /** D134: the newest recorded run of its self-test failed */ fails?: true } | null; // null = not a git repo; dirty null = unknown yet
   brain: boolean; // agent/STATUS.md
   claudeMd: boolean;
 }
@@ -119,7 +119,7 @@ export class Projects {
     } catch {}
     const c = this.dirty.get(p);
     if (!c || Date.now() - c.at > this.ttl) this.enqueue(p);
-    return { branch, dirty: c?.value ?? null, ...(lastRun(gitDir)?.ok === false ? { fails: true as const } : {}) };
+    return { branch, main: !!branch && branch === mainBranch(gitDir, branch), dirty: c?.value ?? null, ...(lastRun(gitDir)?.ok === false ? { fails: true as const } : {}) };
   }
 
   private enqueue(p: string) {
@@ -151,8 +151,9 @@ export class Projects {
   }
 
   /** Past Claude Code conversations of a project (best effort: reads Claude's transcript folder;
-   *  undocumented layout, so any failure just yields fewer entries). Newest first. */
-  conversations(projectDir: string, limit = 25) {
+   *  undocumented layout, so any failure just yields fewer entries). Newest first; `from` = where to go on (`next` of the
+   *  answer before, null = that was all). */
+  conversations(projectDir: string, from = 0, limit = 25): { conversations: { id: string; title: string | null; mtime: number; size: number }[]; next: number | null } {
     const dir = join(claudeDir(this.cfg), "projects", transcriptDirName(projectDir));
     let files: { id: string; f: string; mtime: number; size: number }[] = [];
     try {
@@ -163,18 +164,27 @@ export class Projects {
         // regular files only — never follow a symlink out of Claude's folder (QB-06)
         try { const st = lstatSync(f); if (st.isFile()) files.push({ id: m[1], f, mtime: st.mtimeMs, size: st.size }); } catch {}
       }
-    } catch { return []; }
-    files.sort((a, b) => b.mtime - a.mtime);
+    } catch { return { conversations: [], next: null }; }
+    files.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id));
     // the folder name is a lossy mangling ("a b" and "a-b" collide): keep only transcripts whose recorded
-    // cwd is this project (QB-05); bounded reads (head 64 KiB + tail 256 KiB), at most 100 files inspected
+    // cwd is this project (QB-05); bounded reads (head 64 KiB + tail 256 KiB), at most 100 files inspected for one answer
     const out: { id: string; title: string | null; mtime: number; size: number }[] = [];
-    for (const { id, f, mtime, size } of files.slice(0, 100)) {
+    let at = from;
+    for (const { id, f, mtime, size } of files.slice(from, from + 100)) {
       if (out.length >= limit) break;
+      at++;
       if (transcriptCwd(f, size) !== projectDir) continue;
       out.push({ id, title: transcriptTitle(f, size), mtime: Math.round(mtime), size });
     }
-    return out;
+    return { conversations: out, next: at < files.length ? at : null };
   }
+}
+
+/** The project's main branch: the one its guardrails guard, else its server's, else main or master (`now`: the branch checked
+ *  out). Read from git's own files, as the list is asked for often. */
+function mainBranch(gitDir: string, now: string): string {
+  const read = (f: string) => { try { return readFileSync(join(gitDir, f), "utf8"); } catch { return ""; } };
+  return /^\[gate\][^[]*?^\s*main\s*=\s*(\S+)/m.exec(read("config"))?.[1] ?? /^ref: refs\/remotes\/origin\/(\S+)/.exec(read("refs/remotes/origin/HEAD"))?.[1] ?? (now === "master" ? "master" : "main");
 }
 
 /** Claude Code names a project's transcript folder after its path with non-alphanumerics → '-'. */

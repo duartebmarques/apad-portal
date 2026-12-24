@@ -32,7 +32,7 @@ export const today = () => new Date().toISOString().slice(0, 10);
 /** Why a name cannot be a device's name, as a sentence; null = it can. */
 export function nameIssue(name: string): string | null {
   const n = [...name.trim()].length;
-  if (!n) return "Give this machine a name.";
+  if (!n) return "Give this computer a name.";
   if (n > NAME_MAX) return `A name can have at most ${NAME_MAX} characters; this one has ${n}.`;
   if (plainText(name) !== name.trim()) return "This name has a character that cannot be shown. Use letters, digits, single spaces and signs.";
   return /[\p{L}\p{N}]/u.test(name) ? null : "A name needs at least one letter or digit.";
@@ -99,7 +99,7 @@ export function shownName(devices: Device[], d: Device): string {
   return !same.length ? d.name : `${d.name} (${SYSTEM[d.system]}${same.some((x) => x.system === d.system) ? `, ${d.id.slice(0, 4)}` : ""})`;
 }
 /** "this machine (Desk)" or "Pocket": where a sentence names a device. */
-export const machineWords = (devices: Device[], d: Device, me: string) => (d.id === me ? `this machine (${d.name})` : shownName(devices, d));
+export const machineWords = (devices: Device[], d: Device, me: string) => (d.id === me ? `this computer (${d.name})` : shownName(devices, d));
 /** "on this machine (Desk)" or "on Pocket". */
 export const onMachine = (devices: Device[], d: Device, me: string) => `on ${machineWords(devices, d, me)}`;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

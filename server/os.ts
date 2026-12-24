@@ -3,13 +3,56 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, release, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
 import { checkWrite } from "./layout";
 import { limit, testSwitch } from "./testswitch";
 import { renameOver, writeAtomic as write } from "./atomic";
 
 export const WIN = process.platform === "win32";
+/** Windows: npm installs a program as a script (`claude.cmd`) that starts the real one. A script runs through cmd.exe, which reads
+ *  the whole command line again: quotes, `%` and `&` in an argument would mean something there. So the program npm's script names
+ *  is started itself, its arguments untouched: only where each line is one npm writes. Any other script (it may set something first)
+ *  and every other system: as given. */
+const NPM_LINES = new Set(["@echo off", "goto start", ":find_dp0", "set dp0=%~dp0", "exit /b", ":start", "setlocal", "call :find_dp0", 'if exist "%dp0%\\node.exe" (', 'set "_prog=%dp0%\\node.exe"', ") else (", 'set "_prog=node"', "set pathext=%pathext:;.js;=;%", ")"]);
+const NPM_START = /^(?:endlocal & goto #_undefined_# 2>nul \|\| title %comspec% & )?(?:"%_prog%" )?"%dp0%\\([^"%]+)" %\*$/i;
+export function throughShim(argv: string[], env: Record<string, string | undefined> = process.env, win = WIN): string[] {
+  if (!win || !argv.length) return argv; const path = env[Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH"];
+  const f = Bun.which(argv[0], { PATH: path ?? "" }) ?? argv[0]; if (!/\.(cmd|bat)$/i.test(f)) return argv;
+  let t = ""; try { t = readFileSync(f, "utf8"); } catch { return argv; }
+  const ls = t.length < 8192 ? t.split(/\r?\n/).map((l) => l.trim().replace(/\s+/g, " ")).filter(Boolean) : [], rel = NPM_START.exec(ls.pop() ?? "")?.[1]; if (!rel || !ls.every((l) => NPM_LINES.has(l.toLowerCase()))) return argv;
+  const dir = dirname(f), to = join(dir, ...rel.split(/[\\/]+/)); if (!existsSync(to)) return argv;
+  if (/\.exe$/i.test(to)) return [to, ...argv.slice(1)];
+  if (!/\.[cm]?js$/i.test(to)) return argv;
+  const own = join(dir, "node.exe"), node = existsSync(own) ? own : Bun.which("node", { PATH: path ?? "" }); return node ? [node, to, ...argv.slice(1)] : argv;
+}
+// what cmd.exe would act on when it reads a script's command line; Bun starts no script with such an argument (measured with 1.4.5)
+const CMD_SIGNS = /["%&|<>^\r\n]/;
+/** The Claude command as it can be started here. Windows, where it stays a script (somebody's own `.cmd`): its arguments must hold
+ *  nothing cmd.exe acts on, and nothing is escaped for it. `words` (the first message's place in argv) become one plain line,
+ *  or are left out (`unsaid`); the settings go as a file (`put`); a script in a folder with spaces is named by its short name, since
+ *  cmd.exe starts nothing when both it and an argument have spaces. What is left over is refused with the reason and what to do. */
+export function startable(argv: string[], env: Record<string, string | undefined> = process.env, o: { words?: number; put?: (json: string) => string; win?: boolean; short?: (p: string) => string } = {}): { argv: string[]; unsaid?: boolean } {
+  const win = o.win ?? WIN, a = throughShim(argv, env, win); if (!win || a !== argv || !argv.length) return { argv: a };
+  const f = Bun.which(argv[0], { PATH: env[Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH"] ?? "" }) ?? argv[0]; if (!/\.(cmd|bat)$/i.test(f)) return { argv };
+  const no = (why: string) => Object.assign(new Error(`The Claude command is a script (${basename(f)}), and ${why}. Choose Claude Code's own program, claude.exe, in APAD menu → Settings → More settings → Claude Code command.`), { status: 409 });
+  const out: string[] = []; let unsaid = false;
+  for (let i = 1; i < argv.length; i++) {
+    const x = argv[i], last = argv[i - 1];
+    if (!CMD_SIGNS.test(x)) out.push(x);
+    else if (i === o.words && !x.startsWith("-")) { const w = x.replace(/\s+/g, " ").replace(/"/g, "'").trim(); if (CMD_SIGNS.test(w)) unsaid = true; else out.push(w); }
+    else if (last === "--settings" && o.put && /^\s*\{/.test(x)) { const p = o.put(x); if (CMD_SIGNS.test(p)) throw no("Windows cannot give a script the path of APAD's folder, which has a sign in it that means something there"); out.push(p); }
+    else if (last === "--remote-control") out.push(x.replace(new RegExp(CMD_SIGNS, "g"), " ").replace(/\s+/g, " ").trim());
+    else throw no(`Windows cannot give a script an option with ${/["]/.test(x) ? "quotes" : `the sign ${x.match(CMD_SIGNS)![0].trim() || "of a new line"}`} in it (${x.length > 60 ? `${x.slice(0, 59)}…` : x})`);
+  }
+  let prog = f; if (/\s/.test(f) && out.some((x) => /\s/.test(x) || !x)) { prog = (o.short ?? shortName)(f); if (!prog || /\s/.test(prog)) throw no("Windows starts no script from a folder with a space in its name when an option has one too"); }
+  return { argv: [prog, ...out], ...(unsaid ? { unsaid } : {}) };
+}
+/** Windows' short name of a file or folder ("" = this drive has none). */
+function shortName(p: string): string {
+  if (/["%]/.test(p)) return "";
+  try { const r = Bun.spawnSync(["cmd.exe", "/d", "/c", `for %I in ("${p}") do @echo %~sI`], { stdout: "pipe", stderr: "ignore", windowsHide: true, cwd: homedir(), timeout: limit(5000) } as any), s = r.stdout.toString().trim().split(/\r?\n/).pop() ?? ""; return s && existsSync(s) ? s : ""; } catch { return ""; }
+}
 export const OS_NAME = WIN ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
 /** file name of the Bun runtime APAD carries for THIS system (both can sit side by side in runtime/) */
 export const BUN_NAME = WIN ? "bun.exe" : "bun";

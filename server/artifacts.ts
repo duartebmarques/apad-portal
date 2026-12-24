@@ -558,7 +558,7 @@ const blobLink = (r: { owner: string; name: string }, commit: string, folder: st
 const treeLink = (r: { owner: string; name: string }, folder: string) => `https://github.com/${r.owner}/${r.name}/tree/${BRANCH}/${enc(folder)}`;
 const publicText = () => `Your ${NOTES_REPO} repository on GitHub is public, so APAD sent nothing. Make it private again on GitHub (the repository's Settings page).`;
 function signInText(why: string, status?: number): string {
-  if (status === 401) return `No copy was sent to GitHub: GitHub did not accept APAD's GitHub sign-in. Check the GitHub token in the APAD portal (${PLACE}); copies kept on this computer are sent with the next one.`;
+  if (status === 401) return `No copy was sent to GitHub: GitHub did not accept APAD's GitHub sign-in. Check the GitHub token in the APAD portal (${PLACE}), or choose Use the sign-in instead there; copies kept on this computer are sent with the next one.`;
   if (status === 403) return `No copy was sent to GitHub: GitHub refused APAD's GitHub sign-in. The GitHub token in the APAD portal (${PLACE}) needs "Administration: write" once to create the private repository, and "Contents: write" on it; copies kept on this computer are sent with the next one.`;
   return `No copy was sent to GitHub yet: ${/reach|answer in time/i.test(why) ? why.replace(/\.$/, "") : "GitHub did not answer as expected"}. The copy is kept on this computer and sent with the next one.`;
 }

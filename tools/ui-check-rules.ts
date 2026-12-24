@@ -78,7 +78,7 @@ setInterval(() => {}, 1000);
     const rulesText = `document.getElementById('rules').textContent`;
 
     // automatic: the quiet line, its Undo
-    const quiet = await p.waitFor(`(()=>{const l=${row("alpha")};const d=l&&l.querySelector('.rules-done');return !!d&&/Rules updated (just now|\\d+ min ago) \\(\\d+ files?\\)/.test(d.textContent)&&!l.querySelector('.rules-due')&&!!l.querySelector('.tag')})()`, 15000);
+    const quiet = await p.waitFor(`(()=>{const l=${row("alpha")};const d=l&&l.querySelector('.rules-done');return !!d&&/Rules updated (just now|\\d+ min ago) \\(\\d+ files?\\)/.test(d.textContent)&&!l.querySelector('.rules-due')&&!l.querySelector('.tag')})()`, 15000);
     await shot(p, "rules-quiet-line");
     await p.ev(`(()=>{${row("alpha")}.querySelector('.rd-undo').click();return 1})()`);
     const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test(document.getElementById('ask-text').textContent)`, 5000);
@@ -143,7 +143,7 @@ setInterval(() => {}, 1000);
     const shownAgain = await p.waitFor(`/^The files with changes are others than shown; they are shown again\\. Nothing was saved\\.$/.test((document.querySelector('#rules .rules-again')||{}).textContent||'') && !document.querySelector('#rules .rg-save') && document.getElementById('rules-go').textContent==='Update rules'`, 30000);
     check("Save my change after the change was saved elsewhere: the new state is shown with one sentence, nothing is committed", openNu && shownAgain && g(nu, "rev-parse", "HEAD") === hn, J({ openNu, shownAgain, text: await p.ev(dlgText) }));
     await call("POST", "/api/project-update/check", { path: nu }); // its update is made now, not at some later scan (the switch is off by then)
-    // Check now on the row itself: up to date (the tag is the button), and waiting (under the reason)
+    // Check now: up to date (in the project's dialog; the row has no mark), and waiting (on the row, under the reason)
     await p.ev(`(()=>{${closeAll}return 1})()`);
     // the dialog moved on to another project while a save runs: its answer does not take that dialog over
     await openWait("lambda");
@@ -153,10 +153,10 @@ setInterval(() => {}, 1000);
     const stays = await p.ev(`document.getElementById('rules-title').textContent==='Update rules for eps' && !document.querySelector('#rules .rules-again') && !document.getElementById('rules-go').disabled && document.getElementById('rules-go').textContent==='Update rules'`);
     check("the dialog opened for another project while Save my change runs stays on that project, its buttons usable", busy === true && onEps && stays === true, J({ busy, onEps, stays, t: await p.ev(dlgText) })); await p.ev(`(()=>{${closeAll}return 1})()`);
     const at0 = (await entry(gamma))?.checkedAt; await Bun.sleep(20);
-    const okTag = await p.ev(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');if(!b||!/^rules ok/.test(b.textContent)||!/up to date. Check now/.test(b.getAttribute('aria-label')))return false;b.focus();b.click();return true})()`);
-    const okSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules checked/.test(b.textContent)&&document.activeElement===b})()`, 30000), at1 = (await entry(gamma))?.checkedAt;
-    await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${row("gamma")}.querySelector('button.rd-ok').click();return 1})()`);
-    const notSaid = await p.waitFor(`(()=>{const b=${row("gamma")}.querySelector('button.rd-ok');return !!b&&/^rules not checked/.test(b.textContent)&&/APAD is not answering/.test(b.title)})()`, 10000);
+    const rl = `document.getElementById('launch-rules')`, okTag = await p.ev(`(()=>{const r=${row("gamma")};if(r.querySelector('.tag, .rd-chip, .rd-now'))return false;r.querySelector('.item').click();const b=${rl}.querySelector('.lr-check');if(!b||!/^Rules files: up to date/.test(${rl}.textContent))return false;b.focus();b.click();return true})()`);
+    const okSaid = await p.waitFor(`${rl}.querySelector('.lr-word')?.textContent==='Up to date'&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000), at1 = (await entry(gamma))?.checkedAt;
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${rl}.querySelector('.lr-check').click();return 1})()`);
+    const notSaid = await p.waitFor(`/APAD is not answering/.test(${rl}.querySelector('.lr-word')?.textContent??'')`, 10000); await p.ev(`document.getElementById('launch').close(); 1`);
     // a wait the user has no choice in: a merge in progress (the marker git writes), gone before the commit below
     const merging = join(lambda, ".git", "MERGE_HEAD"), saves = await p.ev(`${row("lambda")}.querySelector('.rd-now').textContent`);
     writeFileSync(merging, g(lambda, "rev-parse", "HEAD") + "\n"); await call("POST", "/api/project-update/check", { path: lambda }); await p.ev(`window.dispatchEvent(new Event('focus'))`);
@@ -166,7 +166,7 @@ setInterval(() => {}, 1000);
     rmSync(merging, { force: true }); g(lambda, "commit", "-qam", "committed now");
     await p.ev(`(()=>{${row("lambda")}.querySelector('.rd-now').click();return 1})()`);
     const rowUpd = await p.waitFor(`!!${row("lambda")}.querySelector('.rules-done') && !${row("lambda")}.querySelector('.rules-due')`, 60000);
-    check("Check now on the row itself: up to date (\"rules ok\", its answer there, the focus kept; APAD not answering reads \"not checked\"), still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
+    check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
