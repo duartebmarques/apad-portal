@@ -17,7 +17,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - Sessions on the left show name, project and state. Ended ones are folded into one line. A project names its branch only when it is not the main one.
 - *Restart APAD* and *Stop APAD* always stay in view in the APAD menu.
 - Plainer words: "this computer", "password for this page", "APAD is not answering". The list you see before the first session says what it is about, for example "Sign in again".
-- **On an Android phone, *Stop Android's questions* is gone.** It could cut the phone off from APAD's page, and APAD had no safe way to prevent that. Where it was on, this version turns it off by itself. Android then asks about each program that opens a port, as before.
+- **On an Android phone, *Stop Android's questions* is gone.** With it on, the phone could be refused on APAD's page, and APAD had no safe way to prevent that. Where it was on, this version turns it off by itself. Android then asks about each program that opens a port, as before. If the phone is refused on APAD's page, open the Terminal app's settings, then Security, Port control, and switch on APAD's port (7717).
 - The button *Choose in Claude Code…* is gone; the project's dialog lists its past conversations, and *Show older* brings all of them.
 
 ### Fixed
