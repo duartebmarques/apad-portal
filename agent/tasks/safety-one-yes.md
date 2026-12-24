@@ -1,0 +1,12 @@
+# Task: one question for all safety parts (D138), for 1.2.0
+Goal: branch `feat/safety-one-yes` passes every due stage and lands on main.
+Owner: coordinator
+State: open
+Done-when:
+- the whole selftest and uicheck pass on the branch's head; the tour covers every control
+- a second review of the account guard passes (nothing is sent to an account other than the one a yes named)
+- the screen findings of the first pass are answered; a second screen review has no HIGH
+- rebased on main, squashed, hosted checks green, the short Windows check passed
+Step 1: screens. Findings in the private notes' review folder (`safety-ux-1.md`); in short: a notes repository that became public uses the text and buttons of the "public" state everywhere; the account-changed card names the old and the new account and a way back; the four parts carry one name each across card, menu, dialog; the card leads with where the copies go and that they are private; the later-yes dialog is titled by its part and lists stopped projects as rows; ticks of parts that wait for a sign-in say so; the menu switches show a part that holds as holding. Files: web/app.js, web/app.css, web/index.html, tools/ui-tour.ts, tools/ui-check-safety.ts.
+Log:
+- 2026-12-24 built: backend, card, menu page, notes page on the card, page checks, tour shots. First review failed (a yes kept no account); fixed with one guard before every send and an account per part in safety.json; the author's selftest passed, the whole uicheck is open.

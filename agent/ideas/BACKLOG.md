@@ -11,3 +11,6 @@
 - [todo] [idea] A proper icon in the desktop file once the KDE/GNOME relative-icon behaviour is checked on a real desktop — a theme icon for now; integration entries already use web/apad.svg.
 - [todo] [idea] macOS: never run; the per-OS layer has no macOS branches beyond the managed-settings path (Bun + Terminal would need a launcher like the Linux one) — a third system.
 - [rejected] The playbook's main branch takes pull requests only — the maintainer's own sessions publish directly; pull requests are how other people's suggestions arrive. Still open as an idea: a development-clone mark so that a copy sessions load live refuses commits.
+- [todo] [idea] Health: a missing git or GitHub tools on Linux gets an Install button or one line on how to get it — today only an explanation, and none for the GitHub tools.
+- [todo] [idea] Health: program paths in brackets move to Advanced — noise for a newcomer.
+- [todo] [idea] Private notes page: the held, left-out and rights states lead with one short line and show the technical detail on opening; "starting" gets a progress sign — long amber paragraphs today.
