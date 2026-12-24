@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { bornMark, killTreeAsync, sameProcess } from "./os";
+import { bornMark, endTogether, killTreeAsync, stillRuns } from "./os";
 import { limit } from "./testswitch";
 
 const BOARDS = [{ key: "desktop", name: "Desktop", w: 1280, h: 800, x: 0 }, { key: "phone", name: "Phone", w: 390, h: 844, x: 1400 }];
@@ -37,7 +37,9 @@ let ready = false;
 const HANG = 15_000, slowly = <T>(p: Promise<T>, what: string): Promise<T> => { let t: Timer; return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(`its page hangs or crashed (${what})`)), limit(HANG)); })]).finally(() => clearTimeout(t)); };
 let last = ""; // what the browser was asked last, for the log when it never answers
 type Send = (method: string, params?: any) => Promise<any>;
+let job: ReturnType<typeof endTogether> | undefined; // Windows: the browser and all it starts cannot outlive this program
 export async function openBrowser(cmd: string[], profile: string) {
+  if (job === undefined) job = endTogether();
   const p = spawn(cmd[0], [...cmd.slice(1), "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
   const wait = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>(), heard = new Set<(m: any) => void>(); let n = 0, gone: Error | null = null, rest = Buffer.alloc(0);
   const end = (why: string) => { gone ??= new Error(why); for (const w of wait.values()) w.no(gone); wait.clear(); };
@@ -76,11 +78,10 @@ export async function openBrowser(cmd: string[], profile: string) {
     },
     /** It ends by itself, also with a page that hangs; ended hard in the middle of that, it could crash. */
     async close() {
-      // Windows: its helper processes can outlive it and hold the profile's files; nothing leads to them once it has ended, so it names them first
-      const info = process.platform === "win32" ? await Promise.race([raw("SystemInfo.getProcessInfo"), Bun.sleep(3000)]).catch(() => null) : null, helpers = ((info as any)?.processInfo ?? []).filter((x: any) => x.id !== p.pid).map((x: any) => ({ id: Number(x.id), mark: bornMark(Number(x.id)) }));
       const over = () => p.exitCode !== null || p.signalCode !== null, wait = async (f: () => boolean, ms: number) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await Bun.sleep(30); };
       raw("Browser.close").catch(() => {}); await wait(over, 8000); if (p.pid && !over()) await killTreeAsync(p.pid);
-      const alive = () => helpers.filter((h: any) => sameProcess(h.id, h.mark)); await wait(() => !alive().length, 2000); for (const h of alive()) try { process.kill(h.id); } catch {}
+      if (!job) return; await wait(() => !job!.others().length, 2000); // Windows: its helpers can outlive it and hold the profile's files
+      for (const id of job.others()) try { process.kill(id); } catch {} await wait(() => !job!.others().length, 10_000); // what is left then ends with this program
     },
   };
 }
@@ -223,6 +224,8 @@ function measure() {
 const only = (s: { el: string; how: string }) => { const q = `[data-shot="${s.el}"]`; return `*,*::before,*::after{visibility:hidden!important;opacity:1!important;box-shadow:none!important}html,body{background:none!important}${q}{visibility:visible!important${s.how === "box" ? ";color:transparent!important;-webkit-text-fill-color:transparent!important;border-color:transparent!important" : s.how === "part" ? ";background:none!important;border-color:transparent!important" : ""}}${s.how === "whole" ? `${q} *{visibility:visible!important}` : ""}`; };
 
 // ---- the file ----
+/** Set once the file is written: a browser that ends slowly takes nothing from it any more. */
+let done: { lost: string[]; shapes: number } | null = null;
 async function make(htmlFile: string, out: string, title: string, library: string, work: string) {
   const browser = findBrowser(work); if (!browser) return { error: "no browser", kind: "browser" };
   const html = readFileSync(htmlFile, "utf8"), penpot = await import(pathToFileURL(library).href), ctx = penpot.createBuildContext(), shapes: Record<string, any> = {}, lost = new Set<string>();
@@ -268,13 +271,14 @@ async function make(htmlFile: string, out: string, title: string, library: strin
       }
       ctx.closePage?.();
     }
+    ctx.closeFile(); writeFileSync(out, await penpot.exportAsBytes(ctx)); writeFileSync(`${out}.map.json`, JSON.stringify({ shapes })); done = { lost: [...lost], shapes: Object.keys(shapes).length };
   } finally { await b.close(); for (let i = 0; i < 10; i++) try { rmSync(profile, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } } // Windows: held for a moment; what stays, penpot.ts clears away
-  ctx.closeFile(); writeFileSync(out, await penpot.exportAsBytes(ctx)); writeFileSync(`${out}.map.json`, JSON.stringify({ shapes }));
-  return { lost: [...lost], shapes: Object.keys(shapes).length };
+  return done!;
 }
 
 if (import.meta.main) {
-  const [html, out, title, library, work] = process.argv.slice(2); setTimeout(() => { console.log(JSON.stringify({ error: `drawing it took too long (${last})`, kind: ready ? "mockup" : "again" })); process.exit(0); }, limit(60_000)).unref?.();
-  const r = await make(html, out, title, library, work).catch((e) => ({ error: String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300), kind: ready ? "mockup" : "again" }));
+  { const parent = process.ppid, mark = bornMark(parent); setInterval(() => { if (!stillRuns(parent, mark)) process.exit(4); }, 1000).unref?.(); } // APAD ended hard: nobody waits for this any more
+  const [html, out, title, library, work] = process.argv.slice(2); setTimeout(() => { console.log(JSON.stringify(done ?? { error: `drawing it took too long (${last})`, kind: ready ? "mockup" : "again" })); process.exit(0); }, limit(60_000)).unref?.();
+  const r = await make(html, out, title, library, work).catch((e) => done ?? ({ error: String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300), kind: ready ? "mockup" : "again" }));
   console.log(JSON.stringify(r)); process.exit(0);
 }

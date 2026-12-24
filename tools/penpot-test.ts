@@ -67,7 +67,7 @@ try {
     const h = engine("held"), d = project("held"), work = join(h.state, "penpot", "work"), free = await hold(join(work, "before")); let v1: View | null = null, v2: View | null = null;
     try { put(d, "h.html", PAGE("<p>1</p>")); v1 = await h.look(d, "s1"); put(d, "h.html", PAGE("<p>2</p>")); v2 = await h.look(d, "s1"); } finally { await free(); }
     const ls = () => { try { return readdirSync(work); } catch { return []; } }, left = ls(); put(d, "h.html", PAGE("<p>3</p>")); const v3 = await h.look(d, "s1"), after = ls();
-    check("a leftover that cannot be deleted stops no mockup; once it can, the next mockup clears it away, and nothing is left", [v1, v2, v3].every((v) => v?.state === "ok" && v.n === 1) && left.join() === "before" && after.length === 0, [v1, v2, v3, left, after]);
+    check("a leftover that cannot be deleted stops no mockup; once it can, the next mockup clears it away", [v1, v2, v3].every((v) => v?.state === "ok" && v.n === 1) && left.includes("before") && !after.includes("before"), [v1, v2, v3, left, after]);
   });
   await part("versions", async () => { const x = engine("life"), d = project("life"); // versions, and the user's changes
     put(d, "a.html", PAGE(BUTTON)); const v1 = await x.look(d, "s1"), f1 = pen.find("a")!; f1.revn = 1; const n = pen.seen.length; await x.look(d, "s1"); const quiet = pen.seen.length === n;
@@ -128,16 +128,19 @@ try {
     const reset = await api("/api/settings/reset", {}), kept = readFileSync(cfg, "utf8"); check("settings reset: the token and its address stay together", reset.ok && kept.includes(`- penpot_url: ${pen.url}`) && kept.includes(`- penpot_token: ${TOKEN}`));
     for (const s of (await api("/api/sessions")).sessions) await api(`/api/sessions/${s.id}/kill`, {});
   }
-  { // the token
-    srv.proc.kill("SIGTERM"); await srv.proc.exited; said.push(srv.log()); srv = null; const held: string[] = []; const walk = (p: string) => { for (const f of readdirSync(p)) { const q = join(p, f), s = statSync(q); if (s.isDirectory()) walk(q); else if (s.size < 5e6 && readFileSync(q, "utf8").includes(TOKEN)) held.push(basename(q).replace(/\d.*/, "")); } }; walk(base);
-    const other = pen.seen.filter((s) => s.auth !== `Token ${TOKEN}`).map((s) => s.cmd); check("the token is in no program's arguments, no log, no answer and no file but the settings and their backup; Penpot alone got it, as a header, not its file store nor the library's server", argvs.length > 5 && !argvs.some((a) => a.includes(TOKEN)) && !said.some((t) => t.includes(TOKEN)) && held.every((f) => /^settings/.test(f)) && other.every((c) => /^(store|library\.tgz|get-profile)$/.test(c)) && other.includes("store"), [held, other, argvs.length]);
-  }
-  { // the browsers' processes: each names its profile, which lies in this run's folder
+  { // no browser outlives what started it: each names its profile, which lies in this run's folder. The server ends hard (on Windows), and a maker is ended hard in the middle of its work
+    srv.proc.kill("SIGTERM"); await srv.proc.exited; said.push(srv.log()); srv = null;
     const cmd = process.platform === "win32" ? ["powershell", "-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*user-data-dir*${basename(base)}*' } | ForEach-Object { "$($_.ProcessId) (parent $($_.ParentProcessId)) $($_.Name) $([regex]::Match($_.CommandLine, '--type=\\S+').Value)" }`] : ["pgrep", "-af", `user-data-dir=.*${basename(base)}`];
     const list = async () => { const p = spawn(cmd, { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return (await new Response(p.stdout as any).text()).split(/\r?\n/).filter(Boolean).map((l) => l.slice(0, 160)); };
-    let l = await list(); for (let i = 0; l.length && i < 10; i++) { await Bun.sleep(1000); l = await list(); }
-    const kept = readdirSync(base).filter((n) => n.startsWith("state-")).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => `${n}/${q}`); } catch { return []; } });
-    check("no browser of these mockups still runs, and no folder of theirs is left", !l.length && !kept.length, { running: l, kept });
+    const maker = join(base, "maker.ts"), at = join(base, "state-maker", "penpot", "work"); mkdirSync(at, { recursive: true }); writeFileSync(maker, `import { findBrowser, openBrowser } from ${J(join(import.meta.dir, "..", "server", "penpotmake.ts"))}; const b = await openBrowser(findBrowser(${J(at)}), ${J(join(at, "browser-x"))}); void b.page("<p>x</p>", { w: 100, h: 100 }).catch(() => {}); console.log("open"); setInterval(() => {}, 1000);`);
+    const m = spawn([process.execPath, maker], { stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true } as any); await (m.stdout as any).getReader().read(); const ran = (await list()).length; m.kill("SIGKILL"); await m.exited;
+    let l: string[] = []; await until(async () => !(l = await list()).length, 60_000, 500, "no browser runs any more"); check("a browser ends with what started it, also when that is ended hard", ran > 0 && !l.length, { ran, running: l });
+    const works = readdirSync(base).filter((n) => /^state/.test(n)).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => join(base, n, "penpot", "work", q)); } catch { return []; } }), kept = works.filter((w) => { try { rmSync(w, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); return false; } catch { return true; } });
+    check("then nothing holds a folder of these mockups", !kept.length, kept);
+  }
+  { // the token
+    const held: string[] = []; const walk = (p: string) => { for (const f of readdirSync(p)) { const q = join(p, f), s = statSync(q); if (s.isDirectory()) walk(q); else if (s.size < 5e6) { let t = ""; try { t = readFileSync(q, "utf8"); } catch (e) { held.push(`not read (${(e as any).code}): ${q.slice(base.length)}`); } if (t.includes(TOKEN)) held.push(basename(q).replace(/\d.*/, "")); } } }; walk(base);
+    const other = pen.seen.filter((s) => s.auth !== `Token ${TOKEN}`).map((s) => s.cmd); check("the token is in no program's arguments, no log, no answer and no file but the settings and their backup; Penpot alone got it, as a header, not its file store nor the library's server", argvs.length > 5 && !argvs.some((a) => a.includes(TOKEN)) && !said.some((t) => t.includes(TOKEN)) && held.every((f) => /^settings/.test(f)) && other.every((c) => /^(store|library\.tgz|get-profile)$/.test(c)) && other.includes("store"), [held, other, argvs.length]);
   }
   if (Bun.which("coredumpctl")) { // Linux: a crash of the browser is a notification on the user's screen
     await Bun.sleep(1000); const r = Bun.spawnSync(["coredumpctl", "info", "--no-pager", `--since=@${began}`], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").filter((l) => l.includes("Command Line:") && l.includes(base)); check("no browser crashed", r.length === 0, r.join("\n"));

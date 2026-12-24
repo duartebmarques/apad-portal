@@ -158,6 +158,24 @@ export function descendants(pid: number): number[] {
   return out;
 }
 
+/** Windows: from now on every program this process starts, and whatever those start, ends with it, however it ends: the
+ *  system keeps them together (a job object, closed with its last handle, which only this process has). `others()` = those
+ *  that run now, by the system's own list. null: another system, or it could not be had (said once in the log). For a
+ *  program of its own only (penpotmake.ts), never the server: a session's programs may outlive that. */
+export function endTogether(): { others(): number[] } | null {
+  if (!WIN) return null;
+  try {
+    const { dlopen, ptr } = require("bun:ffi") as any;
+    const k = dlopen("kernel32.dll", { CreateJobObjectW: { args: ["ptr", "ptr"], returns: "u64" }, SetInformationJobObject: { args: ["u64", "i32", "ptr", "u32"], returns: "i32" }, AssignProcessToJobObject: { args: ["u64", "u64"], returns: "i32" },
+      QueryInformationJobObject: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" }, GetCurrentProcess: { args: [], returns: "u64" }, GetLastError: { args: [], returns: "u32" } }).symbols;
+    const job = k.CreateJobObjectW(null, null), limits = Buffer.alloc(144); limits.writeUInt32LE(0x2000, 16); // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (!job || !k.SetInformationJobObject(job, 9, ptr(limits), limits.length) || !k.AssignProcessToJobObject(job, k.GetCurrentProcess())) throw new Error(`Windows error ${k.GetLastError()}`);
+    return { others() { // JOBOBJECT_BASIC_PROCESS_ID_LIST: assigned, in the list, then the numbers
+      const b = Buffer.alloc(8 + 8 * 1024); if (!k.QueryInformationJobObject(job, 3, ptr(b), b.length, null)) throw new Error("Windows does not list the programs of a job");
+      return Array.from({ length: b.readUInt32LE(4) }, (_, i) => Number(b.readBigUInt64LE(8 + 8 * i))).filter((p) => p && p !== process.pid);
+    } };
+  } catch (e) { console.error(`apad: programs could not be tied to the one that starts them: ${(e as Error).message}`); return null; }
+}
 /** Wait until `pid` has ended, at most `ms`; true once it has. A kill does not end a process at once: Windows'
  *  TerminateProcess returns before the process is gone, and a signal is delivered later; check after this, not
  *  right after the kill. */
