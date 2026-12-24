@@ -1184,7 +1184,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   }
 
   // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
-  await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 4`, 5000);
+  await p1.waitFor(`document.querySelectorAll('#secrets li.secret').length === 5`, 5000);
   { // the GitHub token row says what it is used for: private projects and the artifact copies, with the rights they need
     const gt = String(await p1.ev(`document.querySelector('#secrets li[data-key="github_token"] .s-label').textContent`));
     check("Sign-in & secrets: GitHub token used for artifact copies (the private repository, the rights a fine-grained or classic token needs, no command)",
@@ -1215,6 +1215,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   await (await import("./ui-check-gate")).gatePageChecks({ b, tmp, check, shot }); // D134
+  await (await import("./ui-check-penpot")).penpotPageChecks({ b, tmp, check, shot }); // D135
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request

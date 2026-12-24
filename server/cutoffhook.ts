@@ -2,11 +2,13 @@
 // (helpers too) via `claude --settings` and started the same way as the done hook (`bun.exe '<this file>' <apad session id>
 // <event>`, server/usage.ts). It reads the account usage APAD keeps (<state>/usage-account.json beside the usage
 // folder) and, once per threshold (85 %, 95 %) per window (5-hour, weekly) per session, tells Claude to record its
-// resume point before the cutoff (server/cutoff.ts). Silent otherwise; it never blocks: exit 0 on every path.
+// resume point before the cutoff (server/cutoff.ts); it also hands over the server's note about the project's mockups in
+// Penpot, once (D135, server/penpotnote.ts). Silent otherwise; it never blocks: exit 0 on every path.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { cutoffNote } from "./cutoff";
 import { hookFault, hookTestFault } from "./hookfault";
+import { takeNote } from "./penpotnote";
 import { markTurn } from "./turnmark";
 
 const EVENTS = ["PostToolUse", "UserPromptSubmit"];
@@ -24,7 +26,8 @@ try {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say(event, "");
   hookTestFault();
   if (EVENTS.includes(event)) markTurn(usageDir, id, event, input); // D131: the session works
+  const penpot = EVENTS.includes(event) ? takeNote(dirname(usageDir), id)?.text ?? "" : ""; // D135: what the user changed in Penpot
   let account: unknown = null;
-  try { account = JSON.parse(readFileSync(join(dirname(usageDir), "usage-account.json"), "utf8")); } catch { say(event, ""); }
-  say(event, cutoffNote(account, usageDir, id));
+  try { account = JSON.parse(readFileSync(join(dirname(usageDir), "usage-account.json"), "utf8")); } catch { say(event, penpot); }
+  say(event, [cutoffNote(account, usageDir, id), penpot].filter(Boolean).join("\n\n"));
 } catch (e) { hookFault(usageDir, id, e); say(event, ""); } // D123 G3: recorded, silent as before

@@ -28,7 +28,7 @@ function browserCmd(profile: string, port: number, read: string[] = []): string[
       for (const b of pf) { const p = require("node:path").join(b, ...rel); if (require("node:fs").existsSync(p)) return [p, ...flags]; }
   }
   if (which("flatpak")) for (const id of FLATPAK_IDS)
-    if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", `--filesystem=${profile}`, ...read.map((d) => `--filesystem=${resolve(d)}:ro`), id, ...flags]; // a Flatpak browser reads only the folders it is given (Chrome's gets no /tmp)
+    if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", "--env=ZYPAK_ZYGOTE_STRATEGY_SPAWN=0" /* see ZYPAK in server/penpotmake.ts */, `--filesystem=${profile}`, ...read.map((d) => `--filesystem=${resolve(d)}:ro`), id, ...flags]; // a Flatpak browser reads only the folders it is given (Chrome's gets no /tmp)
   throw new Error("no Chromium-family browser found (set APAD_BROWSER)");
 }
 

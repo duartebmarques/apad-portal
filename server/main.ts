@@ -11,6 +11,7 @@ import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
 import { Backups } from "./backup";
 import { Gates } from "./projectgate";
+import { Penpot } from "./penpot";
 import { signIn } from "./github";
 import { forgetSignIn } from "./release";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
@@ -51,7 +52,7 @@ const args = process.argv.slice(2);
 const rawOut = console.log.bind(console);
 const logSecrets = (): string[] => { // before a value exists (early start-up lines) it is simply not in the list yet
   const v: string[] = [];
-  try { v.push(cfg.accessToken, cfg.apiKey, cfg.oauthToken); } catch {}
+  try { v.push(cfg.accessToken, cfg.apiKey, cfg.oauthToken, cfg.penpotToken); } catch {}
   try { v.push(TOKEN); } catch {}
   return [...v, githubToken()];
 };
@@ -154,7 +155,7 @@ function personalStatement() {
   const walk = (p: string): { files: number; bytes: number } => { let files = 0, bytes = 0; try { const st = fs.lstatSync(p); if (!st.isDirectory()) return { files: 1, bytes: st.size }; for (const n of fs.readdirSync(p)) { const r = walk(join(p, n)); files += r.files; bytes += r.bytes; } } catch {} return { files, bytes }; };
   const ls = (d: string): string[] => { try { return fs.readdirSync(d); } catch { return []; } };
   const mb = (b: number) => (b < 1e6 ? `${Math.max(0.1, Math.round(b / 1e5) / 10)}` : `${Math.round(b / 1e5) / 10}`);
-  const secrets = [["Claude sign-in token", !!cfg.oauthToken], ["Claude API key", !!cfg.apiKey], ["GitHub token", !!githubToken()], ["portal access token", !!cfg.accessToken]].filter(([, on]) => on).map(([n]) => n as string);
+  const secrets = [["Claude sign-in token", !!cfg.oauthToken], ["Claude API key", !!cfg.apiKey], ["GitHub token", !!githubToken()], ["portal access token", !!cfg.accessToken], ["Penpot token", !!cfg.penpotToken]].filter(([, on]) => on).map(([n]) => n as string);
   const screens = ls(join(STATE, "screens")).filter((n) => n.endsWith(".bin")), screenBytes = screens.reduce((a, n) => a + walk(join(STATE, "screens", n)).bytes, 0);
   const foreign = ls(STATE).filter((n) => n.startsWith("foreign-")), foreignBytes = foreign.reduce((a, n) => a + walk(join(STATE, n)).bytes, 0);
   const backupsDir = opt("--state") ? join(dirname(STATE), "backups") : W.backups;
@@ -256,6 +257,9 @@ const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, en
 let gateTimer: Timer | undefined;
 function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(gateTimer); gateTimer = setTimeout(() => void gates.round().catch((e) => console.error("apad: guardrails:", (e as Error).message)), ms); }
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
+// D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
+const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
+const penpotAll = () => { for (const p of projects.names()) penpot.look(p.path, undefined, true); };
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
 setFaultSink((rec, run) => { faults.add(rec, run ?? RUN); });
@@ -341,7 +345,7 @@ projects.onChange = () => broadcast({ type: "projects" });
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
 if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = true;
-sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
+sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (GIT_MODES.has(s.meta.mode) && projects.resolve(s.meta.path)) penpot.look(s.meta.path, s.id, true); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
 const parallelPush = () => broadcast({ type: "parallel", foreign, known: foreignKnown });
@@ -390,7 +394,7 @@ setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS)
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = cfg.projectBackup && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) backupSoon(at.path); } }, 1000); // D123 S8: a turn's end also collects its fault folder
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start
@@ -476,7 +480,7 @@ const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false], ["project_gate", "Projects", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false], ["project_gate", "Projects", false], ["penpot_url", "Penpot", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -670,12 +674,13 @@ function pollConfig() {
   applyOverrides(next);
   if (next.errors.length) { configState.errors = next.errors; broadcast({ type: "config", info: configInfo() }); return; } // keep running config
   configState.errors = [];
-  const backed = cfg.projectBackup, gated = cfg.projectGate; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
+  const backed = cfg.projectBackup, gated = cfg.projectGate, pen = `${cfg.penpotUrl} ${cfg.penpotToken}`; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
   cfg.source = next.source; cfg.warnings = next.warnings;
   configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
   void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
   gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
+  if (cfg.penpotToken && pen !== `${cfg.penpotUrl} ${cfg.penpotToken}`) penpotAll();
   broadcast({ type: "config", info: configInfo() });
   broadcast({ type: "projects" });
 }
@@ -1097,6 +1102,10 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (q) { if (typeof q.on !== "boolean") return json({ error: "on must be true or false" }, 400); const why = await gates.tell(proj.path, q.on); if (why) return json({ error: why }, 409); }
     return json({ gate: holdsOwnPointers(proj.path) ? null : await gates.look(proj.path) });
   }
+  if (p === "/api/penpot" && req.method === "GET") { // D135: the project's mockups in Penpot
+    const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    return json({ mockups: penpot.view(proj.path) });
+  }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
     if (!s) return json({ error: "no such session" }, 404);
@@ -1356,14 +1365,14 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/secrets" && req.method === "GET") {
     // write-only: only set / not set and the last 4 characters
     const c = loadConfig(CONFIG_PATH), kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
-    const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
+    const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : k === "penpot_token" ? c.penpotToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
     return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; })));
   }
   if (p === "/api/secrets" && req.method === "POST") {
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409); // D60
     const b = await body(req);
     const spec = typeof b?.key === "string" && Object.hasOwn(SECRET_KEYS, b.key) ? SECRET_KEYS[b.key] : undefined;
-    if (!spec) return json({ error: "key must be oauth_token, api_key, github_token or access_token" }, 400);
+    if (!spec) return json({ error: "key must be oauth_token, api_key, github_token, penpot_token or access_token" }, 400);
     const v = b.value === null || b.value === "" ? null : typeof b.value === "string" ? b.value.trim() : undefined;
     // QG-17: say exactly what is wrong with the value
     if (v === undefined) return json({ error: "no value was sent" }, 400);
@@ -1574,7 +1583,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const ghTok = githubToken();
     if (backup) { writeFileSync(backup, readFileSync(CONFIG_PATH), { mode: 0o600 }); }
     writeFileSync(CONFIG_PATH, readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8"), { mode: 0o600 }); protect(CONFIG_PATH, false);
-    for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
+    for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok], ["penpot_token", "Penpot", old.penpotToken], ["penpot_url", "Penpot", old.penpotToken ? old.penpotUrl : ""]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
     configState.mtime = -1;
     return json({ ok: true, backup: backup ? basename(backup) : null });
   }

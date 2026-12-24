@@ -55,11 +55,11 @@ const PATH_RULES: [string, RegExp][] = [
   ["P9", /(^|\/)\.env(\.(?!example$)[^/]+)?$/i], // QJ-06: .env, .env.local, … (never .env.example)
   ["P10", /(^|\/)(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|[^/]+\.(pem|key))$/i], // QJ-06: private key files (not the .pub half)
 ];
-const R5 = /^\s*[-*+]\s*(?:oauth_token|api_key|access_token|token)\s*:\s*(\S{8,})/i;
+const R5 = /^\s*[-*+]\s*(?:oauth_token|api_key|access_token|penpot_token|token)\s*:\s*(\S{8,})/i;
 const R6 = /(?:CLAUDE_CODE_OAUTH_TOKEN|PLAYBOOK_REVIEW_SIGNIN_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*[=:]\s*['"]?([^\s'"$]{20,})/g;
 // QJ-06: an HTTP auth header with its value (20+), and APAD's secret keys in JSON / quoted form (`"api_key": "…"`, 8+)
 const R8 = /\bauthorization["'`]?\s*[:=]\s*["'`]?Bearer\s+([A-Za-z0-9._~+/-]{20,}=*)/gi;
-const R9 = /(?:["']?\b(?:oauth_token|api_key|access_token|github_token)\b["']?|["']token["'])\s*[:=]\s*["']([^"'\s$`{}]{8,})["']/gi;
+const R9 = /(?:["']?\b(?:oauth_token|api_key|access_token|github_token|penpot_token)\b["']?|["']token["'])\s*[:=]\s*["']([^"'\s$`{}]{8,})["']/gi;
 export const PUBLIC_HINT = "move this line to agent/private/, or reword it without the private detail";
 const P11 = /(^|\/)agent\/private(\/|$)/i;
 const G1 = /claude\.ai\/code\/session_[A-Za-z0-9]{20,}/g;
@@ -89,7 +89,7 @@ export function localValues(dir: string, push = false): string[] {
     for (const f of [join(b, "APAD.config.md"), join(b, "PERSONAL", "APAD.config.md")]) {
       let t = ""; try { t = readFileSync(f, "utf8"); } catch { continue; }
       for (const l of t.split(/\r?\n/)) {
-        const m = l.match(/^\s*[-*+]\s+(?:oauth_token|api_key|access_token|token)\s*:\s*(.+?)\s*$/i);
+        const m = l.match(/^\s*[-*+]\s+(?:oauth_token|api_key|access_token|penpot_token|token)\s*:\s*(.+?)\s*$/i);
         const v = m?.[1].replace(/^([`"'])(.*)\1$/, "$2") ?? "";
         if (v.length >= 20) vals.add(v);
       }

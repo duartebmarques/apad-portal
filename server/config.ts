@@ -38,6 +38,8 @@ export interface Config {
   projectBackup: boolean | null;
   /** D134: guardrails in every project (yes), only in those made with APAD (new), in none (no); null = never answered, as `new` */
   projectGate: "yes" | "new" | "no" | null;
+  /** D135: the user's Penpot, where the mockups go; no token = nothing goes */
+  penpotUrl: string; penpotToken: string;
   playbookSyncMinHours: number;
 }
 
@@ -96,10 +98,11 @@ export interface Entry { v: string; line: number }
 export const KNOWN: Record<string, string[]> = {
   portal: ["bind", "port", "access_token", "scrollback_bytes", "update_prereleases", "device_name", "done_sound"], projects: ["root", "new_projects_root", "project_git_check", "parallel_check", "project_gate"],
   claude: ["command", "api_key", "oauth_token", "config_dir", "remote_control"], github: ["user", "token", "project_backup"], playbook: ["playbook_sync", "playbook_sync_min_hours", "update_rules"],
+  penpot: ["penpot_url", "penpot_token"],
 };
 const ALL_KEYS = Object.values(KNOWN).flat();
 /** Key names that hold a secret in some section (D60): their values are never quoted in a warning or shown. */
-const SECRET_NAMES = new Set(["oauth_token", "api_key", "access_token", "token"]);
+const SECRET_NAMES = new Set(["oauth_token", "api_key", "access_token", "token", "penpot_token"]);
 function closest(k: string): string | null {
   const d = (a: string, b: string) => { const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) m[0][j] = j;
     for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return m[a.length][b.length]; };
@@ -193,6 +196,7 @@ export function loadConfig(file?: string | null): Config {
   for (const [k, sec] of [["remote_control", "claude"], ["project_git_check", "projects"], ["parallel_check", "projects"], ["done_sound", "portal"], ["update_rules", "playbook"], ["project_backup", "github"]]) each(k, sec, (e) => (e.v === "yes" || e.v === "no" ? null : `${k} "${e.v}" must be yes or no`));
   each("project_gate", "projects", (e) => (/^(yes|new|no)$/.test(e.v) ? null : `project_gate "${e.v}" must be yes, new or no`));
   each("device_name", "portal", (e) => (e.v.length <= 40 && !/[\x00-\x1f\x7f]/.test(e.v) ? null : `device_name must be at most 40 characters, without control characters`));
+  each("penpot_url", "penpot", (e) => { let u: URL | null = null; try { u = new URL(e.v); } catch {} return u && !u.search && !u.hash && !u.username && (u.protocol === "https:" || (u.protocol === "http:" && /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]|[^.]+$|.*\.(local|lan|home\.arpa)$)/.test(u.hostname))) ? null : "penpot_url must be the address of a Penpot that starts with https:// (http:// only in your own network)"; });
   each("playbook_sync", "playbook", (e) => (e.v === "notify" || e.v === "auto" ? null : `playbook_sync "${e.v}" must be notify or auto`));
   each("playbook_sync_min_hours", "playbook", (e) => { const n = Number(e.v); return Number.isFinite(n) && n > 0 && n <= 24 * 365 ? null : `playbook_sync_min_hours "${e.v}" must be a positive number of hours`; });
 
@@ -287,21 +291,23 @@ export function loadConfig(file?: string | null): Config {
     oauthToken: ot?.v ?? "",
     configDir: cd ? resolvePath(cd.v) : "",
     scrollbackBytes, playbookSync, playbookSyncMinHours, updatePrereleases, remoteControl, deviceName, gitCheck, parallelCheck, doneSound, updateRules, projectBackup, projectGate,
+    penpotUrl: (one("penpot_url", "penpot")?.v || "https://design.penpot.app").replace(/\/+$/, ""), penpotToken: one("penpot_token", "penpot")?.v ?? "",
   };
 }
 
 /** Keys that only take effect after a restart (the listener and the token); the rest hot-reload. */
 export const RESTART_KEYS = ["bind", "port", "accessToken"] as const;
-export const HOT_KEYS = ["roots", "newProjectsRoots", "command", "apiKey", "oauthToken", "configDir", "scrollbackBytes", "playbookSync", "playbookSyncMinHours", "updatePrereleases", "remoteControl", "deviceName", "gitCheck", "parallelCheck", "doneSound", "updateRules", "projectBackup", "projectGate"] as const;
+export const HOT_KEYS = ["roots", "newProjectsRoots", "command", "apiKey", "oauthToken", "configDir", "scrollbackBytes", "playbookSync", "playbookSyncMinHours", "updatePrereleases", "remoteControl", "deviceName", "gitCheck", "parallelCheck", "doneSound", "updateRules", "projectBackup", "projectGate", "penpotUrl", "penpotToken"] as const;
 
 // ---- writing single values in place (R10 secrets form, helper's `config set`) ----
 /** Secret keys: only the portal form writes them; values are never shown back (last 4 characters at most). */
 export const SECRET_KEYS: Record<string, { section: string; key: string }> = {
   oauth_token: { section: "Claude", key: "oauth_token" }, api_key: { section: "Claude", key: "api_key" },
   github_token: { section: "GitHub", key: "token" }, access_token: { section: "Portal", key: "access_token" },
+  penpot_token: { section: "Penpot", key: "penpot_token" },
 };
 const SECTION_OF: Record<string, string> = { bind: "Portal", port: "Portal", access_token: "Portal", scrollback_bytes: "Portal", update_prereleases: "Portal", device_name: "Portal", done_sound: "Portal", root: "Projects", new_projects_root: "Projects", project_git_check: "Projects", parallel_check: "Projects", remote_control: "Claude",
-  command: "Claude", api_key: "Claude", oauth_token: "Claude", config_dir: "Claude", user: "GitHub", token: "GitHub", playbook_sync: "Playbook", playbook_sync_min_hours: "Playbook", update_rules: "Playbook", project_backup: "GitHub", project_gate: "Projects" };
+  command: "Claude", api_key: "Claude", oauth_token: "Claude", config_dir: "Claude", user: "GitHub", token: "GitHub", playbook_sync: "Playbook", playbook_sync_min_hours: "Playbook", update_rules: "Playbook", project_backup: "GitHub", project_gate: "Projects", penpot_url: "Penpot", penpot_token: "Penpot" };
 
 /** Set `- key: value` lines of one key in place (several values = repeated lines, e.g. root); null = blank.
  *  Notes, order and every other line are kept; a missing key/section is appended. File mode 600. */

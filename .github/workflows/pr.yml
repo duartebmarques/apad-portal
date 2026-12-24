@@ -46,6 +46,8 @@ jobs:
         run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
       - name: selftest
         shell: bash
+        env: # the runner image's Chrome cannot use its sandbox there (no user namespaces for it): headless, own pages only
+          APAD_BROWSER: google-chrome --no-sandbox
         run: bun server/selftest.ts -v --shard "${{ matrix.shard }}/3" 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
       - name: speed of the status-line wrapper (alone on this computer - it compares times)
         if: matrix.shard == 1

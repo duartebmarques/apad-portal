@@ -30,6 +30,8 @@ jobs:
         run: bun tools/leak-check.ts --tracked
       - name: selftest
         shell: bash
+        env: # the runner image's Chrome cannot use its sandbox there (no user namespaces for it): headless, own pages only
+          APAD_BROWSER: google-chrome --no-sandbox
         run: bun server/selftest.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/selftest.log"
       - name: launcher (double-click path)
         if: always()

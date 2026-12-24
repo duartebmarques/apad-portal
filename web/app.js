@@ -631,6 +631,13 @@
   }
   const GUARDS = "Every change that Claude saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
   const gateRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short gate-due", `<span class="rd-in"><span class="rd-chip">self-test fails</span></span>`, `${p.name}: its last self-test failed. Click to see more`, () => openLaunch(p))); return d; };
+  // D135: the project's mockups in the user's Penpot: how many, the way there, and why one waits
+  const loadMockups = (p) => api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderMockups(r.mockups); }).catch(() => {});
+  function renderMockups(m) {
+    const el = $("launch-mockups"); el.hidden = !m; if (!m) return; el.replaceChildren(`Mockups in Penpot: ${m.n || (m.state === "ok" ? "none yet" : "none")}`);
+    if (m.n && m.url) { const a = document.createElement("a"); a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "open"; el.append(", ", a); }
+    el.append(m.state === "working" ? ". APAD is bringing them up to date." : m.why ? `. ${m.why}` : ".");
+  }
   /** The row of the switch in Settings: what it lacks */
   function copySwitch() {
     const row = $("set-project_backup") && $("set-project_backup").closest(".set-row"); if (!row) return;
@@ -1122,6 +1129,7 @@
     renderLaunchOthers(p); // D97: who else works on this project, before a second session starts
     renderCopy(copyOf(p)); loadCopy(p); // D132; asked for every project: the row may be older than its history
     renderGate(null); loadGate(p); // D134
+    renderMockups(null); loadMockups(p); // D135
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
@@ -2327,6 +2335,7 @@
     ["port", "Port (the number in this page's address)", "text", 1], ["bind", "Who can open this page", "bind", 1], ["command", "Command that starts Claude Code", "text", 1], ["config_dir", "Folder that holds the Claude sign-in (optional)", "text", 1],
     ["scrollback_bytes", "Screen history kept per session (bytes)", "text", 1], ["playbook_sync_min_hours", "Collect lessons by itself at most every (hours)", "text", 1],
     ["update_prereleases", "Updates: also offer pre-releases (versions checked on Linux only, not yet on Windows)", "yesno", 1],
+    ["penpot_url", "Address of your Penpot, for the mockups (blank: design.penpot.app; it is used only with a Penpot token in Sign-in & secrets)", "text", 1],
     ["device_name", "This computer's name in Remote Control's session list (blank: its own name)", "text", 1],
     ["project_git_check", "When a session starts, compare the project with its git server (reads only, changes nothing)", "noyes", 1],
     ["parallel_check", "Warn about other sessions working on the same project (on this computer, and other devices through git)", "noyes", 1],
@@ -2393,11 +2402,13 @@
   $("log-copy").onclick = () => navigator.clipboard.writeText($("log-text").textContent).catch(() => {});
   $("upd-session").onclick = async () => { try { fit.fit(); const r = await api("/api/apad-session", { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); $("menu").close(); attach(r.session); } catch (e) { alert(e.message); } };
   // ---- Sign-in & secrets (write-only) ----
-  const SECRET_LABEL = { oauth_token: "Portable sign-in token", api_key: "Claude API key", github_token: "GitHub token", access_token: "Password for this page" };
+  const SECRET_LABEL = { oauth_token: "Portable sign-in token", api_key: "Claude API key", github_token: "GitHub token", penpot_token: "Penpot token", access_token: "Password for this page" };
   const SECRET_WHY = { oauth_token: "Signs in to your Claude plan on any computer a copy of this APAD folder runs on. To make one, use Create a portable sign-in token… below.", api_key: "Only if you pay Claude per use instead of a plan (billed for each request).",
-    github_token: "For private GitHub projects you bring in, for your private notes (APAD menu → Private notes), and for the copies of what Claude publishes (APAD menu → Artifacts): APAD keeps both in your private GitHub repository apad-private-notes, which it creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" once, to create that repository; a classic token needs \"repo\".", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
+    github_token: "For private GitHub projects you bring in, for your private notes (APAD menu → Private notes), and for the copies of what Claude publishes (APAD menu → Artifacts): APAD keeps both in your private GitHub repository apad-private-notes, which it creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" once, to create that repository; a classic token needs \"repo\".",
+    penpot_token: "Every mockup made in your projects then appears in your Penpot by itself, and Claude learns what you change there. The mockups, with their texts and pictures, are sent to design.penpot.app, or to your own Penpot (Settings → More settings). The token opens your whole Penpot account to APAD; a separate account limits that. In Penpot: Your account → Access tokens.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
   const SECRET_GONE = { oauth_token: "This APAD then signs in the way this computer does; a copy on another computer has to sign in there.", api_key: "Sessions then use your Claude plan again.",
-    github_token: "Private GitHub projects can then no longer be downloaded, private notes no longer sync, and new artifact copies stay on this computer instead of going to your private GitHub repository.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
+    github_token: "Private GitHub projects can then no longer be downloaded, private notes no longer sync, and new artifact copies stay on this computer instead of going to your private GitHub repository.",
+    penpot_token: "Mockups then stay on this computer; what is in your Penpot stays there.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
   async function loadSecrets() {
     const ul = $("secrets"); ul.replaceChildren();
     try {
@@ -2417,7 +2428,7 @@
     if (value !== null && !String(value).trim()) return;
     try {
       const r = await api("/api/secrets", { method: "POST", body: JSON.stringify({ key, value }) });
-      $("secrets-msg").textContent = `${SECRET_LABEL[key]} ${r.set ? "saved" : "removed"}.${r.restartNeeded ? " Restart APAD to use it." : " New sessions use it."}`;
+      $("secrets-msg").textContent = `${SECRET_LABEL[key]} ${r.set ? "saved" : "removed"}.${r.restartNeeded ? " Restart APAD to use it." : key !== "penpot_token" ? " New sessions use it." : r.set ? " APAD now puts the mockups of your projects there." : ""}`;
       loadSecrets(); loadHealth();
     } catch (e) { if (e.message !== "unauthorized") { $("secrets-msg").textContent = e.message; if (info.devFolder) { $("daily-box").hidden = false; menuGo("computer"); $("daily-box").scrollIntoView({ block: "nearest" }); } } }
   }
@@ -3521,6 +3532,7 @@
       if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
+      else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) renderMockups(m.mockups); } // D135
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
       else if (m.type === "usage") setUsage(m.usage);

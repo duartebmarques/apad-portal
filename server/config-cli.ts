@@ -18,6 +18,7 @@ if (args[0] === "set" && args[1]) {
   const key = args[1].toLowerCase(), values = args.slice(2);
   if (key in SECRET_KEYS || key === "token" || key === "oauth_token" || key === "api_key" || key === "access_token")
     { console.log(`config set: refused — ${key} is a secret; the user sets it in the portal (APAD menu → Sign-in & secrets)`); process.exit(1); }
+  if (key === "penpot_url") { console.log("config set: refused — the Penpot token goes to this address, so only the user sets it (APAD menu → Settings → More settings)"); process.exit(1); }
   if (!Object.values(KNOWN).flat().includes(key)) { console.log(`config set: unknown key "${key}"`); process.exit(1); }
   if (values.length > 1 && key !== "root" && key !== "new_projects_root") { console.log(`config set: ${key} takes one value`); process.exit(1); }
   if (ci < 0) { const e = ensurePersonal(); if (e) { console.log(`config set: FAIL — ${e}`); process.exit(1); } }
