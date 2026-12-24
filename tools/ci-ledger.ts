@@ -147,8 +147,10 @@ const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({
 const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
 /** each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job */
 async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
+  // a newer GitHub CLI refuses an answer with colours in it unless told; an older one does not know the option
+  const log = async (at: string) => { try { return await gh("api", at); } catch (e) { if (!/--allow-escape-sequences/.test((e as Error).message)) throw e; return await gh("api", "--allow-escape-sequences", at); } };
   let text = "";
-  for (const j of failed) text += (await gh("api", `repos/{owner}/{repo}/actions/jobs/${j.id}/logs`)).split("\n").map((l) => `${j.name}\t\t${l}`).join("\n") + "\n";
+  for (const j of failed) text += (await log(`repos/{owner}/{repo}/actions/jobs/${j.id}/logs`)).split("\n").map((l) => `${j.name}\t\t${l}`).join("\n") + "\n";
   return text;
 }
 /** D126 (RU4): the failed jobs' output into a file of `dir`, then the rerun. Throws, with nothing rerun, when the run is
