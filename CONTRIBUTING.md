@@ -13,7 +13,7 @@ APAD is a local web portal that mirrors Claude Code terminal sessions over the p
 - The portal mirrors the terminal raw (PTY bytes to xterm.js); Claude Code's output is never re-rendered or reinterpreted.
 - Personal data lives only in `PERSONAL/` and never reaches git, a package or a log.
 - Public-grade text: tracked files and commit messages state facts and decisions; no personal names, dates of who said what, machine names, private paths or session links. `tools/leak-check.ts` refuses them.
-- `docs/SPEC.md` is the source of truth: a change that adds or alters behaviour updates it in the same commit.
+- `docs/SPEC.md`, with its long decisions in `docs/spec/`, is the source of truth: a change that adds or alters behaviour updates it in the same commit.
 
 ## Checks
 The commands and what they cover are in `agent/TOOLS.md`. At least: `./apad selftest`; for portal changes `./apad uicheck`; for start, copy or update changes `./apad launchtest` and `./apad sticktest`; the same with `apad.cmd` on Windows when you can.
