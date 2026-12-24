@@ -23,7 +23,7 @@
 - uicheck part `tools/ui-check-rules.ts` (D124 (j)) — the rules files UI against a server of its own with projects from the playbook's `tests/fixtures/ages` (git name and e-mail from a temp home): quiet line + Undo, choice taken / kept, wait cleared by Check now, Save my change (refused, done, changed meanwhile), Check now on a row, chip colours, the git identity box, the path sentence, 409 changed, switch off, renamed labels; alone: `bun tools/ui-check-rules.ts [--shots DIR]` (needs Python 3 and the playbook submodule).
 
 ## ui-check-notes
-- uicheck part `tools/ui-check-notes.ts` (D101), also alone: `bun tools/ui-check-notes.ts [--shots DIR]` — the Private notes page with every answer of `/api/notes` staged in the browser (`tools/ui-notes-states.ts`: the states, `stage(state, { on, fail })`; the tour uses the same). Each state is measured at both sizes (width, overlaps, names and 44 px of controls, contrast, words); then the status line, menu line and list summary of each state, files not sent, turning on (also as another account), stop and sync again, devices, focus, names holding HTML. A new state of the page: add it to `STATES`, a line to `has`, a shot to `notesTour`.
+- uicheck part `tools/ui-check-notes.ts` (D101), also alone: `bun tools/ui-check-notes.ts [--shots DIR]` — the Private notes page with every answer of `/api/notes` staged in the browser (`tools/ui-notes-states.ts`: the states, `stage(state, { on, fail, safety })`, where `safety: safetyFor(login, …)` also answers `/api/safety`; the tour uses the same). Each state is measured at both sizes (width, overlaps, names and 44 px of controls, contrast, words); then the status line, menu line and list summary of each state, files not sent, turning on with the card of "Keep my work safe" (also as another account), a yes that waits, stop and sync again, devices, focus, names holding HTML. A new state of the page: add it to `STATES`, a line to `has`, a shot to `notesTour`.
 
 ## The parts of uicheck
 - uicheck part `tools/ui-check-reports.ts` (D123) — the Problem reports page against its own server and a stand-in GitHub; how to call it and its page hooks: `agent/tools/screens.md`
@@ -32,6 +32,9 @@
 - `bun tools/ui-check-notes.ts [--devices] [--shots DIR]` — the Private notes page alone, as uicheck runs it (`--devices`: only the two real servers).
 - `bun tools/ui-check-rules.ts [--shots DIR]` — D124 (j), a part of uicheck, also alone: the rules files screens against a server of its own. `agent/tools/screens.md`
 - `bun tools/ui-check-notes.ts [--shots DIR]` — D101, a part of uicheck, also alone: the Private notes page against staged answers (`tools/ui-notes-states.ts`). `agent/tools/screens.md`
+
+## ui-check-safety
+- uicheck part `tools/ui-check-safety.ts` (D138), also alone: `bun tools/ui-check-safety.ts [--shots DIR]` — the question "Keep my work safe?" against a real server and the stand-in GitHub with two accounts: a yes for an account that is no longer in use (card and dialog drawn again), No thanks over a reload, the ways back from a project's dialog and the page Artifacts.
 
 ## ui-check-plain
 - uicheck part `tools/ui-check-plain.ts` (D137), also alone: `bun tools/ui-check-plain.ts [--shots DIR]` — what a person sees first, against a server of its own with seven sessions, a projects folder that is gone and a stand-in Claude Code: the start page and both lists' order, the ring of a waiting dot, Restart and Stop at both sizes, Health, the folder put right by one pick, Settings, the GitHub row, what is still to do (staged through `window.apad.withInfo`), a phone's bar and usage line, the locked page and an APAD that stopped. A run ended from outside leaves its browser running: its profile folder is `apad-uiplain-*` in the system's temp folder.

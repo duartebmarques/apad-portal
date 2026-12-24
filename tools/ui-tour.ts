@@ -14,7 +14,7 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { LONG, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
+import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -192,6 +192,8 @@ async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => P
   await p.ev(closeAll); await Bun.sleep(6000);
   await shoot(p, "artifact-view-error", "a link to a copy this computer does not have and cannot get (offline): the view says why", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`/could not find this copy/.test(document.getElementById('artview-msg').textContent)`, 20000); });
+  const offNow = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/artifacts')return r;const j=await r.clone().json();j.on=false;return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+  await shoot(p, "menu-artifacts-off", "APAD menu → Artifacts, copies to GitHub switched off (D138): they stay on this computer, with the way to send them too", async (pg) => { await pg.ev(closeAll); await pg.ev(offNow); await menuAt("artifacts")(pg); await pg.waitFor(`document.getElementById('art-on').checkVisibility()&&document.querySelectorAll('#art-list .art-row').length > 0`, 8000); await pg.ev(unfake); }, PAGES);
   await shoot(p, "artifact-view-bad-link", "a link to a copy that was cut short (an incomplete commit id)", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=abc:artifacts/weekly-status--deadbeef';return 1})()`); await still(pg); });
   await p.ev(closeAll);
@@ -282,11 +284,10 @@ async function notesTour(p: Page) {
   const W = "/sample/website", menu = "APAD menu → Private notes";
   const shots: [string, string, (pg: Page) => Promise<void>][] = [
     ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
-    ["nosignin", "off, with no GitHub sign-in on this computer: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
-    ["turnon", "turning on: what happens, the name of this computer (filled in), Turn on", at(STATES.off, ["on"])],
-    ["clash", "turning on with a name another device has: the reason, the free name it will have, or It is the same computer", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, state: { ...STATES.off, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["wants", "a yes that waits for the GitHub sign-in: what is missing and the button (D138)", at(STATES.wants)],
+    ["starting", "a yes at work: private notes are being turned on", at(STATES.starting)],
+    ["stuck", "a yes that cannot go through: the reason, and Try again", at(STATES.stuck)],
     ["offagain", "turned off after use", at(STATES.offagain)],
-    ["turnon-again", "turning on again: also which project stays stopped", at(STATES.offagain, ["on"])],
     ["on", "on: one line says how many projects are in sync and how many are not sent; the list of projects is folded", at(STATES.on)],
     ["on-all", "on, every project in sync: the notes were the same here and on GitHub at the last sync", at({ ...STATES.on, projects: STATES.on.projects.slice(0, 2) })],
     ["pair", "a note changed on two devices: both versions are kept as two notes, the project is in sync and nothing is asked", at({ ...STATES.on, projects: [STATES.left.projects[0]].map((x) => ({ ...x, notes: 2, left: [] })) }, ["list", `row:${W}`])],
@@ -320,6 +321,9 @@ async function notesTour(p: Page) {
   ];
   try {
     for (const [name, what, prep] of shots) await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES);
+    const card = (st: NotesState, o: Parameters<typeof safetyFor>[1] = {}) => async (pg: Page) => { await at(st, ["on"], { safety: safetyFor("ann", o) })(pg); await pg.waitFor(`document.getElementById('safe').open`); };
+    await shoot(p, "notes-card", `${menu} → Turn on private notes…: the card of "Keep my work safe", for the notes alone (D138)`, card(STATES.off));
+    await shoot(p, "notes-card-again", `${menu}, turned off after use → Turn on private notes…: the card also says that what was made meanwhile is included and which project stays stopped`, card(STATES.offagain, { earlier: true, stopped: [{ name: "notes-app", path: "/sample/notes-app" }] }));
     await shoot(p, "confirm-notes-off", `${menu} → Turn off private notes: the confirmation`, at(STATES.on, ["off"]));
     await shoot(p, "confirm-notes-remove", `${menu} → Your devices → Remove: the confirmation`, at(STATES.on, ["devices", "remove:bbbbbbbbbbbb"]));
   } finally { await p.ev(closeAll); await p.ev(unstage); await p.ev(`document.getElementById('apad-menu').click(); 1`); await p.waitFor(`document.getElementById('nav-notes').textContent==='off'`); await p.ev(closeAll); }
@@ -573,7 +577,11 @@ async function fullTour() {
     await shoot(p, "menu-safety", "APAD menu → Keep my work safe: a switch for each part, two of four on (D138)", async (q) => { await q.ev(withSafety({ ask: [], parts: { ...all, notes: part(false, { answered: true }), pages: part(false, { answered: true }) } })); await menuAt("safety")(q); await q.waitFor(`document.getElementById('nav-safety').textContent==='2 of 4 on'`, 5000); });
     await shoot(p, "menu-safety-signin", "APAD menu → Keep my work safe, on without a GitHub sign-in: the page says so, with the button (D138)", async (q) => { await q.ev(withSafety({ ask: [], parts: all, sign: "none", login: "" })); await menuAt("safety")(q); await q.waitFor(`!!document.querySelector('#safety-rows .set-lacks')`, 5000); });
     await shoot(p, "safety-later-yes", "a later yes: the same card as a dialog, for one part (D138)", async (q) => { await q.ev(withSafety({ ask: [], parts: { ...all, pages: part(false, { answered: true }) } })); await menuAt("safety")(q); await q.waitFor(`!!document.getElementById('safe-pages')`, 5000); await q.ev(`document.getElementById('safe-pages').click(); 0`); await q.waitFor(`document.getElementById('safe').open`, 5000); });
-    await p.ev(`document.getElementById('safe').close(); document.getElementById('menu').close(); window.apad.withInfo({safety:null}); 0`); }
+    // a later yes for all that is off, with projects the user stopped (their names are buttons), and an answer that was not taken as the account is another one now
+    const s2 = safetyFor("ann", { off: ["backup", "notes"], earlier: true, stopped: [{ name: "website", path: P("website") }, { name: "a-project-with-a-rather-long-folder-name", path: P("a-project-with-a-rather-long-folder-name") }] }), other = { status: 409, body: { error: "APAD is signed in to GitHub as bea now. Read once more where the copies go.", safety: { ...safetyFor("bea").safety, ask: ["gate", "backup", "pages", "notes"] } } };
+    await shoot(p, "safety-later-stopped", "a later yes for the two parts that are off: what was made meanwhile is included, and which projects the user stopped stay stopped (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.offagain, { safety: s2 })); await q.ev(`window.apad.withInfo({safety:${J(s2.safety)}}); 0`); await menuAt("safety")(q); await q.ev(`[...document.querySelectorAll('#safety-rows button')].find((b)=>/^Turn on all that is off/.test(b.textContent)).click(); 0`); await q.waitFor(`document.getElementById('safe').open&&!!document.querySelector('#safe [data-stopped]')`, 5000); });
+    await shoot(p, "home-safety-card-account", "the one question, answered for an account that is no longer the one in use: nothing was done, the card says so and names the account it is now (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.off, { safety: s2, on: { safety: other } })); await q.ev(withSafety({})); await q.waitFor(note("/in your account ann/"), 5000); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='Yes, keep it safe').click(); 0`); await q.waitFor(note("/as bea now.*in your account bea/"), 5000); });
+    await p.ev(closeAll); await p.ev(unstage); await p.ev(`window.apad.withInfo({safety:null}); 0`); }
   { const failing = (on: boolean) => `window.apad.setFails(${J(P("website"))},${on}); 1`, rail = (open: boolean) => `document.body.classList.contains('rail-open')!==${open}&&document.getElementById('rail-toggle').click(); 1`;
     await shoot(p, "rail-self-test-fails", "the sidebar with the tag \"self-test fails\" on a project whose last self-test failed (D134)", async (q, size) => { await q.ev(failing(true)); if (size === "phone") await q.ev(rail(true)); await q.waitFor(`!!document.querySelector('.gate-due')`, 5000); await q.ev(`document.querySelector('.gate-due').scrollIntoView({block:'center'}); 1`); });
     await p.ev(rail(false)); await p.ev(failing(false)); }

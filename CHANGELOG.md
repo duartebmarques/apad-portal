@@ -10,6 +10,7 @@ One yes keeps your work safe, and one page changes your mind.
 
 ### Changed
 - **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
+- **Private notes** are turned on with the same question. This computer gets a name by itself; change it on the page Private notes under *Your devices*.
 - The switches for private copies and guardrails moved there from Settings, and *Reset settings* keeps your answers.
 
 ### After updating

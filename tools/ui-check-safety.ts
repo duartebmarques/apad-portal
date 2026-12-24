@@ -1,0 +1,71 @@
+// D138 for ./apad uicheck, also alone (`bun tools/ui-check-safety.ts [--shots DIR]`, ~10 s): the one question "Keep my work
+// safe?" as its user sees it, against a real server and the stand-in GitHub:
+//  account: the card named one account and APAD uses another one now (409): the card stays, says so and names the new one
+//  no:      after "No thanks" nothing asks again, also after a reload: no card, no tag, no dot
+//  back:    the quiet lines that stay, in a project's dialog and on the page Artifacts, open the same card for their part alone
+//  dialog:  there too a changed account is said and the card drawn again; nothing is written before a yes to what was read
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { notesFixture } from "./notes-fixture";
+import { NO_AGENTS } from "./suite";
+import type { launchBrowser, Page } from "./ui-shot";
+
+type Check = (name: string, ok: boolean, detail?: string) => void;
+const J = JSON.stringify;
+
+export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
+  const { b, check, shot } = o, base = join(o.tmp, "safety"); mkdirSync(base, { recursive: true });
+  const F = notesFixture(base), real = join(import.meta.dir, "..", "agentic-pipeline-playbook"), PB = existsSync(join(real, "bin", "gate")) ? real : join(import.meta.dir, "..", "server", "fixtures", "playbook"), BEA = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`; F.gh.setToken(BEA, "bea");
+  let p: Page | null = null;
+  try {
+    const d = F.device("Desk"); F.project(d.root, "novel", null); writeFileSync(join(d.state, "remote-control-notice-seen"), "uicheck\n"); // its one-time note would stand in the card's place
+    // a Claude Code that is signed in: the card comes only where the page is ready to work
+    const fake = join(base, "fake-claude.ts"); writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) console.log("2.1.325 (Claude Code)"); else console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\nCommands:\\n  setup-token\\n  auth");\n`);
+    writeFileSync(d.cfg, F.read(d.cfg).replace(/^- command: .*$/m, () => `- command: "${process.execPath}" "${fake}"`));
+    await d.start({ APAD_TEST_BACKUP_MS: "300", APAD_TEST_GATE_MS: "300", APAD_PLAYBOOK_DIR: PB });
+    const pg = p = await b.page(`${d.s.base}/?token=${encodeURIComponent(d.s.token)}`), note = `document.getElementById('topnote')`, safe = `document.getElementById('safe')`;
+    const text = async (q: string) => String(await pg.ev(`${q}.textContent`)), press = (where: string, label: string) => pg.ev(`(()=>{const b=[...${where}.querySelectorAll('button')].find((x)=>x.textContent===${J(label)});if(b)b.click();return !!b})()`);
+    const api = async (path: string, body?: unknown) => (await fetch(`${d.s.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) })).json() as any;
+    const answers = () => ["project_gate", "project_backup", "artifact_copies"].map((k) => new RegExp(`^- ${k}: ?(\\w*)$`, "m").exec(F.read(d.cfg))?.[1] ?? "").join(), portal = () => JSON.parse(F.read(join(d.store, "portal.json")) || "{}"), signIn = (value: string) => api("/api/secrets", { key: "github_token", value });
+
+    // ---- the card, and an account that changed ----
+    const card = (login: string) => pg.waitFor(`!${note}.hidden&&/^Keep my work safe\\?/.test(${note}.textContent)&&${note}.querySelectorAll('li').length===4&&${note}.textContent.includes(${J(`in your account ${login}:`)})`, 20000), first = await card("ann"); await shot(pg, "safety-card"); if (!first) throw new Error(`no card: ${await text(note)}`);
+    await signIn(BEA); const follows = await card("bea"); // the open page learns of the new sign-in by itself
+    const s = (await api("/api/info")).safety; await pg.ev(`window.apad.withInfo({safety:${J({ ...s, login: "ann" })}}); 1`); await card("ann"); await press(note, "Yes, keep it safe"); // a page that is behind
+    const again = await pg.waitFor(`/APAD is signed in to GitHub as bea now\\. Read once more where the copies go\\./.test(${note}.textContent)`, 10000) && await card("bea").catch(() => false), said = await text(note), labels = await pg.ev(`[...${note}.querySelectorAll('button')].map((x)=>x.textContent).join()`), untouched = answers() === ",," && !portal().want && !portal().declined; await shot(pg, "safety-card-account");
+    check("keep my work safe: the card names the account and follows a new sign-in; a yes for another account than the one in use writes nothing, and the card stays, says why and names the account it is now", first && follows && untouched && labels === "Yes, keep it safe,No thanks" && !!again, J({ first, follows, again, labels, untouched, said, answers: answers() }));
+
+    // ---- No thanks, and a reload ----
+    await press(note, "No thanks"); const fine = await pg.waitFor(`${note}.textContent.startsWith('Fine. If you change your mind: APAD menu → Keep my work safe.')`, 10000), no = answers();
+    await pg.ev(`window.__old=1;location.reload();1`); await pg.waitFor(`!window.__old&&document.querySelectorAll('#projects .item').length>0&&!document.getElementById('nav-safety-go').hidden`, 20000); await pg.ev(`window.apad.withInfo({}); 1`); // drawn once more with the projects there: only then would the card stand
+    const quiet = JSON.parse(String(await pg.ev(`JSON.stringify([${note}.hidden||!/safe/i.test(${note}.textContent),document.querySelectorAll('.copy-due, .gate-due').length,document.body.classList.contains('has-notice'),document.getElementById('nav-safety').textContent])`)));
+    check("keep my work safe: No thanks is kept for all four parts and says where to change it; after a reload nothing asks: no card, no tag, no dot, and the menu says off", fine && no === "new,no,no" && portal().declined === true && J(quiet) === J([true, 0, false, "off"]), J({ fine, no, quiet, portal: portal() }));
+
+    // ---- the ways back ----
+    const line = `document.getElementById('launch-copy')`, shown = `[${safe}.querySelectorAll('li').length,${safe}.querySelector('li').textContent].join('|')`, shut = () => pg.waitFor(`!${safe}.open`, 10000);
+    await pg.ev(`[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('novel')).click(); 1`); const only = await pg.waitFor(`!${line}.hidden&&/only on this computer/i.test(${line}.textContent)`, 20000); await press(line, "Keep a private copy…"); await pg.waitFor(`${safe}.open`, 10000); const byLine = await pg.ev(shown); await pg.click("#safe-no"); await shut();
+    await pg.ev(`(()=>{document.getElementById('launch').close();document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=artifacts]').click();return 1})()`); const offered = await pg.waitFor(`document.getElementById('art-on').checkVisibility()&&!document.getElementById('art-nosend').checkVisibility()`, 10000); await shot(pg, "safety-artifacts");
+    await pg.click("#art-on"); await pg.waitFor(`${safe}.open`, 10000); const byPage = await pg.ev(shown), names = /in your account bea:/.test(await text(`document.getElementById('safe-text')`)); await pg.click("#safe-no"); await shut(); const unchanged = answers() === no && portal().declined === true && await pg.ev(`document.getElementById('art-on').checkVisibility()`) === true;
+    check("keep my work safe: after No thanks a project's dialog and the page Artifacts keep one quiet line; each opens the same card for its part alone, and Cancel changes nothing", only && offered && byLine === "1|Projects that are only on this computer: a private copy on GitHub, kept current." && byPage === "1|Pages Claude publishes: a private copy on GitHub." && names && unchanged, J({ only, offered, byLine, byPage, names, unchanged, line: await text(line) }));
+
+    // ---- the dialog, and an account that changes while it is read ----
+    await pg.click("#art-on"); await pg.waitFor(`${safe}.open`, 10000); await signIn(F.TOKEN); await pg.waitFor(`document.getElementById('nav-safety').textContent==='off'`); await pg.click("#safe-yes");
+    const why = await pg.waitFor(`${safe}.open&&/signed in to GitHub as ann now/.test(document.getElementById('safe-err').textContent)&&/in your account ann:/.test(document.getElementById('safe-text').textContent)`, 10000), waits = answers() === no; await shot(pg, "safety-dialog-account");
+    await pg.click("#safe-yes"); await shut(); const on = await pg.waitFor(`!document.getElementById('art-off').checkVisibility()&&/in your private GitHub repository/.test(document.getElementById('art-lead').textContent)`, 10000), one = await pg.waitFor(`document.getElementById('nav-safety').textContent==='1 of 4 on'`, 10000);
+    check("keep my work safe: the account changed while the card was read: the yes writes nothing, the card is drawn again with the new account; the yes to that one switches on the pages alone, and the page Artifacts says so", why && waits && on && one && answers() === "new,no,yes" && portal().declined === true, J({ why, waits, on, one, answers: answers(), err: await text(`document.getElementById('safe-err')`) }));
+  } catch (e) { check("keep my work safe: the page checks ran to the end", false, String((e as Error).stack ?? e)); }
+  finally { await p?.close?.(); await F.close(); }
+}
+
+if (import.meta.main) {
+  const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
+  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uisafety-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
+  const b = await launchBrowser(join(tmp, "browser")); let bad = 0;
+  try {
+    await safetyPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
+      shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
+  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  process.exit(bad ? 1 : 0);
+}
