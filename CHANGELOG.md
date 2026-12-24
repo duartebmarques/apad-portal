@@ -2,7 +2,10 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Health no longer says a program is not installed when it is only slow to answer.
+On a phone, the button for fresh usage numbers is back at the right, and Health no longer says a program is not installed when it is only slow to answer.
+
+### Changed
+- **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.

@@ -860,6 +860,7 @@
     if (h >= 1) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
     return `${Math.max(1, m)}m`;
   }
+  const durShort = (ms) => dur(ms).split(" ")[0]; // its largest unit alone: "29d"
   // compact (QB-07): <$0.01 · $0.42 · $12.30 · $123 · $1.2k · $12k
   const money = (n) => (n == null || !isFinite(n) || n < 0 ? "–" : n > 0 && n < 0.01 ? "<$0.01" : n < 100 ? `$${n.toFixed(2)}` : n < 1000 ? `$${Math.round(n)}` : n < 10000 ? `$${(n / 1000).toFixed(1)}k` : `$${Math.round(n / 1000)}k`);
 
@@ -875,7 +876,7 @@
   let topMeter = null; // the tightest limit: all a phone shows until the bar is tapped
   function meter(label, x, span, full) { return meterHtml(label, x, span, full).replace('class="meter', `class="meter${x === topMeter ? " u-tight" : ""}`); }
   function meterHtml(label, x, span, full) {
-    const name = `<b class="m-name">${label}</b>`;
+    const name = `<b class="m-name${label.replace(/<.*/, "").length > 8 ? " m-long" : ""}">${label}</b>`; // m-long: folded on a phone, a long name is cut before the reset time
     if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
     const left = x.resetsAt ? x.resetsAt - now() : null;
     if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
@@ -884,7 +885,7 @@
     // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
     const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
     const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
-    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim">limit · back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
+    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim"><span class="m-lw">limit · </span>back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
   }
   // D74d: the strip is rendered often (usage pushes); its DOM is replaced only when the markup changed, so the
   // element under the mouse and its tooltip stay put
@@ -895,7 +896,9 @@
     const api = usage && usage.billing === "api";
     const busy = nat.state === "running";
     const tipOf = () => noplan ? `${nat.why || ""}. Numbers come from Claude Code sessions on this computer when there are any. Click to ask again.` : why ? `${why}: ${nat.why || "no reason given"}. Click to ask Claude Code again (no model request, free).` : "Ask Claude Code for fresh numbers (no model request, free)";
-    const refresh = (label, cls = "") => `<button type="button" class="u-upd${cls}${/ · |Try again|not answering|updating/.test(label) || / stale/.test(cls) ? " u-long" : ""}" data-refresh title="${esc(tipOf())}"><span aria-hidden="true">&#8635;</span> ${label}</button>`;
+    // on a phone the sign is drawn: as a letter its size is that of whichever font the system has it in, and it ran into the text (Windows)
+    const SIGN = `<svg class="u-ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6l2.5 2.5M20.5 3.5v5h-5"/></svg>`;
+    const refresh = (label, cls, spoken) => `<button type="button" class="u-upd${cls}" data-refresh aria-label="${esc(spoken)}" title="${esc(tipOf())}"><span class="u-sign" aria-hidden="true"><span class="u-ul">&#8635;</span>${SIGN}</span><span class="u-lbl"> ${label}</span></button>`;
     const help = `<button type="button" class="u-upd u-help" data-help title="What to do when it keeps failing">Still failing?</button>`;
     const noplan = nat.state === "noplan"; // D74b: this sign-in has no plan view — said plainly, not an error to retry
     const why = noplan ? "this sign-in doesn't report plan usage" : nat.state === "unavailable" ? "couldn't read Claude Code's answer" : nat.state === "failed" ? (/did not answer/.test(nat.why || "") ? "Claude Code did not answer" : "couldn't ask Claude Code") : "";
@@ -907,23 +910,29 @@
     } else if (!a) {
       acc.innerHTML = busy || nat.state === "idle" || !nat.state ? `<span class="u-msg">Plan usage: asking Claude Code…</span>`
         : noplan ? `<span class="u-msg" title="${esc(tipOf())}">Plan usage: ${esc(why)} — shown here once a Claude Code session on this computer reports it<span class="u-ok">. Sessions work as usual.</span></span>`
-        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn")}${help}`;
+        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn", `Try again for fresh numbers${why ? `, ${why}` : ""}`)}${help}`;
     } else {
       const age = now() - a.at, old = age > 3600e3; oldData = old;
       acc.classList.toggle("u-old", old); // D70: numbers older than an hour are history, not now
       topMeter = [a.fiveHour, a.sevenDay, ...(a.models || [])].filter((x) => x && !(x.resetsAt && x.resetsAt <= now())).sort((x, y) => y.pct - x.pct)[0] || a.fiveHour;
       const models = (a.models || []).map((m) => meter(`${esc(m.name)}<span class="m-wk"> week</span>`, m, SPAN.week, `${m.name}, this week`)).join("");
-      const ageTxt = document.body.classList.contains("offline") ? `APAD is not answering · numbers from ${dur(Math.max(age, 60000))} ago` : busy ? "updating…" : old ? "Try again" : why && a.from !== "native" ? `<span class="u-ul">from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, </span>${age < 60000 ? "just now" : dur(age) + " ago"}` : `<span class="u-ul">updated </span>${age < 60000 ? "just now" : dur(age) + " ago"}`; // old: the age is already said first. D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
+      const offline = document.body.classList.contains("offline"), ago = (ms, f) => (ms < 60000 ? "just now" : `${f(ms)} ago`), shown = offline ? Math.max(age, 60000) : age;
+      // the button's text: whole (.u-ul) where there is room, on a phone (.u-ph) the age in its largest unit, which its fixed width holds
+      const from = why && a.from !== "native" ? `from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, ` : "updated "; // D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
+      const whole = offline ? `APAD is not answering · numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
+      const brief = busy && !offline ? "asking…" : ago(shown, durShort), ageTxt = `<span class="u-ul">${whole}</span><span class="u-ph">${brief}</span>`;
+      const note = offline ? "APAD is not answering" : why && !busy ? why : "";
       const until = (x) => `${new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
       const hit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now();
       const near = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
       const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
         hit(a.sevenDay) && `Weekly limit reached — Claude Code can't answer until ${until(a.sevenDay)}`,
-        ...(a.models || []).filter(hit).map((m) => `${esc(m.name)} week limit reached — no ${esc(m.name)} until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
+        ...(a.models || []).filter(hit).map((m) => `<span class="u-ln">${esc(m.name)}</span> week limit reached — <span class="u-xl">no ${esc(m.name)} </span>until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
         near(a.sevenDay) && `<i class="u-near">Week ${Math.round(a.sevenDay.pct)}% — every model stops at 100%; resets ${until(a.sevenDay)}</i>`,
         near(a.fiveHour) && `<i class="u-near">5h ${Math.round(a.fiveHour.pct)}% — Claude Code stops at 100%; resets ${until(a.fiveHour)}</i>`].filter(Boolean);
-      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof">as of ${dur(age)} ago</span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
-        + refresh(`${ageTxt}${why && !busy ? ` · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : "") + (why && !busy && old && !noplan ? help : "");
+      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof"><span class="u-ul">as of ${dur(age)} ago</span><span class="u-ph">${durShort(age)} ago</span></span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
+        + (note ? `<span class="u-note">${esc(note)}</span>` : "") // a phone's button has a fixed width and shows only the age (.u-ul is hidden there, .u-ph shown): this is said under the limits
+        + refresh(`${ageTxt}${why && !busy ? `<span class="u-ul"> · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span></span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : busy ? " u-busy" : "", `Fresh numbers, ${brief}${note ? `, ${note}` : ""}`) + (why && !busy && old && !noplan ? help : "");
       oldData = false;
     }
     const su = current && usage && usage.sessions[current.id];
@@ -1033,7 +1042,7 @@
     };
     return st;
   })();
-  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
+  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setUsage = setUsage; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
   $("tell-me").onclick = async () => {
     const ok = await tell.set(true); renderSessions();
     topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
