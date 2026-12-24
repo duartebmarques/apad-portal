@@ -5,21 +5,21 @@ What changed for people who use APAD, newest version first; earlier versions are
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 
 ### Added
-- **Ask Claude to fix it.** When a project's own test fails, or a key in its history holds back the private copy on GitHub, one button opens a session in that project that starts with the request. For a key, Claude asks you before it changes the history.
+- **Ask Claude to fix it.** When a project's test fails, or a key in its history holds back its private copy, one button opens a session there that starts with the request. Claude asks before it changes the history.
 - **"2 sessions wait for you"** on the start page. Sessions that need your answer stand first, there and in the list on the left, then those that have finished.
 - **A projects folder that is gone** is put right in one step: *Choose the folder…*, pick it, done.
-- **One sign-in to GitHub for everything**, now also for private projects you add. APAD shows the code large, and one button copies it and opens GitHub. It is the first line in APAD menu → Sign-in & secrets; a token of your own still works and lies under *Other ways*, and your other keys are folded under *Other keys*. When GitHub no longer accepts a saved token, APAD uses your sign-in to the same account by itself and says so. When the sign-in becomes another account's, APAD sends nothing with it until you say so.
+- **One sign-in to GitHub for everything**, now also for private projects you add: APAD shows the code large, and one button copies it and opens GitHub. A token of your own still works (*Other ways*). When the sign-in becomes another account's, APAD sends nothing with it until you say so.
 
 ### Changed
 - **Settings are short.** Each has a few words and one line of help. Switches and choices are saved as you change them; only texts have a Save button.
 - **Health marks only what does not work.** What is optional is grey and no longer counts.
 - **On a phone** the bar at the top is higher and shows the project and the session's name, and the usage can be folded to one line with the arrow beside it; that phone remembers it.
-- **Sessions on the left** all read the same way, in three lines: the project in bold with the session's own name beside it; what it is doing; the time, the context used and the cost. The start page lists them in the same order. Ended ones are folded into one line.
+- **Sessions on the left** all read the same way: the project in bold with the session's name; what it is doing; time, context and cost. The start page uses the same order. Ended ones are folded into one line.
 - **Settings has one place**: APAD menu → Settings. The second entry for it on the left is gone.
 - A project names its branch only when it is not the main one.
 - *Restart APAD* and *Stop APAD* always stay in view in the APAD menu.
-- Plainer words: "this computer", "password for this page", "APAD is not answering". The list you see before the first session says what it is about, for example "Sign in again".
-- **On an Android phone, *Stop Android's questions* is gone.** With it on, the phone could be refused on APAD's page, and APAD had no safe way to prevent that. Where it was on, this version turns it off by itself. Android then asks about each program that opens a port, as before. If the phone is refused on APAD's page, open the Terminal app's settings, then Security, Port control, and switch on APAD's port (7717).
+- Plainer words: "this computer", "password for this page", "APAD is not answering".
+- **On an Android phone, *Stop Android's questions* is gone:** with it on, the phone could be refused on APAD's page. This version turns it off by itself. If the phone is refused on APAD's page, open the Terminal app's settings, then Security, Port control, and switch on APAD's port (7717).
 - The button *Choose in Claude Code…* is gone; the project's dialog lists its past conversations, and *Show older* brings all of them.
 
 ### Fixed
@@ -27,7 +27,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 - An update that could not start because of a setting now names the setting instead of telling you to restart the computer.
 - The page you see when you are signed out no longer sends you to a menu you cannot reach from there.
 - Guardrails and private copies missed a web framework's `SECRET_KEY` written into the code. It is now refused like any other key.
-- **Mockups in Penpot on a busy Windows computer.** After the first mockup the next ones could stop with "Something went wrong", because the browser that had drawn it still held some of its files. That no longer stops the next one, and what stays behind is cleared away. No hidden browser is left running, also when APAD is stopped while it draws a mockup.
+- **Mockups in Penpot on a busy Windows computer** could stop with "Something went wrong" after the first one. They no longer do, and no hidden browser is left running.
 - The line about its private copy could be missing in a project's dialog that was open before the project's first commit. It now appears by itself.
 
 ### After updating
