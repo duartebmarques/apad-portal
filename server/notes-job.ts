@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { getRepo, NOTES_REPO, signIn, whoami } from "./github";
+import { signIn, whoami } from "./github";
 import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, walkSig, type Ctx, type Facts, type Registered } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
@@ -45,11 +45,11 @@ async function run(s: Setting, j: Job): Promise<unknown> {
   const c: Ctx = { apad: s.apad, store: s.store, token: s.token, gh: s.gh, git: s.git, create: false, guards }, at = (path: string): Ctx => ({ ...c, project: path });
   switch (j.do) {
     case "look": {
-      const a = signIn(s.token, s.gh); let account: string | null = null, repo: string | null = null;
-      if (a && j.who) { const me = await whoami(a); if (me.ok) { account = me.login; const r = await getRepo(a, me.login, NOTES_REPO); if (r.ok && r.repo?.private) repo = `${r.repo.owner}/${r.repo.name}`; } }
+      const a = signIn(s.token, s.gh); let account: string | null = null;
+      if (a && j.who) { const me = await whoami(a); if (me.ok) account = me.login; } // no more is asked while private notes are off (D138)
       const facts: Record<string, Facts> = {};
       for (const p of j.projects) facts[p.path] = lookAt(at(p.path), join(s.store, "look.git"), p.prev);
-      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, repo, main: j.main ? readMain(c, j.authors) : undefined, facts, host: hostname() };
+      return { signin: s.token && a ? "settings" : a ? "cli" : "none", account, main: j.main ? readMain(c, j.authors) : undefined, facts, host: hostname() };
     }
     case "open": {
       const v = runGit(c, s.store, ["--version"]), n = v.out.match(/(\d+)\.(\d+)/);

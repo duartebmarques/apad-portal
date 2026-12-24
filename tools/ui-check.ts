@@ -1009,7 +1009,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const emptySaid = await p1.waitFor(`/No copies yet/.test(document.getElementById('art-list').textContent)`, 5000);
     // the copies, recorded as the server records a publish (this computer only: no GitHub in a test run)
     const { Artifacts } = await import("../server/artifacts");
-    const store = new Artifacts({ on: () => true, apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
+    const store = new Artifacts({ may: async () => ({ why: "no sign-in" }), on: () => true, apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
     const pd = join(tmp, "probe"); mkdirSync(pd, { recursive: true });
     // a plain-http service on this computer (another port, open to every origin): the copy's CSP must keep the page from reaching it
     let trapHits = 0; const trap = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { trapHits++; return new Response("x", { headers: { "access-control-allow-origin": "*" } }); } });

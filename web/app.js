@@ -702,10 +702,11 @@
       + (more && parts.some((p) => more[p].earlier) ? " This includes what was made while it was off." : "")
       + (stopped.length ? ` ${stopped.length === 1 ? "1 project" : `${stopped.length} projects`} you stopped yourself ${stopped.length === 1 ? "stays" : "stay"} stopped: ${stopped.map((x) => `<button type="button" class="link-btn" data-stopped="${esc(x.path)}">${esc(x.name)}</button>`).join(", ")}.` : "");
   }
-  /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. */
+  /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. `account`: the one the text named; null = it
+   *  named none, the same yes once more: the server takes it only for the account it was given for. */
   async function safeAnswer(answer, parts, account = "", fail) {
     try {
-      const r = await api("/api/safety", { method: "POST", body: JSON.stringify({ answer, parts, account }) }); setInfo({ ...info, safety: r.safety });
+      const r = await api("/api/safety", { method: "POST", body: JSON.stringify({ answer, parts, ...(account === null ? {} : { account }) }) }); setInfo({ ...info, safety: r.safety });
       if (answer === "yes" && r.safety.sign === "none" && parts.some((p) => p !== "gate")) { if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); goGitHub(); }
       return true;
     } catch (e) {
@@ -2805,7 +2806,7 @@
       return [lead, nBox("", nEl("p", "", "Your yes is kept. Private notes start by themselves once APAD has your GitHub sign-in."), nRow(nBtn(w ? `Use ${w}…` : "Sign in to GitHub…", { k: "signin", main: true }, () => goGitHub())))]; }
     if (!notes.why) return [lead, nEl("p", "", "Your yes is kept. APAD is turning private notes on.")];
     return [lead, nBox("art-bad", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", "Your yes is kept, and APAD tries again by itself."), nErr("want"), nRow(nBtn("Try again", { k: "want", main: true, post: true, wait: "Trying…" }, async () => {
-      nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], info.safety ? info.safety.login : "", () => { no = true; }); nUi.busy = null; nDraw("want");
+      nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], null, () => { no = true; }); nUi.busy = null; nDraw("want");
       if (no) { await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); } })))]; // not taken, for example as the account is another one now: the card says where the notes would go
   }
 

@@ -29,7 +29,8 @@ export const compared = (state: string) => (a: Auth) => read(state).cli === id(a
 
 export class GitHubAccount {
   private shown: (AccountNote & { cli: string }) | null = null; private looking: Promise<void> | null = null; private meeting: Promise<void> | null = null;
-  private met = { cli: "", until: 0 }; private retry: Timer | undefined;
+  private met = { cli: "", until: 0 }; private retry: Timer | undefined; private naming: Timer | undefined;
+  /** why GitHub did not say whose the sign-in is, when it was asked last */ unsaid = "";
   /** `cli`: the plain sign-in, not compared yet, or null. `before`: accounts that hold copies made before the account was noted.
    *  `told`: something to say, or another sign-in counts now. */
   constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; /** it became known whose the saved token is */ named?: () => void; again?: number }) {}
@@ -53,6 +54,7 @@ export class GitHubAccount {
     clearTimeout(this.retry);
     return this.meeting = (async () => {
       const now = await whoami(a), k = read(this.o.state), was = [...(k.login ? [k.login] : this.o.before?.() ?? [])];
+      this.unsaid = now.ok ? "" : now.why;
       if (!now.ok) {
         const wait = this.o.again ?? limit(60_000); this.met = { cli, until: Date.now() + wait }; if (was.length) this.shown = { kind: "unsure", was: was[0], now: "", cli };
         this.retry = setTimeout(() => { const c = this.o.cli(); if (c) this.allows(c); }, wait + 10); (this.retry as any).unref?.();
@@ -62,15 +64,19 @@ export class GitHubAccount {
   }
   /** Before something the user asked for: the comparison, where one is due, is waited for. */
   /** `named`: also whose a saved token is, which works without knowing it. */
-  async ready(named = true) {
-    const t = this.token(); if (t) { if (named && !this.login()) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) this.known(t, m.login); } return; }
+  /** `anew`: asked again although it is known: an account that was renamed keeps its sign-in. */
+  async ready(named = true, anew = false) {
+    const t = this.token(); if (t) { if (named && (anew || !this.login())) { const m = await whoami({ token: t, from: "settings" }); this.unsaid = m.ok ? "" : m.why; if (m.ok) this.known(t, m.login); else if (m.status !== 401) { clearTimeout(this.naming); this.naming = setTimeout(() => void this.ready(), this.o.again ?? limit(60_000)); (this.naming as any).unref?.(); } } return; }
     const c = this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c);
+    else if (c && anew) { const m = await whoami(c); if (m.ok) this.heard("", m.login); await this.meeting; }
   }
   /** The account in use, by name; "" = there is no sign-in, one that waits for the user's yes, or it is not known yet whose it is. */
   login(): string {
     const t = this.token(); if (t) return this.mine(t)?.login ?? "";
     const c = this.o.cli(); return c && compared(this.o.state)(c) ? read(this.o.state).login ?? "" : "";
   }
+  /** Is a sign-in there, whether or not it is known whose, and may be used? */
+  there(): boolean { return !!(this.token() || this.o.cli()); }
   /** The sign-in that waits for the user's yes, also after a "Not now"; null = none. */
   waits(): { was: string; now: string } | null { const n = this.current(); return n && ["ask", "switch", "unsure"].includes(n.kind) ? { was: n.was, now: n.now } : null; }
   /** what is so for the sign-in as it is now */
@@ -83,6 +89,13 @@ export class GitHubAccount {
   known(token: string, login: string) {
     if (!token || token !== this.token()) return; const k = read(this.o.state); if (k.saved?.id === id(token) && k.saved.login === login && k.login === login) return;
     this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) }); this.o.named?.();
+  }
+  /** GitHub said whose a sign-in is that something just worked with (`token`: the saved one it used, "" = the CLI's). A compared one can
+   *  only have another name than the noted one when the account was renamed: compared anew, so that the user is asked. */
+  heard(token: string, login: string) {
+    if (token) return this.known(token, login);
+    const c = this.token() ? null : this.o.cli(), k = read(this.o.state); if (!c || k.cli !== id(c.token) || same(k.login, login)) return;
+    this.met = { cli: "", until: 0 }; this.keep({ ...k, cli: undefined }); void this.meet(c);
   }
   /** GitHub refused the saved token (`signedIn` false), or the user has just signed in: which of the two counts, and what the page says. */
   async look(token: string, signedIn = false): Promise<void> {

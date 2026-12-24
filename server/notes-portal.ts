@@ -4,7 +4,8 @@
 // Turning private notes on is the yes for every project, now and later, and for the one repository kept with it (`repo` in
 // `portal.json`, in the personal folder's notes/): signed in to another GitHub account, nothing is sent. The round sets
 // each project's notes folder up. The one yes of D138 can come before a sign-in to GitHub: it is kept (`want`), and private
-// notes go on once a sign-in is there. `declined`: the user said No, or switched them off. A project the user stopped is kept here (a "no", by the project's id) and in its notes
+// notes go on once a sign-in is there. Before anything is sent the guard of server/safety.ts is asked (`may`: is the account signed
+// in the one the yes was for?), and the engine compares it once more with the very sign-in it uses (`owner`); in safe mode nothing goes. `declined`: the user said No, or switched them off. A project the user stopped is kept here (a "no", by the project's id) and in its notes
 // folder (its own git config, so a stop in one APAD folder also stops the others of this computer); only the user's "Sync
 // again" takes that mark away. Each project is looked at again right before its turn; a stop ends the work on it at once.
 import { mkdirSync, readFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
 import { clashWords, deviceId, freeName, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
+import { SAFE_WHY, type May } from "./safety";
 import { limit, testSwitch } from "./testswitch";
 
 export const EVERY = [0, 5, 15, 60];
@@ -131,6 +133,7 @@ export interface PortalOpts {
   apad: string; /** the personal folder's notes/ */ store: string; token: () => string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted (server/ghaccount.ts) */ state?: string;
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
   /** the queue of everything that works in the clone of `main` (Artifacts.exclusive) */ exclusive: <T>(f: () => Promise<T>) => Promise<T>;
+  /** the guard of what is sent */ may: () => Promise<May>; /** the page's own yes went through: it was for this account */ yes: (login: string) => void; /** GitHub said whose the sign-in is that a job worked with (`token`: the saved one, "" = the CLI's) */ heard?: (token: string, login: string) => void; /** safe mode */ safe?: boolean; /** the timer looked (tests) */ ticked?: () => void;
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
 type Reply = { status: number; body: unknown };
@@ -139,7 +142,7 @@ const no = (status: number, error: string, more: object = {}): Reply => ({ statu
 export class NotesPortal {
   readonly available: boolean;
   private s: Store; private facts: Record<string, Facts> = {}; private main: Main = { devices: [], projects: {}, others: {} };
-  private signin: NotesState["signin"] = "none"; private host = ""; private seenAccount: string | null = null; private seenRepo: string | null = null;
+  private signin: NotesState["signin"] = "none"; private host = ""; private seenAccount: string | null = null;
   private trouble: Trouble | null = null; private clock = { started: Date.now(), ended: 0, sessionEnded: 0 }; private tokenThen = "";
   private lookedAt = 0; private looking: Promise<void> | null = null; private round_: Promise<void> | null = null; private again = false;
   private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; private timers: any[] = [];
@@ -190,8 +193,8 @@ export class NotesPortal {
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
    *  would use, so the ones of the sign-in as it is now. */
   private shown(): { account: string | null; repo: string | null } {
-    if (this.s.on || !this.seenAccount) return { account: this.s.account ?? this.seenAccount, repo: this.s.repo ?? this.seenRepo };
-    return { account: this.seenAccount, repo: this.seenRepo ?? (this.s.repo && ownerOf(this.s.repo).toLowerCase() === this.seenAccount.toLowerCase() ? this.s.repo : null) };
+    if (this.s.on || !this.seenAccount) return { account: this.s.account ?? this.seenAccount, repo: this.s.repo };
+    return { account: this.seenAccount, repo: this.s.repo && ownerOf(this.s.repo).toLowerCase() === this.seenAccount.toLowerCase() ? this.s.repo : null };
   }
   private changed() { if (!this.available) return; const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
 
@@ -207,9 +210,9 @@ export class NotesPortal {
   /** One job in a worker of its own. */
   private async once(j: Job): Promise<any> {
     if (this.over) return { ended: true };
-    const w = new Worker(this.setting); this.works.set(w, j.do === "sync" || j.do === "attach" ? j.path : ""); try { return await w.ask(j); } finally { w.close(); this.works.delete(w); }
+    const w = new Worker(this.setting); this.works.set(w, j.do === "look" ? "" : "path" in j ? j.path : `:${j.do}`); try { return await w.ask(j); } finally { w.close(); this.works.delete(w); }
   }
-  /** End what is at work in a project's notes folder (`path`; none = in any), now, with its git: the round's worker or one of its own. */
+  /** End what is at work in a project's notes folder (`path`; none = in any, and what makes or writes the repository), now, with its git: the round's worker or one of its own. */
   private async endWork(path?: string) { await Promise.all([...this.works].filter(([, p]) => (path === undefined ? p : p === path)).map(([w]) => w.kill())); }
   private take(r: any) { if (r?.main) this.main = r.main; }
   /** Read the projects' folders again (`only`: this one). GitHub is asked only who is signed in, and only while off.
@@ -217,17 +220,17 @@ export class NotesPortal {
   private look(only?: Listed, round?: { w: Worker; done?: Set<string>; main?: boolean }): Promise<void> {
     const go = async () => {
       const done = round?.done, main = !done || !!round?.main, list = only ? [only] : this.o.projects().filter((p) => !done?.has(p.path)); if (done && !main && !list.length) return;
-      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on, main, authors: this.main.authors };
-      let r = round ? await round.w.ask(j) : await this.once(j); if (r.ended && round && this.s.on) r = await this.once(j); // the round's worker is gone, and no turning off ended it
+      const j: Job = { do: "look", projects: list.map((p) => ({ path: p.path, prev: this.facts[p.path] })), who: !only && !this.s.on && !this.o.safe, main, authors: this.main.authors };
+      const token = this.o.token(); let r = round ? await round.w.ask(j) : await this.once(j); if (r.ended && round && this.s.on) r = await this.once(j); // the round's worker is gone, and no turning off ended it
       if (!r.facts) return;
-      this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.seenRepo = r.repo; }
+      this.take(r); this.signin = r.signin; this.host = r.host; if (r.account) { this.seenAccount = r.account; this.o.heard?.(token, r.account); }
       this.facts = only || done ? { ...this.facts, ...r.facts } : r.facts; if (!only && !done) this.lookedAt = Date.now(); // after a round the page reads anew as long after its start's look
     };
     const j = (this.looking ?? Promise.resolve()).then(go, go).finally(() => { if (this.looking === j) this.looking = null; }); this.looking = j; return j;
   }
   /** One round: every project that is not stopped, one after the other. One at a time; asked for again meanwhile = once more after it. */
   round(): Promise<void> {
-    if (!this.s.on || this.stopping) return Promise.resolve();
+    if (!this.s.on || this.stopping || this.o.safe) return Promise.resolve();
     if (this.round_) { this.again = true; return this.round_; }
     const go = async () => { do { this.again = false; await this.oneRound(); } while (this.again && this.s.on && !this.stopping); };
     this.clock.sessionEnded = 0; this.tokenThen = this.o.token();
@@ -236,7 +239,7 @@ export class NotesPortal {
   }
   /** All in one worker: its start's look, the turns, and at the end a look at the projects whose turn did not already say how they stand. */
   private async oneRound() {
-    const fresh = () => { const n = new Worker(this.setting); this.works.set(n, ""); return (this.worker = n); };
+    const set = this.setting(), fresh = () => { const n = new Worker(() => set); /* one sign-in for the whole round: the one its start compares */ this.works.set(n, ""); return (this.worker = n); };
     let w = fresh(), begun = false, main = true; const live = () => this.s.on && !this.stopping, done = new Set<string>();
     /** a job in a project's folder; ended by a stop: a new worker goes on with the others */
     const inFolder = async (path: string, j: Job): Promise<any> => { this.works.set(w, path); let r: any; try { r = await w.ask(j); } finally { this.works.set(w, ""); } if (r.ended && live()) { this.works.delete(w); w = fresh(); } return r; };
@@ -246,15 +249,19 @@ export class NotesPortal {
       // a stop that is kept here only (given before its folder was set up, by an earlier version): marked in the folder
       // too, so that another APAD folder of this computer, or a changed address, does not undo it
       for (const p of this.o.projects()) { const f = this.facts[p.path]; if (this.judged(p)?.state !== "out" || f.off || f.attached || !f.has || this.answering.has(p.path)) continue; await inFolder(p.path, { do: "stop", path: p.path }); if (!live()) return; }
+      /** the guard, before GitHub is asked for anything: another account stops the round. Not known whose the sign-in is: the engine finds out, and says why it cannot */
+      const other = async () => { const m = await this.o.may(), now = m.now ?? m.login ?? ""; if (!now || (m.login && sameRepo(m.login, ownerOf(this.s.repo!)))) return m.why === SAFE_WHY; this.trouble = { kind: "account", text: now }; return true; };
+      if (await other()) return;
       const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
       const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false;
-      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
+      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
       else this.trouble = null;
       for (const { p, id } of yes()) {
         if (!live()) return;
         if (!this.judged(p)?.yes) continue; // stopped since
+        if (!local && await other()) return; if (!live()) return;
         const r = await inFolder(p.path, { do: "sync", local, tip: sameRepo(open.repo, this.s.repo) ? open.tips?.[id] : undefined, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
         if (r.failed || r.why) { this.result(p.path, id, { why: failedWords(r.why ?? r.failed) }); continue; }
@@ -297,8 +304,10 @@ export class NotesPortal {
   async call(route: string, b: any): Promise<Reply> {
     if (!this.available) return no(404, "not found");
     if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
+    if (route === "on" && b.on === false) return this.turnOff(); // at once: nothing is waited for first
+    if (this.o.safe && !(route === "project" && b.sync === false)) return no(409, `${SAFE_WHY}. Put your settings right first (APAD menu → Settings).`);
     if (!this.lookedAt) await this.look();
-    if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : b.on ? this.turnOn(b) : this.turnOff();
+    if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b);
     if (!["device", "every", "project", "sync"].includes(route)) return no(404, "not found");
     if (!this.s.on) return no(409, "Private notes are off.");
     if (route === "device") return this.device(b);
@@ -308,33 +317,39 @@ export class NotesPortal {
   }
   private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this computer a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
   /** `account`: the one the page named ("" = it could name none). Signed in as another one, nothing is made or sent, and
-   *  the page shows where the notes would go now. */
-  private async turnOn(b: any, still = () => true): Promise<Reply> {
-    const name = this.named(b); if (typeof name !== "string") return name;
-    const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : undefined })); this.take(r);
+   *  the page shows where the notes would go now. Turned off meanwhile: what waits its turn does not begin. */
+  private async turnOn(b: any, turn = this.turn): Promise<Reply> {
+    const name = this.named(b), still = () => this.turn === turn; if (typeof name !== "string") return name;
+    let token = ""; const r = await this.o.exclusive(async () => !still() ? { ended: true } : (token = this.o.token(), this.once({ do: "name", authors: this.main.authors, name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : "" }))); this.take(r);
     if (!still()) return no(409, "Private notes were switched off meanwhile.");
+    if (r.ok || r.trouble?.kind === "account") this.o.heard?.(token, r.ok ? ownerOf(r.repo) : r.trouble.text);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
     if (!r.ok) { const x = this.failed(r); if (!r.clash) this.wantWhy = { text: (x.body as any).error, offline: r.trouble?.kind === "offline" }; return x; }
     if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
     for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes" && !sameRepo(a.repo, r.repo)) delete this.s.projects[id]; // a yes for another repository counts no more; what the user stopped stays stopped
-    this.wantWhy = null; Object.assign(this.s, { on: true, want: false, declined: false, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.seenRepo = r.repo; this.trouble = null; this.save();
+    this.wantWhy = null; Object.assign(this.s, { on: true, want: false, declined: false, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.trouble = null; this.save(); this.o.yes(ownerOf(r.repo));
     void this.round(); return this.ok();
   }
   private async otherAccount(login: string): Promise<Reply> {
     if (this.s.on && ownerOf(this.s.repo!).toLowerCase() === login.toLowerCase()) { this.trouble = null; void this.round(); } // back with the account private notes are on for
     else if (this.s.on) this.trouble = { kind: "account", text: login };
-    else { this.seenAccount = login; this.seenRepo = null; await this.look(); }
+    else { this.seenAccount = login; await this.look(); }
     this.changed(); return no(409, `APAD is signed in to GitHub as ${login} now. Read once more where the notes go.`, { account: login });
   }
-  private async turnOff(): Promise<Reply> { this.wantWhy = null; Object.assign(this.s, { on: false, want: false, declined: true }); this.save(); await this.endRound(); return this.ok(); }
+  /** counts the turnings off: a turning on that began before one ends without a trace */ private turn = 0;
+  private async turnOff(): Promise<Reply> { this.turn++; this.wantWhy = null; Object.assign(this.s, { on: false, want: false, declined: true }); this.save(); await this.endRound(); return this.ok(); }
   // ---- the one yes (D138, server/safety.ts) ----
-  private wantWhy: { text: string; offline: boolean } | null = null; private wantNext = 0; private wanting: Promise<void> | null = null;
-  /** The yes: on as soon as a sign-in is there, with a name for this computer that no other device has. */
-  want() {
-    if (!this.available || this.s.on) return; const was = { ...this.s };
-    Object.assign(this.s, { want: true, declined: false }); try { this.save(); } catch (e) { this.s = was; throw e; }
-    this.wantNext = 0; if (!this.wanting) this.wantWhy = null; this.changed(); void this.begin();
+  private wantWhy: { text: string; offline: boolean } | null = null; private wantNext = 0; private wanting: Promise<void> | null = null; /** a yes, or another sign-in, came while an earlier one was at work: begun anew after it */ private wantMore = false;
+  /** The yes: on as soon as a sign-in is there, with a name for this computer that no other device has. On for another account than
+   *  the one it names (`account`; "" = none yet): turned on anew for that one. */
+  want(account = "") {
+    if (!this.available || (this.s.on && (!account || sameRepo(account, ownerOf(this.s.repo!))))) return; const was = { ...this.s };
+    if (this.s.on) void this.worker?.kill(); // the round for the other account
+    Object.assign(this.s, { on: false, want: true, declined: false }); try { this.save(); } catch (e) { this.s = was; throw e; }
+    this.wantNext = 0; if (this.wanting) this.wantMore = true; else this.wantWhy = null; this.changed(); void this.begin();
   }
+  /** The account private notes were turned on for; "" = never. */
+  holder(): string { return this.s.repo ? ownerOf(this.s.repo) : ""; }
   /** "No thanks", where nothing was ever answered. */
   decline() { if (this.asked().answered) return; this.s.declined = true; try { this.save(); } catch (e) { this.s.declined = false; throw e; } }
   /** `earlier`: they were on before. `settled`: on, and no round is at work. */
@@ -343,23 +358,31 @@ export class NotesPortal {
     return { on, want: want && !on, answered: on || want || !!repo || declined, earlier: !!repo, settled: on && !this.round_ && (this.clock.ended > 0 || !!this.s.last || !this.s.every), ...(t ? { problem: t.text, offline: t.offline } : {}) };
   }
   private begin(): Promise<void> {
-    if (!this.s.want || this.s.on || this.stopping || this.over || !signIn(this.o.token(), this.o.gh)) return Promise.resolve();
-    return this.wanting ??= (async () => {
+    if (!this.s.want || this.s.on || this.stopping || this.over || this.o.safe || !signIn(this.o.token(), this.o.gh)) return Promise.resolve();
+    if (this.wanting) return this.wanting; const turn = this.turn;
+    return this.wanting = (async () => {
       this.wantWhy = null; if (!this.lookedAt) await this.look();
-      for (let i = 0; i < 5 && this.s.want && !this.s.on; i++) if (!((await this.turnOn({ name: this.suggest() || freeName(this.main.devices, deviceId(), "Computer") }, () => this.s.want)).body as any)?.sameAs) break; // a name another device has: now the list is known, and the next one is free
+      for (let i = 0; i < 5 && this.s.want && !this.s.on && this.turn === turn; i++) {
+        const m = await this.o.may(); if (m.login === undefined) { this.wantWhy = { text: `${m.why}.`, offline: /could not be reached|did not answer in time/.test(m.why) }; break; }
+        if (!((await this.turnOn({ name: this.suggest() || freeName(this.main.devices, deviceId(), "Computer"), account: m.login }, turn)).body as any)?.sameAs) break;
+      } // a name another device has: now the list is known, and the next one is free
     })().catch((e) => { this.wantWhy = { text: "APAD could not finish this.", offline: false }; console.error(`apad: private notes: ${(e as Error).message}`); })
-      .finally(() => { this.wanting = null; this.wantNext = Date.now() + ((this.wantWhy as { offline: boolean } | null)?.offline ? 60_000 : 3600_000); this.changed(); this.o.told?.(); });
+      .finally(() => { this.wanting = null; this.wantNext = Date.now() + ((this.wantWhy as { offline: boolean } | null)?.offline ? 60_000 : 3600_000); this.changed(); this.o.told?.(); if (this.wantMore) { this.wantMore = false; this.wantWhy = null; this.wantNext = 0; void this.begin(); } });
   }
   /** The projects have their private copies now, and with them an address: their notes can go too. */
   copied() { if (this.s.on) void this.round(); }
   /** End the round at work, and a folder that is being set up, now. Every step of the engine leaves files or commits, so the next one goes on from there. */
   private async endRound() { const r = this.round_, w = this.worker; await Promise.all([w?.kill(), this.endWork()]); await r; }
+  /** The guard, for a call that writes to the repository of private notes that are on; null = go on, and the engine compares the account once more. */
+  private async held(): Promise<Reply | null> { const m = await this.o.may(); return m.login === undefined && m.now ? this.failed({ trouble: { kind: "account", text: m.now } }) : null; }
   private async device(b: any): Promise<Reply> {
     if (typeof b.remove === "string") {
       if (!this.main.devices.some((d) => d.id === b.remove && d.id !== deviceId())) return no(400, "This computer is not in the list any more.");
+      { const x = await this.held(); if (x) return x; }
       const r = await this.o.exclusive(() => this.once({ do: "remove", authors: this.main.authors, id: b.remove, owner: ownerOf(this.s.repo!) })); this.take(r); return r.ok ? this.ok() : this.failed(r);
     }
     const name = this.named(b); if (typeof name !== "string") return name;
+    { const x = await this.held(); if (x) return x; }
     const r = await this.o.exclusive(() => this.once({ do: "name", authors: this.main.authors, name, was: this.heres(), create: false, owner: ownerOf(this.s.repo!) })); this.take(r);
     if (!r.ok) return this.failed(r);
     this.s.name = name; this.save(); return this.ok();
@@ -384,6 +407,7 @@ export class NotesPortal {
     await this.look(p); const j = this.judged(p); if (!j || j.state === "cannot") return this.cannot(p, j);
     { const x = since(); if (x) return x; }
     if (!j.yes) {
+      { const x = await this.held() ?? since(); if (x) return x; }
       const r = await this.once({ do: "attach", path: p.path, id: j.id, repo: this.s.repo!, start: true });
       const x = since(); if (x) { await this.look(p); this.changed(); return x; } // a stop meanwhile stands
       if (!r.ok) { await this.look(p); this.changed(); return no(r.why ? 409 : 502, r.why ?? "APAD could not finish this. Try again in a moment."); }
@@ -399,10 +423,13 @@ export class NotesPortal {
   // ---------------- by itself ----------------
   start() {
     if (!this.available) return;
-    const every = Number(testSwitch("APAD_TEST_NOTES_TICK_MS")) || 30_000, first = setTimeout(() => this.tick(), 5100), t = setInterval(() => this.tick(), every); first.unref?.(); t.unref?.(); this.timers = [first, t];
+    const every = Number(testSwitch("APAD_TEST_NOTES_TICK_MS")) || 30_000, tick = () => { if (!this.o.safe) this.tick(); this.o.ticked?.(); }, first = setTimeout(tick, 5100), t = setInterval(tick, every); first.unref?.(); t.unref?.(); this.timers = [first, t];
   }
   /** Another sign-in counts now: looked at again, and what waited for one goes on. */
-  signedIn() { if (this.s.on) { if (this.trouble && ["signin", "right", "account"].includes(this.trouble.kind)) void this.round(); } else if (this.s.want) { this.wantNext = 0; void this.begin(); } else void this.look().then(() => this.changed()); }
+  signedIn() {
+    if (this.s.on) void this.o.may().then((m) => { if (!this.s.on || this.o.safe) return; if (m.now) { this.trouble = { kind: "account", text: m.now }; this.changed(); } else if (this.trouble && ["signin", "right", "account"].includes(this.trouble.kind)) void this.round(); }); // another account's: said at once
+    else if (this.s.want) { this.wantNext = 0; if (this.wanting) this.wantMore = true; void this.begin(); } else void this.look().then(() => this.changed());
+  }
   sessionEnded() { this.clock.sessionEnded ||= Date.now(); }
   private tick() {
     if (this.s.want && !this.s.on) { if (this.o.token() !== this.tokenThen) { this.tokenThen = this.o.token(); this.wantNext = 0; } if (Date.now() >= this.wantNext) void this.begin(); return; }

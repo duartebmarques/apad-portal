@@ -63,7 +63,7 @@ if (fail.includes(a[i] ?? "")) process.exit(1);
 const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
 process.exit(r.exitCode ?? 1);`);
 const GITFAIL = [process.execPath, join(base, "git-fail.ts")];
-const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ on: () => yes, apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
+const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ may: async () => ({ login: gh.login() }), on: () => yes, apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
   deny: () => [APAD, LOGIN], origin: () => ORIGIN });
 const RB = (owner = "test-owner") => join(GB, owner, "apad-private-notes.git");
 const remote = (owner = "test-owner") => G(RB(owner), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out;
@@ -300,8 +300,8 @@ try {
     yes = false; const m = gh.seen.length, tip1 = remote("quiet"), r2 = await run(Q, fixture("publish_version-republish")), still = remote("quiet") === tip1 && gh.seen.length === m;
     yes = true; await Q.retry(); const again = show(`${FA}/index.html`, "quiet").includes("<p>two</p>") && gh.bodies.length === made1 && device("quiet").sentBefore();
     check("the yes sends what waited; off again nothing goes; on again what was made meanwhile goes to the same repository, and the computer is known as one that sends", sent && before && r2.ok && still && again, J5({ sent, before, still, again }));
-    let calls = 0; const half = new A.Artifacts({ on: () => ++calls < 3, apad: APAD, store: join(base, "half", "notes"), token: () => tokenNow, gh: null, deny: () => [], origin: () => ORIGIN }); gh.setLogin("half"); const h = await run(half, fixture("publish_version-create"));
-    check("switched off while a copy is on its way: it is not pushed", h.ok && h.sent === false && !remote("half") && half.unsent(), `${h.text} ${calls}`);
+    const made = () => gh.repos.has("half/apad-private-notes"), half = new A.Artifacts({ may: async () => ({ login: gh.login() }), on: () => !made() /* off the moment its repository is there */, apad: APAD, store: join(base, "half", "notes"), token: () => tokenNow, gh: null, deny: () => [], origin: () => ORIGIN }); gh.setLogin("half"); const h = await run(half, fixture("publish_version-create"));
+    check("switched off while a copy is on its way: nothing is pushed, also not the mark of the repository just made", made() && h.ok && h.sent === false && !remote("half") && half.unsent() && G(RB("half"), "for-each-ref", "--format=%(refname)").out === "refs/heads/main" && G(RB("half"), "ls-tree", "--name-only", "main").out === "README.md", h.text);
     gh.setLogin("quiet"); yes = false; const V = device("viewer"), p = fixture("publish_version-create"); { const t = JSON.parse(p.tool_response[0].text); t.slug = "44444444-0000-4000-8000-000000000012"; p.tool_response[0].text = JSON.stringify(t); } await run(V, p); await V.latest("artifacts/no-such--12345678");
     check("a computer that only looked at another's copies counts as one that never sent", !V.sentBefore() && V.unsent(), ""); yes = true; gh.setLogin("test-owner"); }
 

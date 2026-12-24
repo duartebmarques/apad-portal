@@ -40,7 +40,7 @@ const said: string[] = []; for (const k of ["error", "log"] as const) { const f 
 /** The engine with its own switch and sign-in; `list` = the projects it is given. */
 const engine = (list: string[], o: { on?: boolean | null; token?: string } = {}) => {
   const st = { done: null as any, kicked: [] as string[], now: Date.now(), on: o.on === undefined ? true : o.on, token: o.token ?? TOKEN };
-  const e = new Backups({ apadDir: join(import.meta.dir, ".."), token: () => st.token, secrets: () => [TOKEN], gh: null, on: () => st.on, projects: () => list, ending: () => false, now: () => st.now, say: (_, v) => { said.push(J(v)); }, changed: () => {}, done: (copied, held) => { st.done = { copied, held }; }, kick: (p) => { st.kicked.push(p); } });
+  const e = new Backups({ may: async () => ({ login: gh.login() }), apadDir: join(import.meta.dir, ".."), token: () => st.token, secrets: () => [TOKEN], gh: null, on: () => st.on, projects: () => list, ending: () => false, now: () => st.now, say: (_, v) => { said.push(J(v)); }, changed: () => {}, done: (copied, held) => { st.done = { copied, held }; }, kick: (p) => { st.kicked.push(p); } });
   return Object.assign(st, { round: () => e.round(), tell: e.tell.bind(e), rest: e.rest.bind(e), begin: () => e.begin(), look: (d: string) => e.look(d), v: (d: string) => e.view(d) });
 };
 const made = () => gh.bodies.length, short = (d: string, rev: string) => g(d, "rev-parse", rev).out.slice(0, 7), head = (d: string) => g(d, "rev-parse", "HEAD").out, commit = (d: string, m = "more") => { g(d, "commit", "-q", "--allow-empty", "-m", m); return head(d); };
@@ -171,7 +171,7 @@ try {
   }
   { // D137 (g): a sign-in whose account was not compared makes and sends nothing; whose the copies are is read from the projects
     const d = project("other-account", { "a.txt": "1\n" }), n = gh.seen.length, m = made(), { guardCli } = await import("../server/release"), prog = join(base, "gh-cli.ts"); writeFileSync(prog, `console.log("cli_token_of_the_test_0123456789");\n`); guardCli(() => false);
-    const e = new Backups({ apadDir: join(import.meta.dir, ".."), token: () => "", secrets: () => [], gh: [process.execPath, prog], unused: () => "You are signed in to GitHub as bea, but APAD worked with ann.", on: () => true, projects: () => [d], ending: () => false, say: () => {}, changed: () => {}, done: () => {}, kick: () => {} });
+    const e = new Backups({ may: async () => ({ login: gh.login() }), apadDir: join(import.meta.dir, ".."), token: () => "", secrets: () => [], gh: [process.execPath, prog], unused: () => "You are signed in to GitHub as bea, but APAD worked with ann.", on: () => true, projects: () => [d], ending: () => false, say: () => {}, changed: () => {}, done: () => {}, kick: () => {} });
     await e.round(); const held = e.view(d), none = gh.seen.length === n && made() === m; guardCli(() => true); await e.round(); const made1 = e.view(d); guardCli(null);
     check("a sign-in of another account: no repository is made, GitHub is not asked, and the line says whose it is; once it is allowed the copy is made", held?.state === "waits" && held.signin === true && /as bea, but APAD worked with ann/.test(held.why ?? "") && none && made1?.state === "ok" && J(copyOwners([d, join(base, "nowhere")])) === '["ann"]', [held, none, made1, copyOwners([d])]);
   }

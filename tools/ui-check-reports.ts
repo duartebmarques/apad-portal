@@ -53,7 +53,7 @@ if (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exi
 if (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings"); process.exit(0); }
 setInterval(() => {}, 1000);
 `);
-  writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- token: ${TOKEN}\n`);
+  writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- artifact_copies: no\n- token: ${TOKEN}\n`); // nothing here is kept on GitHub: whose the token is need not be asked
   // the journal the server finds: a fault ready to send, one at a security site, one seen once, one of this computer
   const H = 3600_000, t = Date.now(), fr = (fn: string) => `${join(APAD_DIR, "server", "main.ts")}:${fn}`;
   const rec = (x: Partial<FaultRecord>): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "x is not a function", frames: [fr("api")], where: "", time: t, ...x });

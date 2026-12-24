@@ -60,4 +60,4 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 > token blank = use the machine's `gh`/git credentials.
 > project_backup: yes = APAD keeps a private copy of each project that has no git server of its own in your GitHub account, and keeps it current by itself. Blank = no, and the start page asks once.
 > artifact_copies: yes = the pages Claude publishes (artifacts) are also copied to your private repository apad-private-notes on GitHub. no = their copies stay on this computer. Blank = no, and the start page asks once; where such copies were sent before this setting existed, that goes on.
-> Both have their switch in APAD menu → Keep my work safe, as project_gate has.
+> Both have their switch in APAD menu → Keep my work safe, as project_gate has. A yes is for one GitHub account, so a yes written here that nothing was sent for yet is asked about once more on the start page.
