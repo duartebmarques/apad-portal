@@ -977,7 +977,7 @@
   const SEEN = "apad.turnseen";
   const turnSeen = (() => { try { return JSON.parse(localStorage.getItem(SEEN)) || {}; } catch { return {}; } })();
   const looking = () => !document.hidden && document.hasFocus();
-  const TURN_ASK = { permission: "needs your permission", question: "has a question for you", plan: "has a plan for you to approve" };
+  const TURN_ASK = { permission: "needs your permission", question: "has a question for you", plan: "has a plan to approve" };
   /** null, or { kind: "work" | "ask" | "done", text }: what a session's row says */
   function turnOf(s) {
     const t = s.running && s.turn; if (!t) return null;
@@ -1053,12 +1053,12 @@
     // the ended ones are one line until it is pressed; the one on screen always has its row
     if (ended.length) more(`${endedOpen ? "▾" : "▸"} ${ended.length} ended`, endedOpen, () => { endedOpen = !endedOpen; renderSessions(); });
     for (const s of ended) if (endedOpen || isCurrent(s)) row(s);
-    // every row is built the same way: the project, then the session's own name; below it the state and the numbers
+    // every row is the same three lines: the project and the session's own name; the state; the time and the numbers
     function row(s) {
       const l = li((isCurrent(s) ? "active " : "") + "sess");
       l.dataset.sid = s.id;
       const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const how = { new: "", pick: "resume picker" }[s.mode] ?? s.mode, tip = `${fullTitle(s)}\n${s.path}${how ? `\n${how}` : ""}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
       const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
       const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
       sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
@@ -1084,16 +1084,16 @@
       ul.append(l);
     }
   }
-  /** a row's second line: state · time · context · cost · how it was started; it wraps between them, and context and cost stay together */
+  /** a row's other two lines: the state alone, then time · context · cost · how it was started */
   function rowLine(s) {
     const e = new Date((s.state === "ended" && s.endedAt) || s.startedAt), today = e.toDateString() === new Date().toDateString();
     const turn = turnOf(s), su = usage && usage.sessions[s.id];
     const nums = su ? [su.ctxPct != null && `${pct(su.ctxPct)} context`, su.costUsd != null && money(su.costUsd)].filter(Boolean).join(" · ") : "";
-    const bits = [turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`,
-      today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
+    const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
+    const bits = [today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
     if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
     if (s.mode && s.mode !== "new") bits.push(s.mode === "pick" ? "resume picker" : esc(s.mode));
-    return bits.map((x, i) => `<span class="bit">${i ? `<span class="sep"> · </span>` : ""}${x}</span>`).join("");
+    return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
   }
   /** new numbers change the rows in place: a row made anew would lose the focus and a press under way */
   function rowNumbers() {
@@ -1132,8 +1132,8 @@
       for (const s of recent) {
         const row = document.createElement("div"); row.className = "home-row";
         const t = document.createElement("span"); t.className = "home-name";
-        const turn = turnOf(s), st = turn ? turn.text : s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : s.endReason || "ended", full = `${sessionTitle(s)}, ${st}`;
-        t.innerHTML = `<span class="hn-t"><span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span>${esc(sessionTitle(s))}</span> <small${turn ? ` class="turn-${turn.kind}"` : ""}>${esc(st)}</small>`;
+        const turn = turnOf(s), st = turn ? turn.text : s.state === "live" ? "running" : s.state === "interrupted" ? "interrupted" : s.endReason || "ended", full = `${fullTitle(s)}, ${st}`, own = s.label && s.label !== s.name ? ` <span class="own">${esc(s.label)}</span>` : "";
+        t.innerHTML = `<span class="hn-t"><span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><b class="nm">${esc(s.name)}</b>${own}</span> <small${turn ? ` class="turn-${turn.kind}"` : ""}>${esc(st)}</small>`;
         t.title = full; row.setAttribute("role", "group"); row.setAttribute("aria-label", full); // the whole name, also when it is cut
         row.append(t);
         row.append(btn("home-btn" + (waits(s) ? " primary" : ""), s.state === "live" ? "Open" : "View last screen", s.state === "live" ? "Show this session" : "Show its last screen", () => attach(s)));
@@ -3493,8 +3493,10 @@
   }
   // D71: a click on the plan numbers asks Claude Code for fresh ones (`/usage`, no model request)
   const phone = matchMedia("(max-width: 720px)"), usageOpen = (on) => { document.body.classList.toggle("usage-open", on); $("u-more").setAttribute("aria-expanded", String(on)); if (!on) usageHelp(false); };
-  $("u-more").onclick = () => usageOpen(!document.body.classList.contains("usage-open"));
-  $("u-account").addEventListener("click", (e) => { if (phone.matches && !e.target.closest("button")) { $("u-more").click(); return; } if (e.target.closest("[data-help]")) { usageHelp(); return; } if (usage && usage.native && usage.native.state === "running") return; usage && (usage.native = { ...(usage.native || {}), state: "running" }); renderUsage(); api("/api/usage/refresh", { method: "POST" }).then(setUsage).catch(() => {}); });
+  // a phone starts with every limit in view; folded to the tightest one it stays so on this device
+  const FOLD = "apad.usagefolded"; usageOpen((() => { try { return localStorage.getItem(FOLD) !== "yes"; } catch { return true; } })());
+  $("u-more").onclick = () => { const on = !document.body.classList.contains("usage-open"); usageOpen(on); try { localStorage.setItem(FOLD, on ? "no" : "yes"); } catch {} };
+  $("u-account").addEventListener("click", (e) => { if (phone.matches && !document.body.classList.contains("usage-open") && !e.target.closest("button")) { $("u-more").click(); return; } if (e.target.closest("[data-help]")) { usageHelp(); return; } if (usage && usage.native && usage.native.state === "running") return; usage && (usage.native = { ...(usage.native || {}), state: "running" }); renderUsage(); api("/api/usage/refresh", { method: "POST" }).then(setUsage).catch(() => {}); });
   // what to do when reading the plan numbers keeps failing — said in place, with the two ways out
   function usageHelp(show = $("usage-help").hidden) {
     const h = $("usage-help");

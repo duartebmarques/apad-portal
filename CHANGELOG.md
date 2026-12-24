@@ -13,8 +13,8 @@ APAD is easier to read and quicker to act on: the start page shows which session
 ### Changed
 - **Settings are short.** Each has a few words and one line of help. Switches and choices are saved as you change them; only texts have a Save button.
 - **Health marks only what does not work.** What is optional is grey and no longer counts.
-- **On a phone** the bar at the top is higher and shows the project and the session's name, and the usage takes one line; tap it for the rest.
-- **Sessions on the left** all read the same way: the project in bold, the session's own name beside it, and below them what it is doing, the time, the context used and the cost. Ended ones are folded into one line.
+- **On a phone** the bar at the top is higher and shows the project and the session's name, and the usage can be folded to one line with the arrow beside it; that phone remembers it.
+- **Sessions on the left** all read the same way, in three lines: the project in bold with the session's own name beside it; what it is doing; the time, the context used and the cost. The start page lists them in the same order. Ended ones are folded into one line.
 - **Settings has one place**: APAD menu → Settings. The second entry for it on the left is gone.
 - A project names its branch only when it is not the main one.
 - *Restart APAD* and *Stop APAD* always stay in view in the APAD menu.

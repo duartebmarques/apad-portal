@@ -5,7 +5,7 @@
   --accent: #a3e635; --on-accent: #0a0f05; --deep: #4d7c0f; --glow: rgba(163,230,53,.35);
   --hover: var(--raised); --sel: var(--line2); --ok: #a3e635; --bad: #fca5a5; --warn: #e3b341; --warn2: #d29922;
   accent-color: var(--accent);
-  --strip-h: 30px; --rail-w: 240px;
+  --strip-h: 30px; --rail-w: 256px;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -100,18 +100,17 @@ code { background: var(--panel); padding: 0 3px; border-radius: 3px; }
 #filter { margin: 2px 12px 6px; width: calc(100% - 24px); padding: 4px 6px; background: var(--bg); color: var(--fg);
   border: 1px solid var(--field); border-radius: 4px; font: inherit; }
 #rail li.root { color: var(--dim); font-size: 11px; padding: 6px 12px 2px; text-transform: none; }
-/* a session's row: project and name on the whole width, below them the state and the numbers with the buttons at their right */
+/* a session's row: project and name; the state, with the buttons at its right; the time and the numbers. First and last have the whole width */
 #rail li.sess .item { line-height: 1.25; padding-right: 6px; }
 #rail li.sess .s-top { display: flex; align-items: center; min-width: 0; }
 #rail li.sess .dot { flex: none; }
 #rail li.sess .nm, #rail li.sess .own { overflow: hidden; text-overflow: ellipsis; }
 #rail li.sess .nm { flex: none; max-width: 100%; font-weight: 600; } #rail li.sess .nm:not(:last-child) { max-width: calc(100% - 4em); } /* only a project's name that leaves no room is cut too */
 #rail li.sess .own { flex: 0 1 auto; min-width: 0; margin-left: 6px; color: var(--fg); }
-#rail li.sess .item small { display: block; margin: 2px calc(var(--acts) * 32px - 1px) 0 calc(14px - 1em); clip-path: inset(0 0 0 1em); }
-/* each part but the first brings its dot along at its left, in a strip that is cut off: no line starts or ends with a dot */
-#rail li.sess .bit { display: inline-block; max-width: 100%; } #rail li.sess .bit:first-child { padding-left: 1em; }
-#rail li.sess .sep { display: inline-block; width: 1em; text-align: center; }
-#rail li.sess .acts { position: absolute; right: 5px; bottom: 3px; display: flex; }
+#rail li.sess .item { padding-top: 5px; padding-bottom: 5px; } #rail li.sess .s-top { height: 18px; }
+#rail li.sess .item small { display: block; margin-left: 14px; } #rail li.sess .s-state, #rail li.sess .s-nums { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rail li.sess .s-state { height: 24px; line-height: 24px; margin-right: calc(var(--acts) * 32px - 1px); } #rail li.sess .s-nums { line-height: 15px; }
+#rail li.sess .acts { position: absolute; right: 5px; top: 22px; display: flex; }
 .nm { color: var(--fg); }
 .br, .tag, .live { font-size: 11px; color: var(--dim); margin-left: 5px; }
 .br.dirty { color: var(--warn); }
@@ -364,6 +363,10 @@ li.sess .item small { white-space: normal; overflow-wrap: anywhere; }
 .home-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .home-name, .home-name .hn-t { padding-left: 4px; margin-left: -4px; } /* the glow of a waiting dot is not cut */
 .home-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 721px) { /* one line: only the session's own name gives way, the state always stands */
+  .home-name { display: flex; align-items: center; gap: 6px; } .home-name .hn-t { display: flex; align-items: center; min-width: 0; } .home-name .dot, .home-name small { flex: none; }
+  .home-name .nm, .home-name .own { overflow: hidden; text-overflow: ellipsis; } .home-name .nm { flex: none; max-width: 100%; } .home-name .nm:not(:last-child) { max-width: calc(100% - 4em); } .home-name .own { min-width: 0; margin-left: 6px; }
+}
 .home-btn, .home-chip { border: 1px solid var(--field); border-radius: 5px; padding: 6px 12px; min-height: 34px; }
 .home-btn:hover, .home-chip:hover { background: var(--hover); }
 .home-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -431,7 +434,7 @@ body.offline .u-limit, body.offline .m-lim { color: var(--dim); } /* offline num
 @media (max-width: 720px), (pointer: coarse) { /* 44 px on touch sizes, wherever a finger has to hit */
   .u-upd, .u-help, .banner-act, .n-fix, #size-fit, #rail .item, #rail .act { min-height: 44px; }
   #rail .act { min-width: 44px; } #rail li.sess .act + .act { margin-left: 8px; }
-  #rail li.sess .item { display: flex; flex-direction: column; min-height: 68px; padding-top: 8px; } #rail li.sess .acts { bottom: 0; } #rail li.sess .item small { margin-right: calc(var(--acts) * 52px - 3px); }
+  #rail li.sess .item { padding-top: 7px; padding-bottom: 7px; } #rail li.sess .s-state { height: 28px; line-height: 28px; margin-right: calc(var(--acts) * 52px - 3px); } #rail li.sess .acts { top: 17px; } /* the state's middle */
   #rail h2 button, #clear-ended { min-height: 44px; min-width: 44px; }
 }
 .u-limit > span { display: block; }

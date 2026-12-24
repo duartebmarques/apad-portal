@@ -655,7 +655,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
       const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('projects').textContent})`)));
       const wide = await strip(p); await shot(p, "home-first-desktop");
       await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`, 5000);
-      await p.ev(`document.getElementById('u-more').click(); 0`); const phone = await strip(p); await shot(p, "home-first-phone"); await p.ev(`document.getElementById('u-more').click(); 0`);
+      const phone = await strip(p); await shot(p, "home-first-phone");
       await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
       await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
       check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the sidebar says \"projects folder\"",
@@ -697,10 +697,10 @@ echo HELPER-STANDIN; exec cat > /dev/null
             lines:Math.round(t.getBoundingClientRect().height/parseFloat(getComputedStyle(t).lineHeight)),state:s.getBoundingClientRect().right<=box.right+1&&s.getBoundingClientRect().width>0,
             under:b.every((x)=>x.getBoundingClientRect().top>=box.bottom),beside:b.every((x)=>x.getBoundingClientRect().left>=box.right),tall:Math.min(...b.map((x)=>x.getBoundingClientRect().height)),labels:b.map((x)=>x.textContent)}})})`).then((x: any) => JSON.parse(x));
       const desk = await measure(); await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`);
-      const m = await measure(), of = (n: string) => m.rows.find((r: any) => r.name.startsWith(n.slice(0, 10))) ?? {}; await shot(p, "home-names-phone");
-      check("home on a phone: the name of a closed session that can be resumed is not cut at 10 and at 40 letters, its state beside it and both buttons under it, 44 px high; a longer one is cut after two lines, whole in the title and the spoken name; nothing wider than the screen; the desktop keeps one line",
-        !m.wide && m.rows.length === 3 && names.slice(0, 2).every((n) => of(n).cut === false) && of(names[2]).cut === true && of(names[2]).lines === 2 && names.every((n) => [of(n).title, of(n).spoken].every((x) => x === `${n}, closed by you`))
-        && m.rows.every((r: any) => r.state && r.under && r.tall >= 44 && r.labels.join() === "View last screen,Resume") && !desk.wide && desk.rows.every((r: any) => r.beside), JSON.stringify({ m, desk }));
+      const m = await measure(), of = (n: string) => m.rows.find((r: any) => r.name.startsWith(`demo ${n.slice(0, 10)}`)) ?? {}; await shot(p, "home-names-phone");
+      check("home on a phone: the name of a closed session that can be resumed is not cut at 10 and at 40 letters, its state beside it and both buttons under it, 44 px high; a longer one is cut after two lines, whole in the title and the spoken name; nothing wider than the screen; the desktop keeps one line, its state in view",
+        !m.wide && m.rows.length === 3 && names.slice(0, 2).every((n) => of(n).cut === false) && of(names[2]).cut === true && of(names[2]).lines === 2 && names.every((n) => [of(n).title, of(n).spoken].every((x) => x === `demo — ${n}, closed by you`))
+        && m.rows.every((r: any) => r.state && r.under && r.tall >= 44 && r.labels.join() === "View last screen,Resume") && !desk.wide && desk.rows.every((r: any) => r.beside && r.state && r.lines === 1), JSON.stringify({ m, desk }));
       await p.close();
     } finally { three.proc.kill("SIGTERM"); await three.proc.exited; }
   }
@@ -946,7 +946,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
     check("Sessions: the list says working, needs your permission, finished; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.checked=false;i.onchange();window.__focus=false;return 0})()`);
-    mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan for you to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
+    mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
     mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
     check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
     await fold("show fewer");
