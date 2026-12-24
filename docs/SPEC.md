@@ -162,6 +162,7 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D135 Mockups in the user's Penpot, kept there by APAD itself. [spec/D135.md](spec/D135.md)
 - D136 Releases have a version number. [spec/D136.md](spec/D136.md)
 - D137 The page says one thing in one place, in plain words, with one first action. [spec/D137.md](spec/D137.md)
+- D138 One yes for everything that keeps the user's work safe. [spec/D138.md](spec/D138.md)
 
 ## Process
 - Each milestone: Opus dev agent builds + extends `./apad selftest` → independent black-box QA agent (Sonnet; drives the real portal in a headless browser + raw HTTP/WS, never reads `server/`/`web/` source; its report is a working note in the private notes, `agent/private/review/`) → fixes → SPEC/brain updated → commit + push. Development runs autonomously, with independent QA along the way.

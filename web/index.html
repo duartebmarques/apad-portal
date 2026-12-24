@@ -197,6 +197,7 @@
     <button type="button" class="m-go" data-page="playbook"><span class="m-n">Playbook</span><small id="nav-playbook">…</small></button>
     <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Artifacts</span><small>copies of the pages Claude published</small></button>
     <button type="button" class="m-go" data-page="notes" id="nav-notes-go" hidden><span class="m-n">Private notes</span><small id="nav-notes">off</small></button>
+    <button type="button" class="m-go" data-page="safety" id="nav-safety-go" hidden><span class="m-n">Keep my work safe</span><small id="nav-safety">off</small></button>
     <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small>tell APAD's developer what keeps failing</small></button>
     <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small>project folders and more</small></button>
     <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">GitHub, Claude, password for this page</small></button>
@@ -281,6 +282,7 @@
     <p class="m-lead" id="art-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy. Open one to see it here.</p>
     <p class="art-note" id="art-offline">APAD is not answering, so this list may be out of date.</p>
     <div class="art-note" id="art-nosend" hidden><p>APAD has no GitHub sign-in, so copies stay on this computer. With one, APAD sends them to your private GitHub repository.</p><div class="row"><button type="button" id="art-signin">Sign in to GitHub…</button></div></div>
+    <p class="dim" id="art-off" hidden>Copies stay on this computer. <button type="button" id="art-on" class="banner-act quiet">Send them to GitHub too…</button></p>
     <p class="art-note" id="art-unsent" hidden>Copies marked <b>Not on GitHub yet</b> are sent to your private GitHub repository with the next copy and each time APAD starts.</p>
     <ul id="art-list"></ul>
     <div id="art-err" class="art-note art-bad" hidden><p id="art-err-text"></p><div class="row"><button type="button" id="art-retry">Try again</button></div></div>
@@ -291,6 +293,10 @@
     <p class="art-note" id="notes-offline">APAD is not answering, so this page may be out of date.</p>
     <div id="notes-err" class="art-note art-bad" role="alert" hidden><p id="notes-err-text"></p><div class="row"><button type="button" id="notes-retry">Try again</button></div></div>
     <div id="notes-body"></div>
+  </section>
+  <section class="m-page" data-page="safety" id="safety-sec" hidden><h3>Keep my work safe</h3>
+    <p class="m-lead">What APAD does by itself so that nothing you make is lost. Each part counts for all your projects.</p>
+    <div id="safety-rows"></div>
   </section>
   <section class="m-page" data-page="reports" id="reports-sec" hidden><h3>Problem reports</h3>
     <p id="rep-loading" class="dim" role="status" hidden>Loading…</p>
@@ -363,6 +369,7 @@
   <ul id="browse-list"></ul>
   <p id="browse-msg" class="dim"></p>
   <div class="row end"><button type="button" id="browse-cancel">Cancel</button> <button type="button" id="browse-ok" class="primary">Choose this folder</button></div></dialog>
+<dialog id="safe" aria-labelledby="safe-title"><h2 id="safe-title">Keep my work safe?</h2><div id="safe-text"></div><p id="safe-err" class="err" role="alert"></p><div class="row end"><button type="button" id="safe-no">Cancel</button> <button type="button" id="safe-yes" class="primary">Yes, keep it safe</button></div></dialog>
 <dialog id="ask" aria-labelledby="ask-text"><p id="ask-text"></p><div class="row end"><button type="button" id="ask-no">Cancel</button> <button type="button" id="ask-yes" class="primary">OK</button></div></dialog>
 <div id="stopped" hidden><div><h1>APAD is stopped</h1><p id="stopped-how">To start it again, double-click <b>APAD</b> in the APAD folder (or the APAD entry in your app menu, if you added one).</p><p class="dim">Sessions that were running can be resumed after the next start.</p></div></div>
 <div id="login" hidden>

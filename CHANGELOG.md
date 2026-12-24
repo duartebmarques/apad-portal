@@ -1,6 +1,17 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+One yes keeps your work safe, and one page changes your mind.
+
+### Added
+- **"Keep my work safe?"** The start page asks once. Your yes switches on what you have not answered yet: private copies of projects that are only on this computer, private notes, private copies of the pages Claude publishes, and guardrails for all your projects. It says what is made on GitHub and in which account. Without a GitHub sign-in your yes is kept until you sign in.
+- **APAD menu → Keep my work safe** has a switch for each part. After *No thanks* nothing asks again; a later yes does the same as the first, and what was made meanwhile is included.
+
+### Changed
+- **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
+- The switches for private copies and guardrails moved there from Settings, and *Reset settings* keeps your answers.
+
 ## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 

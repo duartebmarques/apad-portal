@@ -638,12 +638,13 @@
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) return;
     const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
     const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
-    el.append(`Private copy on GitHub: ${word}${c.why ? ` ${c.why}` : ""}${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
+    if (c.state === "off" && !c.at) el.append("Only on this computer."); else el.append(`Private copy on GitHub: ${word}${c.why ? ` ${c.why}` : ""}${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
     const act = (body) => async () => { try { const r = await api("/api/backup", { method: "POST", body: JSON.stringify({ path: c.path, ...body }) }); setCopy(c.path, r.copy); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
     if (c.url) { const a = document.createElement("a"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = c.url.replace("https://", ""); el.append(" ", a); }
     if (c.signin) el.append(" ", signInGitHub());
     if (c.claude) el.append(" ", askLine("Ask Claude to take it out", c.claude));
     if (c.state === "found") el.append(" ", btn("banner-act quiet", "These are only examples: send anyway", "The history goes to your private repository as it is", act({ do: "send", head: c.head })));
+    if (c.state === "off") el.append(" ", btn("banner-act quiet", c.at ? "Switch on again…" : "Keep a private copy…", "Says first what is made on GitHub; it counts for all your projects", async () => { const p = launchProject; if (await safeLater(["backup"]) && launchProject === p) loadCopy(p); }));
     if (c.state === "stopped") el.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
     else if (c.state !== "off") el.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
     if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
@@ -680,11 +681,84 @@
     if (m.n && m.url) { const a = document.createElement("a"); a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "open"; el.append(", ", a); }
     el.append(m.state === "working" ? ". APAD is bringing them up to date." : m.why ? `. ${m.why}` : ".");
   }
-  /** The row of the switch in Settings: what it lacks */
-  function copySwitch() {
-    const row = $("set-project_backup") && $("set-project_backup").closest(".set-row"); if (!row) return;
-    const old = row.querySelector(".set-lacks"); if (old) old.remove(); if (!info || !info.backupNoSignIn) return;
-    const s = document.createElement("span"); s.className = "set-lacks"; s.setAttribute("role", "status"); s.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); row.append(s);
+  // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
+  const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says]
+    ["backup", "Private copies of projects", "For projects without a git server of their own, kept current by itself.", "Projects that are only on this computer: a private copy on GitHub, kept current."],
+    ["notes", "Private notes", "Claude's working notes, the same on each computer where you use this.", "Claude's working notes of all your projects: kept on GitHub, the same on each computer where you use this."],
+    ["pages", "Pages Claude publishes", "A copy of each in your private GitHub repository.", "Pages Claude publishes: a private copy on GitHub."],
+    ["gate", "Guardrails", "No keys or passwords get into a project's history, and its main version takes only tested code.", "Every project: passwords and keys are kept out of its saved history, and its main version takes only code that passed the project's test."],
+  ];
+  const safeOn = (p) => { const x = info.safety.parts[p]; return x.on || !!x.wants; };
+  /** the parts to ask about: only where the page is ready to work and there is something to keep safe */
+  const safeAsk = () => (info.safety && info.claude && info.claude.usable && lastProjects.projects.length ? SAFE_UI.map(([p]) => p).filter((p) => info.safety.ask.includes(p)) : []);
+  /** the same words for the first yes and a later one; `more`: what is particular to a later one */
+  function safeText(parts, more) {
+    const s = info.safety, hub = parts.filter((p) => p !== "gate"), both = parts.includes("notes") && parts.includes("pages") ? "notes and pages" : parts.includes("notes") ? "the notes" : "the pages";
+    const acc = s.login ? `in your account <b>${esc(s.login)}</b>` : s.sign === "none" ? "in the GitHub account you sign in to next (a free one is enough)" : s.sign === "waits" ? "in the GitHub account you choose for APAD" : "in your GitHub account";
+    const made = [parts.includes("backup") && "one for each copied project", hub.some((p) => p !== "backup") && `one named apad-private-notes for ${both}`].filter(Boolean).join(", and ");
+    const stopped = !more ? [] : [...new Map(parts.flatMap((p) => more[p].stopped).map((x) => [x.path, x])).values()];
+    return `With ${parts.length > 1 ? "one" : "your"} yes, APAD does this by itself, for the projects you have and new ones:<ul class="safe-list">${SAFE_UI.filter(([p]) => parts.includes(p)).map((x) => `<li>${x[3]}</li>`).join("")}</ul>`
+      + (hub.length ? `On GitHub, APAD makes private online folders ("repositories") ${acc}: ${made}. Only you and people you add can open them. Nothing is sent before your yes, and what looks like a password or key is held back. You can switch ${parts.length > 1 ? "each part" : "it"} off later; what was sent stays on GitHub until you delete it there.` : "You can switch it off later.")
+      + (more && parts.some((p) => more[p].earlier) ? " This includes what was made while it was off." : "")
+      + (stopped.length ? ` ${stopped.length === 1 ? "1 project" : `${stopped.length} projects`} you stopped yourself ${stopped.length === 1 ? "stays" : "stay"} stopped: ${stopped.map((x) => `<button type="button" class="link-btn" data-stopped="${esc(x.path)}">${esc(x.name)}</button>`).join(", ")}.` : "");
+  }
+  /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. */
+  async function safeAnswer(answer, parts, account = "", fail) {
+    try {
+      const r = await api("/api/safety", { method: "POST", body: JSON.stringify({ answer, parts, account }) }); setInfo({ ...info, safety: r.safety });
+      if (answer === "yes" && r.safety.sign === "none" && parts.some((p) => p !== "gate")) { if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); goGitHub(); }
+      return true;
+    } catch (e) {
+      if (e.message === "unauthorized") return false; if (e.body && e.body.safety) setInfo({ ...info, safety: e.body.safety });
+      if (fail) fail(e.message); else actionTopnote(esc(e.message), []); return false;
+    }
+  }
+  /** A later yes: the card as a dialog, for these parts; true = said and kept. Guardrails alone need no words: nothing leaves the computer. */
+  async function safeLater(parts) {
+    if (!parts.some((p) => p !== "gate")) return safeAnswer("yes", parts);
+    let more; try { const r = await api("/api/safety"); more = r.more; info.safety = r.safety; } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); return false; }
+    return new Promise((done) => {
+      const d = $("safe"), draw = () => { $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
+      const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
+      $("safe-err").textContent = ""; draw(); d.onclose = () => end(false); $("safe-no").onclick = () => end(false);
+      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, info.safety.login, (why) => { $("safe-err").textContent = why; draw(); }); $("safe-yes").disabled = false; if (ok) end(true); };
+      d.showModal(); $("safe-yes").focus();
+    });
+  }
+  /** what the start page says of the last yes: topnote's arguments, or null */
+  function safeResult() {
+    const r = info.safety && info.safety.result; if (!r) return null;
+    const seen = async () => { info.safety = { ...info.safety, result: null }; setInfo(info); try { await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) }); } catch {} }, ok = { label: "OK", quiet: true, run: seen };
+    const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "copies of published pages", gate: "guardrails" }[p]));
+    const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
+    if (r.kind === "signin") return ["Your yes is kept. Sign in to GitHub once, and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }]];
+    if (r.kind === "account") return ["Your yes is kept. APAD waits until you choose the GitHub account.", [...(info.safety.now ? [{ label: `Use ${info.safety.now}…`, run: () => useSignIn() }] : []), { label: "Later", quiet: true, run: seen }]];
+    if (r.kind === "offline") return ["Your yes is kept. GitHub cannot be reached. APAD goes on by itself when it can.", [ok]];
+    if (r.kind === "working") return ["Thank you. APAD is making the copies now; this page says when it is done.", [ok]];
+    if (r.kind === "held") { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(r.held[0].path)), h = r.held.length; return [`${good ? `${esc(good[0].toUpperCase() + good.slice(1))}. ` : ""}${h} ${h === 1 ? "waits" : "wait"} for you: ${esc(r.held.slice(0, 3).map((x) => x.name).join(", "))}${h > 3 ? ` and ${h - 3} more` : ""}.`, [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { ...ok, quiet: !!p }]]; }
+    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${good ? ` The rest is on.` : ""}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok]];
+    if (r.kind === "pages") return [esc(r.why), [ok]];
+    return [`Done: ${esc(good)}.`, [{ label: "OK", run: seen }]];
+  }
+  /** The page "Keep my work safe", and the line under its entry in the menu */
+  let safeDrawn = "";
+  function renderSafety() {
+    const s = info.safety, nav = $("nav-safety"); $("nav-safety-go").hidden = !s; if (!s) return;
+    const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p));
+    nav.textContent = (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (hub && s.sign !== "ok" ? ", needs your GitHub sign-in" : "");
+    const now = JSON.stringify([s, info.githubSaved, info.githubWaits]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
+    if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); box.append(l); }
+    for (const [p, name, help] of SAFE_UI) {
+      const x = s.parts[p], row = setRow(`safe-${p}`, name, help, "yes", safeOn(p), async (want) => {
+        let why = ""; const ok = want ? await safeLater([p]) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
+        safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; return said.textContent;
+      });
+      if (p === "gate" && x.some && !x.on) { const m = document.createElement("small"); m.append("On only in the projects made with APAD. ", btn("banner-act quiet", "Turn off there too", "Guardrails: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
+      if (p === "notes") { const m = document.createElement("small"); m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
+      box.append(row);
+    }
+    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn("primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", async () => { await safeLater(off); safeDrawn = ""; renderSafety(); })); box.append(r); }
+    if (had && had.startsWith("safe-") && $(had)) $(had).focus();
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
   // start, and another device or person (the project's git server moved, not by a push from here)
@@ -1200,7 +1274,7 @@
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    lastProjects = pr; if (!changed("projects", pr)) return; renderProjects(); noticeDot();
+    const none = !lastProjects.projects.length; lastProjects = pr; if (none && pr.projects.length) setInfo(info); if (!changed("projects", pr)) return; renderProjects(); noticeDot();
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
@@ -1399,7 +1473,7 @@
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    renderGetStarted(); renderHome(); copySwitch(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
+    renderGetStarted(); renderHome(); renderSafety(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
     if (restarting) topnote(restartText); // nothing else counts until a server answers
@@ -1443,16 +1517,11 @@
       const seen = async () => { try { await api("/api/remote-control/seen", { method: "POST" }); } catch {} info.rcNotice = false; setInfo(info); };
       topnote("New: sessions now start with <b>Remote Control</b>, so you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account. This page itself stays on this computer.",
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
-    } else if (info.backupDone) { // D132, once: how the first round after the yes ended
-      const d = info.backupDone, h = d.held, seen = async () => { try { await api("/api/backup/seen", { method: "POST" }); } catch {} info.backupDone = null; setInfo(info); };
-      const p = h.length && lastProjects.projects.find((x) => pkey(x.path) === pkey(h[0].path));
-      topnote(`${d.copied ? `${d.copied === 1 ? "1 project now has" : `${d.copied} projects now have`} a private copy on GitHub.` : ""}${h.length ? ` ${h.length} ${h.length === 1 ? "waits" : "wait"} for you: ${esc(h.slice(0, 3).map((x) => x.name).join(", "))}${h.length > 3 ? ` and ${h.length - 3} more` : ""}.` : ""}`.trim(), [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { label: "OK", quiet: !!p, run: seen }]);
-    } else if (info.backupOffer) { // D132, once: the one yes for the private copies; Settings changes it
-      const n = info.backupOffer, say = (on) => async () => { try { await api("/api/backup/on", { method: "POST", body: JSON.stringify({ on }) }); info.backupOffer = 0; setInfo(info); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
-      topnote(`${n === 1 ? "1 project exists" : `${n} projects exist`} only on this computer. APAD can keep a private copy of ${n === 1 ? "it" : "each"} in your GitHub account and keep it current by itself.`, [{ label: "Keep them safe", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
-    } else if (info.gateOffer) { // D134, once: the guardrails for the projects that were there before
-      const n = info.gateOffer, say = (on) => async () => { try { await api("/api/gate/all", { method: "POST", body: JSON.stringify({ on }) }); info.gateOffer = 0; setInfo(info); actionTopnote(on ? "Done: APAD switches the guardrails on in these projects now." : "Fine, these projects stay as they are. You can switch it on later in APAD menu → Settings.", []); } catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message), []); } };
-      topnote(`APAD can guard ${n === 1 ? "1 project" : `${n} projects`} you already have: no keys or passwords get into ${n === 1 ? "its" : "their"} history, and the main branch takes only code that passed the project's self-test. New projects have this already.${info.gateOwn ? ` ${info.gateOwn === 1 ? "One project with checks of its own stays as it is." : `${info.gateOwn} projects with checks of their own stay as they are.`}` : ""}`, [{ label: "Turn it on", run: say(true) }, { label: "No thanks", quiet: true, run: say(false) }]);
+    } else if (safeResult()) { // D138: how the yes went, the first that is so
+      topnote(...safeResult());
+    } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
+      const parts = safeAsk(), account = info.safety.login;
+      topnote(`<b>Keep my work safe?</b> ${safeText(parts)}`, [{ label: "Yes, keep it safe", run: () => safeAnswer("yes", parts, account) }, { label: "No thanks", quiet: true, run: async () => { if (await safeAnswer("no", parts)) actionTopnote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>.", []); } }]);
     } else topnote("");
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
@@ -2363,6 +2432,7 @@
     const pages = document.querySelector("#menu .m-pages"); if (pages) pages.scrollTop = 0;
     if (menuPage === "playbook") renderPbPage();
     if (menuPage === "artifacts") loadArtifacts();
+    if (menuPage === "safety") { safeDrawn = ""; renderSafety(); }
     if (menuPage === "notes") { nReset(); loadNotes(); }
     if (menuPage === "reports") { repCardOff = false; repPv = null; repNote = null; loadReports(); }
   }
@@ -2428,8 +2498,6 @@
   // has its Save. A switch's kind is what it writes when it is not at its default: "yes", "auto", or "no" (on by default)
   const SETTING_UI = [
     ["root", "Project folders", "APAD lists every folder in these as a project. One per line.", "multi"], ["new_projects_root", "Where new projects go", "Blank: the first project folder.", "multi"],
-    ["project_backup", "Private copies on GitHub", "For projects without a git server of their own, kept current by itself.", "yes"],
-    ["project_gate", "Guardrails", "No keys or passwords get into a project's history, and its main branch takes only tested code.", [["new", "In projects made with APAD"], ["yes", "In all my projects"], ["no", "Off"]]],
     ["done_sound", "Sound when Claude waits", "Also when it has finished. Tap the page once, so that the browser allows sound.", "no"],
     ["remote_control", "Remote Control for new sessions", "Use them in the Claude app and at claude.ai/code too, on your other devices.", "no"],
     ["playbook_sync", "Collect new lessons by itself", "What sessions learn goes into the playbook. Off: only when you start it.", "auto"],
@@ -2475,9 +2543,9 @@
     const more = document.createElement("details"); more.className = "set-more"; more.open = !!box.querySelector("details[open]"); more.innerHTML = "<summary>More settings</summary>"; box.replaceChildren();
     for (const [k, label, help, kind, rare] of SETTING_UI) {
       const vals = r.values[k] || [], last = vals[vals.length - 1] || "", sw = ["yes", "no", "auto"].includes(kind);
-      const row = setRow("set-" + k, label, help, kind, sw ? (kind === "no" ? last !== "no" : last === kind) : kind === "multi" ? vals.join("\n") : last || (k === "project_gate" ? "new" : ""), async (v) => {
-        // a No to the private copies is an answer (they are not offered again); every other default is written as nothing
-        const values = sw ? (v === (kind !== "no") ? [kind] : k === "project_backup" ? ["no"] : []) : kind === "multi" ? v.split("\n").map((x) => x.trim()).filter(Boolean) : [v.trim()].filter(Boolean);
+      const row = setRow("set-" + k, label, help, kind, sw ? (kind === "no" ? last !== "no" : last === kind) : kind === "multi" ? vals.join("\n") : last, async (v) => {
+        // a default is written as nothing
+        const values = sw ? (v === (kind !== "no") ? [kind] : []) : kind === "multi" ? v.split("\n").map((x) => x.trim()).filter(Boolean) : [v.trim()].filter(Boolean);
         const s = await api("/api/settings", { method: "POST", body: JSON.stringify({ key: k, values }) });
         return `✓ Saved${s.restartNeeded ? ". Restart APAD to use it" : ""}${s.warnings && s.warnings.length ? `. ${s.warnings.map(plainDetail).join("; ")}` : ""}`;
       });
@@ -2487,7 +2555,7 @@
       (rare ? more : box).append(row);
       if (k === "done_sound" && tell.can) box.append(tellRow());
     }
-    box.append(more); copySwitch();
+    box.append(more);
   }
   $("settings-reset").onclick = async () => {
     if (!(await ask("Reset all settings to their defaults? A dated backup of your current settings is kept, and your sign-in and keys stay.", "Reset settings", true))) return;
@@ -2573,10 +2641,10 @@
       return;
     }
     if (gen !== artListGen) return;
-    const list = r.artifacts, send = r.github !== false;
+    const list = r.artifacts, off = r.on === false, send = !off && r.github !== false;
     $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
       : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
-    $("art-nosend").hidden = send;
+    $("art-nosend").hidden = send || off; $("art-off").hidden = !off;
     $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
     ul.replaceChildren();
     if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
@@ -2593,6 +2661,7 @@
   }
   $("art-retry").onclick = () => loadArtifacts();
   $("art-signin").onclick = goGitHub;
+  $("art-on").onclick = async () => { if (await safeLater(["pages"])) loadArtifacts(); };
 
   // ---- Private notes (D101): the notes of each project, the same on all the user's devices. The server builds one state
   // object (GET /api/notes, and `notes` messages); this page draws it and keeps only what is open. Project, note and
