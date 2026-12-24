@@ -343,7 +343,6 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   ci-ledger --rerun <run id>                     save a failed hosted run's output, then rerun its failed jobs (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
-  expose <port> | unexpose <port>                let Android's port requests through for this port too (developer command)
   vendor-runtime                                 this system's Bun into runtime/ (a development checkout: the pinned version; the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
   runtime status|keep|remove-claude              both runtimes: what is there / fill in and update now / remove an old Claude Code copy
