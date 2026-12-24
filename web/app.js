@@ -721,8 +721,9 @@
     renderChips(); renderParallel();
     document.body.classList.toggle("has-session", !!current);
     if (!current) { $("current").textContent = "no session"; $("current").title = ""; return; }
-    $("current").textContent = fullTitle(current);
-    $("current").title = current.path;
+    const own = current.label && current.label !== current.name ? current.label : "";
+    $("current").innerHTML = `<b class="c-nm">${esc(current.name)}</b>${own ? `<span class="c-sep"> — </span><span class="c-own">${esc(own)}</span>` : ""}`;
+    $("current").title = `${fullTitle(current)}\n${current.path}`;
   }
 
   const unsaidTold = new Set();
