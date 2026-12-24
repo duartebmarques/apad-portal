@@ -8,7 +8,7 @@ Checks on GitHub: each pull request and each push to `main` runs the leak guard,
 Where to develop: a clone outside any installed copy; never read any `PERSONAL/`.
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
-In flight (started, not finished): the loaded run of v1.1.0 (D129). One question for all safety parts, for 1.2.0, on its branch.
-Open: none beyond In flight.
+In flight (started, not finished): one question for all safety parts (D138), for 1.2.0, on the branch `feat/safety-one-yes`: backend, card and menu page built; tour coverage, notes page, review, Windows left.
+Open: the loaded Windows run of v1.1.0 failed three checks (Health, the git identity form, the private notes round under load); each has its line in KNOWN_ISSUES, causes not proven.
 Next: agent/ideas/BACKLOG.md; the intermittent checks in KNOWN_ISSUES name their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).
