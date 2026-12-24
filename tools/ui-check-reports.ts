@@ -19,6 +19,7 @@ import type { launchBrowser, Page } from "./ui-shot";
 import { githubStandIn } from "./github-standin";
 import { FaultJournal, places, reportVocab, type FaultRecord } from "../server/faults";
 import { originRepo } from "../server/reports";
+import { safetyAnswered } from "./safety-answered";
 import { startTestServer } from "./test-server";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
@@ -74,6 +75,7 @@ setInterval(() => {}, 1000);
   let base = "", tok = "";
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { authorization: "Bearer " + tok, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : JSON.stringify(body) }); let x: any = null; try { x = await r.json(); } catch {} return { status: r.status, j: x }; };
   try {
+    safetyAnswered(st, cfg); // else its card asks GitHub whose the saved token is
     const s = await startTestServer({ config: cfg, state: st, env, onProc: (p) => { proc = p; }, onLog: (t) => { log = (log + t).slice(-3000); } }).catch((e) => e as Error);
     if (s instanceof Error) { check("problem reports page: the test server started", false, s.message); return; }
     base = s.base; tok = s.token;
