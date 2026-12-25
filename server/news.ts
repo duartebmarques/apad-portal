@@ -40,7 +40,7 @@ export function shownOf(body: string): Pick<News, "blocks" | "brief" | "rest" | 
   const brief: Block[] = [], rest: Block[] = []; let room = GLANCE.shown; // in the file's order, so that the rest follows below what was there
   for (const b of news) {
     if (!room) { rest.push(b); continue; }
-    const k = entries(b); brief.push(k > room ? { kind: b.kind, lines: b.lines.slice(0, room) } : b); if (k > room) rest.push({ kind: b.kind, lines: b.lines.slice(room), ...(b.kind === "ol" && { start: room + 1 }) }); // numbered on room -= Math.min(k, room);
+    const k = entries(b); brief.push(k > room ? { kind: b.kind, lines: b.lines.slice(0, room) } : b); if (k > room) rest.push({ kind: b.kind, lines: b.lines.slice(room), ...(b.kind === "ol" && { start: room + 1 }) }); room -= Math.min(k, room); // `start`: numbered on
   }
   return { blocks: all, brief, rest, after, all: n };
 }
