@@ -1,7 +1,7 @@
 # Task: 1.1.1, private copies stay in the GitHub account the yes was given for
 Goal: a patch release on the code of v1.1.0 with one change: private copies of projects and of published pages never go to another GitHub account without a new yes, also when that account's token was saved.
 Owner: coordinator
-State: open
+State: done
 Done-when:
 - with copies on for account A, saving a token of account B sends nothing to B: no repository, no commit, no page; shown by a server-side test for the project copies and one for the pages, against the stand-in GitHub, each failing on the code of v1.1.0
 - the page says that the account changed, names both, and a yes to B makes the copies go on there; without it they hold, and with A's sign-in back they go on in A
