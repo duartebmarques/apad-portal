@@ -1857,6 +1857,8 @@
   const updNoteUp = () => !!(updOwn || info.update);
   // the server's sentence says "then choose Retry"; where no Retry is offered (another copy, or none, is ready) it says so
   const updWhy = (t, retry) => (retry ? t || "" : String(t || "").replace(/, then choose Retry\./, ", then update again."));
+  // a restart repairs an unfinished update too (D130), so in the portal the note and the Update page give that one advice
+  const updRestart = (t) => String(t || "").replace(/([Qq])uit APAD and start it again/, (_, q) => `${q === "Q" ? "C" : "c"}hoose Restart APAD`);
   function renderUpdateNote() {
     const u = info.update, n = $("updnote"); let x = updOwn;
     if (!x && u) {
@@ -1864,7 +1866,7 @@
       const cutList = lastSessions.filter((s) => s.state === "interrupted" && Date.parse(s.endedAt) >= Date.parse(u.at)), cut = cutList.length, can = cutList.filter((s) => s.canResume).length;
       // "resume" only where the list offers it: a session without a conversation yet has nothing to go on with
       const paused = !cut ? "" : ` ${cut} session${cut > 1 ? "s were" : " was"} ${can ? "paused" : "closed"}; ` + (!can ? `${cut > 1 ? "they" : "it"} had no conversation yet.` : can === cut ? `resume ${cut > 1 ? "them" : "it"} from the list of sessions.` : `${can} of them can be resumed from the list of sessions.`);
-      if (u.stuck) x = { head: u.kind === "undo" ? "Going back did not finish" : "Update did not finish", kind: "bad", html: esc(u.error) + paused, actions: [ok] };
+      if (u.stuck) x = { head: u.kind === "undo" ? "Going back did not finish" : "Update did not finish", kind: "bad", html: esc(updRestart(u.error)) + paused, actions: [ok] };
       else if (u.state === "done") x = { head: "Update done", kind: "ok", html: `APAD is now version ${esc(u.version)}.${paused}`, actions: [ok, ...(u.canUndo ? [{ label: updBack(u), quiet: true, run: () => updateCoreGo("undo") }] : [])] };
       else if (u.state === "undone") x = { head: "Went back", kind: "ok", html: `APAD is back on version ${esc(u.version)}. Nothing else was changed.${paused}`, actions: [ok] };
       else x = { head: "Update not installed", kind: "bad", html: esc(updWhy(u.error, u.retry) || "The previous version still runs; nothing of yours was changed.") + paused, actions: [...toSettings(u.error), ...(u.retry ? [{ label: "Retry", quiet: !!toSettings(u.error).length, run: () => updateCoreGo("apply") }] : []), ok] };
@@ -3983,7 +3985,7 @@
     const go = !!s && !nothingToDo(s) && (!v || s.version === v), rolled = l.state === "rolledback", retry = rolled && go && s.id === (l.stagedId || undefined); // an older copy that is ready is offered under Advanced only
     const last = `The ${updName(l.version) ? `update to ${l.version}` : "last update"}`, not = `${last} was not installed`, menu = rolled ? "the last update was not installed" : "", apply = () => updateCoreGo("apply"), also = updNext ? updNext.also : "";
     const reason = !x ? "" : off ? "This computer has no connection to GitHub. Connect it, then try again." : x.text, why = x ? (x.load || (!v && !go && !rolled) ? reason : `Could not check again. ${reason}`) : rolled ? `${not}. ${updWhy(l.error, false)}` : "";
-    if (c.interrupted) { const back = l.kind === "undo", held = l.error || back ? String(c.interrupted).replace(/^Going back to .+? did not finish\. /, "").replace(/([Qq])uit APAD and start it again/, (_, q) => `${q === "Q" ? "C" : "c"}hoose Restart APAD`) : `Restarting APAD brings ${from} back.`;
+    if (c.interrupted) { const back = l.kind === "undo", held = l.error || back ? updRestart(c.interrupted).replace(/^Going back to .+? did not finish\. /, "") : `Restarting APAD brings ${from} back.`;
       return { key: "interrupted", say: back ? `Going back to ${updName(l.version) || "the previous version"} did not finish` : `${last} did not finish`, menu: "the last update did not finish", still: true, lead: ["Restart APAD", restartApad], why: `${held} Your settings, sessions and projects are untouched.` }; }
     if (releaseRuns) return { key: "downloading", say: v ? `${v} is out${mine}` : "A new version is out", menu: "downloading…", still: true, news: true, rests: true, also, lead: [`Downloading${updNext && updNext.size ? ` ${(updNext.size / 1e6).toFixed(1)} MB` : ""}…`] };
     if (c.busy) return { key: "busy", say: "The last update is being finished", menu: "being finished", still: true, note: "This takes a moment." };
@@ -4050,7 +4052,7 @@
   const newsButton = (label, run) => { const b = newsMk("button", label); b.type = "button"; b.onclick = run; return b; };
   function newsBody(blocks) {
     return blocks.map((b) => (b.kind === "h" ? newsMk("h5", ...newsLine(b.lines[0])) : b.kind === "p" ? newsMk("p", ...newsLine(b.lines[0]))
-      : newsAs("plain", newsMk(b.kind, ...b.lines.map((x) => newsMk("li", ...newsLine(x)))))));
+      : Object.assign(newsAs("plain", newsMk(b.kind, ...b.lines.map((x) => newsMk("li", ...newsLine(x))))), b.start ? { start: b.start } : {})));
   }
   const newsFirst = (s) => (s.blocks[0] && s.blocks[0].kind === "p" ? 1 : 0); // its one line that sums it up
   // `row`: that line stands in the closed row already. What a press adds stands where the button was, below what was there

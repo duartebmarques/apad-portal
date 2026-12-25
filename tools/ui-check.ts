@@ -184,7 +184,7 @@ try {
       await pi.ev(`document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`); await pi.waitFor(`!!document.querySelector('#upd-news h4')`, 15000);
       await say({ checkout: false, ok: true, release: { state: "available", version: "9", notes: "Fixed: a copy could not be made and failed offline" }, text: "Version 9 is available." }); const told = await pi.waitFor(`/failed offline/.test(document.querySelector('#upd-news .news-next')?.textContent??'')&&document.getElementById('upd-check').textContent==='Check for updates'`, 5000), good = await line();
       await say({ checkout: false, ok: false, release: { state: "error" }, text: "GitHub gave no answer." }); await pi.waitFor(`document.getElementById('upd-why').textContent.includes('no answer')`, 5000); const bad = await line();
-      check("Check for updates: a version whose notes speak of failures is good news, a check that got no answer is not", told && good === "9 is out|" && bad === "9 is out|GitHub gave no answer.", JSON.stringify([told, good, bad]));
+      check("Check for updates: a version whose notes speak of failures is good news, a check that got no answer is not", told && good === "9 is out|" && bad === "9 is out|Could not check again. GitHub gave no answer.", JSON.stringify([told, good, bad]));
     }
     await pi.close();
     check("an idle page asks only for what the server already knows and draws nothing that did not change; coming back to it looks into the folders again", drawn && enough && idle.fresh === 0 && idle.drawn === 0 && back, JSON.stringify({ drawn, enough, idle, back }));
