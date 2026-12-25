@@ -34,28 +34,33 @@ export function placeOf(dir: string): { main: string; common: string } | null {
 const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, FIRST_CALL = 5 * 60e3, OPEN_MAX = 200;
 const RECORD = ["agent", "private", "work", "record"];
 /** A file of the notes that is a copy of a record, not a note somebody wrote; its first group: whose. */
-export const COPY = /^work\/record\/([0-9a-f]{12})\//;
+export const COPY = /^work\/record\/([0-9a-f]{12})\//i; // a folder `Work` that was there first takes the copies on Windows
 /** A folder itself, no link or junction on the way. */
 export const itself = (p: string) => { try { if (!lstatSync(p).isDirectory()) return false; } catch { return false; } const r = real(p); return !!r && samePath(r, p); };
+/** The text of a file itself, no link; Windows opens what a link leads to. */
+const own = (p: string, max: number) => { try { const st = lstatSync(p); if (!st.isFile()) return null; const r = readSmallFile(p, max, st); return "bytes" in r ? r : null; } catch { return null; } };
 const filesOf = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
 /** Does this very checkout (no worktree of another) have a record? */
 export function hasRecord(dir: string): boolean {
   const at = placeOf(dir), here = real(dir); return !!at && !!here && samePath(at.main, here) && itself(join(at.common, "pipeline")) && filesOf(join(at.common, "pipeline")).some((n) => FILE.test(n));
 }
 
-/** Whose copies in the notes folder `mount` are this checkout's own: the device, the checkout's place and a number made once for this
- *  notes folder. So a second clone, a moved one and one made anew in the same place each write a folder of their own. "" = none yet. */
-export function writerOf(main: string, mount: string, make = false): string {
-  const f = join(mount, ".git", "apad-record"), r = readSmallFile(f, 100); let seed = "text" in r ? r.text.trim() : "";
-  if (!/^[0-9a-f]{12}$/.test(seed)) { if (!make) return ""; writeFileSync(f, `${(seed = randomBytes(6).toString("hex"))}\n`); }
-  return createHash("sha256").update(`apad-record:${deviceId()}:${key(main)}:${seed}`).digest("hex").slice(0, 12);
+/** Whose copies in the notes are this checkout's own: the device, the checkout's place, and a number made once beside the record and one
+ *  in the notes folder's `.git`. So a second clone, a moved one, and a git folder of either made anew in the same place each write a
+ *  folder of their own, and no earlier copy is written over. "" = none yet. */
+export function writerOf(at: { main: string; common: string }, make = false): string {
+  const seeds: string[] = [];
+  for (const f of [join(at.common, "pipeline", "apad-record"), join(at.main, "agent", "private", ".git", "apad-record")]) {
+    let seed = own(f, 100)?.text.trim() ?? ""; if (!/^[0-9a-f]{12}$/.test(seed)) { if (!make) return ""; rmSync(f, { force: true }); writeFileSync(f, `${(seed = randomBytes(6).toString("hex"))}\n`, { flag: "wx" }); } seeds.push(seed);
+  }
+  return createHash("sha256").update(`apad-record:${deviceId()}:${key(at.main)}:${seeds.join(":")}`).digest("hex").slice(0, 12);
 }
 /** The runs that have not ended, with their last sign to 5 minutes: another device cannot see this one's sessions. */
 function openRuns(live: string, tasks: Set<string>, now: number): Record<string, string> {
   if (!itself(live)) return {}; const out: [string, number][] = [];
   for (const run of filesOf(live)) {
     if (!/^[0-9a-f]{12}$/.test(run)) continue; const at = join(live, run); let t: number; try { t = lstatSync(at).mtimeMs; } catch { continue; } if (now - t > KEEP) continue;
-    const r = readSmallFile(at, 16 * 1024); let j: any = null; if ("text" in r) try { j = JSON.parse(r.text); } catch {}
+    const r = own(at, 16 * 1024); let j: any = null; if (r) try { j = JSON.parse(r.text); } catch {}
     if (typeof j?.task !== "string" || !tasks.has(j.task) || j.left) continue; // `left`: it has ended, and its end is still to be written
     if (typeof j.agent !== "string" && !j.pid && now - t > FIRST_CALL) continue; // never made a call: perhaps it was refused
     out.push([run, Math.round(t / SIGN) * SIGN]);
@@ -67,16 +72,16 @@ function openRuns(live: string, tasks: Set<string>, now: number): Record<string,
  *  `holds`: does this text look as if it held a key? Such a line goes without its words. A file that another program holds open
  *  waits for the next time. Runs without a task stay here. Called with the notes folder's lock held. */
 export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now()): void {
-  if (!hasRecord(project)) return; const { main, common } = placeOf(project)!, from = join(common, "pipeline"), low = new Set<string>();
+  if (!hasRecord(project)) return; const at = placeOf(project)!, { main, common } = at, from = join(common, "pipeline"), low = new Set<string>();
   const names = filesOf(from).filter((n) => FILE.test(n) && !nameProblem(n)).sort().filter((n) => !low.has(n.toLowerCase()) && !!low.add(n.toLowerCase())); if (!names.length) return; // names every system can hold
   const mount = join(main, "agent", "private"); if (!itself(mount) || !itself(join(mount, ".git"))) return;
-  let id: string, to = mount; try { id = writerOf(main, mount, true); } catch { return; } // the notes themselves still sync
+  let id: string, to = mount; try { id = writerOf(at, true); } catch { return; } // the notes themselves still sync
   for (const d of ["work", "record", id]) { to = join(to, d); try { mkdirSync(to); } catch {} if (!itself(to)) return; }
   const tmp = join(mount, ".git", "apad-record.tmp"), put = (n: string, bytes: Uint8Array) => { try { writeFileSync(tmp, bytes); replaceFile(tmp, join(to, n)); } catch { try { rmSync(tmp, { force: true }); } catch {} } };
-  const there = (n: string) => { const r = readSmallFile(join(to, n), 2 * RECORD_MAX); return "bytes" in r ? Buffer.from(r.bytes) : null; };
+  const there = (n: string) => { const r = own(join(to, n), 2 * RECORD_MAX); return r && Buffer.from(r.bytes); };
   const open = openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now); // before the record: a run that ends meanwhile then has its end there
   for (const n of names) {
-    const r = readSmallFile(join(from, n), RECORD_MAX); if (!("bytes" in r)) continue;
+    const r = own(join(from, n), RECORD_MAX); if (!r) continue;
     const whole = Buffer.from(r.bytes.subarray(0, r.bytes.lastIndexOf(10) + 1)), was = there(n); if (!whole.length || was?.equals(whole)) continue;
     const fit = Buffer.from(whole.toString("latin1").split("\n").map((l) => (l && holds(Buffer.from(l, "latin1").toString("utf8")) ? bare(l, holds) : l)).filter((l, i, all) => l || i === all.length - 1).join("\n"), "latin1");
     if (!was?.equals(fit)) put(n, fit);
@@ -90,8 +95,8 @@ function bare(line: string, holds: (l: string) => boolean): string {
 
 /** The copies of other devices, and of other clones on this one, in the notes of `dir`'s main checkout; the newest first. Nothing there, as in a project without private notes: none. */
 export function copiesOf(dir: string): { id: string; at: string }[] {
-  const main = placeOf(dir)?.main; if (!main) return []; const mount = join(main, "agent", "private"), at = join(main, ...RECORD); if (!itself(at)) return [];
-  const mine = writerOf(main, mount), time = (p: string) => { try { return lstatSync(p).mtimeMs; } catch { return 0; } };
+  const place = placeOf(dir); if (!place) return []; const at = join(place.main, ...RECORD); if (!itself(at)) return [];
+  const mine = writerOf(place), time = (p: string) => { try { return lstatSync(p).mtimeMs; } catch { return 0; } };
   return filesOf(at).filter((n) => /^[0-9a-f]{12}$/.test(n) && n !== mine && itself(join(at, n))).map((id) => ({ id, at: join(at, id), t: time(join(at, id)) })).sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).map(({ id, at }) => ({ id, at }));
 }
 /** What a copy's open.json says: whose it is, and the last sign of each run that had not ended. */

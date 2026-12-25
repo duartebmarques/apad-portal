@@ -600,7 +600,7 @@ async function safetyMore() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -1185,7 +1185,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
-  if (p.startsWith("/api/notes/") && req.method === "POST") { const r = await notes.call(p.slice(11), await body(req)); return json(r.body, r.status); }
+  if (p.startsWith("/api/notes/") && req.method === "POST") { const told = notes.untold(), r = await notes.call(p.slice(11), await body(req)); if (told !== notes.untold()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend(), on: pagesOn() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;

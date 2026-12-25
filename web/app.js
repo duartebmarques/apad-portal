@@ -636,7 +636,7 @@
   const keepIn = (parts, login) => { const l = parts.filter((p) => p !== "gate"); return !l.length ? `Switch APAD to ${login}` : `Keep ${l.length > 1 || l[0] === "backup" ? "copies" : l[0] === "notes" ? "private notes" : "published pages"} in ${login}`; };
   /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too. `was` "" = the first
    *  account is not known (copies in several): those the chosen one has already go on as well, and only what is in another one stands still */
-  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
+  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects and the record of their tasks", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
   const leftIn = (was) => `What is in ${was ? esc(was) : "another account"} is then no longer updated.`;
   /** The choice as it is now, or null. `only`: the parts a page is about; a sign-in that waits is chosen for all of them */
   function accountChoice(only = HUB) {
@@ -732,7 +732,7 @@
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
   const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
-    ["notes", "Private notes", "Claude's working notes, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, the same on each computer where you turn this on.", "Claude's working notes of all your projects, the same on each computer where you turn this on."],
+    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran and how they ended), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran and how they ended), the same on each computer where you turn this on."],
     ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", " (Artifacts): a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page (Artifact) Claude publishes in an APAD session, earlier ones too."],
     ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
@@ -780,10 +780,11 @@
     return out.map((x) => (x.startsWith("<ul") ? x : `<p>${x}</p>`)).join(" ");
   }
   /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. `account`: the one the text named; null = it
-   *  named none, the same yes once more: the server takes it only for the account it was given for. */
-  async function safeAnswer(answer, parts, account = "", fail) {
+   *  named none, the same yes once more: the server takes it only for the account it was given for. `named`: its text said what the notes carry. */
+  async function safeAnswer(answer, parts, account = "", fail, named = false) {
     try {
       const r = await api("/api/safety", { method: "POST", body: JSON.stringify({ answer, parts, ...(account === null ? {} : { account }) }) }); setInfo({ ...info, safety: r.safety });
+      if (named && answer === "yes" && parts.includes("notes")) api("/api/notes/told", { method: "POST", body: "{}" }).catch(() => {}); // not kept: the line on the start page says it
       if (answer === "yes" && r.safety.sign === "none" && parts.some((p) => p !== "gate")) { if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); goGitHub(); }
       return true;
     } catch (e) {
@@ -806,17 +807,17 @@
         $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
       const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
       draw(); d.onclose = () => end(false); $("safe-no").onclick = () => end(false);
-      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, account, (why, other) => { was = other ? account : ""; draw(why); }); $("safe-yes").disabled = false; if (ok) end(true); };
+      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, account, (why, other) => { was = other ? account : ""; draw(why); }, true); $("safe-yes").disabled = false; if (ok) end(true); };
       d.showModal(); $("safe-yes").focus();
     });
   }
   let safeWhy = "", safeWas = ""; // why the last answer on the start page's card was not taken, or the account it named, which is another one now: said on the card, which is drawn again as things are now
-  async function safeCard(answer, parts, account) { safeWhy = safeWas = ""; return safeAnswer(answer, parts, account, (why, other) => { if (other && account) safeWas = account; else safeWhy = why; setInfo(info); }); }
+  async function safeCard(answer, parts, account, named) { safeWhy = safeWas = ""; return safeAnswer(answer, parts, account, (why, other) => { if (other && account) safeWas = account; else safeWhy = why; setInfo(info); }, named); }
   const safeNote = (html) => `<span class="safe-n">${html}</span>`;
   /** the question on the start page: topnote's arguments */
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
-    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
+    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
       { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
   /** what the start page says of the last yes: topnote's arguments, or null */
@@ -1983,6 +1984,9 @@
       topnote(...safeQuestion(safeAsk()));
     } else if (safeResult()) { // D138: how the yes went, the first that is so
       const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
+    } else if (info.notesRecord || recordLine) { // D101, once: who said yes before the notes carried the record
+      topnote("<span id=\"record-line\">Private notes now also carry the record of your projects' tasks: their titles, which steps ran and how they ended. To stop that for one project or for all: <b>APAD menu → Private notes</b>.</span>",
+        [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
     } else if (info.githubWaits && heldBack()) { // after "Not now": the question went away, what it was about did not
@@ -1990,6 +1994,14 @@
     } else topnote("");
     noticeDot();
   }
+  /** The line about the record is on the screen: that is told to APAD, which copies no record before. It stays on this page until it is answered. */
+  let recordLine = false, recordTells = false;
+  async function recordShown() {
+    const e = $("record-line"); if (!e || recordTells || !info.notesRecord || document.visibilityState !== "visible") return; const r = e.getBoundingClientRect();
+    if (!r.width || !$("topnote").contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) return; // under a dialog, or a phone's list of projects
+    recordTells = recordLine = true; try { await api("/api/notes/told", { method: "POST", body: "{}" }); info.notesRecord = false; } catch {} recordTells = false; // not kept: told again with the next change
+  }
+  for (const on of ["visibilitychange", "close", "transitionend", "click"]) document.addEventListener(on, () => { if ($("record-line")) requestAnimationFrame(recordShown); }, true);
   /** Another account, a part switched on or off, or an answer: what is open and speaks of it is drawn again */
   let choiceWas = "null|null";
   function choiceMoved() {
@@ -3181,7 +3193,7 @@
   // `seen` is a day without a time: read as this place's day, not as midnight in London
   const nDay = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || ""); if (!m) return "unknown"; const d = new Date(+m[1], m[2] - 1, +m[3]), n = new Date();
     return d.toDateString() === n.toDateString() ? "today" : d.toLocaleDateString(undefined, d.getFullYear() === n.getFullYear() ? { month: "short", day: "numeric" } : { dateStyle: "medium" }); };
-  const N_LEAD = "Private notes are each project's working notes: they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
+  const N_LEAD = "Private notes are each project's working notes and the record of its tasks: they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
   const N_EVERY = [[5, "every 5 minutes"], [15, "every 15 minutes"], [60, "every hour"], [0, "never"]];
 
   // nav: the menu was opened on another page, only its line is needed (while off, the server then looks at nothing)
@@ -3371,7 +3383,7 @@
   function nProject(p) {
     const k = p.project, open = nUi.open === k, out = p.group === "out", l = nEl("li", "");
     const when = p.sent ? `sent ${artWhen(p.sent)}` : p.received ? `received ${artWhen(p.received)}` : "";
-    const meta = nMeta(nCount(p.notes, "note"), p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
+    const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : nCount(p.notes, "note"), p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
     if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
     const chev = nEl("span", "notes-chev", open ? "▾" : "▸"); chev.setAttribute("aria-hidden", "true");
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
@@ -3393,7 +3405,7 @@
     return nFold("list", `Projects (${all.length})`, "adv", nUi.list, (open) => { nUi.list = open; }, find, ...group(stopped ? "Stopped for now" : "Syncing", of(hit, "in")), ...group("Not syncing", of(hit, "out")), hit.length ? null : nEl("p", "dim", "No project has that in its name."));
   }
   function nMain() {
-    return [nEl("p", "m-lead", "Each project's working notes, the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
+    return [nEl("p", "m-lead", "Each project's working notes and the record of its tasks, the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}? The notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");

@@ -8,14 +8,14 @@ The Work page is easier to skim, it shows the steps of all your devices, and it 
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
 
 ### Changed
-- **Private notes also carry the record of steps** of each project (which step ran when, and its result in one line), so projects without a note of yours can appear in the list there. You can stop any project as before.
+- **Private notes also carry the record of steps** of each project (which step ran when, and its result in one line), so projects without a note of yours can appear in the list there. If private notes were on already, the start page tells you once, and nothing of the record is copied before that. You can stop any project, or all, as before.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 
 ### Fixed
 - **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
 
 ### After updating
-Nothing to do.
+If you use private notes on several devices, update APAD on each of them.
 
 ## APAD 1.2.0 (2026-12-25)
 See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.

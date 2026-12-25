@@ -308,6 +308,7 @@ async function notesTour(p: Page) {
     ["on-open", "a syncing project opened: when it was sent and received, Stop syncing", at(STATES.on, ["list", "row:/sample/apad"])],
     ["out-open", "a stopped project opened: Sync again", at(STATES.on, ["list", "row:/sample/notes-app"])],
     ["empty", "on, no project has notes yet", at(STATES.empty)],
+    ["record", "a project without a note of its own: the record of its tasks goes, the list opened", at(STATES.record, ["list"])],
     ["waiting", "a change waits to be sent, the list opened", at(STATES.waiting, ["list"])],
     ["account", "signed in to GitHub as another account: nothing is sent; the way back to the first one, or turning on for it, as on the start page's card", at(STATES.account)],
     ["account-clash", "turning on for the other account, where another device has this computer's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, state: { ...STATES.account, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
@@ -580,6 +581,8 @@ async function fullTour() {
   rmSync(join(tmp, "state1", "remote-control-notice-seen"), { force: true }); await p.ev(`location.reload(); 0`);
   await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
   await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
+  await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
+  await shoot(p, "home-notes-record", "the one-time line after the update for who had private notes on: they carry the record of tasks now, and how to stop it (D101)", async (q) => { await q.ev(`window.apad.withInfo({notesRecord:true}); 0`); await q.waitFor(`!!document.getElementById('record-line')?.checkVisibility()`, 5000); });
   await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
   { // D138: one yes for all that keeps the user's work safe: the card, the result's lines, the page and a later yes (staged)
     const part = (on: boolean, more: object = {}) => ({ on, answered: on, ...more }), view = (o: object = {}) => J({ ask: ["gate", "backup", "pages", "notes"], parts: { gate: part(false, { some: true }), backup: part(false), pages: part(false), notes: part(false) }, login: "ann", sign: "ok", result: null, ...o });
