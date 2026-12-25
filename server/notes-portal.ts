@@ -15,7 +15,7 @@ import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
 import { lookAt } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
-import { clashWords, deviceId, freeName, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
+import { clashWords, deviceId, freeName, nameIssue, readDevices, shownName, suggestName, thisSystem, type Device } from "./notes-devices";
 import { SAFE_WHY, type May } from "./safety";
 import { limit, testSwitch } from "./testswitch";
 
@@ -83,7 +83,7 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (!f) return null;
   // the id: the folder's own, also after its address changed; else that of the project registered with this address (it had another one once); else the address's
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
-  if (!f.has && !f.attached && !(id && id in m.others)) return null;
+  if (!f.has && !f.attached && !(f.record && f.address) && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
   if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a Claude session in this project can say what they are");
@@ -170,6 +170,10 @@ export class NotesPortal {
   // ---------------- the state ----------------
   private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this computer (${n})` : "this computer"; }
   private me = (): Device | undefined => this.main.devices.find((d) => d.id === deviceId());
+  /** A device by its id, as the Work page names it; "" = not in the list. */
+  called(id: string): string {
+    if (id === deviceId()) return "this computer"; const l = this.main.devices.length ? this.main.devices : readDevices(join(this.o.store, "main")), d = l.find((x) => x.id === id) ?? l.find((x) => x.was.includes(id)); return d ? shownName(l, d) : "";
+  }
   /** A name for this machine that no other device has. */
   private suggest() { return freeName(this.main.devices, deviceId(), suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host])); }
   private judged(p: Listed) { return judge(p, this.facts[p.path], this.s, this.main); }

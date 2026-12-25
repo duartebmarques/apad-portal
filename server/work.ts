@@ -5,16 +5,17 @@
 // page shows it as text, never as HTML. How far each task is comes from the record of its stages (server/workrecord.ts); a task
 // without one says "not recorded", never "passed".
 import { lstatSync, readdirSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
 import { readSmallFile, run } from "./os";
 import { key, plainText, real, samePath } from "./paths";
-import { commonDir, findGitDir, mainBranch } from "./projects";
+import { commonDir, copiesOf, findGitDir, itself, parseOpen } from "./place";
+import { mainBranch } from "./projects";
 import { holdsKey, maskShown, redact } from "./redact";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
-import { ASKS, breath, current, FIXES, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Live, type Rec, type Station, type Visit } from "./workrecord";
+import { ASKS, breath, current, FIXES, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
 
 export interface Card {
   kind: "task" | "session" | "idea" | "commit";
@@ -61,9 +62,9 @@ export interface Path {
   id: string; title: string; text: string; state: Card["state"]; more: string | null; session: string | null; /** as of a card */ sum?: string;
   part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string; session: string | null; sum?: string; below?: Need[]; belowCount?: number }[];
   /** the smaller tasks that wait for the user, however deep: the first NEEDS_MAX, and how many there are */ below: Need[]; belowCount: number;
-  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one, `session`: the open one it runs in */ quiet?: true; sign?: number; session?: string | null }[];
+  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one, `session`: the open one it runs in */ quiet?: true; sign?: number; session?: string | null; /** a step without an end that another device (or another copy of the project on this one) works or worked on: which */ on?: string }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
-  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** `since` is only the time of its file */ byFile?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
+  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** `since` is only the time of its file */ byFile?: true; /** as of a visit */ on?: string; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
   due: Station[] | null;
   tries: number; notes: Board["notes"];
@@ -151,27 +152,32 @@ interface Git { commits: { id: string; at: number; title: string }[]; removed: {
 interface Landed { files: string[] | null; on: string; looked: Git }
 /** `sum`: the first 12 digits of the SHA-256 of its bytes; `time`: when it was changed */
 type Read<T> = { mark: string; got: T | null; why: string; sum?: string; time?: number };
+/** Another device's copies of this project's records (server/place.ts): its folder, the device, and the runs it said were open. */
+interface Copy { id: string; at: string; device: string; runs: Map<string, number> }
+/** The record of a task. `far`: the runs that only copies name, and the ids of these; `why` can stand beside `got`: a copy that could not be read. */
+type ReadRec = Read<Rec> & { far?: Map<string, string[]> };
 /** What is known of a project, its texts hidden already by the secrets of `values`. */
-interface Kept { values: string; saved: string[]; hide: Mask; landed: Map<string, Landed>; files: Map<string, Read<unknown>>; records: Map<string, Read<Rec>>; /** the runs that have not ended */ live: Map<string, { mark: string; got: Live | null }>; /** time and size of every file looked at last */ marks: Map<string, string>; names: Map<string, string>; git: { sign: string; at: number; answer: Promise<Git> } | null }
+interface Kept { values: string; saved: string[]; hide: Mask; landed: Map<string, Landed>; files: Map<string, Read<unknown>>; records: Map<string, ReadRec>; /** what the copies say is open */ opens: Map<string, { mark: string; got: ReturnType<typeof parseOpen> }>; /** the runs that have not ended */ live: Map<string, { mark: string; got: Live | null }>; /** time and size of every file looked at last */ marks: Map<string, string>; names: Map<string, string>; git: { sign: string; at: number; answer: Promise<Git> } | null }
 const NO_GIT: Git = { commits: [], removed: [], seen: new Map(), failed: false }, HEX = /^[0-9a-f]{40,64}$/;
 
 export class Work {
   private kept = new Map<string, Kept>();
-  constructor(private secrets: () => string[]) {}
+  /** `device`: a device of the private notes by its id, in words, "" = not known. */
+  constructor(private secrets: () => string[], private device: (id: string) => string = () => "") {}
 
   /** All that is known of the tasks of a listed project (`dir`: its real path). */
   private async gather(dir: string, who: Who): Promise<Known> {
     const secrets = this.secrets(), values = secrets.join("\0"); let kept = this.kept.get(key(dir));
-    if (kept?.values !== values) this.kept.set(key(dir), kept = { values, saved: savedForms(secrets), hide: hider(savedForms(secrets)), landed: new Map(), files: new Map(), records: new Map(), live: new Map(), marks: new Map(), names: new Map(), git: null });
+    if (kept?.values !== values) this.kept.set(key(dir), kept = { values, saved: savedForms(secrets), hide: hider(savedForms(secrets)), landed: new Map(), files: new Map(), records: new Map(), opens: new Map(), live: new Map(), marks: new Map(), names: new Map(), git: null });
     const { hide, saved, names: shownNames } = kept, notes: Board["notes"] = [], live = new Set<string>(), runs = new Set<string>(), pause = breath(), now = Date.now(), tasks: Item[] = [], all = kept;
     const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, dir, rel, parse); };
     const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide, saved)); return s; };
     const git = await this.git(kept, dir); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
-    const pipe = recordsOf(dir); if (pipe.note) notes.push({ title: null, text: pipe.note });
+    const pipe = recordsOf(dir, (at) => { live.add(OPEN + at); return this.open(all, at); }); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
     const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null, from?: Read<unknown>) => {
-      const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe.at, name, now, pause) : null, rec = r?.got ?? null;
-      const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now) : [], heads = rec?.heads ?? [];
-      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r && !rec ? r.why : "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), sum: from?.sum, fileAt: from?.time && from.time <= now + 60e3 ? Math.round(from.time) : null, where: null!, now: null!, asks: null, below: [] };
+      const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe, name, now, pause) : null, rec = r?.got ?? null;
+      const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now, r!.far && ((run) => this.away(run, pipe.copies.filter((c) => r!.far!.get(run)?.includes(c.id)), hide))) : [], heads = rec?.heads ?? [];
+      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r?.why ?? "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), sum: from?.sum, fileAt: from?.time && from.time <= now + 60e3 ? Math.round(from.time) : null, where: null!, now: null!, asks: null, below: [] };
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
 
@@ -194,6 +200,7 @@ export class Work {
     const ideas = file(IDEAS, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
+    for (const n of kept.opens.keys()) if (!live.has(OPEN + dirname(n))) kept.opens.delete(n);
     for (const n of kept.records.keys()) if (!pipe.names.has(n)) kept.records.delete(n);
     for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
     return { hide, notes, tasks, strip: tellUp(tasks), git, known, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
@@ -236,7 +243,7 @@ export class Work {
     const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true) => { notes.push({ title: null, text, ...(left && { left }) }); };
     const asks = it.asks && (!step || it.asks.v.r.step === step.n) ? it.asks : null, where = step ? partOf(it, step.n, k.hide) : it.now, visits: Path["visits"] = [];
     const openOf = (x: Visit | null) => (x?.r.sid ? who.open.find((o) => o.id !== null && o.sid === x.r.sid)?.id ?? null : null);
-    for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }) }); }
+    for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }), ...(x.on && { on: x.on }) }); }
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.", true);
     if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`, true);
@@ -247,7 +254,7 @@ export class Work {
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null, on = v) => ({ station: on?.r.station ?? null, state, since });
     const due = it.rec?.due ?? null, next = nextOf(all, due);
     const byFile = !step && last === null && it.at === null && it.fileAt !== null;
-    const now = asks ? at("waiting", asks.at, asks.v) : where.state === "waiting" ? at("waiting", null) : where.state === "working" ? at("waiting", it.now.since) : where.state === "done" ? { ...at("done", last ?? it.at ?? (byFile ? it.fileAt : null)), ...(byFile && { byFile: true as const }) } : !v ? null : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const, ...(v.sign && { sign: v.sign }) }) } : v.result === null ? at("unknown", v.ended) : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
+    const now = asks ? at("waiting", asks.at, asks.v) : where.state === "waiting" ? at("waiting", null) : where.state === "working" ? at("waiting", it.now.since) : where.state === "done" ? { ...at("done", last ?? it.at ?? (byFile ? it.fileAt : null)), ...(byFile && { byFile: true as const }) } : !v ? null : v.result === "running" ? { ...at("running", v.at), ...(v.on && { on: v.on }), ...(v.quiet && { quiet: true as const, ...(v.sign && { sign: v.sign }) }) } : v.result === null ? { ...at("unknown", v.ended), ...(v.on && { on: v.on }) } : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, ...(it!.asks?.v.r.step === x.n ? { state: "waiting" as const, text: it!.asks.text, session: it!.asks.session.id } : { state: p.state, text: p.text, session: null }), ...(it!.sum && { sum: it!.sum }) }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => { const { group: _, ...s } = shownAs(x); return { ...brief(x), ...s, ...(x.sum && { sum: x.sum }) }; })];
@@ -298,16 +305,35 @@ export class Work {
     return now;
   }
 
-  /** The record of the task `name`, taken apart; null = there is none. */
-  private async record(kept: Kept, base: string, name: string, now: number, pause: () => Promise<void> | void): Promise<Read<Rec> | null> {
-    const at = join(base, `t-${name}.jsonl`); let st; try { st = lstatSync(at); } catch { return null; }
-    const mark = markOf(st), was = kept.records.get(name); kept.marks.set(RECORD + name, mark); if (was?.mark === mark && now < (was.got?.next ?? Infinity)) return was;
-    const no = (why: string): Read<Rec> => ({ mark, got: null, why }), read = async (): Promise<Read<Rec>> => {
-      if (st.isSymbolicLink()) return no(POINTER);
-      const r = readSmallFile(at, RECORD_MAX, st); if ("not" in r) return no(r.not === "big" ? "is too large to show." : "could not be read.");
-      const got = await parseRecord(r.text, name, now, pause); return got ? { mark, got, why: "" } : no("could not be read.");
+  /** What a copy's open.json says; read again only when it changed. */
+  private open(kept: Kept, dir: string): ReturnType<typeof parseOpen> {
+    const at = join(dir, "open.json"); let st; try { st = lstatSync(at); } catch { return parseOpen(""); }
+    const mark = markOf(st), was = kept.opens.get(at); kept.marks.set(OPEN + dir, mark); if (was?.mark === mark) return was.got;
+    const r = st.isFile() ? readSmallFile(at, 64 * 1024, st) : null, got = parseOpen(r && "text" in r ? r.text : ""); if (settled(st)) kept.opens.set(at, { mark, got }); else kept.opens.delete(at);
+    return got;
+  }
+  /** Where a run goes on that only copies name, and its newest sign there. */
+  private away(run: string, copies: Copy[], hide: Mask): Away | null {
+    if (!copies.length) return null; const of = copies.map((c) => ({ c, sign: c.runs.get(run) ?? null })).sort((a, b) => (b.sign ?? 0) - (a.sign ?? 0) || (a.c.id < b.c.id ? -1 : 1))[0];
+    return { on: (of.c.device && hide(this.device(of.c.device))) || "another device", sign: of.sign };
+  }
+
+  /** The record of the task `name`, this computer's and the copies of other devices as one; null = there is none. */
+  private async record(kept: Kept, pipe: Pipe, name: string, now: number, pause: () => Promise<void> | void): Promise<ReadRec | null> {
+    const files = [{ dir: pipe.at, copy: null as Copy | null }, ...pipe.copies.map((c) => ({ dir: c.at, copy: c }))].flatMap((f) => { if (!f.dir) return []; const at = join(f.dir, `t-${name}.jsonl`); try { return [{ ...f, at, st: lstatSync(at) }]; } catch { return []; } }); if (!files.length) return null;
+    const mark = files.map((f) => (f.copy ? `${f.copy.id}:` : "") + markOf(f.st)).join("|"), was = kept.records.get(name); kept.marks.set(RECORD + name, mark); if (was?.mark === mark && now < (was.got?.next ?? Infinity)) return was;
+    const read = async (): Promise<ReadRec> => {
+      const texts: { text: string; copy: Copy | null }[] = [], bad: string[] = [];
+      for (const { at, st, copy } of files) {
+        const r = st.isSymbolicLink() ? null : readSmallFile(at, RECORD_MAX, st), why = !r ? POINTER : "not" in r ? (r.not === "big" ? "is too large to show." : "could not be read.") : r.text.split("\n", LINES_MAX + 1).length > LINES_MAX ? "could not be read." : "";
+        if (why) bad.push(copy ? `on another device ${why}` : why); else texts.push({ text: (r as { text: string }).text, copy });
+      }
+      if (!texts.length) return { mark, got: null, why: bad[0] }; if (texts.length === 1 && !texts[0].copy) return { mark, got: await parseRecord(texts[0].text, name, now, pause), why: bad[0] ?? "" };
+      const all = await joinRecords(texts.map((t) => t.text), now, pause), far = new Map<string, string[]>(), mine = texts.findIndex((t) => !t.copy); // what this computer's own record names is judged here
+      for (const [i, { copy }] of texts.entries()) if (copy) for (const run of all.runs[i]) if (!all.runs[mine]?.has(run)) far.set(run, [...(far.get(run) ?? []), copy.id]);
+      return { mark, got: await parseRecord(all.text, name, now, pause), why: bad[0] ?? "", far };
     };
-    const got = await read(); if (settled(st)) kept.records.set(name, got); else kept.records.delete(name); // as in file()
+    const got = await read(); if (files.every((f) => settled(f.st))) kept.records.set(name, got); else kept.records.delete(name); // as in file()
     return got;
   }
 
@@ -355,7 +381,7 @@ function standNow(tasks: Item[], open: Open[]): void {
       : s && t?.s === "work" && (!own || where.state === "waiting") ? { state: "working", group: "progress", text: "Claude is at work on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
   }
 }
-const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
+const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", OPEN = "open:", COPIES_MAX = 20, PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
 /** When a look that began at `began` and ended now is due again: after `least` ms, and so that looking takes a twentieth of the time at
  *  most; within 5 minutes, also when the computer slept meanwhile. */
 const nextLook = (began: number, least: number) => { const now = performance.now(); return now + Math.min(Math.max(least, 20 * (now - began)), 300e3); };
@@ -419,16 +445,17 @@ function shownAs(it: Item): Where & { session: string | null; below?: Need[]; be
   const below = needsOf(it); return { state: "waiting", group, text: n === 1 ? cut(`1 smaller task waits for you: ${below[0].text}`) : `${n} smaller tasks wait for you.`, session: null, below, belowCount: n };
 }
 
-/** The folder of the records, in the git folder that all worktrees share, and the names of the tasks that have one, newest first.
+interface Pipe { at: string; live: string; copies: Copy[]; names: Set<string>; note: string; /** copies too many to show */ over: number }
+/** The folder of the records, in the git folder that all worktrees share, the copies of other devices' in the private notes, and the names of the tasks that have one, newest first.
  *  `live`: the folder of the runs that have not ended, "" = none; it is never listed, only asked for the runs of a record. */
-function recordsOf(dir: string): { at: string; live: string; names: Set<string>; note: string } {
-  const git = findGitDir(dir), common = git && real(commonDir(git)), at = common ? join(common, "pipeline") : "", none = { at, live: "", names: new Set<string>(), note: "" };
-  try { if (!common || !lstatSync(at)) return none; } catch { return none; }
-  const mine = (p: string) => { const r = real(p); return !!r && samePath(r, p); }; if (!mine(at)) return { ...none, note: "The record of this project's steps is only a pointer to a folder kept somewhere else, so it is not shown." };
-  try {
-    const seen = readdirSync(at).filter((n) => /^t-.+\.jsonl$/.test(n)).sort().slice(0, NAMES_MAX).map((n) => { let t = 0; try { t = lstatSync(join(at, n)).mtimeMs; } catch {} return { n: n.slice(2, -6), t }; }).sort((x, y) => y.t - x.t).slice(0, TASKS_MAX);
-    const live = join(at, "live"); return { at, live: mine(live) ? live : "", names: new Set(seen.map((x) => x.n)), note: "" };
-  } catch { return { ...none, note: "The record of this project's steps could not be read." }; }
+function recordsOf(dir: string, open: (at: string) => ReturnType<typeof parseOpen>): Pipe {
+  const git = findGitDir(dir), common = git && real(commonDir(git)), all = common ? copiesOf(dir) : [], copies = all.slice(0, COPIES_MAX).map((c) => ({ ...c, ...open(c.at) })), seen = new Map<string, number>();
+  const add = (d: string) => { for (const n of readdirSync(d).filter((n) => /^t-.+\.jsonl$/.test(n)).sort().slice(0, NAMES_MAX)) { let t = 0; try { t = lstatSync(join(d, n)).mtimeMs; } catch {} const name = n.slice(2, -6); seen.set(name, Math.max(t, seen.get(name) ?? 0)); } };
+  const pipe = (at: string, note = ""): Pipe => ({ at, live: at && itself(join(at, "live")) ? join(at, "live") : "", copies, names: new Set([...seen].sort((x, y) => y[1] - x[1]).slice(0, TASKS_MAX).map(([n]) => n)), note, over: all.length - copies.length });
+  for (const c of copies) try { add(c.at); } catch {} // being replaced: the next look has it
+  const at = common ? join(common, "pipeline") : ""; try { if (!at || !lstatSync(at)) return pipe(""); } catch { return pipe(""); }
+  if (!itself(at)) return pipe("", lstatSync(at).isSymbolicLink() ? "The record of this project's steps is only a pointer to a folder kept somewhere else, so it is not shown." : "The record of this project's steps could not be read.");
+  try { add(at); return pipe(at); } catch { return pipe("", "The record of this project's steps could not be read."); }
 }
 /** The file of the run `run` that has not ended; null = there is none. */
 function liveOf(kept: Kept, at: string, run: string): Live | null {

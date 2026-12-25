@@ -278,7 +278,7 @@ function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(ga
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
-const work = new Work(logSecrets);
+const work = new Work(logSecrets, (id) => notes.called(id));
 /** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
 function workWho(path: string): Who {
   const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;

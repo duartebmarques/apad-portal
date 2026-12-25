@@ -1603,7 +1603,7 @@
   const orbitFor = (t) => Number.isFinite(t) ? apadOrbit.spent(Math.max(0, now() - t) / 60e3) : "";
   /** where the task is and who has it. What the server says stands for itself where the record does not say it better */
   function taskWhere(one) {
-    const n = one.now, st = n && Object.hasOwn(STATION, n.station) ? STATION[n.station] : null, text = String(one.text || ""), visits = Array.isArray(one.visits) ? one.visits : [], whole = (t) => wEl("span", "work-at", t), rounds = one.tries > 1 ? whole(`${TRY[one.tries] || `${one.tries}th`} round`) : "", since = n && orbitFor(n.since) && whole(`for ${orbitFor(n.since)}`);
+    const n = one.now, st = n && Object.hasOwn(STATION, n.station) ? STATION[n.station] : null, text = String(one.text || ""), visits = Array.isArray(one.visits) ? one.visits : [], whole = (t) => wEl("span", "work-at", t), rounds = one.tries > 1 ? whole(`${TRY[one.tries] || `${one.tries}th`} round`) : "", since = n && orbitFor(n.since) && whole(`for ${orbitFor(n.since)}`), there = n && n.on && whole(`on ${n.on}`); // another device works on it
     const rest = text.replace(/\.$/, ""), dots = (...l) => l.filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])), who = (list) => [...new Set(list)].flatMap((r, i) => { const e = wEl("b", "work-role", r); e.style.color = apadOrbit.HUE[r] || ""; return i ? [" and ", e] : [e]; });
     if (one.state === "waiting") return dots(wEl("b", "now", "Waits for you"), rest, since);
     if (one.state === "working") return dots(wEl("b", "now", rest), since);
@@ -1616,7 +1616,7 @@
     if (n.state === "stopped") return dots(wEl("b", "now", `Stopped${Number.isFinite(n.since) ? ` ${workMoment(n.since)}` : ""} during ${st[3]}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
     if (fix) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), since, rounds);
-    return dots(wEl("b", "now", st[2]), wEl("span", "", ...at), since, rounds);
+    return dots(wEl("b", "now", st[2]), wEl("span", "", ...at), there, since, rounds);
   }
   /** the steps without a sign beside one that works: the head names each of them in a line of its own */
   const taskSilent = (one) => (one.now && one.now.state === "running" && !one.now.quiet && one.state !== "off" && Array.isArray(one.visits) ? one.visits.filter((v) => v && v.result === "running" && v.quiet && Object.hasOwn(STATION, v.station) && STATION[v.station][1]) : []);
@@ -1638,7 +1638,7 @@
     }
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more ? `What it is for: ${one.more}` : ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.key, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
-    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", quiet = taskSilent(one).length > 0 || (!asks && !!one.now && !!one.now.quiet && one.state !== "off"), unsure = quiet || (!asks && !!one.now && one.now.state === "unknown" && one.state !== "off");
+    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", quiet = taskSilent(one).length > 0 || (!asks && !!one.now && !!one.now.quiet && one.state !== "off"), unsure = quiet || (!asks && !!one.now && one.now.state === "unknown" && !one.now.on && one.state !== "off"); // how a step on another device ended no session here can say
     E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : quiet ? "Open a session" : "Ask Claude how it ended"; const main = taskSession(one) ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
     const need = Array.isArray(one.below) ? one.below : [], [said, press] = E.small.children; for (const b of [E.session, E.answer, E.goon]) b.classList.toggle("primary", asks || !need.length); /* what waits for the user is the one green button */ if (!need.length && press === document.activeElement) $("work-back").focus({ preventScroll: true }); E.small.hidden = !need.length;
     if (need.length) { // its smaller tasks that wait
@@ -1726,7 +1726,7 @@
     if (one.now && one.now.next === k) return "This comes next."; if (!by) return "This task has not been here.";
     return Array.isArray(one.due) && !one.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k) ? "Skipped: this change does not need it." : "Passed by: no stop recorded here.";
   }
-  const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : RESULT[x.result] || "result not recorded");
+  const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `how it ended is not known here (${x.on})`) : RESULT[x.result] || "result not recorded");
   function taskSteps() {
     const v = work && work.view; if (!v || !v.map || !v.el.fold.open) return;
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";

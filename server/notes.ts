@@ -24,6 +24,7 @@ import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
+import { COPY, hasRecord, layRecord, writerOf } from "./place";
 import { alive, renameRetry, writeAtomic } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
@@ -298,7 +299,7 @@ export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devi
 export interface Facts {
   own: boolean; /** its git origin, as `address` and the id made from it */ address: string; id: string;
   /** the folder is there, a real one */ folder: boolean; attached: string; /** the repository the folder is set to */ repo: string; off: boolean; /** a repository APAD did not make */ foreign: boolean; /** `agent/private` is a link or a file */ link: boolean; tracked: boolean; /** the project's own rules undo APAD's ignore line */ taken: boolean; here: string;
-  has: boolean; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
+  has: boolean; /** its stages are recorded: there is something to send without a note */ record?: true; notes: number; bytes: number; left: Left[]; /** changes when a file here does */ sig: string;
 }
 const ALL = "*"; // the ignore file a first note comes with: everything, until the folder is set up
 export const walkSig = (M: string): { sig: string; has: boolean } => {
@@ -314,7 +315,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(guardOf(c, P).top || g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
-  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "" };
+  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "", ...(own && hasRecord(P) && { record: true as const }) };
   if (!folder) { f.link = notAFolder(P); f.has = f.link && isThere(M); return f; }
   const repo = existsSync(join(M, ".git")) && !begun(M), m = repo ? inMount(c) : null;
   if (m) {
@@ -533,7 +534,7 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     const before = sc.findings.length;
     let bytes: Buffer; try { bytes = readFileSync(p); bytes.toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
     if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
-    out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel)) { out.notes++; out.bytes += st.size; }
+    out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel) && !COPY.test(rel)) { out.notes++; out.bytes += st.size; }
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
     const o = off.get(f)!; let l = out.left.find((x) => x.kind === o.kind && x.path === o.path); if (!l) out.left.push(l = { path: o.path, why: o.kind === "link" ? "a link" : LISTED_WHY, kind: o.kind });
@@ -741,10 +742,11 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
   });
 }
 /** `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
- *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string } = {}): Promise<Result> {
+ *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. */
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
+    if (!c.mount) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }); } o.laid?.();
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "", at: Refs | undefined;
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };
@@ -796,7 +798,8 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     { // every note gone (a cleanup of the project's folder): they come back, no deletion is sent. Notes that only moved
       // (their content is still here under other names) and one note deleted by itself are the user's own change
       had = listed ? [...listed.index!].map(([path, e]) => ({ path, blob: e.id })) : headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : []; const gone = new Set(pl.gone);
-      const notes = had.filter((h) => isNote(h.path) && !pl.listed.has(h.path)), all = notes.length > 0 && notes.every((h) => gone.has(h.path));
+      const own = writerOf(real(projectDir(c)) ?? "", M), mine = had.filter((h) => isNote(h.path) && !pl.listed.has(h.path) && COPY.exec(h.path)?.[1] !== own), written = mine.filter((h) => !COPY.test(h.path)); // this device's copies of the record were laid here a moment ago
+      const notes = written.length ? written : mine, all = notes.length > 0 && notes.every((h) => gone.has(h.path));
       if (all && (notes.length > 1 || gone.has(".gitignore"))) {
         const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
         if (notes.some((h) => !here.has(h.blob))) {

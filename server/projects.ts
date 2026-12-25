@@ -4,12 +4,13 @@
 import { limit as maxTime } from "./testswitch";
 import { badPathReason, inside, key, real, samePath } from "./paths";
 import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
+import { findGitDir } from "./place";
 import { run } from "./os";
 import { lastRun } from "./projectgate";
 
@@ -193,19 +194,6 @@ export function transcriptDirName(p: string) { return p.replace(/[^a-zA-Z0-9]/g,
 export function transcriptPath(cfg: Config, projectDir: string, claudeSessionId: string) {
   return join(claudeDir(cfg), "projects", transcriptDirName(projectDir), `${claudeSessionId}.jsonl`);
 }
-
-export function findGitDir(p: string): string | null {
-  const g = join(p, ".git");
-  try {
-    const st = statSync(g);
-    if (st.isDirectory()) return g;
-    const m = readFileSync(g, "utf8").match(/^gitdir:\s*(.+)$/m); // worktree / submodule
-    return m ? resolve(dirname(g), m[1].trim()) : null;
-  } catch { return null; }
-}
-
-/** The git folder a worktree shares with its repository (`gitDir` itself elsewhere): its settings and branches are there. */
-export const commonDir = (gitDir: string) => (basename(dirname(gitDir)) === "worktrees" ? dirname(dirname(gitDir)) : gitDir);
 
 /** The working directory recorded in the transcript (first `"cwd":"…"` within the first 64 KiB). */
 function transcriptCwd(f: string, size: number): string | null {

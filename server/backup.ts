@@ -17,7 +17,7 @@ import { checkEnv, reachOf } from "./gitcheck";
 import { api, getRepo, LOGIN, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
-import { findGitDir } from "./projects";
+import { findGitDir } from "./place";
 import { key } from "./paths";
 import { holdsKey, KEY_FILES, maskUrls, redact } from "./redact";
 import { killTreeAsync, run } from "./os";

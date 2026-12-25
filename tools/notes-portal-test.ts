@@ -1,9 +1,10 @@
-// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends|starts] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
+// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends|record|starts] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
 // systems, headless, no network: two servers of this checkout, each with a machine id, settings, projects folder and
 // personal folder of its own ("Desk", "Pocket"), against the stand-in GitHub (tools/github-standin.ts) and local bare
 // repositories. Shown here: with private notes on every project syncs without a call, and nothing of one after its stop,
 // whichever APAD of the computer it was given in; a changed address goes on, another account stops; the project's own git never sees the notes; the
-// token's places; the timer's decisions with given times; a round at work never holds the server up and can be ended.
+// token's places; the timer's decisions with given times; a round at work never holds the server up and can be ended;
+// the record of the stages (D139 g) on both devices.
 // Waits end on events (D128). Invented names only. The parts are phases of their own in the selftest; none = all, one after
 // the other. Each has its own servers, folders and stand-in, and every part but the first and `starts` begins with
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
@@ -20,7 +21,7 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
 
-const PARTS = ["answers", "stops", "itself", "work", "ends", "starts"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["answers", "stops", "itself", "work", "ends", "record", "starts"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
@@ -323,6 +324,34 @@ try {
     }
     await q.stop();
   }
+  }
+  // ---- the record of the stages goes with the notes (D139 g) ----
+  if (PART === "record") {
+    const T = (ago: number) => `${new Date(Date.now() - ago * 60e3).toISOString().slice(0, 19)}Z`, pipe = (p: string, ...rel: string[]) => join(p, ".git", "pipeline", ...rel), id = (n: number) => String(n).padStart(12, "0"), ev = (e: string, ago: number, n: number, role: string, more: object = {}) => `${J({ v: 1, t: T(ago), e, run: id(n), task: "steps", stage: role === "backend" ? "build" : role, role, ...more })}\n`;
+    const record = (p: string, text: string, open: number[] = []) => { mkdirSync(pipe(p, "live"), { recursive: true }); writeFileSync(pipe(p, "t-steps.jsonl"), text); for (const n of open) writeFileSync(pipe(p, "live", id(n)), J({ run: id(n), task: "steps", agent: "a" })); }, laid = (p: string) => { try { return readdirSync(join(notesOf(p), "work", "record")).sort(); } catch { return []; } };
+    const ask = async (d: typeof desk, p: string, task = "") => (await (await fetch(`${d.s.base}/api/work?path=${encodeURIComponent(p)}${task && `&task=${task}`}`, { headers: { authorization: `Bearer ${d.s.token}` } })).json()) as any, cards = async (d: typeof desk, p: string) => { const w = (await ask(d, p)).work; return [...w.planned, ...w.progress, ...w.done].filter((c: any) => c.kind === "task"); };
+    const quiet = project(desk.root, "no-notes", null), first = ev("start", 200, 1, "architect") + ev("end", 180, 1, "architect", { result: "pass" }) + ev("start", 100, 3, "reviewer") + ev("end", 90, 3, "reviewer", { result: "fail", why: "it breaks" });
+    record(web, first); record(quiet, first); await desk.start(); await desk.call(""); const off = [laid(web), laid(quiet)];
+    await desk.stop(); await ready(); const none = laid(quiet), named = row(await desk.call(""), "no-notes");
+    check("private notes off, or no address: no copy of the record is laid, and a project without notes is not listed for its record", off.every((x) => !x.length) && !none.length && !existsSync(join(quiet, "agent")) && !named, J([off, none, named]));
+    const second = ev("start", 170, 2, "backend") + ev("end", 120, 2, "backend", { result: "pass" }) + ev("start", 80, 4, "backend") + ev("end", 60, 4, "backend", { result: "pass", why: "it holds" }); record(web2, second); await synced(pocket); await synced(desk); await synced(pocket);
+    const [a, b] = [(await ask(desk, web, "steps")).task, (await ask(pocket, web2, "steps")).task], [ca, cb] = [await cards(desk, web), await cards(pocket, web2)];
+    check("two devices record steps of one task: after a sync the path and the card are the same on both", a?.visits.length === 4 && a.visits.map((v: any) => `${v.station}:${v.result}`).join(" ") === "design:pass backend:pass review:fail backend:pass" && a.tries === 2 && J(a) === J(b) && ca.length === 1 && J(ca) === J(cb), J([a, b, ca, cb]));
+    const st = await desk.call(""); check("the copies are no notes: the page counts only what somebody wrote, and the project's own git sees nothing", row(st, "website")?.notes === 2 && row(st, "website").left.length === 0 && G(web, "status", "--porcelain").out === "", show(st));
+    writeFileSync(pipe(web, "t-steps.jsonl"), first + ev("start", 1, 5, "qa") + '{"v":1,"t":"20'); writeFileSync(pipe(web, "live", id(5)), J({ run: id(5), task: "steps", agent: "a" })); const w1 = G(notesOf(web), "log", "-1", "--format=%an").out; await synced(desk); await synced(pocket);
+    const mine = laid(web).find((w) => read(join(notesOf(web), "work", "record", w, "open.json")).includes(D.deviceId(desk.machine)))!, sent = there("ann--website", `work/record/${mine}/t-steps.jsonl`), run = (await ask(pocket, web2, "steps")).task;
+    check("a last line that is still being written is not sent; a step that runs here is told there as running on this device, by its name", sent.split("\n").length === 5 && sent.endsWith("}") && run?.state === "running" && run.text === "Being tried out (QA, on Desk)." && run.now.on === "Desk" && run.session === null, `${w1} ${J([mine, sent, run])}`);
+    // a project with a record and nothing else
+    const only = project(desk.root, "only-steps", "https://github.com/ann/only-steps.git"), only2 = project(pocket.root, "only-steps", "https://github.com/ann/only-steps.git"); record(only, first); const o1 = await synced(desk); await synced(pocket); const o2 = (await ask(pocket, only2, "steps")).task;
+    check("a project with a record and no notes folder: the folder is set up, kept out of the project's git, and the other device shows the steps", row(o1, "only-steps")?.state === "synced" && G(only, "status", "--porcelain").out === "" && o2?.visits.length === 2, `${show(o1)} ${J(o2)}`);
+    { // all notes gone: the copies laid a moment ago are no reason to send a deletion
+      const M = notesOf(web), o = laid(web); for (const f of readdirSync(M)) if (f !== ".git") rmSync(join(M, f), { recursive: true, force: true }); await synced(desk);
+      const back = read(join(M, "next.md")) === "first\n" && read(join(M, "from-pocket.md")) === "p\n" && J(laid(web)) === J(o) && there("ann--website", "next.md") === "first"; record(only2, second); await synced(pocket); const N2 = notesOf(only2), o4 = laid(only2); for (const f of readdirSync(N2)) if (f !== ".git") rmSync(join(N2, f), { recursive: true, force: true }); await synced(pocket);
+      check("all notes gone from the folder: they come back and no deletion is sent, though this device's copies were laid again; so do another device's copies in a folder without a note", back && o.length === 2 && o4.length === 2 && J(laid(only2)) === J(o4) && o4.every((w) => !!there("ann--only-steps", `work/record/${w}/t-steps.jsonl`)), J([back, o, laid(web), o4, laid(only2)])); }
+    // stopped, and off
+    await answer(desk, { project: only }, false); const s0 = read(join(notesOf(only), "work", "record", laid(only)[0], "t-steps.jsonl")); record(only, first + second); const draft = project(desk.root, "draft", "https://github.com/ann/draft.git"); record(draft, first); await answer(desk, { project: draft }, false); await synced(desk);
+    const s1 = read(join(notesOf(only), "work", "record", laid(only)[0], "t-steps.jsonl")); await desk.call("on", { on: false }); record(web, first + second); const w0 = read(join(notesOf(web), "work", "record", mine, "t-steps.jsonl")); await desk.stop(); await desk.start(); await desk.call("sync", {}); await desk.call("");
+    check("a stopped project, one stopped before it was set up, and private notes switched off: nothing is written", s1 === s0 && s0 !== "" && !laid(draft).length && !branches().some((x) => x.includes("draft")) && read(join(notesOf(web), "work", "record", mine, "t-steps.jsonl")) === w0 && w0 !== first + second, J([s0 === s1, laid(draft), branches()]));
   }
   // ---- how many git programs a round starts (each start is slow on Windows): a number, never a time ----
   if (PART === "starts") {

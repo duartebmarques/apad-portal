@@ -1,0 +1,102 @@
+// D139 (g): where the record of a project's stages lies: in the main checkout's git folder, as the playbook's bin/record writes
+// it, and as copies in the main checkout's private notes, `agent/private/work/record/<writer>/`, one folder for each device and
+// copy of the project. The copies are how the record reaches the user's other devices: a sync of the notes (server/notes.ts) lays
+// this one's there first, the Work page (server/work.ts) reads all of them. Each folder has one writer, so no copy is ever changed
+// on two devices. Nothing is written or read through a link. Reads files only, starts no git.
+import { createHash, randomBytes } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { deviceId } from "./notes-devices";
+import { readSmallFile, replaceFile } from "./os";
+import { key, nameProblem, real, samePath } from "./paths";
+import { RECORD_MAX } from "./workrecord";
+
+/** The git folder of a checkout: `.git` itself, or where a worktree's or submodule's `.git` file leads; null = none. */
+export function findGitDir(p: string): string | null {
+  const g = join(p, ".git");
+  try {
+    const st = statSync(g);
+    if (st.isDirectory()) return g;
+    const m = readFileSync(g, "utf8").match(/^gitdir:\s*(.+)$/m); // worktree / submodule
+    return m ? resolve(dirname(g), m[1].trim()) : null;
+  } catch { return null; }
+}
+/** The git folder a worktree shares with its repository (`gitDir` itself elsewhere): its settings and branches are there. */
+export const commonDir = (gitDir: string) => (basename(dirname(gitDir)) === "worktrees" ? dirname(dirname(gitDir)) : gitDir);
+
+/** The checkout whose private notes count for `dir`, and the git folder all its worktrees share, both as real paths. Of a
+ *  worktree that is the checkout its repository lies in; one of a bare repository, and a submodule, count for themselves. */
+export function placeOf(dir: string): { main: string; common: string } | null {
+  const git = findGitDir(dir), common = git && real(commonDir(git)); if (!common) return null;
+  const main = real(basename(common) === ".git" ? dirname(common) : dir); return main ? { main, common } : null;
+}
+
+const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, FIRST_CALL = 5 * 60e3, OPEN_MAX = 200;
+const RECORD = ["agent", "private", "work", "record"];
+/** A file of the notes that is a copy of a record, not a note somebody wrote; its first group: whose. */
+export const COPY = /^work\/record\/([0-9a-f]{12})\//;
+/** A folder itself, no link or junction on the way. */
+export const itself = (p: string) => { try { if (!lstatSync(p).isDirectory()) return false; } catch { return false; } const r = real(p); return !!r && samePath(r, p); };
+const filesOf = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+/** Does this very checkout (no worktree of another) have a record? */
+export function hasRecord(dir: string): boolean {
+  const at = placeOf(dir), here = real(dir); return !!at && !!here && samePath(at.main, here) && itself(join(at.common, "pipeline")) && filesOf(join(at.common, "pipeline")).some((n) => FILE.test(n));
+}
+
+/** Whose copies in the notes folder `mount` are this checkout's own: the device, the checkout's place and a number made once for this
+ *  notes folder. So a second clone, a moved one and one made anew in the same place each write a folder of their own. "" = none yet. */
+export function writerOf(main: string, mount: string, make = false): string {
+  const f = join(mount, ".git", "apad-record"), r = readSmallFile(f, 100); let seed = "text" in r ? r.text.trim() : "";
+  if (!/^[0-9a-f]{12}$/.test(seed)) { if (!make) return ""; writeFileSync(f, `${(seed = randomBytes(6).toString("hex"))}\n`); }
+  return createHash("sha256").update(`apad-record:${deviceId()}:${key(main)}:${seed}`).digest("hex").slice(0, 12);
+}
+/** The runs that have not ended, with their last sign to 5 minutes: another device cannot see this one's sessions. */
+function openRuns(live: string, tasks: Set<string>, now: number): Record<string, string> {
+  if (!itself(live)) return {}; const out: [string, number][] = [];
+  for (const run of filesOf(live)) {
+    if (!/^[0-9a-f]{12}$/.test(run)) continue; const at = join(live, run); let t: number; try { t = lstatSync(at).mtimeMs; } catch { continue; } if (now - t > KEEP) continue;
+    const r = readSmallFile(at, 16 * 1024); let j: any = null; if ("text" in r) try { j = JSON.parse(r.text); } catch {}
+    if (typeof j?.task !== "string" || !tasks.has(j.task) || j.left) continue; // `left`: it has ended, and its end is still to be written
+    if (typeof j.agent !== "string" && !j.pid && now - t > FIRST_CALL) continue; // never made a call: perhaps it was refused
+    out.push([run, Math.round(t / SIGN) * SIGN]);
+  }
+  return Object.fromEntries(out.sort((a, b) => b[1] - a[1]).slice(0, OPEN_MAX).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([run, t]) => [run, new Date(t).toISOString()]));
+}
+// written in the notes' own `.git` first: a write that is cut off leaves nothing among the notes
+/** Lay copies of the project's record into its notes folder, each up to its last whole line and only when it differs.
+ *  `holds`: does this text look as if it held a key? Such a line goes without its words. A file that another program holds open
+ *  waits for the next time. Runs without a task stay here. Called with the notes folder's lock held. */
+export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now()): void {
+  if (!hasRecord(project)) return; const { main, common } = placeOf(project)!, from = join(common, "pipeline"), low = new Set<string>();
+  const names = filesOf(from).filter((n) => FILE.test(n) && !nameProblem(n)).sort().filter((n) => !low.has(n.toLowerCase()) && !!low.add(n.toLowerCase())); if (!names.length) return; // names every system can hold
+  const mount = join(main, "agent", "private"); if (!itself(mount) || !itself(join(mount, ".git"))) return;
+  let id: string, to = mount; try { id = writerOf(main, mount, true); } catch { return; } // the notes themselves still sync
+  for (const d of ["work", "record", id]) { to = join(to, d); try { mkdirSync(to); } catch {} if (!itself(to)) return; }
+  const tmp = join(mount, ".git", "apad-record.tmp"), put = (n: string, bytes: Uint8Array) => { try { writeFileSync(tmp, bytes); replaceFile(tmp, join(to, n)); } catch { try { rmSync(tmp, { force: true }); } catch {} } };
+  const there = (n: string) => { const r = readSmallFile(join(to, n), 2 * RECORD_MAX); return "bytes" in r ? Buffer.from(r.bytes) : null; };
+  const open = openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now); // before the record: a run that ends meanwhile then has its end there
+  for (const n of names) {
+    const r = readSmallFile(join(from, n), RECORD_MAX); if (!("bytes" in r)) continue;
+    const whole = Buffer.from(r.bytes.subarray(0, r.bytes.lastIndexOf(10) + 1)), was = there(n); if (!whole.length || was?.equals(whole)) continue;
+    const fit = Buffer.from(whole.toString("latin1").split("\n").map((l) => (l && holds(Buffer.from(l, "latin1").toString("utf8")) ? bare(l, holds) : l)).filter((l, i, all) => l || i === all.length - 1).join("\n"), "latin1");
+    if (!was?.equals(fit)) put(n, fit);
+  }
+  const said = Buffer.from(`${JSON.stringify({ v: 1, device: deviceId(), runs: open })}\n`); if (!there("open.json")?.equals(said)) put("open.json", said);
+}
+/** A line without what somebody wrote in it; "" = nothing of it can go. */
+function bare(line: string, holds: (l: string) => boolean): string {
+  try { const { why, title, ...e } = JSON.parse(line), l = JSON.stringify(e); return e.e === "title" || holds(l) ? "" : l; } catch { return ""; }
+}
+
+/** The copies of other devices, and of other clones on this one, in the notes of `dir`'s main checkout; the newest first. Nothing there, as in a project without private notes: none. */
+export function copiesOf(dir: string): { id: string; at: string }[] {
+  const main = placeOf(dir)?.main; if (!main) return []; const mount = join(main, "agent", "private"), at = join(main, ...RECORD); if (!itself(at)) return [];
+  const mine = writerOf(main, mount), time = (p: string) => { try { return lstatSync(p).mtimeMs; } catch { return 0; } };
+  return filesOf(at).filter((n) => /^[0-9a-f]{12}$/.test(n) && n !== mine && itself(join(at, n))).map((id) => ({ id, at: join(at, id), t: time(join(at, id)) })).sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).map(({ id, at }) => ({ id, at }));
+}
+/** What a copy's open.json says: whose it is, and the last sign of each run that had not ended. */
+export function parseOpen(text: string): { device: string; runs: Map<string, number> } {
+  let j: any = null; try { j = JSON.parse(text); } catch {}
+  const runs = Object.entries(j?.runs && typeof j.runs === "object" ? j.runs : {}).slice(0, OPEN_MAX).flatMap(([run, t]) => { const at = typeof t === "string" ? Date.parse(t) : NaN; return /^[0-9a-f]{12}$/.test(run) && Number.isFinite(at) ? [[run, at] as const] : []; });
+  return { device: typeof j?.device === "string" && /^[0-9a-f]{12}$/.test(j.device) ? j.device : "", runs: new Map(runs) };
+}
