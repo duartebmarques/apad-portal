@@ -14,9 +14,9 @@ Done-when:
 
 Log:
 - 2026-12-25 the user's decision: backlog, plan and tasks are centralized online in the private notes repository, for a switch between devices without friction. Seen the same day: several copies of one task file in worktrees; pushes of state files that cancelled hosted runs; a record that only one computer has.
+- 2026-12-25 the user's decision: all of it becomes private, no public list stays. What was public until then stays in the project's history; that is not rewritten.
 
 Open, for the design:
-- a public project's visitors see its backlog and tasks today: does a short public list stay?
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
 - it is one design with agent/tasks/memory-in-private-notes.md: the same place, the same joining of two devices
 - order: the record first (nothing has to move, the Work page gains at once), then the hand-over, then backlog, plan and tasks
