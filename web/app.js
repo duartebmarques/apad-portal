@@ -1982,7 +1982,7 @@
     } else if (safeResult()) { // D138: how the yes went, the first that is so
       const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
     } else if (info.notesRecord || recordLine) { // D101, once: who said yes before the notes carried the record
-      topnote("<span id=\"record-line\">Private notes now also carry a record of your projects' tasks: titles, which steps ran, how each ended, one line on why. It goes to your private GitHub repository, which only you and people you add can open. None of it is sent for the next 15 minutes, unless you press Sync now. To stop a project or turn private notes off (notes and record together): <b>APAD menu → Private notes</b>. What was sent stays on GitHub until you delete it there.</span>",
+      topnote("<span id=\"record-line\">Private notes now also carry a record of your projects' tasks: titles, which steps ran, how each ended, one line on why. It goes to your private GitHub repository, which only you and people you add can open. None of it is sent until 15 minutes after this line appeared, unless you press Sync now. To stop a project or turn private notes off (notes and record together): <b>APAD menu → Private notes</b>. What was sent stays on GitHub until you delete it there.</span>",
         [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
@@ -3390,7 +3390,7 @@
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
       : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
-        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent.`)), nEl("span", "dim", `Stops sending this project's notes from ${nMe()}. The notes stay here.`))])));
+        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent.`)), nEl("span", "dim", `Stops sending this project's notes and the record of its tasks from ${nMe()}. Nothing here is deleted.`))])));
     return l;
   }
   function nProjects() {

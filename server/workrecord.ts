@@ -189,7 +189,7 @@ export function sentenceOf(v: Visit, found: Visit[], why: string): string {
   if (v.result === null) {
     if (!v.on) return `How ${during} (${who}) ended is not recorded.`;
     const where = v.on === "this computer" ? "in another copy of this project" : `on ${v.on}`, here = v.on === "this computer" || v.on === "another device" ? "This one" : "This device";
-    return `${capital(during)} ran ${where}. ${here} does not know how ${during.endsWith("checks") ? "they" : "it"} ended.`;
+    return `${capital(during)} ran ${where}. ${here} has not heard how ${during.endsWith("checks") ? "they" : "it"} ended.`;
   }
   return `${capital(during)} (${who}) ${ASKS.has(v.r.station) ? "found a problem" : "ended with a problem"}${why ? `: ${why.replace(/[\s.]+$/, "")}` : ""}.`;
 }
