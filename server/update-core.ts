@@ -202,8 +202,8 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string):
 export function undo(argv: string[], pid: number, dir = APAD_DIR, id?: string): string | null {
   const why = refusal(dir); if (why) return why;
   const j = readJournal(dir);
-  if (!j || !status(dir).canUndo) return "There is no update to undo.";
-  if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was undone. Choose Undo last update again to see which version comes back." : OLD_PAGE;
+  if (!j || !status(dir).canUndo) return "There is no version to go back to.";
+  if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was changed. Choose Go back again to see which version comes back." : OLD_PAGE;
   launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: shown(j.fromVersion), fromVersion: shown(j.version) }, join(dir, "tools", "swap.ts"));
   return null;
 }

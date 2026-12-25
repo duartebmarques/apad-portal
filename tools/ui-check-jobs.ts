@@ -30,7 +30,7 @@ export async function jobsPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     for (const k of ["CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
     const s = await startTestServer({ apad: A, config: cfg, state: where(A).state, env, onProc: (p) => { proc = p; } });
     const open = async () => { const p = await b.page(s.url); pages.push(p); return p; }, note = `document.getElementById('topnote')`, says = (p: Page, re: string, ms = 20000) => p.waitFor(`!${note}.hidden&&${re}.test(${note}.textContent)`, ms);
-    const p = await open(), offered = await says(p, "/^Version 2099-01-01 abcdef1 of APAD is available/"), pressed = await p.ev(`(()=>{const x=[...${note}.querySelectorAll('button')].find((e)=>e.textContent==='Download 2099-01-01 abcdef1');if(x)x.click();return !!x})()`);
+    const p = await open(), offered = await says(p, "/^Version 2099-01-01 abcdef1 of APAD is available/"), pressed = await p.ev(`(()=>{const x=[...${note}.querySelectorAll('button')].find((e)=>e.textContent==='Download');if(x)x.click();return !!x})()`);
     const runs = await says(p, "/^Downloading and checking the new version/"), q = await open(), also = await says(q, "/^Downloading and checking the new version/"); await shot(q, "job-seen-by-a-later-page");
     // the server has cut a connection that was as silent as the download: a request that waited for it would have ended before
     const cut = await new Promise<boolean>((res) => { const t = setTimeout(() => res(false), 60_000); void Bun.connect({ hostname: "127.0.0.1", port: Number(new URL(s.base).port), socket: { data() {}, close() { clearTimeout(t); res(true); } } }); });

@@ -194,7 +194,7 @@ async function swapCases() {
 
   // ---- undo ----
   { const j0 = journal(), p0 = pidNow(), other = await api("/api/update/undo", "POST", { id: "2020-01-01T00:00:00.000Z" }), bare = await api("/api/update/undo", "POST");
-    check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was undone\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
+    check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was changed\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
   const ok2 = await restartVia("/api/update/undo", "undone");
   { const n = await api("/api/update/news"); check("undo to a version without CHANGELOG.md: the file is gone again, and the Update page is left with the Releases page (D122 g)", !existsSync(join(A, "CHANGELOG.md")) && n.status === 200 && n.j.sections.length === 0 && !!n.j.releases, `${n.status} ${JSON.stringify(n.j).slice(0, 200)}`); }
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
@@ -335,6 +335,12 @@ async function swapCases() {
     const p0 = pidNow(), cut2 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut2.error; SW.saveJournal(A, cut2); SW.place(A, cut2); cut2.state = "swapping"; SW.saveJournal(A, cut2);
     const half = diff(T0, tree(A)).length, told = (await api("/api/update/core")).j.interrupted, r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow());
     const c = up ? (await api("/api/update/core")).j : {}; check("an update cut off half-way is put back by Restart APAD in the portal too, before the new server runs", half > 0 && !!told && r.status === 200 && up && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback" && c.interrupted === null && c.last?.state === "rolledback", JSON.stringify([half, told, r.status, up, diff(T0, tree(A)).slice(0, 5), journal()?.state, c.interrupted]));
+  }
+  { // the repair itself fails in the restart (its record cannot be written: a folder has the name of its temporary file): APAD starts again all the same, and the next restart repairs
+    const go = async () => { const p0 = pidNow(), r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow()); return r.status === 200 && up; };
+    const cut3 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut3.error; SW.saveJournal(A, cut3); SW.place(A, cut3); cut3.state = "swapping"; SW.saveJournal(A, cut3); const inWay = join(U, `journal.json.${pidNow()}.tmp`); mkdirSync(inWay);
+    const first = await go(), left = journal()?.state; rmSync(inWay, { recursive: true, force: true }); const second = await go();
+    check("a restart whose repair of an unfinished update fails starts APAD all the same, and the next one repairs", first && left === "swapping" && second && journal()?.state === "rolledback" && diff(T0, tree(A), true).length === 0, JSON.stringify([first, left, second, journal()?.state]));
   }
 
   // ---- no old manifest → nothing is deleted ----

@@ -427,7 +427,7 @@ export async function run(apad: string): Promise<number> {
   }
   const U = upd(apad);
   const fail: Fail = async (msg, { cause, errno, file, detail }) => {
-    try { reverse(apad, j); } catch (e) { j.error = `The last update did not go in, and the previous version could not be put back completely yet. ${notBack(e)}`; j.detail = `${detail ?? msg} Not put back: ${said(e)}`; j.seen = false; saveJournal(apad, j); await startServer(apad, j); return 1; }
+    try { reverse(apad, j); } catch (e) { j.error = `The last update was not installed, and the previous version could not be put back completely yet. ${notBack(e)}`; j.detail = `${detail ?? msg} Not put back: ${said(e)}`; j.seen = false; saveJournal(apad, j); await startServer(apad, j); return 1; }
     j.state = "rolledback"; j.error = msg; j.file = file; j.cause = cause; j.detail = detail; if (errno) j.errno = errno; j.seen = false; saveJournal(apad, j);
     await startServer(apad, j); return 1;
   };

@@ -345,7 +345,7 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
   return !Number.isNaN(ic) && !Number.isNaN(rp) && ic > rp ? "older" : "available";
 }
 /** D90: said wherever a pre-release is offered. */
-export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
+export const PRE_NOTE = " It is an early version: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
 export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; /** when it was published, as GitHub says it */ published?: string; /** the package's size in bytes, 0 = not known */ size?: number; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
@@ -375,11 +375,14 @@ export function isPrerelease(dir = APAD_DIR): boolean {
   const i = installed(dir); if (numbered(i.version ?? "")) return i.version!.includes("-pre.");
   return last?.commit === installed(dir).commit && last?.result?.state === "current" && last?.result?.pre === true;
 }
-export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean; /** when GitHub was asked */ at?: number }> {
+export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean; /** when GitHub was asked */ at?: number; /** no answer now: when GitHub answered last */ lastAt?: number }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
   if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true, at };
   const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, published: c.published, size: c.size, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
-  if (c.state === "error") { rmSync(f, { force: true }); return result; }
+  if (c.state === "error") { // no answer is not kept, only when the last one came
+    const lastAt = last?.commit === installed(dir).commit && at > 0 ? at : undefined; if (lastAt) { try { writeFileSync(f, JSON.stringify({ at: last.at, commit: last.commit }) + "\n", { mode: 0o600 }); } catch {} } else rmSync(f, { force: true });
+    return { ...result, lastAt };
+  }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;
 }
