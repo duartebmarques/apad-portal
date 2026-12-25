@@ -61,7 +61,7 @@ export interface Path {
   id: string; title: string; text: string; state: Card["state"]; more: string | null; session: string | null; /** as of a card */ sum?: string;
   part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string; session: string | null; sum?: string; below?: Need[]; belowCount?: number }[];
   /** the smaller tasks that wait for the user, however deep: the first NEEDS_MAX, and how many there are */ below: Need[]; belowCount: number;
-  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes */ quiet?: true }[];
+  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one, `session`: the open one it runs in */ quiet?: true; sign?: number; session?: string | null }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
   now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** `since` is only the time of its file */ byFile?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
@@ -228,14 +228,15 @@ export class Work {
     if (!it) return null;
     const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true) => { notes.push({ title: null, text, ...(left && { left }) }); };
     const asks = it.asks && (!step || it.asks.v.r.step === step.n) ? it.asks : null, where = step ? partOf(it, step.n, k.hide) : it.now, visits: Path["visits"] = [];
-    for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const }) }); }
+    const openOf = (x: Visit | null) => (x?.r.sid ? who.open.find((o) => o.id !== null && o.sid === x.r.sid)?.id ?? null : null);
+    for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }) }); }
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.", true);
     if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`, true);
     if (it.rec?.bad) say(`${count(it.rec.bad, "line")} of the record could not be read.`);
     if (it.rec?.strange) say(`${count(it.rec.strange, "step")} of a kind this page does not know ${it.rec.strange === 1 ? "is" : "are"} not shown.`, true);
     // the session of the step it is at; while the session of one that runs asks, the task waits
-    const s = v?.r.sid ? who.open.find((o) => o.id !== null && o.sid === v.r.sid) ?? null : null, last = Math.max(0, ...all.map((x) => x.ended ?? 0)) || null;
+    const last = Math.max(0, ...all.map((x) => x.ended ?? 0)) || null;
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null, on = v) => ({ station: on?.r.station ?? null, state, since });
     const due = it.rec?.due ?? null, next = nextOf(all, due);
     const byFile = !step && last === null && it.at === null && it.fileAt !== null;
@@ -243,7 +244,7 @@ export class Work {
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, ...(it!.asks?.v.r.step === x.n ? { state: "waiting" as const, text: it!.asks.text, session: it!.asks.session.id } : { state: p.state, text: p.text, session: null }), ...(it!.sum && { sum: it!.sum }) }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => { const { group: _, ...s } = shownAs(x); return { ...brief(x), ...s, ...(x.sum && { sum: x.sum }) }; })];
-    const opened = openedFor(who.open, id)?.id ?? null, recorded = s?.id ?? null; // one that waits is answered where its question was asked
+    const opened = openedFor(who.open, id)?.id ?? null, recorded = openOf(v); // one that waits is answered where its question was asked
     return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks?.text ?? where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: asks ? asks.session.id : where.state === "waiting" || where.state === "working" ? opened ?? recorded : recorded ?? opened, ...(it.sum && { sum: it.sum }), part: step ? brief(it) : up ? brief(up) : null, parts, below: step ? [] : needsOf(it), belowCount: step ? 0 : it.below.length, visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes };
   }
 
@@ -342,7 +343,7 @@ function standNow(tasks: Item[], open: Open[]): void {
   for (const s of open) { const of = s.id !== null && s.sid && s.turn?.s === "ask" ? by.get(s.sid) : null; if (of?.size === 1) { const [[it, v]] = of; it.asks ??= { v, session: s, at: s.turn!.at, text: ASKED[s.turn!.what ?? "question"] }; } }
   for (const it of tasks) {
     const { asks: a, where } = it, s = where.state === "waiting" ? openedFor(open, it.id) ?? null : null;
-    it.now = a ? { state: "waiting", group: "progress", text: a.text, session: a.session, since: a.at } : s?.turn?.s === "work" ? { state: "working", group: "progress", text: "Claude is working on your answer.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
+    it.now = a ? { state: "waiting", group: "progress", text: a.text, session: a.session, since: a.at } : s?.turn?.s === "work" ? { state: "working", group: "progress", text: "Claude is at work on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
   }
 }
 const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;

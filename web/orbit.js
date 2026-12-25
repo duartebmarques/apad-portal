@@ -137,7 +137,7 @@ window.apadOrbit = (() => {
       else if (!before.some((i) => v[i].station === to)) { const on = [...new Set(before.flatMap((i) => forward(v[i].station, to) || []))]; leg.ways = on.length ? on : [`${v[last].station}>hub`, `hub>${to}`]; }
     });
     const n = task.now, a = out.length && v[v.length - 1].station, on = (to, ways) => out.push({ visit: null, to, ways, red: false, fixes: [], beside: [] });
-    if (a && task.state === "waiting") on("you", a === "mockup" ? ["mockup>you"] : [`${a}>hub`, "hub>you"]); else if (a && n && n.state === "done" && task.state !== "off") on("done", forward(a, "done"));
+    if (a && (task.state === "waiting" || task.state === "working")) on("you", a === "mockup" ? ["mockup>you"] : [`${a}>hub`, "hub>you"]); else if (a && n && n.state === "done" && task.state !== "off") on("done", forward(a, "done"));
     return out;
   }
 
@@ -218,26 +218,26 @@ window.apadOrbit = (() => {
     // ---- stations ----
     function station(k, cls) {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
-      const times = here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
+      const hush = !!last && last.result === "running" && !!task.now && task.now.state === "running" && mute(k), times = hush ? [] : here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often || hush ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
       const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
       const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
       for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + 4.5 + (i++ - (shown - 1) / 2) * high)); } rows[0].classList.toggle("tight", tall && texts[0].length > 15); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); rows[3].classList.toggle("tight", tall && texts[3].length > 13); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
-      const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" || cls === "mute" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
+      const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : hush ? "" : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" || cls === "mute" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
       g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", mute: "no sign for a while", next: "next", past: "passed by" }[state] || ""].filter(Boolean).join(", "));
     }
     /** how a station stands once the rocket has arrived */
     const standing = (k) => (at < list.length || frame ? "" : stands(k));
     function stands(k) {
       const n = task && task.now; if (!n) return "";
-      if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" ? "cur" : ""; // `now` waits between two steps too
+      if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" || task.state === "working" ? "cur" : ""; // `now` waits between two steps too
       if (n.state === "running" && (k === n.station || list.some((l) => l.to === k && l.visit && l.visit.result === "running"))) return mute(k) ? "mute" : "cur";
       if (n.state === "waiting") { if (task.state !== "waiting") return k === n.next ? "next" : ""; const l = list.findLast((x) => x.to === k && x.visit); return k === n.station && l && l.visit.result === "running" ? "wait" : ""; } // a step whose session asks waits too
       return k !== n.station ? "" : n.state === "stopped" ? "halt" : n.state === "unknown" ? "unsure" : "";
     }
     /** what is drawn in amber once the rocket has arrived: "now", "you", "mute" (no sign), "halt" (stopped) */
     function ambers() {
-      const out = new Set(); if (task) for (const k in STATION) { const s = stands(k), last = list.findLast((l) => l.to === k && l.visit); if (s === "cur") out.add(k === "you" ? "you" : "now"); else if (s === "mute" || s === "halt") out.add(s); else if (!s && last && last.visit.result === "stopped") out.add("halt"); }
+      const out = new Set(); if (task) for (const k in STATION) { const s = stands(k), last = list.findLast((l) => l.to === k && l.visit); if (s === "cur") out.add(k === "you" && task.state === "waiting" ? "you" : "now"); else if (s === "mute" || s === "halt") out.add(s); else if (!s && last && last.visit.result === "stopped") out.add("halt"); }
       return out;
     }
     const stations = () => { for (const k in put.nodes) station(k, standing(k)); };
@@ -253,7 +253,7 @@ window.apadOrbit = (() => {
       if (!task || !list.length) return fleet([]);
       const n = task.now || {}, end = list[list.length - 1], runs = n.state === "running" ? [...new Set(list.filter((l) => l.visit && l.visit.result === "running").map((l) => l.to))] : [];
       if (n.state === "running" && VISITED.includes(n.station) && !runs.includes(n.station)) runs.push(n.station);
-      fleet((runs.length ? runs : [end.visit && VISITED.includes(n.station) ? n.station : end.to]).map((k) => ({ ...L.spots[k], on: runs.length > 0 && !mute(k), still: true })));
+      fleet((runs.length ? runs : [end.visit && VISITED.includes(n.station) ? n.station : end.to]).map((k) => ({ ...L.spots[k], on: task.state === "working" || (runs.length > 0 && !mute(k)), still: true })));
     }
 
     // ---- the flight: `at` legs lie there, `pos` is where the rocket is ----
