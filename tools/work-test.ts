@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bornMark, quietNetSelf, WIN } from "../server/os";
-import { sessionsAlive } from "../server/parallel";
+import { living, sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
 import { parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
 import { look, parseRecord } from "../server/workrecord";
@@ -48,6 +48,13 @@ try {
     check("Windows line ends, a byte order mark, bold keys, a log as a heading: read; the newest line of the log counts, a later section's dates do not", t.title === "a: b" && t.state === "open" && t.at === new Date(2026, 0, 3, 14, 30).getTime() && !t.day, t);
     const b = parseBacklog("# B\n- [todo] [idea] one — more — gain\n- [todo] two (task: t1)\n- [rejected] three\n- [todo] [asked] four\n- [todo] [asked]\nplain");
     check("the backlog: open lines only, whose wish each is, its gain and its task", J(b) === J([{ text: "one — more", more: "gain", by: "claude", task: null }, { text: "two", more: "", by: "user", task: "t1" }, { text: "four", more: "", by: "user", task: null }]), b);
+  });
+  await part("long lines", () => {
+    const N = 250_000, sp = " ".repeat(N), lines = [`State: done${sp}x`, `State: ${"done ".repeat(N / 5)}x`, `State: done${".".repeat(N)}x`, `Part of: a${'"'.repeat(N)}b`, `# a${sp}\u2028b`, `#${sp}a\u2028b`, `Goal:${sp}a\u2028b`, `Needs you:${sp}no\u2028b`, `## Step 1${sp}x\u2028`, `Log:\n- ${sp}2026-01-02`];
+    const plans = [`- [todo]${sp}a\u2028b`, `- [todo] [asked]${sp}a\u2028b`, `- [todo] a (task:${sp}`, `- [todo] ${"(task: ".repeat(N / 7)}`], prog = join(base, "long.ts"); // in a program of its own: a pattern at work cannot be stopped from inside
+    writeFileSync(prog, `import { parseBacklog, parseTask, stateOf } from ${J(join(import.meta.dir, "..", "server", "work.ts"))};\nconst x = JSON.parse(await Bun.stdin.text());\nconsole.log(JSON.stringify([x.lines.map((l) => { const t = parseTask(l); return [stateOf(t), t.state.length, t.part.length, t.title.length > 0]; }), x.plans.map((l) => parseBacklog(l).length)]));\n`);
+    const r = Bun.spawnSync([process.execPath, prog], { stdin: Buffer.from(J({ lines, plans })), stdout: "pipe", stderr: "pipe", timeout: 60_000, windowsHide: true } as any), out = String(r.stdout); let got: any = null; try { got = JSON.parse(out); } catch {}
+    check("lines of 250,000 blanks, dots or quotes: read in passing (hours, if a pattern tried them again from each place), and done plus anything is not done", got && got[0].map((x: any) => x[0]).join() === "progress,progress,progress,planned,planned,planned,planned,waiting,planned,progress" && got[0].every((x: any) => x[1] <= 300 && x[2] <= 300) && got[0][4][3] && got[0][5][3] && J(got[1]) === "[1,1,1,1]", [out.slice(0, 600), String(r.stderr).slice(0, 300), r.exitCode]);
   });
   await part("nothing", async () => {
     const b = await engine().board(project("nothing"));
@@ -108,6 +115,7 @@ try {
     const b = await new Work(() => [DASH, TASK, WIDE, GAIN, "Saved-value"]).board(d), all = J(b), out = [V, FAKE, FAKE.replace(/_/g, " "), half, FAKE.slice(12), DASH, "own saved", "saved-9x", "two blanks", "left", "right"].filter((k) => all.toLowerCase().includes(k.toLowerCase()));
     check("what looks like a key or is saved is hidden before a text is cut, split or changed: a commit's prefix, a file's name, a title's mark, an idea's gain, blanks, colours", !out.length && b.done.length === 6 && b.planned.length === 8, [out, b]);
     check("a long file name of words and a number is no key", b.planned.some((c) => c.title === "Fix the 2nd page of the long login form" && c.id === "Fix-the-2nd-page-of-the-long-login-form"), say(b.planned));
+    put(d, "agent/tasks/Summer-Rain-Cloud.md", ""); put(d, "agent/tasks/After-Summer-Rain-Cloud-2.md", ""); const words = J(await new Work(() => ["Summer-Rain-Cloud"]).board(d)); check("a saved secret made of words is hidden in a file's name too", !/summer|rain.cloud/i.test(words), words);
     let saved = ["nothing yet"]; const w = new Work(() => saved), first = await w.board(d); saved = ["all in"]; const next = await w.board(d); check("a secret saved later is hidden in what was read before", first.done.some((c) => c.title === "All in") && !next.done.some((c) => /all in/i.test(c.title)) && next.done.length === first.done.length, next.done);
   });
   await part("not known", async () => {
@@ -180,6 +188,8 @@ try {
       const open = { id: "s1", sid: SID, title: "x", startedAt: at("07:00:00"), turn: { s: "ask" as const, at: at("08:39:00"), what: "permission" as const } }, asks = await p("fix", { ...who, open: [open] });
       check("the session of its step asks: the step waits, and that session is the one to open", asks.session === "s1" && J(asks.now) === J({ station: "backend", state: "waiting", since: at("08:39:00") }) && asks.text === "Claude needs your permission to go on.", asks);
     });
+    record(d, "no-mark", [E("08:21:00", "start", 8, "scripts", { stage: "gate" })]); alive(d, "000000000008", "08:40:00", { pid: process.pid }); record(d, "no-mark-gone", [E("08:21:00", "start", 9, "scripts", { stage: "gate" })]); alive(d, "000000000009", "08:40:00", { pid: 2 ** 30 });
+    await then("08:41:00", async () => { const a = await p("no-mark"), b = await p("no-mark-gone"); check("a script's process without its mark: another program may have its number, so not recorded; one with no such number has stopped", a.visits[0].result === null && a.visits[0].minutes === null && a.state === "progress" && a.text === "How the automatic checks (Scripts) ended is not recorded." && b.state === "stopped", [a, b]); });
     record(d, "beside", [E("08:00:00", "start", 1, "reviewer"), E("08:05:00", "start", 2, "backend"), E("08:10:00", "end", 1, "reviewer", { result: "fail" }), E("08:12:00", "end", 2, "backend", { result: "pass" })]); await then("08:41:00", async () => { const f = await p("beside"); check("work that began before a check beside it said no is not its fix", f.tries === 1 && f.visits[1].waited === 0 && f.text === "The inner works are built (Backend).", f); });
     await then("08:56:00", async () => { const f = await p("fix"); check("no sign for more than 15 minutes: said, and its time stands still", f.state === "running" && f.text === "Found a problem, fixing it (Backend), but without a sign for more than 15 minutes." && f.visits[2].minutes === 19, f); });
   });
@@ -193,14 +203,39 @@ try {
       const b = await e.board(d, who), g = await p("gone"); check("a task whose file is gone keeps its path; what it built is on the main branch: done, added to the project", g?.text === "Added to the project." && g.state === "done" && row(g) === "backend:pass" && g.now?.state === "done" && card(b, "gone")?.title === "The one that went" && b.done.some((c) => c.id === "gone"), g);
       const n = await p("never"), s = await p("started"); check("built elsewhere, or only begun at a commit of the main branch: not said to be added", n?.text === "The inner works are built (Backend)." && n.state === "progress" && n.title === "Never was here" && s?.text === n.text, [n, s]);
       const k = await p("kept"), one = await p("kept#1"), two = await p("kept#2"), h = await p("half");
-      check("the smaller parts, sections and files, each with its own state and path, and the way back", J(k?.parts.map((x) => [x.id, x.title, x.state])) === J([["kept#1", "The first half", "done"], ["kept#2", "The other half", "stopped"], ["half", "A part of it", "planned"]]) && row(one) === "backend:pass" && one?.title === "The first half" && one.part?.id === "kept" && row(two) === "frontend:stopped" && h?.part?.title === "The one that stays" && !h.visits.length && h.now === null, [k, one, two, h]);
+      check("the smaller parts, sections and files, each with its own state and path, and the way back", J(k?.parts.map((x) => [x.id, x.title, x.state])) === J([["kept#1", "The first half", "progress"], ["kept#2", "The other half", "stopped"], ["half", "A part of it", "planned"]]) && row(one) === "backend:pass" && one?.title === "The first half" && one.part?.id === "kept" && row(two) === "frontend:stopped" && h?.part?.title === "The one that stays" && !h.visits.length && h.now === null, [k, one, two, h]);
       check("Product before anything is built and after it are two stations; an end without a verdict is not recorded", row(await p("early")) === "outcome:pass" && row(k) === "backend:pass frontend:stopped words:null" && k?.text === "How the check of its texts (Product) ended is not recorded.", k);
       const a = await p("ask"); check("what a task needs from the user comes first, with its place on the way", a?.state === "waiting" && a.text === "Say which" && J(a.now) === J({ station: "use", state: "waiting", since: null }) && card(b, "ask")?.state === "waiting" && b.progress.some((c) => c.id === "ask"), a);
       const o = await p("plain"); check("a task without a record: not recorded, no steps, no place", o?.text === "In progress, steps not recorded." && !o.visits.length && o.now === null && o.tries === 1 && card(b, "plain")?.steps === null, o);
       const w = join(root, "side"); G(d, "worktree", "add", "-q", w, "HEAD"); const x = await engine().path(w, "kept", who); check("a worktree of it: the same record", row(x) === row(k), x);
       check("no such task, or a path instead of a name: none", (await Promise.all(["none such", "", "../kept", "kept#3", "kept#", "agent/tasks/kept", "../../../outside"].map(p))).every((v) => v === null));
     });
+    const S = { step: 1 }, B = run(1, "backend", "08:00:00", "08:10:00", "pass", "", S), R = (n: number, from: string, to: string, result: string) => run(n, "reviewer", from, to, result, "", S), kept = async (...lines: unknown[]) => { record(d, "kept", lines); const x = (await engine().path(d, "kept#1", who))!; return `${x.state}/${x.now!.state}`; };
+    await then("09:00:00", async () => {
+      const got = [await kept(...B), await kept(...run(9, "reviewer", "07:00:00", "07:10:00", "pass", "", S), ...B), await kept(...B, ...R(2, "08:11:00", "08:20:00", "fail")), await kept(...B, ...R(2, "08:11:00", "08:20:00", "pass")), await kept(...B, ...R(2, "08:11:00", "08:20:00", "pass"), ...run(3, "backend", "08:21:00", "08:30:00", "pass", "", S))]; put(d, "agent/tasks/kept.md", task("the one that stays", "done", "## Step 1: the first half\n")); got.push(await kept(...B));
+      check("a smaller part is done only when a question after its last build said yes, or the whole task is done", got.join(" ") === "progress/waiting progress/waiting progress/waiting done/done progress/waiting done/done", got);
+    });
     await then("2100-01-20T09:00:00Z", async () => { const n = await p("never"); check("long after, a task that only the record knows: its state is not known", n?.state === "off" && n.text === "Its file is not here, so its state is not known.", n); });
+  });
+  await part("added to the project", async () => {
+    const d = project("landed", true), e = engine(), D = (t: string) => `2098-01-01T${t}Z`, PL = (t: string, branch: string, head: string) => ({ v: 1, t: `2100-01-01T${t}Z`, e: "place", branch, head }), text = async (id: string, w = e) => (await w.path(d, id, who))!.text, rec98 = (id: string, lines: unknown[]) => record(d, id, lines.map((l) => J(l).replace(/"2100-/g, '"2098-'))), head = () => G(d, "rev-parse", "HEAD").trim(), ADDED = "Added to the project.", BUILT = "The inner works are built (Backend).", was = clock;
+    clock = at(D("08:00:00")) / 1000; /* git takes no date after 2099 */ put(d, "a.txt", "1\n"); put(d, "b.txt", "1\n"); commit(d, "begin"); const first = head();
+    const work = (branch: string, files: Record<string, string>) => { G(d, "switch", "-q", "-c", branch, first); for (const [f, t] of Object.entries(files)) put(d, f, t); clock = at(D("08:09:00")) / 1000; commit(d, `wip: ${branch}`); const h = head(); G(d, "switch", "-q", "main"); return h; };
+    const one = work("feat/one", { "a.txt": "2\n", "new.txt": "n\n" }), two = work("feat/two", { "b.txt": "2\n" }), three = work("feat/three", { "c.txt": "3\n" });
+    const rec = (id: string, h: string) => rec98(id, [PL("08:01:00", `feat/${id}`, first), E("08:01:00", "start", 1, "backend"), PL("08:10:00", `feat/${id}`, h), E("08:10:00", "end", 1, "backend", { result: "pass" })]); rec("one", one); rec("two", two); rec("three", three); rec("lost", "3".repeat(40));
+    rec98("early", [PL("08:01:00", "feat/early", "4".repeat(40)), E("08:01:00", "start", 1, "backend"), PL("08:10:00", "feat/early", first), E("08:10:00", "end", 1, "backend", { result: "pass" }), ...run(2, "reviewer", "08:11:00", "08:12:00", "fail"), ...run(3, "backend", "08:20:00", "08:30:00", "pass")]);
+    try {
+      await then(D("09:00:00"), async () => {
+        check("a commit noted before the last build says nothing of what was built since", await text("early") === "The problem is fixed, to be checked again (Backend).", await text("early"));
+        const before = [await text("one"), await text("two"), await text("three"), await text("lost")]; clock = at(D("08:40:00")) / 1000; put(d, "a.txt", "2\n"); put(d, "new.txt", "n\n"); put(d, "CHANGELOG.md", "one\n"); commit(d, "feat: one, as one commit"); put(d, "b.txt", "2 and more\n"); commit(d, "feat(two): two"); commit(d, "docs: three");
+        const after = [await text("one"), await text("two"), await text("three"), await text("lost")]; gits.length = 0; const again = await text("one"), quiet = gits.length;
+        check("work that reached the main branch as another commit counts when that gives each of its files the same content; other content, or a message alone, does not", before.join() === [BUILT, BUILT, BUILT, BUILT].join() && after.join() === [ADDED, BUILT, BUILT, BUILT].join(), [before, after]); check("it is looked for once: asked again, no git starts", again === ADDED && !quiet, gits);
+        put(d, "a.txt", "9\n"); put(d, "c.txt", "3\n"); commit(d, "more"); check("later changes take nothing back, and a later commit still counts", await text("one") === ADDED && await text("three") === ADDED && await text("one", engine()) === ADDED, [await text("one"), await text("three")]);
+        const f = engine(), own = Bun.spawn; (Bun as any).spawn = (a: string[], o: any) => (own as any)(a.includes("diff-tree") && !a.includes("--diff-filter=D") ? [process.execPath, "-e", "process.exit(3)"] : a, o); let no = ""; try { no = await text("one", f); } finally { (Bun as any).spawn = own; }
+        commit(d, "once more"); check("a git call that failed there claims nothing, and all is looked for again when the branch moves", no === BUILT && await text("one", f) === ADDED, no);
+        G(d, "reset", "-q", "--hard", first); check("a branch set back: no longer added", await text("one") === BUILT, await text("one"));
+      });
+    } finally { clock = was; }
   });
   await part("hostile record", async () => {
     const d = project("bad records", true), out = join(base, "outside-record"), ok = run(1, "qa", "08:00:00", "08:10:00", "pass"), PW = ["hunter2", "Secret9"].join(""); mkdirSync(out); writeFileSync(join(out, "x"), ok.map((l) => J(l)).join("\n"));
@@ -218,6 +253,11 @@ try {
       const m = await p("many"); check("700 steps: the newest 500, and a line for the rest", m?.visits.length === 500 && /^200 older steps are not shown\.$/.test(m.notes[0].text), m?.notes);
     });
     await then("2100-01-01T23:30:00Z", async () => { const t = await engine().path(d, "types", who); check("a line that was of the future counts once its time has come", J(t?.notes[0].text) === J("16 lines of the record could not be read."), t?.notes); });
+    const many = project("many runs", true), J5 = Array.from({ length: 5852 }, (_, i) => ({ v: 1, t: "2100-01-01T08:00:00Z", e: "start", run: String(i + 1).padStart(12, "0"), stage: "qa" })); let calls = 0; const rec = (await parseRecord(J5.map((x) => J(x)).join("\n"), "x", at("09:00:00")))!, seen = look(rec.runs, () => { calls++; return null; }, [], true, at("09:00:00"));
+    check("5852 steps without an end: a look goes through the newest 500, asks for the newest 50 of them and claims nothing of the others", seen.length === 500 && calls === 50 && seen.filter((v) => v.result === "stopped").length === 50 && seen.filter((v) => v.result === null).length === 450, [seen.length, calls]);
+    await then("09:00:00", async () => { record(many, "x", J5); const mb = await engine().board(many, who), mp = await engine().path(many, "x", who); check("all of them are counted, and said", card(mb, "x")?.steps === 5852 && mp?.notes[0].text === "5352 older steps are not shown.", [card(mb, "x")?.steps, mp?.notes]);
+    record(many, "back", Array.from({ length: 700 }, (_, i) => run(i + 1, i % 2 ? "reviewer" : "backend", `08:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, `08:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, i % 2 ? "fail" : "pass")).flat()); check("the ways back among the older steps count", (await engine().path(many, "back", who))?.tries === 350, (await engine().path(many, "back", who))?.tries); });
+    record(many, "live", [E("08:20:00", "start", 9999, "qa")]); alive(many, "000000009999", "08:40:00"); for (let i = 0; i < 3000; i++) writeFileSync(pipe(many, "live", `a${String(i).padStart(11, "0")}`), ""); await then("08:41:00", async () => { const x = await engine().path(many, "live", who); check("a step that runs is found among 3000 other files", x?.state === "running", x); });
     const l = project("linked record", true); mkdirSync(join(out, "p", "live"), { recursive: true }); writeFileSync(join(out, "p", "t-a.jsonl"), ok.map((x) => J(x)).join("\n")); symlinkSync(join(out, "p"), pipe(l), "junction"); const lb = await engine().board(l, who); check("a folder of records that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && /is a link to another place/.test(lb.notes[0].text), lb);
   });
   await part("what it costs", async () => {
@@ -230,7 +270,18 @@ try {
       } finally { JSON.parse = parse; Buffer.alloc = alloc; performance.now = nowIs; globalThis.setImmediate = im; }
     });
   });
+  await part("how often it looks", async () => {
+    const d = project("looked at", true); let looks = 0, cost = 0, t = 1e6; const nowIs = performance.now; performance.now = () => t; // each look asks for the saved secrets once, and lasts `cost`
+    try {
+      const run = async (c: number, seconds: number, shown: string[]) => { cost = c; let n = 0; const e = new Work(() => { looks++; t += cost; return []; }); await e.asked(d, who); looks = 0; for (let i = 0; i < seconds; i++) { t += 1000; await e.tick(() => who, () => { n++; }, new Set(shown)); } return [looks, n]; };
+      const near = (x: number, y: number) => x >= y - 2 && x <= y + 2, first = await run(0, 60, []), left = await run(0, 3600, []), stays = await run(0, 660, [d]), dear = await run(2000, 600, [d]), slept = await run(3600e3, 700, [d]);
+      check("every second in the first minute after a page asked, then every 5 while a page says it shows it, and not at all once none does", near(first[0], 60) && near(left[0], 60) && near(stays[0], 180), [first, left, stays]);
+      check("a look that costs 2 s comes every 40 s, and one during which the computer slept is made again within minutes", dear[0] >= 13 && dear[0] <= 16 && slept[0] >= 1 && slept[0] <= 3, [dear, slept]);
+      cost = 0; const e = new Work(() => []), told: string[] = []; e.shows(d); await e.tick(() => who, (p) => { told.push(p); }, new Set([d])); for (let i = 0; i < 9; i++) { t += 1000; await e.tick(() => who, (p) => { told.push(p); }, new Set([d])); } check("a page that still shows a project after a restart is told once to ask again", J(told) === J([d]), told);
+    } finally { performance.now = nowIs; }
+  });
   await part("Claude Code's own list", () => {
+    const other = { pid: 1, cwd: "", sessionId: "ended", startedAt: 5, status: null, name: null, kind: null }, mine = [{ sid: "m", startedAt: 1 }, { sid: null, startedAt: 2 }]; check("a session known from the look a minute ago counts only where the list cannot be read now", J(living(mine, [other], [{ sid: "a", startedAt: 5 }]).map((x) => x.sid)) === J(["m", "a"]) && J(living(mine, [other], null).map((x) => x.sid)) === J(["m", "ended"]));
     const l = join(base, "login"); mkdirSync(join(l, "sessions"), { recursive: true }); const f = (pid: number, j: unknown) => writeFileSync(join(l, "sessions", `${pid}.json`), typeof j === "string" ? j : J(j)); f(1, { pid: process.pid, sessionId: "a", startedAt: 5, kind: "bg" }); f(2, { pid: 2 ** 30, sessionId: "dead", startedAt: 5 }); f(3, "{"); f(4, { pid: "x", sessionId: "b" });
     check("the sessions that live, of any kind; no list there: not known", J(sessionsAlive(l)) === J([{ sid: "a", startedAt: 5 }]) && sessionsAlive(join(base, "none such")) === null, sessionsAlive(l));
   });
@@ -256,6 +307,7 @@ try {
       mkdirSync(pipe(d, "live"), { recursive: true }); await one(); writeFileSync(pipe(d, "live", "000000000001"), J({ run: "000000000001", agent: "x" })); writeFileSync(rec, line("start", 1, "reviewer")); const came = await until(() => told.length > 0), p = (await one()).j.task as Path;
       check("a step begins: the open page is told which project changed, and the path shows it running, with its session", came && told[0].path === d && row(p) === "review:running" && p.session === id && p.state === "waiting" && p.id === "a", [told, p]);
       told.length = 0; rmSync(pipe(d, "live", "000000000001")); appendFileSync(rec, line("end", 1, "reviewer", { result: "fail", why: "a reason" })); const next = await until(() => told.length > 0), q = (await one()).j.task as Path; check("it ends: told again, with its reason", next && row(q) === "review:fail" && q.visits[0].why === "a reason", [told, q]);
+      ws.send("{"); ws.send(J({ type: "work", path: 5 })); ws.send(J({ type: "work", path: base })); const e2 = join(root, "nothing"); told.length = 0; ws.send(J({ type: "work", path: e2 })); check("a page says which project it shows, one the server has not looked at yet: it is told to ask; what is no such message is passed over", await until(() => told.some((x) => x.path === e2)), told);
     } finally { ws.close(); }
     await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => { b = await ask(); return !cards(b).some((c) => c.kind === "session"); }); check("ended: gone from the board", !cards(b).some((c) => c.kind === "session"), b);
   });

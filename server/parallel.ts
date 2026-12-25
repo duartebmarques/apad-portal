@@ -63,6 +63,11 @@ export function sessionsAlive(loginDir: string): Alive[] | null {
   });
 }
 
+/** The sessions that live: this APAD's own and those of the list just read. `foreign` was read up to a minute ago, so it counts only
+ *  where there is no such list (`listed` null): one that ended since would still seem to live. */
+export const living = (mine: { sid: string | null; startedAt: number | null }[], foreign: Foreign[], listed: Alive[] | null): Alive[] =>
+  [...[...mine, ...(listed ? [] : foreign.map((f) => ({ sid: f.sessionId, startedAt: f.startedAt })))].flatMap((s) => (s.sid ? [{ sid: s.sid, startedAt: s.startedAt }] : [])), ...(listed ?? [])];
+
 /** Which listed project a folder belongs to (the project itself, a folder inside it, or a worktree of its repository). */
 export function projectOf(cwd: string, projects: { path: string; key: string }[]): string | null {
   const rc = real(cwd) ?? cwd, k = repoKey(cwd);

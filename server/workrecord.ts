@@ -8,19 +8,21 @@ export type Station = "outcome" | "design" | "mockup" | "backend" | "frontend" |
 export type Result = "pass" | "fail" | "stopped";
 /** One run of a stage. Times in ms; `start` null = its first line is gone; `sign`: the last line about it. */
 export interface Run { run: string; step: number | null; station: Station; role: string; sid: string | null; script: boolean; first: number; start: number | null; sign: number; end: number | null; result: Result | null; why: string; silent: number }
-/** `cut`: older lines were removed; `bad`: lines that could not be read; `strange`: runs of a kind not known here; `places`: per
- *  branch the last commit noted, and whether a helper handed work back there; `next`: when a line of the future can count. */
-export interface Rec { title: string; runs: Run[]; places: { head: string; built: boolean }[]; bad: number; strange: number; cut: boolean; next: number }
+/** `cut`: older lines were removed; `bad`: lines that could not be read; `strange`: runs of a kind not known here; `runs`:
+ *  the newest RUNS_MAX, `old`: those before; `heads`: the last commit noted of each branch a helper handed work back on, and when, none
+ *  unless one was noted when the last build ended or after it; `next`: when a line of the future can count. */
+export interface Rec { title: string; runs: Run[]; old: Run[]; heads: { head: string; at: number }[]; bad: number; strange: number; cut: boolean; next: number }
 /** A Claude Code session that lives, and when its process began. */
 export interface Alive { sid: string; startedAt: number | null }
 /** The file of a run that has not ended: its time is the last sign. */
 export interface Live { at: number; agent: boolean; pid: number | null; born: string }
 
 export const RECORD_MAX = 528 * 1024; // the writer shortens a file once it is over 512 KB: one line more can be there for a moment
+export const RUNS_MAX = 500, OPEN_MAX = 50; // of one task: runs that a look goes through, and how many of these without an end
 const LINE_MAX = 16 * 1024, LINES_MAX = 20_000, MIN = 60e3, QUIET = 15 * MIN, SKEW = 10 * MIN, FIRST_CALL = 5 * MIN, BEGIN = Date.UTC(2020, 0, 1);
 const ROLES = new Map<string, Station>([["product", "outcome"], ["architect", "design"], ["designer", "mockup"], ["backend", "backend"], ["frontend", "frontend"], ["docs", "docs"], ["reviewer", "review"], ["qa", "use"], ["ux", "looks"], ["release", "release"]]);
 const SCRIPTS = new Map<string, Station>([["gate", "checks"], ["hosted", "systems"]]);
-const FIXES = new Set<Station>(["backend", "frontend", "docs"]), ASKS = new Set<Station>(["checks", "review", "use", "looks", "words", "systems"]);
+export const FIXES = new Set<Station>(["backend", "frontend", "docs"]), ASKS = new Set<Station>(["checks", "review", "use", "looks", "words", "systems"]);
 
 /** Lets other work of the server in between, whenever `most` ms went by. */
 export function breath(most = 3): () => Promise<void> | void {
@@ -29,10 +31,11 @@ export function breath(most = 3): () => Promise<void> | void {
 const time = (v: unknown): number | null => { if (typeof v !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)) return null; const t = Date.parse(v); return t >= BEGIN && new Date(t).toISOString().slice(0, 19) === v.slice(0, 19) ? t : null; };
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 
+interface Place { head: string; at: number; built: boolean }
 /** A record file of the task `name`, taken apart; null = it is no record at all. */
 export async function parseRecord(file: string, name: string, now: number, pause = breath()): Promise<Rec | null> {
-  const r: Rec = { title: "", runs: [], places: [], bad: 0, strange: 0, cut: false, next: Infinity }, lines = file.split("\n", LINES_MAX + 1); if (lines.length > LINES_MAX) return null;
-  const runs = new Map<string, Run | null>(), places = new Map<string, Rec["places"][number]>(); let place: Rec["places"][number] | null = null, built = false;
+  const r: Rec = { title: "", runs: [], old: [], heads: [], bad: 0, strange: 0, cut: false, next: Infinity }, lines = file.split("\n", LINES_MAX + 1); if (lines.length > LINES_MAX) return null;
+  const runs = new Map<string, Run | null>(), places = new Map<string, Place>(); let place: Place | null = null, built = false;
   for (const raw of lines) {
     const wait = pause(); if (wait) await wait; const l = raw.trim(); if (!l) continue;
     let e: any = null; if (l.length <= LINE_MAX && l[0] === "{" && l.endsWith("}")) try { e = JSON.parse(l); } catch {}
@@ -45,7 +48,7 @@ export async function parseRecord(file: string, name: string, now: number, pause
     else if (e.e === "due") { if (!Array.isArray(e.stages)) bad(); }
     else if (e.e === "place") {
       if (typeof e.branch !== "string" || !/^[0-9a-f]{40,64}$/.test(text(e.head))) { bad(); continue; }
-      places.set(e.branch, place = { head: e.head, built: places.get(e.branch)?.built ?? false });
+      places.set(e.branch, place = { head: e.head, at: t, built: places.get(e.branch)?.built ?? false });
     } else if (e.e === "start" || e.e === "end" || e.e === "gap") {
       if (!/^[0-9a-f]{12}$/.test(text(e.run)) || typeof e.stage !== "string" || (e.e === "gap" && (from === null || to === null || to < from))) { bad(); continue; }
       let run = runs.get(e.run);
@@ -61,19 +64,22 @@ export async function parseRecord(file: string, name: string, now: number, pause
       run.sign = Math.max(run.sign, t);
     } else bad();
   }
-  r.places = [...places.values()]; return r;
+  const last = r.runs.findLast((x) => FIXES.has(x.station)), over = last?.end == null ? Infinity : Math.max(...r.runs.map((x) => (FIXES.has(x.station) ? x.end ?? 0 : 0))), at = [...places.values()].filter((p) => p.built || p.at >= over);
+  if (at.some((p) => p.at >= over)) r.heads = at.map((p) => ({ head: p.head, at: p.at })); // a commit noted before the last build says nothing of it
+  r.old = r.runs.splice(0, Math.max(0, r.runs.length - RUNS_MAX)); return r;
 }
 
 /** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
 export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean }
 /** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. */
 export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number): Visit[] {
-  let last: Visit | null = null;
+  let last: Visit | null = null; const asked = new Set(runs.filter((r) => r.end === null).slice(-OPEN_MAX)); // of older ones without an end nothing is known
   return runs.map((r) => {
     let result: Visit["result"] = r.result, ended = r.end, sign: number | null = r.end;
     if (r.end === null) {
-      const l = live(r.run), heard = l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = alive_.filter((a) => a.sid === r.sid);
-      const lives = !l ? false : r.script ? !!l.pid && stillRuns(l.pid, l.born || undefined) : of.some((a) => a.startedAt !== null && a.startedAt <= at + 1000) || (r.sid && (sure || of.length) ? false : null);
+      const l = asked.has(r) ? live(r.run) : null, heard = l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = l ? alive_.filter((a) => a.sid === r.sid) : [];
+      const lives = !asked.has(r) ? null : !l ? false : r.script ? (!l.pid ? null : !stillRuns(l.pid, l.born || undefined) ? false : l.born ? true : null) : // without its mark the number can be any program's
+        of.some((a) => a.startedAt !== null && a.startedAt <= at + 1000) || (r.sid && (sure || of.length) ? false : null);
       const never = !!l && !r.script && !l.agent && now - at > FIRST_CALL; // its call may have been refused after the line was written
       result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
     }

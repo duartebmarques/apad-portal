@@ -14,7 +14,7 @@ import { commonDir, findGitDir, mainBranch } from "./projects";
 import { holdsKey, maskShown, redact } from "./redact";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
-import { breath, current, look, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Live, type Rec, type Station, type Visit } from "./workrecord";
+import { ASKS, breath, current, FIXES, look, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Live, type Rec, type Station, type Visit } from "./workrecord";
 
 export interface Card {
   kind: "task" | "session" | "idea" | "commit";
@@ -63,52 +63,54 @@ export interface Who { open: Open[]; alive: Alive[]; sure: boolean }
 /** A session of this project that is open now; `id` null = not started in this APAD; `sid`: Claude Code's id of it. */
 export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null }
 
-const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, VISITS_MAX = 500, DAY = 24 * 3600e3;
+const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, DAY = 24 * 3600e3;
 const HIDDEN = "(hidden: it looks like a password or key)";
 
 // What looks like a key is hidden in the text as the file or git has it. Only then is the text cut, split or changed: a key in
 // two halves, with other signs in it, or without the name that stood before it is not recognised.
 type Mask = (t: string) => string;
 const COLOUR = /\x1b\[[0-9;]{0,20}m/g; // as maskShown takes them out: after plainText their rest would stand inside a key
-/** One whole text of the project on one line, with what looks like a key hidden. A saved secret counts also as plainText leaves it. */
-const hider = (values: string[]): Mask => {
-  const all = [...new Set([...values, ...values.map(plainText)])];
-  return (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
-};
+/** The saved secrets, each also as plainText leaves it. */
+const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
+/** One whole text of the project on one line, with what looks like a key hidden. */
+const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
 /** A hidden text at the length the page takes. */
 const cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
-/** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long. */
-function hideName(n: string, hide: Mask): string {
-  const p = plainText(n), m = hide(p), low = p.toLowerCase(); if (m === p) return p;
+/** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
+ *  `saved` secrets is in it. */
+function hideName(n: string, hide: Mask, saved: string[]): string {
+  const p = plainText(n), m = hide(p), low = p.toLowerCase(); if (m === p || saved.some((v) => p.includes(v))) return m;
   return p.split(/[-_]+/).every((w) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)\d{0,5}\p{Ll}{0,2}$/u.test(w)) && !holdsKey(p) && hide(low) === low && m === "…" ? p : m;
 }
 /** The first word with a capital, unless it is a name of its own kind (`iPhone`, `v1.2`, `web/app.js`). */
 const sentence = (t: string) => (/^\p{Ll}+(?=[\s,:;]|$)/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** `head`: its title as the file has it, only to compare with another file's; never shown */
-export interface Task { head: string; title: string; goal: string; state: string; needs: string; at: number | null; day: boolean; /** its sections `Step <n>:` */ steps: { n: number; title: string }[]; /** the task it is a part of */ part: string }
-/** A task file: its title, a few `Key: text` lines, and the newest date in its log; its texts through `hide`. */
+/** `head`: its title as the file has it, only to compare with another file's; never shown. `own`: what its State says. */
+export interface Task { head: string; title: string; goal: string; state: string; own: "done" | "off" | "progress" | "planned"; needs: string; at: number | null; day: boolean; /** its sections `Step <n>:` */ steps: { n: number; title: string }[]; /** the task it is a part of */ part: string }
+/** A task file: its title, a few `Key: text` lines, and the newest date in its log; its texts through `hide`. A line can be as
+ *  long as the file: a pattern that can fail after a run of blanks or marks sees 300 characters of it at most (its work grows
+ *  with the square of them), and one for the whole line ends in `(.*)$` with the flag `s`, which cannot fail. */
 export function parseTask(text: string, hide: Mask = (t) => t): Task {
-  const t: Task = { head: "", title: "", goal: "", state: "", needs: "", at: null, day: false, steps: [], part: "" }; let fence = false, log = false;
+  const t: Task = { head: "", title: "", goal: "", state: "", own: "planned", needs: "", at: null, day: false, steps: [], part: "" }; let fence = false, log = false;
   for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
     if (/^\s{0,3}(```|~~~)/.test(l)) { fence = !fence; continue; }
     if (fence) continue;
-    const h = /^#{1,6}\s+(.*)$/.exec(l); if (h) { if (!t.title) { t.head = h[1].trim(); t.title = hide(h[1]).replace(/^task\s*[:—–-]\s*/i, "").trim(); } const s = /^step\s+(\d{1,4})\b/i.exec(h[1]); if (s && Number(s[1]) && t.steps.length < PARTS_MAX && !t.steps.some((x) => x.n === Number(s[1]))) t.steps.push({ n: Number(s[1]), title: hide(h[1]).replace(/^step\s+\d+\s*[:.—–-]*\s*/i, "") }); log = /^log\b/i.test(h[1]); continue; }
-    const k = /^(?:[-*]\s+)?\*{0,2}(Goal|State|Needs you|Part of|Log)\*{0,2}:\*{0,2}(.*)$/i.exec(l);
-    if (k) { const w = k[1].toLowerCase(), v = k[2].trim(); if (w === "log") log = true; else if (w === "goal") t.goal ||= hide(v); else if (w === "state") t.state ||= v; else if (w === "part of") t.part ||= v.replace(/^[`"']+|[`"'.]+$/g, "").replace(/^.*[\\/]/, "").replace(/\.md$/i, ""); else t.needs ||= hide(v); continue; }
+    const h = /^#{1,6}\s+(.*)$/s.exec(l); if (h) { if (!t.title) { t.head = cut(h[1].trim()); t.title = hide(h[1]).replace(/^task\s*[:—–-]\s*/i, "").trim(); } const s = /^step\s+(\d{1,4})\b/i.exec(h[1]); if (s && Number(s[1]) && t.steps.length < PARTS_MAX && !t.steps.some((x) => x.n === Number(s[1]))) t.steps.push({ n: Number(s[1]), title: hide(h[1]).replace(/^step\s+\d+\s*[:.—–-]*\s*/i, "") }); log = /^log\b/i.test(h[1]); continue; }
+    const k = /^(?:[-*]\s+)?\*{0,2}(Goal|State|Needs you|Part of|Log)\*{0,2}:\*{0,2}(.*)$/is.exec(l);
+    if (k) { const w = k[1].toLowerCase(), v = k[2].trim(); if (w === "log") log = true; else if (w === "goal") t.goal ||= hide(v); else if (w === "state") t.state ||= cut(v.replace(/\s+/g, " ")); else if (w === "part of") t.part ||= cut(v).replace(/^[`"']+|[`"'.]+$/g, "").replace(/^.*[\\/]/, "").replace(/\.md$/i, ""); else t.needs ||= hide(v); continue; }
     const d = log && /^\s*[-*]\s+(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?(?!\d)/.exec(l); if (!d) continue;
     const [y, m, dd, hh, mm] = d.slice(1).map((x) => Number(x ?? 0)), at = new Date(y, m - 1, dd, hh, mm);
     if (at.getFullYear() === y && at.getMonth() === m - 1 && at.getDate() === dd && hh < 24 && mm < 60 && at.getTime() >= (t.at ?? -Infinity)) { t.at = at.getTime(); t.day = !d[4]; }
   }
-  return t;
+  t.own = ownState(t); return t;
 }
 const DONE = /^(done|finished|completed?|closed)[\s.,;:!()—–-]*((on|in|since|at)?\s*\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d)?Z?)?[\s.,;:!()—–-]*)?$/i;
-/** Where a task's own lines put it. What it needs from the user comes first; done is only a State that says nothing else but
- *  its date: "done, not merged yet" and "Done: no" are not. */
-export function stateOf(t: Task): "done" | "off" | "waiting" | "progress" | "planned" {
+/** Where a task's own lines put it: what it needs from the user comes first. */
+export const stateOf = (t: Task): Task["own"] | "waiting" => (t.needs && !/^(no|none|nothing|-|—)\.?$/i.test(t.needs) ? "waiting" : t.own);
+/** Done is only a State that says nothing else but its date: "done, not merged yet" and "Done: no" are not. */
+function ownState(t: Task): Task["own"] {
   const s = t.state.replace(/[*_`]/g, "").trim();
-  if (t.needs && !/^(no|none|nothing|-|—)\.?$/i.test(t.needs)) return "waiting";
   if (DONE.test(s)) return "done";
   if (/^(withdrawn|dropped|cancell?ed|rejected|abandoned)\b/i.test(s)) return "off";
   return t.at !== null || !/^($|open|planned|todo|to do|new|not started)\W*$/i.test(s) ? "progress" : "planned";
@@ -118,19 +120,22 @@ export interface Idea { text: string; more: string; by: "user" | "claude"; task:
 export function parseBacklog(text: string, hide: Mask = (t) => t): Idea[] {
   const out: Idea[] = [];
   for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
-    const m = /^[-*]\s+\[todo\]\s*(?:\[(asked|idea)\]\s*)?(.*)$/i.exec(l); if (!m) continue;
-    const TASK = /\(task:\s*([^()]{1,200})\)/i, task = TASK.exec(m[2]), t = hide(m[2].replace(TASK, " ")).trim(), i = t.lastIndexOf(" — ");
+    const m = /^[-*]\s+\[todo\]\s*(?:\[(asked|idea)\]\s*)?(.*)$/is.exec(l); if (!m) continue;
+    const TASK = /\(task:([^()]{1,200})\)/i, task = TASK.exec(m[2]), t = hide(m[2].replace(TASK, " ")).trim(), i = t.lastIndexOf(" — ");
     if (t) out.push({ text: i > 0 ? t.slice(0, i) : t, more: i > 0 ? t.slice(i + 3) : "", by: m[1]?.toLowerCase() === "idea" ? "claude" : "user", task: task?.[1].trim().replace(/\.md$/i, "") ?? null });
   }
   return out;
 }
 
-/** `task` null = its last text could not be read. `seen`: the commits looked through for `removed`; none after a failure. */
-interface Git { commits: { id: string; at: number; title: string }[]; removed: { name: string; at: number; commit: string; task: Task | null }[]; seen: Set<string>; failed: boolean }
+/** `task` null = its last text could not be read. `seen`: the commits looked through for `removed`, newest first, and when each was made; none after a failure. */
+interface Git { commits: { id: string; at: number; title: string }[]; removed: { name: string; at: number; commit: string; task: Task | null }[]; seen: Map<string, number>; failed: boolean }
+/** A commit a builder handed back that is not on the main branch itself. `files`: what it changed, null = not known; `on`: the commit
+ *  that brought the same there, "" = none; `looked`: the answer of git it was looked for in. */
+interface Landed { files: string[] | null; on: string; looked: Git }
 type Read<T> = { mark: string; got: T | null; why: string };
 /** What is known of a project, its texts hidden already by the secrets of `values`. */
-interface Kept { values: string; hide: Mask; files: Map<string, Read<unknown>>; records: Map<string, Read<Rec>>; /** the runs that have not ended */ live: Map<string, { mark: string; got: Live | null }>; /** time and size of every file looked at last */ marks: Map<string, string>; names: Map<string, string>; git: { sign: string; at: number; answer: Promise<Git> } | null }
-const NO_GIT: Git = { commits: [], removed: [], seen: new Set(), failed: false }, HEX = /^[0-9a-f]{40,64}$/;
+interface Kept { values: string; saved: string[]; hide: Mask; landed: Map<string, Landed>; files: Map<string, Read<unknown>>; records: Map<string, Read<Rec>>; /** the runs that have not ended */ live: Map<string, { mark: string; got: Live | null }>; /** time and size of every file looked at last */ marks: Map<string, string>; names: Map<string, string>; git: { sign: string; at: number; answer: Promise<Git> } | null }
+const NO_GIT: Git = { commits: [], removed: [], seen: new Map(), failed: false }, HEX = /^[0-9a-f]{40,64}$/;
 
 export class Work {
   private kept = new Map<string, Kept>();
@@ -139,22 +144,22 @@ export class Work {
   /** All that is known of the tasks of a listed project (`dir`: its real path). */
   private async gather(dir: string, who: Who): Promise<Known> {
     const secrets = this.secrets(), values = secrets.join("\0"); let kept = this.kept.get(key(dir));
-    if (kept?.values !== values) this.kept.set(key(dir), kept = { values, hide: hider(secrets), files: new Map(), records: new Map(), live: new Map(), marks: new Map(), names: new Map(), git: null });
-    const { hide, names: shownNames } = kept, notes: Board["notes"] = [], live = new Set<string>(), pause = breath(), now = Date.now(), tasks: Item[] = [], all = kept;
+    if (kept?.values !== values) this.kept.set(key(dir), kept = { values, saved: savedForms(secrets), hide: hider(savedForms(secrets)), landed: new Map(), files: new Map(), records: new Map(), live: new Map(), marks: new Map(), names: new Map(), git: null });
+    const { hide, saved, names: shownNames } = kept, notes: Board["notes"] = [], live = new Set<string>(), runs = new Set<string>(), pause = breath(), now = Date.now(), tasks: Item[] = [], all = kept;
     const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, dir, rel, parse); };
-    const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide)); return s; };
+    const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide, saved)); return s; };
     const git = await this.git(kept, dir); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
     const pipe = recordsOf(dir); if (pipe.note) notes.push({ title: null, text: pipe.note });
     const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null) => {
       const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe.at, name, now, pause) : null, rec = r?.got ?? null;
-      const visits = rec ? look(rec.runs, (run) => (pipe.runs.has(run) ? liveOf(all, join(pipe.at, "live", run), run) : null), who.alive, who.sure, now) : [], built = rec?.places.filter((p) => p.built) ?? [];
-      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r && !rec ? r.why : "", visits, added: built.length > 0 && built.every((p) => git.seen.has(p.head)), where: null! };
+      const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now) : [], heads = rec?.heads ?? [];
+      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r && !rec ? r.why : "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), where: null! };
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
 
     const { names, note, over } = taskNames(dir); if (note) notes.push({ title: null, text: note });
     if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.` });
-    const known = new Set<string>(), titles = new Set<string>(), bare = (h: string) => plainText(h).replace(/^task\s*:\s*/i, "");
+    const known = new Set<string>(), titles = new Set<string>(), bare = (h: string) => plainText(cut(h.trim())).replace(/^task\s*:\s*/i, "");
     for (const name of names) {
       await pause(); known.add(name); const r = file(`${TASKS}/${name}.md`, (t) => parseTask(t, hide)); if (!r) continue; // gone since the folder was listed
       if (r.got) { titles.add(bare(r.got.head)); await add(name, r.got, "", r.got.at); continue; }
@@ -163,12 +168,13 @@ export class Work {
     }
     for (const { name, at, task } of git.removed) if (!known.has(name) && !(task?.head && titles.has(bare(task.head)))) { known.add(name); await add(name, task, "removed", at); } // one that only got another file name is there already
     for (const name of pipe.names) { // its file is only on another branch, or was removed long ago
-      if (known.has(name)) continue; known.add(name); await add(name, null, "elsewhere", null);
+      await pause(); if (known.has(name)) continue; known.add(name); await add(name, null, "elsewhere", null);
       const it = tasks.at(-1)!; if (!it.visits.length || titles.has(bare(it.rec!.title))) tasks.pop();
     }
+    await this.squashed(kept, dir, git, tasks.filter((it) => !it.added && it.rec?.heads.length && current(it.visits)?.result === "pass"), (it) => { it.added = true; it.where = whereIs(it, hide, now); });
     const ideas = file(IDEAS, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
-    for (const n of kept.live.keys()) if (!pipe.runs.has(n)) kept.live.delete(n);
+    for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
     for (const n of kept.records.keys()) if (!pipe.names.has(n)) kept.records.delete(n);
     for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
     return { hide, notes, tasks, git, known, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
@@ -188,7 +194,7 @@ export class Work {
     }
     for (const it of k.tasks) {
       const { state, group, text } = it.where, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
-      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: at || it.at || (it.visits.at(-1)?.ended ?? null), day: !at && !it.gone && !!it.t?.day, steps: it.visits.length || null };
+      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: at || it.at || (it.visits.at(-1)?.ended ?? null), day: !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null };
       if (state === "waiting") waits(b[group], c); else b[group].push(c);
     }
     for (const c of k.git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
@@ -206,12 +212,12 @@ export class Work {
     let it = only(id), step: Task["steps"][number] | null = null; const m = it ? null : /^(.+)#(\d{1,4})$/s.exec(id);
     if (m) { it = only(m[1]); step = it?.t?.steps.find((s) => s.n === Number(m[2])) ?? null; if (!step) it = null; }
     if (!it) return null;
-    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, back = returns(all), v = current(all), newest = all.slice(-VISITS_MAX), notes: Path["notes"] = [], say = (text: string) => { notes.push({ title: null, text }); };
+    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string) => { notes.push({ title: null, text }); };
     const where = step ? partOf(it, step.n, k.hide) : it.where, visits: Path["visits"] = [];
-    for (const x of newest) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited }); }
+    for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited }); }
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.");
-    if (all.length > newest.length) say(`${count(all.length - newest.length, "older step is", "older steps are")} not shown.`);
+    if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`);
     if (it.rec?.bad) say(`${count(it.rec.bad, "line")} of the record could not be read.`);
     if (it.rec?.strange) say(`${count(it.rec.strange, "step")} of a kind this page does not know ${it.rec.strange === 1 ? "is" : "are"} not shown.`);
     // the session of the step it is at; while that one asks, the step waits too
@@ -230,18 +236,23 @@ export class Work {
   private async sign(dir: string, who: Who): Promise<string> { const k = await this.gather(dir, who); return new Bun.CryptoHasher("sha256").update(JSON.stringify([this.boardOf(k, []), [...k.marks]])).digest("hex"); }
   /** A page asks about this project; called before its answer is made, so that no change falls in between. */
   async asked(path: string, who: Who): Promise<void> {
-    const now = performance.now(); this.pages.delete(path); while (this.pages.size >= PAGES) this.pages.delete(this.pages.keys().next().value!);
-    const page = { path, asked: now, next: now + 1000, seen: "" }; this.pages.set(path, page); page.seen = await this.sign(path, who);
+    const page = this.watch(path, ""), sign = await this.sign(path, who); page.next = nextLook(page.asked, 1000); page.seen = sign;
+  }
+  /** A page says that it shows this project. One nobody asked about since the start counts as changed: what it shows is older. */
+  shows(path: string): void { if (!this.pages.has(path)) this.watch(path, "not known"); }
+  private watch(path: string, seen: string) {
+    this.pages.delete(path); while (this.pages.size >= PAGES) this.pages.delete(this.pages.keys().next().value!);
+    const now = performance.now(), page = { path, asked: now, next: now, seen }; this.pages.set(path, page); return page;
   }
   /** Called once a second while a page is connected: looks at each project a page asked about, every second in the first
-   *  minute, then every 5. `who` null = no longer listed. */
-  async tick(who: (path: string) => Who | null, changed: (path: string) => void): Promise<void> {
+   *  minute, then every 5 for as long as it is among the `shown` ones; seldomer where a look costs much. `who` null = no longer listed. */
+  async tick(who: (path: string) => Who | null, changed: (path: string) => void, shown: ReadonlySet<string>): Promise<void> {
     if (this.ticking) return; this.ticking = true;
     try {
       for (const p of [...this.pages.values()]) {
         const now = performance.now(); if (!p.seen || now < p.next - 100) continue;
-        const w = who(p.path); if (!w || now - p.asked > WATCHED) { this.pages.delete(p.path); continue; }
-        p.next = now + (now - p.asked < 60e3 ? 1000 : 5000); const sign = await this.sign(p.path, w);
+        const fresh = now - p.asked < 60e3, w = fresh || shown.has(p.path) ? who(p.path) : null; if (!w) { this.pages.delete(p.path); continue; }
+        const sign = await this.sign(p.path, w); p.next = nextLook(now, fresh ? 1000 : 5000);
         if (sign !== p.seen && this.pages.get(p.path) === p) { p.seen = sign; changed(p.path); }
       }
     } finally { this.ticking = false; }
@@ -257,8 +268,8 @@ export class Work {
       const r = readSmallFile(at, FILE_MAX, st); if ("not" in r) return no(r.not === "big" ? "is too large to show." : "could not be read.");
       return r.text.includes("\0") ? no("could not be read: it is not a text file.") : { mark, got: parse(r.text), why: "" };
     };
-    const now = read(); // a stick's clock ticks every 2 s: a file changed this moment can change again under the same time
-    if (Date.now() - st.mtimeMs > 3000) kept.files.set(rel, now as Read<unknown>); else kept.files.delete(rel);
+    const now = read();
+    if (settled(st)) kept.files.set(rel, now as Read<unknown>); else kept.files.delete(rel);
     return now;
   }
 
@@ -271,7 +282,7 @@ export class Work {
       const r = readSmallFile(at, RECORD_MAX, st); if ("not" in r) return no(r.not === "big" ? "is too large to show." : "could not be read.");
       const got = await parseRecord(r.text, name, now, pause); return got ? { mark, got, why: "" } : no("could not be read.");
     };
-    const got = await read(); if (Date.now() - st.mtimeMs > 3000) kept.records.set(name, got); else kept.records.delete(name); // as in file()
+    const got = await read(); if (settled(st)) kept.records.set(name, got); else kept.records.delete(name); // as in file()
     return got;
   }
 
@@ -287,6 +298,17 @@ export class Work {
     void answer.then((g) => { if (!g.failed) mine.at = Infinity; });
     return answer;
   }
+
+  /** Work that reached the main branch as another commit (a squash, a cherry-pick): one of its commits made since the hand-back
+   *  gives every file that the noted commit changed the very same content. That is told by git's own ids, never by a message;
+   *  a file that was changed further on the way tells nothing. Looked for once per commit noted and per state of the branches. */
+  private async squashed(kept: Kept, dir: string, git: Git, items: Item[], added: (it: Item) => void): Promise<void> {
+    if (!git.seen.size) return; const all = kept.landed, wanted = new Map(items.flatMap((it) => it.rec!.heads.filter((h) => !git.seen.has(h.head)).map((h) => [h.head, h.at] as const)));
+    for (const h of all.keys()) if (!wanted.has(h)) all.delete(h);
+    const todo = [...wanted].filter(([h]) => { const k = all.get(h); return !k || (k.looked !== git && !git.seen.has(k.on)); }).slice(0, HEADS_MAX);
+    if (todo.length) await landings(dir, git, todo, all).catch(() => { for (const [h] of todo) all.set(h, { files: null, on: "", looked: git }); }); // git did not answer: not known, and all of it is looked for again when a branch moves
+    for (const it of items) if (it.rec!.heads.every((h) => git.seen.has(h.head) || git.seen.has(all.get(h.head)?.on ?? ""))) added(it);
+  }
 }
 
 /** A task: its file's text (null = not read) and its record. `gone`: "removed" from the main branch, "unread" = its file is there
@@ -294,7 +316,12 @@ export class Work {
 interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; where: Where }
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
 interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; git: Git; known: Set<string>; ideas: Idea[]; marks: Map<string, string> }
-const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, RUNS_MAX = 500, WATCHED = 12 * 3600e3;
+const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
+/** When a look that began at `began` and ended now is due again: after `least` ms, and so that looking takes a twentieth of the time at
+ *  most; within 5 minutes, also when the computer slept meanwhile. */
+const nextLook = (began: number, least: number) => { const now = performance.now(); return now + Math.min(Math.max(least, 20 * (now - began)), 300e3); };
+/** A stick's clock ticks every 2 s: a file changed this moment can change again under the same time. One of the future has its time from elsewhere. */
+const settled = (st: Stats) => Math.abs(Date.now() - st.mtimeMs) > 3000;
 const ASKED: Record<TurnWhat, string> = { permission: "Claude needs your permission to go on.", plan: "Claude has a plan for you to approve.", question: "Claude has a question for you.", error: "Claude has a question for you." };
 const markOf = (st: Stats) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
 
@@ -307,7 +334,7 @@ const sayAt = (visits: Visit[], hide: Mask): string => { const v = current(visit
 /** Where a task is: what it needs from the user, a step that runs, its own State, then the last step of the record. */
 function whereIs(it: Item, hide: Mask, now: number): Where {
   const v = current(it.visits), runs = v?.result === "running", steps = (): Where => ({ state: runs ? "running" : v!.result === "stopped" ? "stopped" : "progress", group: "progress", text: it.added && v!.result === "pass" ? "Added to the project." : sayAt(it.visits, hide) });
-  const own = it.t ? stateOf({ ...it.t, needs: "" }) : null;
+  const own = it.t?.own ?? null;
   if (it.t && !it.gone && stateOf(it.t) === "waiting") return { state: "waiting", group: own === "done" || own === "off" ? "done" : own === "planned" && !v ? "planned" : "progress", text: sentence(cut(it.t.needs)) };
   if (runs) return steps();
   if (own === "done") return { state: "done", group: "done", text: "Done." };
@@ -319,22 +346,23 @@ function whereIs(it: Item, hide: Mask, now: number): Where {
   if (own === "off") return { state: "off", group: "done", text: "Taken off the list." };
   return v ? steps() : own === "planned" ? { state: "planned", group: "planned", text: "Planned, not started." } : { state: "progress", group: "progress", text: "In progress, steps not recorded." };
 }
-/** Where a smaller part of it is that is a section of its file: only the runs that name its number tell. */
+/** Where a smaller part of it is that is a section of its file: only the runs that name its number tell. Built is not done: a
+ *  question (the checks, the review, …) has to say yes after the last build. */
 function partOf(it: Item, n: number, hide: Mask): Where {
-  const visits = it.visits.filter((v) => v.r.step === n), v = current(visits), over = it.where.state === "done";
+  const visits = it.visits.filter((v) => v.r.step === n), v = current(visits), over = it.where.state === "done", proven = visits.slice(visits.findLastIndex((x) => FIXES.has(x.r.station)) + 1).some((x) => ASKS.has(x.r.station) && x.result === "pass");
   if (!v) return over ? { state: "done", group: "done", text: "Done." } : { state: "planned", group: "planned", text: "Its steps are not recorded." };
-  return { state: v.result === "running" ? "running" : over ? "done" : v.result === "stopped" ? "stopped" : v.result === "pass" && current(it.visits)!.result !== "fail" ? "done" : "progress", group: "progress", text: sayAt(visits, hide) };
+  return { state: v.result === "running" ? "running" : over ? "done" : v.result === "stopped" ? "stopped" : v.result === "pass" && proven && current(it.visits)!.result !== "fail" ? "done" : "progress", group: "progress", text: sayAt(visits, hide) };
 }
 
-/** The folder of the records, in the git folder that all worktrees share, and the names of the tasks that have one, newest first. */
-function recordsOf(dir: string): { at: string; runs: Set<string>; names: Set<string>; note: string } {
-  const git = findGitDir(dir), common = git && real(commonDir(git)), at = common ? join(common, "pipeline") : "", none = { at, runs: new Set<string>(), names: new Set<string>(), note: "" };
+/** The folder of the records, in the git folder that all worktrees share, and the names of the tasks that have one, newest first.
+ *  `live`: the folder of the runs that have not ended, "" = none; it is never listed, only asked for the runs of a record. */
+function recordsOf(dir: string): { at: string; live: string; names: Set<string>; note: string } {
+  const git = findGitDir(dir), common = git && real(commonDir(git)), at = common ? join(common, "pipeline") : "", none = { at, live: "", names: new Set<string>(), note: "" };
   try { if (!common || !lstatSync(at)) return none; } catch { return none; }
   const mine = (p: string) => { const r = real(p); return !!r && samePath(r, p); }; if (!mine(at)) return { ...none, note: "The record of this project's steps is a link to another place, so it is not shown." };
   try {
     const seen = readdirSync(at).filter((n) => /^t-.+\.jsonl$/.test(n)).sort().slice(0, NAMES_MAX).map((n) => { let t = 0; try { t = lstatSync(join(at, n)).mtimeMs; } catch {} return { n: n.slice(2, -6), t }; }).sort((x, y) => y.t - x.t).slice(0, TASKS_MAX);
-    let runs: string[] = []; try { if (mine(join(at, "live"))) runs = readdirSync(join(at, "live")).filter((n) => /^[0-9a-f]{12}$/.test(n)).slice(0, RUNS_MAX); } catch {} // none runs now
-    return { at, runs: new Set(runs), names: new Set(seen.map((x) => x.n)), note: "" };
+    const live = join(at, "live"); return { at, live: mine(live) ? live : "", names: new Set(seen.map((x) => x.n)), note: "" };
   } catch { return { ...none, note: "The record of this project's steps could not be read." }; }
 }
 /** The file of the run `run` that has not ended; null = there is none. */
@@ -342,7 +370,7 @@ function liveOf(kept: Kept, at: string, run: string): Live | null {
   let st; try { st = lstatSync(at); } catch { return null; } const mark = markOf(st), was = kept.live.get(run); if (was?.mark === mark) return was.got;
   let j: any = null; if (st.isFile()) { const r = readSmallFile(at, 16 * 1024); try { if ("text" in r) j = JSON.parse(r.text); } catch {} }
   const got = st.isFile() ? { at: st.mtimeMs, agent: typeof j?.agent === "string", pid: Number.isInteger(j?.pid) && j.pid > 0 && j.pid < 2 ** 31 ? j.pid as number : null, born: typeof j?.born === "string" ? j.born as string : "" } : null;
-  if (Date.now() - st.mtimeMs > 3000) kept.live.set(run, { mark, got }); else kept.live.delete(run); return got;
+  if (settled(st)) kept.live.set(run, { mark, got }); else kept.live.delete(run); return got;
 }
 
 /** Is `rel` in the project itself, no link or junction on the way? */
@@ -387,7 +415,30 @@ async function readGit(dir: string, main: string, hide: Mask, was: Git = NO_GIT)
   }
   const now = gone.map((g) => ({ name: g.name, at: g.at, commit: g.commit, task: texts.has(g.blob) ? parseTask(texts.get(g.blob)!, hide) : null })), names = new Set<string>();
   const removed = [...now, ...old.removed].sort((x, y) => y.at - x.at).filter((r) => !names.has(r.name) && !!names.add(r.name)).slice(0, LATELY);
-  return { commits, removed, seen: bad ? new Set() : new Set(times.keys()), failed: bad };
+  return { commits, removed, seen: bad ? new Map() : times, failed: bad };
+}
+/** For each of `todo` (a commit handed back, and when): what it changed since it left the main branch, and the first commit there
+ *  since then that brings exactly this. Into `all`. */
+async function landings(dir: string, now: Git, todo: (readonly [string, number])[], all: Map<string, Landed>): Promise<void> {
+  const guard = await repoGuard(dir, undefined, undefined, undefined, "outside"), env = { ...gitEnv(), GIT_NO_LAZY_FETCH: "1", GIT_LITERAL_PATHSPECS: "1" };
+  const git = async (cmd: string[], input?: string) => run(inFolder("git", guard, dir, cmd), { env, timeout: limit(10_000), input, quiet: true });
+  /** per commit, what it gives each file it changes: mode, id and name */
+  const changes = async (lines: string[]) => {
+    const out = new Map<string, Set<string>>(), r = lines.length ? await git(["diff-tree", "--stdin", "-r", "-z", "--raw", "--no-renames"], lines.map((l) => `${l}\n`).join("")) : null, parts = r?.out.split("\0") ?? []; if (r && r.code !== 0) throw new Error("git diff-tree failed"); let of: Set<string> | null = null;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i].trim(); if (HEX.test(p)) { out.set(p, of = new Set()); continue; }
+      const m = /^:\d{6} (\d{6}) [0-9a-f]{40,64} ([0-9a-f]{40,64}) [A-Z]$/.exec(p); if (m) of?.add(`${m[1]} ${m[2]} ${parts[++i] ?? ""}`);
+    }
+    return out;
+  };
+  const tip = now.seen.keys().next().value!, pairs: string[] = [];
+  for (const [h] of todo) if (!all.get(h)?.files) { const r = await git(["merge-base", tip, h]), base = r.code === 0 ? r.out.trim() : ""; if (HEX.test(base)) pairs.push(`${h} ${base}`); }
+  const own = await changes(pairs), before = (h: string) => { const k = all.get(h); return k?.files ? k.looked.seen : null; }, since = new Map(todo.map(([h, at]) => [h, [...now.seen].filter(([id, t]) => t >= at && !before(h)?.has(id)).map(([id]) => id).reverse().slice(0, SINCE_MAX)]));
+  const there = await changes([...new Set([...since.values()].flat())]);
+  for (const [h] of todo) {
+    const files = all.get(h)?.files ?? [...(own.get(h) ?? [])], on = files.length ? since.get(h)!.find((id) => { const got = there.get(id); return !!got && files.every((f) => got.has(f)); }) : "";
+    all.set(h, { files: files.length ? files : null, on: on ?? "", looked: now });
+  }
 }
 
 /** The page's first line: what is under way and what waits, else what there is instead. */
