@@ -12,6 +12,9 @@ Done-when:
 - without private notes all stays in the project as today; the playbook's rules and tools find either place by one look-up
 - on Linux and Windows; a device without a connection works on and catches up
 
+Constraints: Linux and Windows alike; no npm packages; no terminal step for the user; nothing leaves the computer without the yes already given for private notes (D101, D138); secrets never reach the notes; a project without private notes stays as today; the playbook's tools must work outside APAD too; one design with agent/tasks/memory-in-private-notes.md, delivered in steps that each stand alone, the record first
+Start from: docs/spec/D101.md, D138.md, D139.md; server/notes.ts, notes-job.ts, notes-both.ts, workrecord.ts, work.ts, tasks.ts, sessions.ts; the playbook's bin/record, bin/brief, bin/stages, patterns/state-files.md
+
 Log:
 - 2026-12-25 the user's decision: backlog, plan and tasks are centralized online in the private notes repository, for a switch between devices without friction. Seen the same day: several copies of one task file in worktrees; pushes of state files that cancelled hosted runs; a record that only one computer has.
 - 2026-12-25 the user's decision: all of it becomes private, no public list stays. What was public until then stays in the project's history; that is not rewritten.
