@@ -42,7 +42,8 @@ const matters = (all: Block[]) => { const idle = (b?: Block) => b?.kind === "p" 
 /** A version's notes as the Update page shows them, of the program's own file or of a release on GitHub. */
 export function shownOf(body: string): Pick<News, "blocks" | "brief" | "more"> {
   const all = matters(blocks(body.slice(0, NEWS_LIMITS.section)));
-  const short = all.map((b, i) => (b.kind === "h" || !i ? b : { kind: b.kind, lines: b.lines.map(lead) }));
+  // a line that leads to a list stays whole: cut, the list would hang in the air
+  const short = all.map((b, i) => (b.kind === "h" || !i || (b.kind === "p" && /^[uo]l$/.test(all[i + 1]?.kind ?? "")) ? b : { kind: b.kind, lines: b.lines.map(lead) }));
   return { blocks: all, brief: short, more: JSON.stringify(short) !== JSON.stringify(all) };
 }
 function blocks(body: string): Block[] {

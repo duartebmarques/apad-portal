@@ -11,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
+import { shownOf } from "../server/news";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
@@ -357,7 +358,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
-  const rel = { version: "2026-12-02 1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is" };
+  const rel = { version: "2026-12-02 1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is", news: shownOf("Find your folders faster.\n\n### Changed\n- **Every list of folders goes up and to other drives.** Choose *Up* at its top.\n- **Session rows** say what their amount is. It is what the session used so far.\n") };
   await shoot(p, "menu-update-found", "APAD menu → Update in an installed APAD after Check for updates found a newer version (it can also go back to the version before)", async (pg) => {
     await pg.ev(fake({ "/api/update": { checkout: false, ok: true, release: { state: "available", ...rel }, text: `Version ${rel.version} is available.` }, "/api/update/core": { version: "2026-01-20 0a1b2c3", canUndo: true } }));
     await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 10000); }, PAGES);

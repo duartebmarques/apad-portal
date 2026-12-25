@@ -13,6 +13,7 @@ Done-when:
 Log:
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
 - 2026-12-25 step 2 built (D122 g): `server/news.ts`, `GET /api/update/news`, the Update page. The news stand below Advanced, so that a long text does not push the page's own controls away. Left: `CHANGELOG.md` has no section "APAD next" yet.
+- 2026-12-25 Step 2: the news stand above Advanced, each version at a glance with Read all, a waiting version on top drawn the same, the versions named by date in one fold, a failed request says so (D122 g). ui-check-plain and `selftest --only rules,leak,release,update` pass. Left: the whole selftest, uicheck, the tour, Windows, the judgement of ux on `agent/evidence/news-2/`.
 
 ## Step 1: the side panel
 Step: as the mockup the user chose; the sessions' own controls (rename, restart, dismiss) find a place; can the server give Claude's question as a short text? A first repair (the old list with quieter parts) was dropped: uneven rows, no lines, a second list of the same projects.

@@ -3984,7 +3984,7 @@
       // the last update did not go in: said here until one does, also after the note's OK (D60)
       const failed = c.last && (c.last.state === "rolledback" || !!c.interrupted), again = failed && !c.interrupted && c.staged && c.staged.id === (c.last.stagedId || undefined);
       $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (c.interrupted) { $("upd-failed-text").textContent = c.interrupted; $("nav-update").textContent = "the last update did not finish"; } else if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${updWhy(c.last.error, again)}`; $("nav-update").textContent = "the last update did not go in"; }
-      const go = c.staged && !nothingToDo(c.staged); $("upd-apply").hidden = !go || !!again; $("updf-go").hidden = !go; if (updNext && !$("upd-release").disabled) $("upd-release").hidden = go && c.staged.version === updNext.version; if (go) $("upd-apply").textContent = $("updf-go").textContent = goLabel(c.staged);
+      const go = c.staged && !nothingToDo(c.staged); $("upd-apply").hidden = !go || !!again; $("updf-go").hidden = !go; if (updNext && !$("upd-release").disabled) $("upd-release").hidden = !!c.interrupted || (go && c.staged.version === updNext.version); if (go) $("upd-apply").textContent = $("updf-go").textContent = goLabel(c.staged);
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");
       $("updf-check").disabled = !!off; if (off) $("updf-msg").textContent = off; else if ($("updf-msg").textContent === FIN) $("updf-msg").textContent = "";
@@ -4029,7 +4029,7 @@
     const [now, ...old] = news.sections, out = [], part = (title, ...inside) => { const e = newsMk("section", newsMk("h4", title), ...inside); out.push(e); return e; };
     const fold = (s) => { const name = newsMk("span", s.version || "this version"), sum = newsMk("summary", name); if (s.date) { const d = newsMk("span", s.date); d.className = "news-date"; sum.append(d); } return newsMk("details", sum, ...newsOf(s, s.version)); };
     let jump = null; if (old.length) { jump = newsMk("button", "Earlier versions"); jump.type = "button"; jump.className = "news-jump"; jump.onclick = () => { const e = $("news-old"); e.scrollIntoView({ block: "start" }); e.firstChild.focus({ preventScroll: true }); }; }
-    if (updNext) part(`New in ${updNext.version}, not installed yet`, ...(updNext.news && updNext.news.blocks.length ? newsOf(updNext.news, updNext.version, false, jump) : [newsMk("p", updNext.notes || "This release has no notes on what changed."), ...(jump ? [jump] : [])])).className = "news-next";
+    if (updNext) part(`New in ${updNext.version}, not installed yet`, ...(updNext.news && updNext.news.blocks.length ? newsOf(updNext.news, updNext.version, false, jump) : [newsMk("div", updNext.notes || "This release has no notes on what changed."), ...(jump ? [jump] : [])])).className = "news-next";
     if (now) part(updNext ? `In your version${now.version ? `, ${now.version}` : ""}` : `What is new in ${now.version || "this version"}`, ...newsOf(now, now.version || "this version", !!updNext, updNext ? null : jump));
     if (old.length) {
       const dated = old.findIndex((s) => /^\d{4}-\d{2}-\d{2}/.test(s.version || "")), cut = dated < 0 ? old.length : dated, list = old.slice(0, cut).map(fold);
