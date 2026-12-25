@@ -347,9 +347,9 @@ function whereIs(it: Item, hide: Mask, now: number): Where {
   return v ? steps() : own === "planned" ? { state: "planned", group: "planned", text: "Planned, not started." } : { state: "progress", group: "progress", text: "In progress, steps not recorded." };
 }
 /** Where a smaller part of it is that is a section of its file: only the runs that name its number tell. Built is not done: a
- *  question (the checks, the review, …) has to say yes after the last build. */
+ *  question (the checks, the review, …) has to say yes after the last build, and none may stand at no, or broken off. */
 function partOf(it: Item, n: number, hide: Mask): Where {
-  const visits = it.visits.filter((v) => v.r.step === n), v = current(visits), over = it.where.state === "done", proven = visits.slice(visits.findLastIndex((x) => FIXES.has(x.r.station)) + 1).some((x) => ASKS.has(x.r.station) && x.result === "pass");
+  const visits = it.visits.filter((v) => v.r.step === n), v = current(visits), over = it.where.state === "done", said = new Map(visits.slice(visits.findLastIndex((x) => FIXES.has(x.r.station)) + 1).filter((x) => ASKS.has(x.r.station)).map((x) => [x.r.station, x.result])), proven = said.size > 0 && [...said.values()].every((r) => r === "pass");
   if (!v) return over ? { state: "done", group: "done", text: "Done." } : { state: "planned", group: "planned", text: "Its steps are not recorded." };
   return { state: v.result === "running" ? "running" : over ? "done" : v.result === "stopped" ? "stopped" : v.result === "pass" && proven && current(it.visits)!.result !== "fail" ? "done" : "progress", group: "progress", text: sayAt(visits, hide) };
 }
