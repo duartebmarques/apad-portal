@@ -2002,6 +2002,7 @@
   const REASON_WORDS = [[/a retired stamp line, exactly as a playbook version wrote it \(the block holds what it said\): removed: .*$/, "an old line the playbook no longer writes is removed (the new lines say the same)"],
     [/an untouched copy an older playbook wrote: the new template replaces it/, "your copy is exactly as an older playbook wrote it: the current version replaces it"],
     [/^the routing hook is off.*$/, "an entry is added so that sessions are told which rule file to read before a step"],
+    [/^the routing hook does not see a helper end.*$/, "an entry is added so that the end of each helper a session starts is recorded"],
     [/^\S+ does not point to the playbook.*$/, "a line is added that makes sessions load the playbook's core rules"], [/^the `([^`]+?):?` line is missing from \S+$/, "the “$1” line is added"],
     [/(?:, so bin\/route-gate does not change it)? and the routing hook stays off: fix the file, then run again$/, ", so sessions here are not told which rule file to read before a step"],
     [/so the routing hook is not switched on here/, "so sessions here are not told which rule file to read before a step"], [/the routing hook stays off/, "sessions here are not told which rule file to read before a step"],
@@ -2073,7 +2074,8 @@
     if (adds) parts.push(`${plural(adds, "notes file")} for agents ${adds === 1 ? "is" : "are"} added`);
     if (repl) parts.push(`${plural(repl, "untouched older file")} ${repl === 1 ? "is" : "are"} replaced by the current version`);
     for (const p of linePaths) { const n = lines.filter((i) => i.path === p).length; parts.push(`${plural(n, "line")} that APAD keeps in ${p} change${n === 1 ? "s" : ""}`); }
-    if (items.some((i) => i.kind === "hook")) parts.push("sessions here are told which rule file to read before a step");
+    const hook = items.find((i) => i.kind === "hook");
+    if (hook) parts.push(/helper end/.test(hook.reason || "") ? "the end of each helper a session starts is recorded" : "sessions here are told which rule file to read before a step");
     if (lines.some((i) => /core rules/.test(i.reason || ""))) parts.push("sessions start loading the playbook's core rules");
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ". Nothing you wrote is changed." : "";
   }
@@ -2219,7 +2221,7 @@
     const parts = add ? [`${filesN(add)} added`] : [];
     for (const f of l.files) if (f.action !== "add") {
       const n = (f.changes || 0) - (f.taken || 0); // the lines that were APAD's own before; one the user gave up is said apart
-      if (!isInstr(f.path)) parts.push(f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
+      if (!isInstr(f.path)) parts.push(f.path === ".claude/settings.local.json" ? `the playbook's entries added to ${f.path}` : `${f.path} replaced by the current version`);
       else if (!f.changes) parts.push(`${f.path} changed`); else if (n > 0) parts.push(`${plural(n, "line")} that APAD keeps in ${f.path} changed`);
     }
     const inst = l.files.filter((f) => f.taken).map((f) => f.path).join(", ");

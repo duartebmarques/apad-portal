@@ -342,14 +342,21 @@ export function keepOwnLines(before: Buffer, after: Buffer, items: Item[], take:
   const ends = /\n$/.test(B[B.length - 1]?.[1] ?? "\n");
   return Buffer.from(out.map(([c, e], i) => c + (i < out.length - 1 || ends ? (e.endsWith("\n") ? e : e === "\r" ? "\r\n" : def) : out[i] === B[B.length - 1] ? e : "")).join(""), "latin1");
 }
-/** A hook settings file that differs from its copy only by the routing hook the tool adds as the last entry: the tool
- *  knows these bytes only after writing them, so a run stopped right then left no hash of them. */
-function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
+/** A hook settings file that differs from its copy only by the routing hook as the tool adds it: the last entry of
+ *  `PreToolUse` and of `SubagentStop` (the end of a helper), each only where the copy has none; an older playbook adds the
+ *  first alone. The tool knows these bytes only after writing them, so a run stopped right then left no hash of them. */
+export function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
   try {
-    const c = JSON.parse(now!.toString("utf8")), b = was ? JSON.parse(was.toString("utf8")) : {};
-    if (!/route-gate/.test(JSON.stringify(c.hooks.PreToolUse.pop()))) return false;
-    ((b.hooks ??= {}).PreToolUse ??= []);
-    return JSON.stringify(c) === JSON.stringify(b);
+    const c = JSON.parse(now!.toString("utf8")), b = was ? JSON.parse(was.toString("utf8")) : {}, commands = new Set<string>(); let added = 0;
+    const gate = (h: any) => String(h?.command ?? "").includes("route-gate"), gateIn = (list: any) => (list ?? []).flatMap((e: any) => e?.hooks ?? []).find(gate);
+    b.hooks ??= {};
+    for (const event of ["PreToolUse", "SubagentStop"]) {
+      const had = gateIn(b.hooks[event]); if (had) { commands.add(had.command); continue; }
+      if (event === "SubagentStop" && !gateIn(c.hooks[event])) continue;
+      const e = c.hooks[event].pop(); if (e?.matcher !== "*" || e.hooks.length !== 1 || !gate(e.hooks[0])) return false;
+      commands.add(e.hooks[0].command); b.hooks[event] ??= []; added++;
+    }
+    return added > 0 && commands.size === 1 && JSON.stringify(c) === JSON.stringify(b); // both entries run the same command
   } catch { return false; }
 }
 /** Write `data` over `file` in one step, its mode kept. */
@@ -380,7 +387,7 @@ function plainReason(i: Item): string {
     : "You changed this line; the playbook has a newer text for it";
   if (i.kind === "retired-line" || i.action === "remove") return i.reason;
   return i.reason.replace(/ \(uncommitted changes in this file: commit them, then run again\)/, " (it has a change that is not saved to the project's history yet)").replace(/: --take .*?(?=;|$)/g, "")
-    .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/route-gate\)/, "");
+    .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record)\)/, "");
 }
 
 // ---------------- the change key (D107's idea): a check runs again only when what it reads changed ----------------

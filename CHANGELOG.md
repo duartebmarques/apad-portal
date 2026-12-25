@@ -12,6 +12,7 @@ One yes keeps your work safe, and on a phone the button for fresh usage numbers 
 - **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.
 - **Everything stays in the GitHub account your yes was for.** When another account is signed in, APAD sends nothing there, names both accounts and asks. A yes to the new account sends all published pages kept on this computer there, the earlier ones too.
 - **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
+- **The next rules update** adds one entry to a project's own Claude Code settings, so that the end of each helper a session starts is recorded in that project. Your own entries stay, and Undo takes it out again.
 - **Private notes** are turned on with the same question. This computer gets a name by itself; change it on the page Private notes under *Your devices*.
 - The switches for private copies and for safety checks (until now "guardrails") moved there from Settings, and *Reset settings* keeps your answers.
 
