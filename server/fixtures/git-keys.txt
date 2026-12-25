@@ -93,7 +93,7 @@ diff.<driver>.wordRegex display
 diff.<driver>.xfuncname display
 diff.guitool unused
 diff.ignoreSubmodules held
-diff.orderFile data
+diff.orderFile held
 diff.submodule held
 diff.tool unused
 diff.trustExitCode display
@@ -175,7 +175,7 @@ log.* display
 lsrefs.unborn server
 mailinfo.scissors data
 mailmap.blob data
-mailmap.file data
+mailmap.file held
 maintenance.* choice
 maintenance.auto held
 man.<tool>.cmd unused

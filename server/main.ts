@@ -13,10 +13,11 @@ import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
+import { Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
-import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
+import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
 import { NotesPortal, type Listed } from "./notes-portal";
@@ -277,6 +278,13 @@ function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(ga
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
+const work = new Work(logSecrets);
+/** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
+function workWho(path: string): Who {
+  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
+  return { open: [...mine.filter((s) => samePath(s.path, path)), ...foreign.filter((f) => samePath(f.project, path)).map((f) => ({ sid: f.sessionId, id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))],
+    alive: living(mine, foreign, listed), sure: listed !== null };
+}
 const penpotAll = () => { for (const p of projects.names()) penpot.look(p.path, undefined, true); };
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
@@ -411,6 +419,7 @@ setInterval(async () => { // D96: the folders sessions work in, re-checked: chea
 setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
+setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
 setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
@@ -1150,6 +1159,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     return json({ mockups: penpot.view(proj.path) });
   }
+  if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
+    const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
+    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who) });
+    const task = await work.path(proj.path, id, who); return task ? json({ task }) : json({ error: "This task is not in the project any more." }, 404);
+  }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
     if (!s) return json({ error: "no such session" }, 404);
@@ -1189,8 +1204,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (!b) return json({ error: "invalid JSON" }, 400);
     if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
-    for (const k of ["label", "resumeId", "mode", "say"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
+    for (const k of ["label", "resumeId", "mode", "say", "task"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
     const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > 4000) return json({ error: "say must be a message of at most 4000 characters" }, 400);
+    if ((b.task ?? "").length > 400) return json({ error: "task must name one task of this project." }, 400);
     const proj = projects.resolve(b.path);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
@@ -1200,7 +1216,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if ("error" in px) return json({ error: px.error }, 400);
     const extra = px.args;
     try {
-      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label), say };
+      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label), say, workTask: b.task || undefined };
       if (p.endsWith("/preview")) {
         // the fresh session id is minted at launch: shown as a placeholder; --settings JSON abbreviated in `line`
         const argv = sessions.preview(opts).map((x, i, all) => (all[i - 1] === "--session-id" ? "<new-session-id>" : x));
@@ -1216,6 +1232,8 @@ async function api(req: Request, url: URL): Promise<Response> {
       // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that
       // takes longer than 15 s goes on while the session starts)
       if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]);
+      // D139 (e): two pages that answer the same task at once get one session (nothing is awaited between this look and the start)
+      const there = mode === "new" && opts.workTask ? [...sessions.sessions.values()].find((x) => x.running && x.meta.workTask === opts.workTask && samePath(x.meta.path, path)) : null; if (there) return json({ session: there.info(), created: false });
       const s = sessions.create(opts);
       return json({ session: s.info() }, 201);
     } catch (e) {
@@ -1787,7 +1805,11 @@ const serveOptions = {
       try { ws.close(1011, "could not attach"); } catch {}
     } },
     message(ws, msg) { try {
-      if (ws.data.kind === "events") return;
+      if (ws.data.kind === "events") { // D139 (d): `{type:"work", path}` = this page shows the work of that project, "" = of none any more
+        if (typeof msg !== "string" || msg.length > 10_000) return; let m: any; try { m = JSON.parse(msg); } catch { return; }
+        if (m?.type === "work" && typeof m.path === "string") { ws.data.work = projects.resolve(m.path)?.path; if (ws.data.work) work.shows(ws.data.work); }
+        return;
+      }
       const s = sessions.sessions.get(ws.data.sessionId);
       if (!s) return;
       if (typeof msg !== "string") { s.input(ws, msg); return; } // binary = raw keyboard bytes
