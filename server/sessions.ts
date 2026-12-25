@@ -119,6 +119,9 @@ export function childEnv(cfg: Config, cwd?: string): Record<string, string> {
   if (cwd) env.PWD = cwd;
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";
+  // D140: what a project learns lies in its own files (agent/, the playbook), which go with it to every device and person. Claude Code's own memory
+  // is a folder on this one computer: off in all that APAD starts, helpers too (the variable ranks above every settings file)
+  del("CLAUDE_CODE_DISABLE_AUTO_MEMORY"); env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
   // Credentials come from the settings (PERSONAL/APAD.config.md) only: an inherited API key / auth token / OAuth token in the server's
   // own environment never reaches a session (it would silently change who pays, or whose plan is used).
   for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) del(k);
