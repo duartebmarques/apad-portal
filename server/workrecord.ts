@@ -1,0 +1,124 @@
+// D139 (a), (d): the record of one task's stages, which the playbook's bin/record writes into `<common git folder>/pipeline/`,
+// read and put into words for the Work page. The record is a file in somebody's project: a line that is not what the writer
+// writes is skipped and counted, a kind of step that is not known here is counted too, and nothing is taken for passed or
+// running that the record and the living processes do not show. Texts stay as the file has them: server/work.ts hides them.
+import { stillRuns } from "./os";
+
+export type Station = "outcome" | "design" | "mockup" | "backend" | "frontend" | "docs" | "checks" | "review" | "use" | "looks" | "words" | "systems" | "release";
+export type Result = "pass" | "fail" | "stopped";
+/** One run of a stage. Times in ms; `start` null = its first line is gone; `sign`: the last line about it. */
+export interface Run { run: string; step: number | null; station: Station; role: string; sid: string | null; script: boolean; first: number; start: number | null; sign: number; end: number | null; result: Result | null; why: string; silent: number }
+/** `cut`: older lines were removed; `bad`: lines that could not be read; `strange`: runs of a kind not known here; `places`: per
+ *  branch the last commit noted, and whether a helper handed work back there; `next`: when a line of the future can count. */
+export interface Rec { title: string; runs: Run[]; places: { head: string; built: boolean }[]; bad: number; strange: number; cut: boolean; next: number }
+/** A Claude Code session that lives, and when its process began. */
+export interface Alive { sid: string; startedAt: number | null }
+/** The file of a run that has not ended: its time is the last sign. */
+export interface Live { at: number; agent: boolean; pid: number | null; born: string }
+
+export const RECORD_MAX = 528 * 1024; // the writer shortens a file once it is over 512 KB: one line more can be there for a moment
+const LINE_MAX = 16 * 1024, LINES_MAX = 20_000, MIN = 60e3, QUIET = 15 * MIN, SKEW = 10 * MIN, FIRST_CALL = 5 * MIN, BEGIN = Date.UTC(2020, 0, 1);
+const ROLES = new Map<string, Station>([["product", "outcome"], ["architect", "design"], ["designer", "mockup"], ["backend", "backend"], ["frontend", "frontend"], ["docs", "docs"], ["reviewer", "review"], ["qa", "use"], ["ux", "looks"], ["release", "release"]]);
+const SCRIPTS = new Map<string, Station>([["gate", "checks"], ["hosted", "systems"]]);
+const FIXES = new Set<Station>(["backend", "frontend", "docs"]), ASKS = new Set<Station>(["checks", "review", "use", "looks", "words", "systems"]);
+
+/** Lets other work of the server in between, whenever `most` ms went by. */
+export function breath(most = 3): () => Promise<void> | void {
+  let t = performance.now(); return () => { if (performance.now() - t > most) return new Promise<void>((go) => setImmediate(() => { t = performance.now(); go(); })); };
+}
+const time = (v: unknown): number | null => { if (typeof v !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)) return null; const t = Date.parse(v); return t >= BEGIN && new Date(t).toISOString().slice(0, 19) === v.slice(0, 19) ? t : null; };
+const text = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** A record file of the task `name`, taken apart; null = it is no record at all. */
+export async function parseRecord(file: string, name: string, now: number, pause = breath()): Promise<Rec | null> {
+  const r: Rec = { title: "", runs: [], places: [], bad: 0, strange: 0, cut: false, next: Infinity }, lines = file.split("\n", LINES_MAX + 1); if (lines.length > LINES_MAX) return null;
+  const runs = new Map<string, Run | null>(), places = new Map<string, Rec["places"][number]>(); let place: Rec["places"][number] | null = null, built = false;
+  for (const raw of lines) {
+    const wait = pause(); if (wait) await wait; const l = raw.trim(); if (!l) continue;
+    let e: any = null; if (l.length <= LINE_MAX && l[0] === "{" && l.endsWith("}")) try { e = JSON.parse(l); } catch {}
+    const t = time(e?.t), from = time(e?.from), to = time(e?.to), ahead = Math.max(t ?? 0, to ?? 0) - now - SKEW, bad = () => { r.bad++; };
+    if (e?.v !== 1 || t === null || (e.task !== undefined && e.task !== name)) { bad(); continue; }
+    if (ahead > 0) { r.next = Math.min(r.next, now + ahead); bad(); continue; } // a clock was wrong, or the line is
+    const before = place; place = null;
+    if (e.e === "title") { if (typeof e.title === "string") r.title = e.title; else bad(); }
+    else if (e.e === "cut") r.cut = true;
+    else if (e.e === "due") { if (!Array.isArray(e.stages)) bad(); }
+    else if (e.e === "place") {
+      if (typeof e.branch !== "string" || !/^[0-9a-f]{40,64}$/.test(text(e.head))) { bad(); continue; }
+      places.set(e.branch, place = { head: e.head, built: places.get(e.branch)?.built ?? false });
+    } else if (e.e === "start" || e.e === "end" || e.e === "gap") {
+      if (!/^[0-9a-f]{12}$/.test(text(e.run)) || typeof e.stage !== "string" || (e.e === "gap" && (from === null || to === null || to < from))) { bad(); continue; }
+      let run = runs.get(e.run);
+      if (run === undefined) {
+        const role = text(e.role) || e.stage, scripts = role === "scripts", at = scripts ? SCRIPTS.get(e.stage) : ROLES.get(role), station = at === "outcome" && (built || r.cut) ? "words" : at;
+        run = station ? { run: e.run, step: Number.isInteger(e.step) && e.step > 0 && e.step < 1e4 ? e.step : null, station, role, sid: text(e.sid) || null, script: scripts, first: t, start: null, sign: t, end: null, result: null, why: "", silent: 0 } : null;
+        runs.set(e.run, run); if (run) { r.runs.push(run); built ||= run.station === "backend" || run.station === "frontend"; } else r.strange++;
+      }
+      if (!run) continue;
+      if (e.e === "start") run.start ??= t;
+      else if (e.e === "gap") run.silent += to! - from!;
+      else { run.end = t; run.result = e.result === "pass" || e.result === "fail" || e.result === "stopped" ? e.result : null; run.why = text(e.why); if (before && FIXES.has(run.station)) before.built = true; } // a hand-back notes where the work is, right before its end
+      run.sign = Math.max(run.sign, t);
+    } else bad();
+  }
+  r.places = [...places.values()]; return r;
+}
+
+/** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
+export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean }
+/** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. */
+export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number): Visit[] {
+  let last: Visit | null = null;
+  return runs.map((r) => {
+    let result: Visit["result"] = r.result, ended = r.end, sign: number | null = r.end;
+    if (r.end === null) {
+      const l = live(r.run), heard = l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = alive_.filter((a) => a.sid === r.sid);
+      const lives = !l ? false : r.script ? !!l.pid && stillRuns(l.pid, l.born || undefined) : of.some((a) => a.startedAt !== null && a.startedAt <= at + 1000) || (r.sid && (sure || of.length) ? false : null);
+      const never = !!l && !r.script && !l.agent && now - at > FIRST_CALL; // its call may have been refused after the line was written
+      result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
+    }
+    const at = r.start ?? r.first, worked = r.start === null || sign === null || sign < r.start || (r.end === null && result === null) ? null : Math.max(0, sign - r.start - r.silent);
+    const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, minutes: worked === null ? null : round(worked), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
+    return (last = v);
+  });
+}
+const round = (ms: number) => Math.round(ms / MIN * 10) / 10;
+
+/** Where the task is: what runs (the last begun), else its last visit. */
+export const current = (l: Visit[]): Visit | null => l.findLast((v) => v.result === "running") ?? l.at(-1) ?? null;
+/** `tries`: 1 more than the times a question's no brought it back to someone who fixes; `fixing`: the visits of which the last such way is not over. */
+export function returns(l: Visit[]): { tries: number; fixing: Set<Visit> } {
+  const open = new Map<Station, number>(), fixing = new Set<Visit>(); let tries = 1, back = false;
+  for (const v of l) {
+    if (FIXES.has(v.r.station)) { if ([...open.values()].some((end) => end <= v.at)) { tries++; back = true; open.clear(); } if (back) fixing.add(v); }
+    else if (ASKS.has(v.r.station)) { back = false; open.delete(v.r.station); if (v.result === "fail" && v.ended !== null) open.set(v.r.station, v.ended); }
+  }
+  return { tries, fixing };
+}
+
+/** Each station: while it runs, its name after "during", when it is over, who does it. */
+const SAY: Record<Station, [string, string, string, string]> = {
+  outcome: ["Working out what it should give you", "the work on what it should give you", "What it should give you is written down", "Product"],
+  design: ["Being designed", "the design", "Designed", "Architect"],
+  mockup: ["Being drawn as a mockup", "the work on the mockup", "The mockup is drawn", "Designer"],
+  backend: ["Being built: the inner works", "the work on its inner works", "The inner works are built", "Backend"],
+  frontend: ["Being built: the screens", "the work on its screens", "The screens are built", "Frontend"],
+  docs: ["Being written down", "the writing", "Written down", "Docs"],
+  checks: ["The automatic checks are running", "the automatic checks", "The automatic checks found no problem", "Scripts"],
+  review: ["Being reviewed", "the review", "Reviewed, no problem found", "Reviewer"],
+  use: ["Being tried out", "the trial", "Tried out, no problem found", "QA"],
+  looks: ["Its looks are being checked", "the check of its looks", "Its looks are checked, no problem found", "UX"],
+  words: ["Its texts are being checked", "the check of its texts", "Its texts are checked, no problem found", "Product"],
+  systems: ["Being checked on every system", "the check on every system", "Checked on every system, no problem found", "Scripts"],
+  release: ["Being released", "the release", "Released", "Release"],
+};
+const capital = (t: string) => t[0].toUpperCase() + t.slice(1);
+/** One sentence: where the task is and who has it. `why`: the reason of a no, hidden and cut already. */
+export function sentenceOf(v: Visit, fixing: boolean, why: string): string {
+  const [doing, during, over, who] = SAY[v.r.station];
+  if (v.result === "running") return `${fixing ? "Found a problem, fixing it" : doing} (${who})${v.quiet ? ", but without a sign for more than 15 minutes" : ""}.`;
+  if (v.result === "stopped") return `Stopped during ${during} (${who}).`;
+  if (v.result === "pass") return `${fixing ? "The problem is fixed, to be checked again" : over} (${who}).`;
+  if (v.result === null) return `How ${during} (${who}) ended is not recorded.`;
+  return `${capital(during)} (${who}) ${ASKS.has(v.r.station) ? "found a problem" : "ended with a problem"}${why ? `: ${why.replace(/[\s.]+$/, "")}` : ""}.`;
+}

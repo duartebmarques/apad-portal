@@ -1,14 +1,16 @@
 // bun tools/work-test.ts [-v] — D139 (b) to (d): what a project's work is (server/work.ts), both systems, headless, ~10 s:
 // the task files and the backlog taken apart, projects of every kind with real git, hostile and broken files, how often git
-// is started, and a real server with a session that works and asks. One line per check; selftest phase `work` reads them.
+// is started, the record of the stages (the playbook's own samples and damaged ones), and a real server with a session that works and asks. One line per check; selftest phase `work` reads them.
 import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { quietNetSelf, WIN } from "../server/os";
+import { bornMark, quietNetSelf, WIN } from "../server/os";
+import { sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
-import { parseBacklog, parseTask, stateOf, Work, type Board, type Card } from "../server/work";
+import { parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
+import { look, parseRecord } from "../server/workrecord";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
@@ -134,6 +136,104 @@ try {
     const d = project("order", true); put(d, "agent/tasks/a.md", task("a", "done")); commit(d, "begin"); rmSync(join(d, "agent", "tasks", "a.md")); commit(d, "out"); G(d, "config", "diff.orderFile", join(base, "no such file").replace(/\\/g, "/")); if (!WIN) Bun.spawnSync(["mkfifo", join(d, ".mailmap")]); // a pipe holds a git that reads it
     const b = await engine().board(d); check("an order file its settings name and a .mailmap that is a pipe are not read", !b.notes.length && say(b.done.filter((c) => c.kind === "task")) === "task:a:done" && b.done.length === 3, b);
   });
+  // ---- the record of the stages (D139 a, d) ----
+  const SAMPLES = readFileSync(join(import.meta.dir, "..", "server", "fixtures", "playbook", "tests", "record-samples.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)), SID = "5e551011-0000-4000-8000-000000000001", at = (t: string) => Date.parse(t.length > 8 ? t : `2100-01-01T${t}Z`);
+  const pipe = (d: string, ...rel: string[]) => join(d, ".git", "pipeline", ...rel), record = (d: string, name: string, lines: unknown[]) => { mkdirSync(pipe(d, "live"), { recursive: true }); writeFileSync(pipe(d, `t-${name}.jsonl`), lines.map((l) => (typeof l === "string" ? l : J(l)) + "\n").join("")); utimesSync(pipe(d, `t-${name}.jsonl`), 1_760_000_000, 1_760_000_000); };
+  const alive = (d: string, run: string, sign: string, more: object = {}) => { mkdirSync(pipe(d, "live"), { recursive: true }); writeFileSync(pipe(d, "live", run), J({ run, agent: "a1", ...more })); utimesSync(pipe(d, "live", run), at(sign) / 1000, at(sign) / 1000); };
+  const E = (t: string, e: string, run: number, role: string, more: object = {}) => ({ v: 1, t: `2100-01-01T${t}Z`, e, run: String(run).padStart(12, "0"), stage: role === "backend" || role === "frontend" ? "build" : role, role, sid: SID, ...more });
+  const run = (n: number, role: string, from: string, to: string, result?: string, why?: string, more: object = {}) => [E(from, "start", n, role, more), E(to, "end", n, role, { ...more, result, why })];
+  const who: Who = { open: [], alive: [{ sid: SID, startedAt: at("07:00:00") }], sure: true }, real = Date.now, then = async (t: string, f: () => Promise<void>) => { Date.now = () => at(t); try { await f(); } finally { Date.now = real; } };
+  const row = (p: Path | null) => p?.visits.map((v) => `${v.station}:${v.result}`).join(" ") ?? "null", card = (b: Board, id: string) => cards(b).find((c) => c.id === id);
+  await part("record", async () => {
+    const d = project("samples", true), now = SAMPLES[0].now as string; mkdirSync(pipe(d, "live"), { recursive: true });
+    for (const s of SAMPLES) if (s.line) appendFileSync(pipe(d, s.file), `${s.line}\n`); else if (s.live) { writeFileSync(pipe(d, "live", s.live), J(s.holds)); utimesSync(pipe(d, "live", s.live), at(s.sign) / 1000, at(s.sign) / 1000); }
+    const live = new Map(SAMPLES.filter((s) => s.live).map((s) => [s.live, { at: at(s.sign), agent: !!s.holds.agent, pid: s.holds.pid ?? null, born: s.holds.born ?? "" }])), off: unknown[] = [];
+    for (const s of SAMPLES.filter((x) => x.expect && x.expect !== "none.jsonl")) {
+      const rec = (await parseRecord(readFileSync(pipe(d, s.expect), "utf8"), s.expect.slice(2, -6), at(now)))!, got = look(rec.runs, (r) => live.get(r) ?? null, who.alive, true, at(now));
+      const mine = J([rec.bad, got.map((v) => [v.r.run, v.r.role, v.minutes, v.r.result, v.r.why])]), theirs = J([s.unreadable, s.runs.map((x: any) => [x.run, x.role, x.time === null ? null : Math.round(x.time / 6) / 10, x.result ?? null, x.why ?? ""])]); if (mine !== theirs) off.push([s.expect, mine, theirs]);
+    }
+    check("the playbook's samples of its record read here as they do there: runs, times without the gaps, verdicts, damaged lines", !off.length && SAMPLES.filter((x) => x.expect).length === 8, off);
+    await then(now, async () => {
+      const e = engine(), p = (id: string) => e.path(d, id, who), ret = await p("returns"), cut = await p("cut-off"), go = await p("running"), kill = await p("killed"), scr = await p("scripts"), dam = await p("damaged"), gap = await p("gap"), b = await e.board(d, who);
+      check("sent back twice: both ways back with their reasons, the third try", ret?.tries === 3 && row(ret) === "design:pass backend:pass review:fail backend:pass review:pass use:fail backend:pass review:pass use:pass" && ret.visits[2].why === "an empty list writes a broken file" && ret.visits[5].why === "names with accents come out wrong" && ret.visits[2].minutes === 8 && ret.visits[2].waited === 2 && ret.visits[0].waited === null && ret.title === "Export the list as a file" && J(ret.now) === J({ station: "use", state: "waiting", since: at("10:03:00") }) && ret.text === "Tried out, no problem found (QA).", ret);
+      check("its session is gone: stopped during that step since the last sign, and only the time until then counts", cut?.state === "stopped" && cut.text === "Stopped during the work on its screens (Frontend)." && J(cut.now) === J({ station: "frontend", state: "stopped", since: at("08:40:00") }) && cut.visits[0].minutes === 20 && cut.visits[0].result === "stopped", cut);
+      check("its session lives and began before it: it runs, and who has it", go?.state === "running" && row(go) === "design:pass frontend:running" && go.text === "Being built: the screens (Frontend)." && J(go.now) === J({ station: "frontend", state: "running", since: at("09:50:00") }) && go.visits[1].minutes === 20, go);
+      check("a script whose process is gone: stopped", row(kill) === "backend:pass checks:stopped" && kill?.text === "Stopped during the automatic checks (Scripts)." && kill.visits[1].minutes === 2, kill);
+      check("the scripts' steps: the automatic checks and the check on every system; a red one run again without a fix is no way back", row(scr) === "backend:pass checks:fail backend:pass checks:pass review:pass systems:fail systems:pass" && scr?.tries === 2, scr);
+      check("a damaged line spoils only itself, and is told", row(dam) === "backend:pass use:pass" && J(dam?.notes) === J([{ title: null, text: "1 line of the record could not be read." }]), dam);
+      check("a silence is not counted as work", gap?.visits[0].minutes === 20, gap);
+      check("the board says where each is; runs tied to no task are shown for none", b.line === "5 tasks under way, 2 stopped." && card(b, "running")?.text === go?.text && card(b, "running")?.at === at("09:50:00") && card(b, "cut-off")?.state === "stopped" && card(b, "returns")?.steps === 9 && b.progress.length === 7 && !J(b).includes("000000000014"), [b.line, b.progress]);
+    });
+  });
+  await part("running or not", async () => {
+    const d = project("alive", true), e = engine(), p = async (id: string, w: Who = who) => (await e.path(d, id, w))!;
+    record(d, "fix", [...run(1, "backend", "08:00:00", "08:10:00", "pass"), ...run(2, "reviewer", "08:11:00", "08:20:00", "fail", "it breaks"), E("08:21:00", "start", 3, "backend")]); alive(d, "000000000003", "08:40:00");
+    record(d, "script", [E("08:21:00", "start", 4, "scripts", { stage: "gate" })]); alive(d, "000000000004", "08:40:00", { agent: undefined, pid: process.pid, born: bornMark(process.pid) }); record(d, "other-pid", [E("08:21:00", "start", 5, "scripts", { stage: "gate" })]); alive(d, "000000000005", "08:40:00", { pid: process.pid, born: "1" });
+    record(d, "refused", [E("08:21:00", "start", 6, "qa")]); alive(d, "000000000006", "08:21:00", { agent: undefined }); record(d, "no-file", [E("08:21:00", "start", 7, "qa")]);
+    await then("08:41:00", async () => {
+      const f = await p("fix"); check("sent back and in the hands of who fixes it: said so, a second try", f.text === "Found a problem, fixing it (Backend)." && f.tries === 2 && f.state === "running" && f.visits[2].minutes === 19, f);
+      check("a script runs while its own process does; another process with its number is not it", (await p("script")).state === "running" && (await p("other-pid")).state === "stopped" && (await p("other-pid")).text === "Stopped during the automatic checks (Scripts).", await p("other-pid"));
+      const later = await p("fix", { ...who, alive: [{ sid: SID, startedAt: at("08:30:00") }] }), dead = await p("fix", { ...who, alive: [] }), unsure = await p("fix", { ...who, alive: [], sure: false });
+      check("the same conversation opened again after the step began, or no such session: stopped, never running", later.state === "stopped" && dead.state === "stopped" && dead.text === "Stopped during the work on its inner works (Backend).", [later.text, dead.text]);
+      check("where it cannot be known whether the session lives: not recorded, neither running nor stopped", unsure.visits[2].result === null && unsure.visits[2].minutes === null && unsure.state === "progress" && unsure.text === "How the work on its inner works (Backend) ended is not recorded.", unsure);
+      const no = await p("refused"), gone = await p("no-file"); check("a helper that never made a call, and a run whose file is gone: not running, no time claimed", no.visits[0].result === null && no.visits[0].minutes === null && gone.visits[0].result === "stopped" && gone.visits[0].minutes === null && gone.now?.since === null, [no, gone]);
+      const open = { id: "s1", sid: SID, title: "x", startedAt: at("07:00:00"), turn: { s: "ask" as const, at: at("08:39:00"), what: "permission" as const } }, asks = await p("fix", { ...who, open: [open] });
+      check("the session of its step asks: the step waits, and that session is the one to open", asks.session === "s1" && J(asks.now) === J({ station: "backend", state: "waiting", since: at("08:39:00") }) && asks.text === "Claude needs your permission to go on.", asks);
+    });
+    record(d, "beside", [E("08:00:00", "start", 1, "reviewer"), E("08:05:00", "start", 2, "backend"), E("08:10:00", "end", 1, "reviewer", { result: "fail" }), E("08:12:00", "end", 2, "backend", { result: "pass" })]); await then("08:41:00", async () => { const f = await p("beside"); check("work that began before a check beside it said no is not its fix", f.tries === 1 && f.visits[1].waited === 0 && f.text === "The inner works are built (Backend).", f); });
+    await then("08:56:00", async () => { const f = await p("fix"); check("no sign for more than 15 minutes: said, and its time stands still", f.state === "running" && f.text === "Found a problem, fixing it (Backend), but without a sign for more than 15 minutes." && f.visits[2].minutes === 19, f); });
+  });
+  await part("what git and the file say", async () => {
+    const d = project("joined", true), e = engine(), p = (id: string) => e.path(d, id, who), done = (n: number, head: string, branch: string) => [{ v: 1, t: "2100-01-01T08:00:00Z", e: "place", branch, head: "1".repeat(40) }, E("08:00:00", "start", n, "backend"), { v: 1, t: "2100-01-01T08:10:00Z", e: "place", branch, head }, E("08:10:00", "end", n, "backend", { result: "pass" })];
+    put(d, "agent/tasks/gone.md", task("the one that went", "open", LOG)); put(d, "agent/tasks/kept.md", task("the one that stays", "open", "## Step 1: the first half\n## Step 2: the other half\n")); put(d, "agent/tasks/half.md", task("a part of it", "open", "Part of: `agent/tasks/kept.md`\n")); put(d, "agent/tasks/ask.md", task("asks", "open", "Needs you: say which\n")); put(d, "agent/tasks/plain.md", task("plain", "open", LOG)); commit(d, "begin"); rmSync(join(d, "agent", "tasks", "gone.md")); commit(d, "built");
+    const tip = G(d, "rev-parse", "HEAD").trim(), T = (title: string) => ({ v: 1, t: "2100-01-01T08:00:00Z", e: "title", title });
+    record(d, "gone", [T("the one that went"), ...done(1, tip, "feat/a")]); record(d, "never", [T("never was here"), ...done(2, "2".repeat(40), "feat/b")]); record(d, "started", [T("only begun"), { v: 1, t: "2100-01-01T08:00:00Z", e: "place", branch: "feat/c", head: tip }, ...run(3, "backend", "08:00:00", "08:10:00", "pass")]); record(d, "ask", run(4, "qa", "08:00:00", "08:10:00", "pass"));
+    record(d, "kept", [...run(5, "backend", "08:00:00", "08:10:00", "pass", "", { step: 1 }), ...run(6, "frontend", "08:11:00", "08:20:00", "stopped", "", { step: 2 }), ...run(7, "product", "08:21:00", "08:30:00")]); record(d, "early", run(8, "product", "08:00:00", "08:10:00", "pass"));
+    await then("09:00:00", async () => {
+      const b = await e.board(d, who), g = await p("gone"); check("a task whose file is gone keeps its path; what it built is on the main branch: done, added to the project", g?.text === "Added to the project." && g.state === "done" && row(g) === "backend:pass" && g.now?.state === "done" && card(b, "gone")?.title === "The one that went" && b.done.some((c) => c.id === "gone"), g);
+      const n = await p("never"), s = await p("started"); check("built elsewhere, or only begun at a commit of the main branch: not said to be added", n?.text === "The inner works are built (Backend)." && n.state === "progress" && n.title === "Never was here" && s?.text === n.text, [n, s]);
+      const k = await p("kept"), one = await p("kept#1"), two = await p("kept#2"), h = await p("half");
+      check("the smaller parts, sections and files, each with its own state and path, and the way back", J(k?.parts.map((x) => [x.id, x.title, x.state])) === J([["kept#1", "The first half", "done"], ["kept#2", "The other half", "stopped"], ["half", "A part of it", "planned"]]) && row(one) === "backend:pass" && one?.title === "The first half" && one.part?.id === "kept" && row(two) === "frontend:stopped" && h?.part?.title === "The one that stays" && !h.visits.length && h.now === null, [k, one, two, h]);
+      check("Product before anything is built and after it are two stations; an end without a verdict is not recorded", row(await p("early")) === "outcome:pass" && row(k) === "backend:pass frontend:stopped words:null" && k?.text === "How the check of its texts (Product) ended is not recorded.", k);
+      const a = await p("ask"); check("what a task needs from the user comes first, with its place on the way", a?.state === "waiting" && a.text === "Say which" && J(a.now) === J({ station: "use", state: "waiting", since: null }) && card(b, "ask")?.state === "waiting" && b.progress.some((c) => c.id === "ask"), a);
+      const o = await p("plain"); check("a task without a record: not recorded, no steps, no place", o?.text === "In progress, steps not recorded." && !o.visits.length && o.now === null && o.tries === 1 && card(b, "plain")?.steps === null, o);
+      const w = join(root, "side"); G(d, "worktree", "add", "-q", w, "HEAD"); const x = await engine().path(w, "kept", who); check("a worktree of it: the same record", row(x) === row(k), x);
+      check("no such task, or a path instead of a name: none", (await Promise.all(["none such", "", "../kept", "kept#3", "kept#", "agent/tasks/kept", "../../../outside"].map(p))).every((v) => v === null));
+    });
+    await then("2100-01-20T09:00:00Z", async () => { const n = await p("never"); check("long after, a task that only the record knows: its state is not known", n?.state === "off" && n.text === "Its file is not here, so its state is not known.", n); });
+  });
+  await part("hostile record", async () => {
+    const d = project("bad records", true), out = join(base, "outside-record"), ok = run(1, "qa", "08:00:00", "08:10:00", "pass"), PW = ["hunter2", "Secret9"].join(""); mkdirSync(out); writeFileSync(join(out, "x"), ok.map((l) => J(l)).join("\n"));
+    record(d, "good", ok); record(d, "big", ["x".repeat(600 * 1024)]); record(d, "lines", ["\n".repeat(400_000)]); record(d, "deep", ["[".repeat(15_000), "{" + '"a":{'.repeat(2000) + "}".repeat(2001), ...ok]); mkdirSync(pipe(d, "t-folder.jsonl")); let links = true; try { symlinkSync(join(out, "x"), pipe(d, "t-link.jsonl"), "file"); } catch { links = false; } if (!WIN) Bun.spawnSync(["mkfifo", pipe(d, "t-pipe.jsonl")]);
+    record(d, "types", [null, 7, [], "{}", { v: 2 }, { ...ok[0], run: "../../../etc" }, { ...ok[0], run: 5 }, { ...ok[0], t: 5 }, { ...ok[0], t: "2100-02-31T08:00:00Z" }, { ...ok[0], t: "0001-01-01T00:00:00Z" }, { ...ok[0], stage: {} }, { ...ok[0], e: "__proto__" }, { ...ok[0], task: "good" }, { ...ok[0], t: "2100-01-01T23:00:00Z" }, E("08:00:00", "gap", 1, "qa", { from: "2100-01-01T09:00:00Z", to: "2100-01-01T08:00:00Z" }), { v: 1, t: "2100-01-01T08:00:00Z", e: "place", branch: "x", head: "--output=/x" }, { v: 1, t: "2100-01-01T08:00:00Z", e: "title", title: ["a"] },
+      { ...ok[0], step: "1", sid: { a: 1 } }, { ...ok[1], result: "PASSED", why: { a: 1 } }, E("08:20:00", "start", 2, "constructor"), E("08:20:00", "start", 3, "wizard")]);
+    record(d, "keys", [{ v: 1, t: "2100-01-01T08:00:00Z", e: "title", title: `use ${FAKE}` }, ...run(1, "reviewer", "08:00:00", "08:10:00", "fail", `the ${"pass" + "word"}: ${PW} is shown`), ...run(2, "qa", "08:11:00", "08:12:00", "fail", `${"x ".repeat(140)}${FAKE}`), ...run(3, "ux", "08:13:00", "08:14:00", "fail", `<img src=x>\u202e ${SAVED}`)]);
+    record(d, "many", Array.from({ length: 700 }, (_, i) => run(i + 1, "qa", "08:00:00", "08:01:00", "pass")).flat());
+    await then("09:00:00", async () => {
+      const e = engine(), b = await e.board(d, who), p = (id: string) => e.path(d, id, who), note = (t: string) => b.notes.find((n) => n.title === t)?.text ?? "";
+      check("a record that is too large, a folder, a link, a pipe, or 400,000 lines: a plain line each, and the others are there", note("Big") === "The record of its steps is too large to show." && note("Lines") === "The record of its steps could not be read." && /could not be read/.test(note("Folder")) && (links ? /link to another place/.test(note("Link")) : WIN) && (WIN || /could not be read/.test(note("Pipe"))) && row(await p("good")) === "use:pass", b.notes);
+      const t = await p("types"); check("lines of wrong types, of another task, with a path for a run, of no real time or of the future: skipped and counted; what is not known stays not known", row(t) === "use:null" && t?.visits[0].why === null && J(t.notes.map((n) => n.text)) === J(["17 lines of the record could not be read.", "2 steps of a kind this page does not know are not shown."]), t);
+      check("lines nested without end spoil only themselves", row(await p("deep")) === "use:pass", await p("deep"));
+      const k = await p("keys"), all = J([k, b]); check("a key, a saved secret and a password in a reason or a title are nowhere in the answer, also where the text is cut; markup stays text", ![FAKE, FAKE.slice(0, 20), SAVED, PW].some((x) => all.includes(x)) && k?.visits[2].why === "<img src=x> …" && k.visits[1].why!.length <= 300 && k.visits.length === 3, k);
+      const m = await p("many"); check("700 steps: the newest 500, and a line for the rest", m?.visits.length === 500 && /^200 older steps are not shown\.$/.test(m.notes[0].text), m?.notes);
+    });
+    await then("2100-01-01T23:30:00Z", async () => { const t = await engine().path(d, "types", who); check("a line that was of the future counts once its time has come", J(t?.notes[0].text) === J("16 lines of the record could not be read."), t?.notes); });
+    const l = project("linked record", true); mkdirSync(join(out, "p", "live"), { recursive: true }); writeFileSync(join(out, "p", "t-a.jsonl"), ok.map((x) => J(x)).join("\n")); symlinkSync(join(out, "p"), pipe(l), "junction"); const lb = await engine().board(l, who); check("a folder of records that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && /is a link to another place/.test(lb.notes[0].text), lb);
+  });
+  await part("what it costs", async () => {
+    const d = project("full records", true), e = engine(); for (let i = 0; i < 40; i++) { put(d, `agent/tasks/t${i}.md`, task(`t${i}`, "open", LOG)); record(d, `t${i}`, Array.from({ length: 1000 }, (_, n) => run(n + 1, n % 2 ? "backend" : "reviewer", "08:00:00", "08:01:00", n % 2 ? "pass" : "fail", `reason ${n}`)).flat()); }
+    await then("09:00:00", async () => {
+      let let_in = 0, parsed = 0, opened = 0, clock_ = 0; const { parse } = JSON, { alloc } = Buffer, nowIs = performance.now, im = setImmediate; JSON.parse = function (...a: any[]) { parsed++; return (parse as any)(...a); } as any; (Buffer as any).alloc = function (...a: any[]) { opened++; return (alloc as any)(...a); }; performance.now = () => (clock_ += 0.01); globalThis.setImmediate = ((f: any) => { let_in++; return im(f); }) as any;
+      try {
+        const a = await e.board(d, who), p = await e.path(d, "t7", who), first = [let_in, parsed, opened]; parsed = opened = 0; gits.length = 0; const b = await e.board(d, who), q = await e.path(d, "t7", who);
+        check("40 tasks with full records: other work gets in between every few hundred lines; a repeated answer is the same and reads no record file and no git", first[0] >= 200 && first[1] >= 80_000 && !parsed && opened <= first[2] - 80 && !gits.length && J(a) === J(b) && J(p) === J(q) && p?.visits.length === 500, [first, parsed, opened, gits.length]);
+      } finally { JSON.parse = parse; Buffer.alloc = alloc; performance.now = nowIs; globalThis.setImmediate = im; }
+    });
+  });
+  await part("Claude Code's own list", () => {
+    const l = join(base, "login"); mkdirSync(join(l, "sessions"), { recursive: true }); const f = (pid: number, j: unknown) => writeFileSync(join(l, "sessions", `${pid}.json`), typeof j === "string" ? j : J(j)); f(1, { pid: process.pid, sessionId: "a", startedAt: 5, kind: "bg" }); f(2, { pid: 2 ** 30, sessionId: "dead", startedAt: 5 }); f(3, "{"); f(4, { pid: "x", sessionId: "b" });
+    check("the sessions that live, of any kind; no list there: not known", J(sessionsAlive(l)) === J([{ sid: "a", startedAt: 5 }]) && sessionsAlive(join(base, "none such")) === null, sessionsAlive(l));
+  });
   await part("server", async () => {
     const d = project("served", true), cfg = join(base, "c.md"), state = join(base, "state"), prog = join(base, "prog.ts"); commit(d, "feat: begun"); put(d, "agent/tasks/a.md", task("a", "open", "Needs you: say which\n" + LOG));
     writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${join(base, "home")}\n`);
@@ -148,6 +248,15 @@ try {
     turn("work"); const w = await seen("working"); check("it works: in progress, since when", w?.at === at && w.text === "Claude is working." && b.line === "Claude is working in 1 session, 1 waits for you.", b);
     turn("ask", "permission"); const q = await seen("waiting"); check("it asks: waiting for the user, before the task, with the session to open, and in progress too, marked as waiting", !!q && J(b.progress) === J(b.waiting) && b.waiting.length === 2 && b.waiting[0].session === id && b.waiting[0].text === "Claude needs your permission to go on." && b.line === "2 wait for you.", b);
     turn("done"); const f = await seen("open"); check("its turn is over: open, never working", f?.text === "Claude has finished its answer.", b);
+    // one path, and the push: a new line of the record reaches a page that is open
+    const T = (ago = 0) => `${new Date(Date.now() - ago).toISOString().slice(0, 19)}Z`, sid = (await api("/api/sessions")).j.sessions.find((x: any) => x.id === id).claudeSessionId, line = (e: string, run: number, role: string, more: object = {}) => J({ v: 1, t: T(), e, run: String(run).padStart(12, "0"), task: "a", stage: role, role, sid, ...more }) + "\n", rec = pipe(d, "t-a.jsonl"), one = async (q = "a") => api(`${url}&task=${encodeURIComponent(q)}`);
+    const none = [await one("none such"), await one("../a"), await one(""), await one("x".repeat(500))]; check("no such task: said in words", J(none.map((r) => r.status)) === "[404,404,400,400]" && /not in the project/.test(none[0].j.error), none);
+    const told: any[] = [], ws = new WebSocket(`${srv.base.replace("http", "ws")}/ws/events?token=${srv.token}`); ws.onmessage = (m) => { const x = JSON.parse(String(m.data)); if (x.type === "work") told.push(x); }; await new Promise((go) => { ws.onopen = go; });
+    try {
+      mkdirSync(pipe(d, "live"), { recursive: true }); await one(); writeFileSync(pipe(d, "live", "000000000001"), J({ run: "000000000001", agent: "x" })); writeFileSync(rec, line("start", 1, "reviewer")); const came = await until(() => told.length > 0), p = (await one()).j.task as Path;
+      check("a step begins: the open page is told which project changed, and the path shows it running, with its session", came && told[0].path === d && row(p) === "review:running" && p.session === id && p.state === "waiting" && p.id === "a", [told, p]);
+      told.length = 0; rmSync(pipe(d, "live", "000000000001")); appendFileSync(rec, line("end", 1, "reviewer", { result: "fail", why: "a reason" })); const next = await until(() => told.length > 0), q = (await one()).j.task as Path; check("it ends: told again, with its reason", next && row(q) === "review:fail" && q.visits[0].why === "a reason", [told, q]);
+    } finally { ws.close(); }
     await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => { b = await ask(); return !cards(b).some((c) => c.kind === "session"); }); check("ended: gone from the board", !cards(b).some((c) => c.kind === "session"), b);
   });
 } finally {

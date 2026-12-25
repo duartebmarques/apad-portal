@@ -5,9 +5,10 @@
 import { limit } from "./testswitch";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { alive, dirKey, startable } from "./os";
+import { alive, dirKey, readSmallFile, startable, stillRuns } from "./os";
 import { commonDir, findGitDir } from "./projects";
 import { inside, real } from "./paths";
+import type { Alive } from "./workrecord";
 
 export interface Foreign { pid: number; cwd: string; sessionId: string | null; startedAt: number | null; status: string | null; name: string | null; kind: string | null }
 
@@ -48,6 +49,18 @@ export async function machineSessions(argv: string[] | null, env: Record<string,
   const list: any[] = [];
   for (const n of names) { try { const j = JSON.parse(readFileSync(join(loginDir, "sessions", n), "utf8")); if (typeof j.pid === "number" && alive(j.pid)) list.push(j); } catch {} }
   return parseAgents(JSON.stringify(list));
+}
+
+/** Every Claude Code session of this login that lives now (D139 a), of any kind, from the same small files and without
+ *  starting a program; null = no such list here (an older Claude Code). */
+export function sessionsAlive(loginDir: string): Alive[] | null {
+  const dir = join(loginDir, "sessions"); let names: string[]; try { names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n)).slice(0, 500); } catch { return null; }
+  return names.flatMap((n) => {
+    const r = readSmallFile(join(dir, n), 64 * 1024); let j: any = null; try { if ("text" in r) j = JSON.parse(r.text); } catch {}
+    if (typeof j?.sessionId !== "string" || !Number.isInteger(j.pid) || j.pid <= 0) return [];
+    const mark = process.platform === "linux" && typeof j.procStart === "string" && /^\d+$/.test(j.procStart) ? j.procStart : undefined; // written there as bornMark reads it
+    return stillRuns(j.pid, mark) ? [{ sid: j.sessionId, startedAt: typeof j.startedAt === "number" ? j.startedAt : null }] : [];
+  });
 }
 
 /** Which listed project a folder belongs to (the project itself, a folder inside it, or a worktree of its repository). */
