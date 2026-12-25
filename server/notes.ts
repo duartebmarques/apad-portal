@@ -110,8 +110,10 @@ export const remoteUrl = (owner: string, name: string) => testSwitch("APAD_TEST_
 
 /** The name in a mount's `.here`, "" = none. It stays as it is for ever: it is the name of the device's own files there. */
 export function hereName(mount: string): string { const h = read(join(mount, ".here")).trim(); return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(h) ? h : ""; }
-/** Was the user told, in this APAD folder, that the notes carry the record of stages too (D101)? Until then none is laid. */
-const recordTold = (c: Ctx) => json(read(join(storeOf(c), "portal.json")))?.recordTold === true;
+/** Was the user told, in this APAD folder, that the notes carry the record of stages too (D101)? Until then none is laid, and
+ *  where a line on the page told it, none before `recordFrom`: a "no" then comes in time. A clock that was set back holds nothing longer. */
+const recordTold = (c: Ctx): { told: boolean; open: boolean } => { const p = json(read(join(storeOf(c), "portal.json"))), told = p?.recordTold === true; return { told, open: told && !recordHeld(p.recordFrom) }; };
+export const RECORD_WAIT = 15 * 60e3, recordHeld = (from: unknown) => { const left = (Number(from) || 0) - Date.now(); return left > 0 && left <= RECORD_WAIT; };
 /** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
 const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
 /** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */
@@ -317,7 +319,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
   const same = (a: string, b: string) => { try { return samePath(real(a) ?? a, real(b) ?? b); } catch { return false; } };
   const own = existsSync(join(P, ".git")) && same(guardOf(c, P).top || g("rev-parse", "--show-toplevel").out.trim(), P), at = own ? projectOf(c) : null;
   const isDir = (d: string) => { try { return lstatSync(d).isDirectory(); } catch { return false; } }, folder = isDir(join(P, "agent")) && isDir(M);
-  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "", ...(own && ((recordTold(c) && hasRecord(P)) || isThere(join(M, "work", "record"))) && { record: true as const }) };
+  const f: Facts = { own, address: at?.address ?? "", id: at?.id ?? "", folder, attached: "", repo: "", off: false, foreign: false, link: false, tracked: own && g("ls-files", "-z", "--", "agent/private").out !== "", taken: false, here: "", has: false, notes: 0, bytes: 0, left: [], sig: "", ...(own && ((recordTold(c).told && hasRecord(P)) || isThere(join(M, "work", "record"))) && { record: true as const }) };
   if (!folder) { f.link = notAFolder(P); f.has = f.link && isThere(M); return f; }
   const repo = existsSync(join(M, ".git")) && !begun(M), m = repo ? inMount(c) : null;
   if (m) {
@@ -748,7 +750,7 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
 export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
-    if (!c.mount && recordTold(c)) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }); } o.laid?.();
+    if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }); } o.laid?.();
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "", at: Refs | undefined;
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };

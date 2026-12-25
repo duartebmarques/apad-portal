@@ -8,7 +8,7 @@ The Work page is easier to skim, it shows the steps of all your devices, and it 
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
 
 ### Changed
-- **Private notes also carry the record of steps** of each project (which step ran when, and its result in one line), so projects without a note of yours can appear in the list there. If private notes were on already, the start page tells you once, and nothing of the record is copied before that. You can stop any project, or all, as before.
+- **Private notes also carry the record of steps** of each project (the titles, which steps ran, how they ended and why, in one line), so projects without a note of yours can appear in the list there. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. You can stop any project, or all, as before.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 
 ### Fixed

@@ -732,7 +732,7 @@
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
   const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
-    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran and how they ended), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran and how they ended), the same on each computer where you turn this on."],
+    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran, how they ended and why, in one line), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran, how they ended and why, in one line), the same on each computer where you turn this on."],
     ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", " (Artifacts): a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page (Artifact) Claude publishes in an APAD session, earlier ones too."],
     ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
@@ -784,7 +784,7 @@
   async function safeAnswer(answer, parts, account = "", fail, named = false) {
     try {
       const r = await api("/api/safety", { method: "POST", body: JSON.stringify({ answer, parts, ...(account === null ? {} : { account }) }) }); setInfo({ ...info, safety: r.safety });
-      if (named && answer === "yes" && parts.includes("notes")) api("/api/notes/told", { method: "POST", body: "{}" }).catch(() => {}); // not kept: the line on the start page says it
+      if (named && answer === "yes" && parts.includes("notes")) api("/api/notes/told", { method: "POST", body: '{"card":true}' }).catch(() => {}); // not kept: the line on the start page says it
       if (answer === "yes" && r.safety.sign === "none" && parts.some((p) => p !== "gate")) { if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); goGitHub(); }
       return true;
     } catch (e) {
@@ -1985,7 +1985,7 @@
     } else if (safeResult()) { // D138: how the yes went, the first that is so
       const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
     } else if (info.notesRecord || recordLine) { // D101, once: who said yes before the notes carried the record
-      topnote("<span id=\"record-line\">Private notes now also carry the record of your projects' tasks: their titles, which steps ran and how they ended. To stop that for one project or for all: <b>APAD menu → Private notes</b>.</span>",
+      topnote("<span id=\"record-line\">Private notes now also carry the record of your projects' tasks: their titles, which steps ran, how they ended and why, in one line. To stop that for one project or for all: <b>APAD menu → Private notes</b>.</span>",
         [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));

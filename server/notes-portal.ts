@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
-import { lookAt } from "./notes";
+import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
 import { clashWords, deviceId, freeName, nameIssue, readDevices, shownName, suggestName, thisSystem, type Device } from "./notes-devices";
 import { SAFE_WHY, type May } from "./safety";
@@ -25,7 +25,7 @@ export const EVERY = [0, 5, 15, 60];
 interface Answer { answer: "yes" | "no"; at: string; repo: string; addresses: string[] }
 /** The last sync of a project's folder. */
 interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string }
-export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last> }
+export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; /** ms: told by a line on the page, the first copy goes then at the earliest; 0 = at once */ recordFrom: number; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last> }
 const NONE = (id: string): Last => ({ id, state: "waiting", unsent: false, sent: null, received: null, held: [], back: 0, why: "" });
 /** The kept results with every field there: an earlier version wrote fewer, or others: a choice between two versions
  *  that was still open is dropped, and the next round keeps both. */
@@ -34,7 +34,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
   const { choose, choices, undo, open, ...kept } = l, x: Last = { ...NONE(l.id), ...kept, ...(l.state === "choose" ? { state: "waiting", unsent: true } : {}) }; if (!Array.isArray(x.held)) x.held = [];
   return [[path, x]];
 }));
-const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
+const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
 export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; /** when APAD tries that yes again by itself */ next: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
@@ -159,7 +159,7 @@ export class NotesPortal {
   private load(): Store {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
-    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true, recordTold: j.recordTold === true };
+    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true, recordTold: j.recordTold === true, recordFrom: Number(j.recordFrom) || 0 };
     // on is for one repository, the one kept. An earlier version moved `repo` along with the GitHub sign-in: when it kept
     // yeses and none names `repo`, nobody turned private notes on for that account, so they are off until the user does
     const yes = Object.values(s.projects).filter((a) => a?.answer === "yes");
@@ -262,7 +262,7 @@ export class NotesPortal {
       /** the guard, before GitHub is asked for anything: another account stops the round. Not known whose the sign-in is: the engine finds out, and says why it cannot */
       const other = async () => { const m = await this.o.may(), now = m.now ?? m.login ?? ""; if (!now || (m.login && sameRepo(m.login, ownerOf(this.s.repo!)))) return m.why === SAFE_WHY; this.trouble = { kind: "account", text: now }; return true; };
       if (await other()) return;
-      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
+      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p), f = this.facts[p.path], early = f?.record && !f.has && !f.attached && recordHeld(this.s.recordFrom) && !(j && j.id in this.main.others); return j?.yes && !early ? [{ p, id: j.id }] : []; }); // `early`: only a record to send, and its time has not come
       const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false;
@@ -318,8 +318,11 @@ export class NotesPortal {
     if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
     if (route === "on" && b.on === false) return this.turnOff(); // at once: nothing is waited for first
     if (this.o.safe && !(route === "project" && b.sync === false)) return no(409, `${SAFE_WHY}. Put your settings right first (APAD menu → Settings).`);
-    if (route === "told") { // a page showed what the notes carry: that is enough
-      if (!this.s.on && !this.s.want) return no(409, "Private notes are off."); if (!this.s.recordTold) { this.s.recordTold = true; try { this.save(); } catch (e) { this.s.recordTold = false; throw e; } void this.round(); } return this.ok();
+    if (route === "told") { // a page showed what the notes carry: that is enough. `card`: the user said yes to that very text, so nothing waits
+      if (!this.s.on && !this.s.want) return no(409, "Private notes are off."); if (this.s.recordTold) return this.ok();
+      Object.assign(this.s, { recordTold: true, recordFrom: b.card === true ? 0 : Date.now() + RECORD_WAIT }); try { this.save(); } catch (e) { this.s.recordTold = false; throw e; }
+      if (b.card === true) void this.round(); else void this.look().then(() => this.changed()); // a project with only a record is in the list now, to be stopped there
+      return this.ok();
     }
     const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
     if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);
@@ -328,6 +331,7 @@ export class NotesPortal {
     if (route === "device") return this.device(b);
     if (route === "every") { if (!EVERY.includes(b.minutes)) return no(400, "Choose never, 5 minutes, 15 minutes or 1 hour."); this.s.every = b.minutes; this.save(); return this.ok(); }
     if (route === "project") return this.answer(b);
+    if (this.s.recordFrom) { this.s.recordFrom = 0; this.save(); } // the user asks for it now
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }
   private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this computer a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
