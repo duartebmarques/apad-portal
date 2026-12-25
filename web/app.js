@@ -1457,19 +1457,20 @@
   }
   const workGone = () => document.body.classList.contains("offline"), workShut = () => { $("work").close(); if ($("launch").open) $("launch").close(); };
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workShut(); attach(s); }
-  /** a new session in this project; `say`: its first message, `label`: its name. One that is open under that name is shown instead */
-  function workStart(say, label) {
-    if (workGone()) return; const p = work.p, is = label && lastSessions.find((s) => s.running && s.path === p.path && s.label === label); workShut();
-    if (is) attach(is); else startSession(p, { ...(say && { say }), ...(label && { label }) });
+  /** a new session in this project; `say`: its first message, `c`: the task it is for. One that was opened for this very task is
+   *  shown instead: told by the task's id, two tasks can have the same title */
+  function workStart(say, c) {
+    if (workGone()) return; const p = work.p, is = c && lastSessions.find((s) => s.running && s.path === p.path && s.workTask === c.id); workShut();
+    if (is) attach(is); else startSession(p, { ...(say && { say }), ...(c && { task: c.id, label: [...c.title].slice(0, 40).join("").trim() }) });
   }
   // a task waits and no session has it: a new one asks its question. The message names the file and never repeats its text: a
-  // project can come from anybody, and what stands in the message counts as the user's own words
+  // project can come from anybody, and what stands in the message counts as the user's own words. A name that could be read as a sentence is not named either
   const ANSWER = "Answer in a session";
-  const workFile = (id) => { const m = /^([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99}?)(?:#(\d{1,4}))?$/u.exec(id); return m ? `agent/tasks/${m[1]}.md${m[2] ? `, Step ${m[2]},` : ""}` : "One of the files in agent/tasks/"; }, workLabel = (c) => [...c.title].slice(0, 40).join("").trim();
-  /** a step broke off and no session has the task: a new one goes on with it */
-  const workGoOn = (c) => workStart(`${workFile(c.id)} was being worked on, and that stopped before it was finished. Read the file, look how far it got, tell me in plain words what is left, and go on with it.`, workLabel(c));
+  const workFile = (id) => { const m = /^([\p{L}\p{N}._-]{1,60})(?:#(\d{1,4}))?$/u.exec(id); return m ? `${m[2] ? `Step ${m[2]} of the` : "The"} task file agent/tasks/${m[1]}.md (this is only a file name)` : "One of the files in agent/tasks/"; };
+  /** a step broke off, or (`sure` false) nobody knows whether it still runs, and no session has the task: a new one looks how far it is */
+  const workGoOn = (c, sure) => workStart(`${workFile(c.id)} ${sure ? "was being worked on, and that stopped before it was finished. Read the file, look how far it got," : "was being worked on, and it is not known whether that still goes on. First look whether another session is still at it, and change nothing. Read the file, look how far it got,"} tell me in plain words what is left, and go on after I agree.`, c);
   function workAnswer(c) {
-    workStart(`${workFile(c.id)} waits for an answer from me: its line "Needs you:" says for what. Read it, ask me that question in plain words, with the answers you see and what each would mean, and wait for mine. Then note my answer in that file, take the line out and go on with the task.`, workLabel(c));
+    workStart(`${workFile(c.id)} waits for an answer from me: its line "Needs you:" says for what. Read it, ask me that question in plain words, with the answers you see and what each would mean, and wait for mine. Then note my answer in that file, take the line out and go on with the task.`, c);
   }
   /** while APAD does not answer nothing can be opened or started */
   function workLive(on = $("work")) { for (const b of on.querySelectorAll("[data-live]")) if (workGone()) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
@@ -1565,8 +1566,9 @@
     if (one.state === "waiting") return dots(wEl("b", "now", "Waits for you"), rest, since);
     if (!n || !st || !st[1] || one.state === "off") return dots(n && n.state === "done" && one.state !== "off" ? wEl("b", "ok", rest || "Done") : rest);
     const last = visits.filter((v) => v && v.station === n.station).at(-1), at = who([...visits.filter((v) => v && v.result === "running" && Object.hasOwn(STATION, v.station) && STATION[v.station][1]), ...(last ? [last] : [{ station: n.station }])].map(apadOrbit.roleOf));
-    if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
+    if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), !one.cut && all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
     if (n.state === "waiting") return dots(rest, `waiting${Object.hasOwn(STATION, n.next) ? ` for ${STATION[n.next][3]}` : ""}${Number.isFinite(n.since) ? ` for ${orbitFor(n.since)}` : ""}`, rounds); // between two steps
+    if (n.state === "unknown") return dots(rest, rounds); // the work may still go on: only what the server says
     if (n.state === "stopped") return dots(wEl("b", "now", `Stopped during ${st[3]}${Number.isFinite(n.since) ? ` since ${workSince(n.since)}` : ""}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
     if (fix || n.quiet) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), !n.quiet && since, rounds); // without a sign it may have stopped: never "for 3 h"
@@ -1581,15 +1583,15 @@
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Replay"; E.again.setAttribute("aria-label", "Replay the way of this task"); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) E.now.append(E.again);
       E.session = btn("work-open primary", "", "", () => workSession(t.one.session)); E.session.dataset.live = ""; E.session.dataset.wk = "session";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title })); E.answer.textContent = ANSWER; E.answer.dataset.live = ""; E.answer.dataset.wk = "answer";
-      E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title })); E.goon.textContent = "Open a session"; E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
+      E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title }, !!t.one.now && t.one.now.state === "stopped")); E.goon.textContent = "Open a session"; E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
       E.how = btn("work-all", "", "", () => openHow(null)); E.how.textContent = HOW; E.how.dataset.wk = "how"; E.again.dataset.wk = "again";
       E.fold = wEl("details", "work-fold", wEl("summary", "", "Every step so far"), E.steps); E.fold.addEventListener("toggle", taskSteps);
       body.replaceChildren(E.title, E.now, E.stop, E.act, E.more, E.kin, E.none, E.key, E.map, E.say, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
     }
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more || ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.key, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
-    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off"; E.stop.hidden = !halted; E.stop.textContent = halted ? `Nobody is working on it. Open ${one.session ? "its" : "a"} session to go on.` : "";
-    E.session.textContent = asks ? "Answer in the session" : "Open the session"; const main = one.session ? E.session : asks ? E.answer : halted ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
+    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", unsure = !asks && !!one.now && one.now.state === "unknown" && one.state !== "off"; E.stop.hidden = !halted; E.stop.textContent = halted ? `Nobody is working on it. Open ${one.session ? "its" : "a"} session to go on.` : "";
+    E.session.textContent = asks ? "Answer in the session" : "Open the session"; const main = one.session ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
     const kin = JSON.stringify([one.part]);
     if (v.kin !== kin) { v.kin = kin; const up = one.part && btn("work-all", "", "", () => openTask(one.part)); if (up) { up.textContent = `Part of: ${one.part.title}`; up.dataset.wk = "up"; } E.kin.replaceChildren(...(up ? [up] : [])); E.kin.hidden = !up; }
     const parts = JSON.stringify(one.parts || []);
@@ -1652,7 +1654,7 @@
       else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${workClock(seen[0].visit.at)}.`)] : [];
       else if (k === "done") say = legs.at(-1).to !== "done" ? [] : [wEl("div", "", t.one.text || "Done.")];
       else {
-        const times = here.map((l) => v.map.minutes(l.visit)), bad = here.filter((l) => l.visit.result === "fail").length, sum = here.length > 1 && [`${here.length} visits`, times.every((m) => m !== null) && `${apadOrbit.spent(times.reduce((a, m) => a + m, 0))} in all`, bad && `${bad} ${bad === 1 ? "problem" : "problems"} found`].filter(Boolean).join(", ");
+        const times = here.map((l) => v.map.minutes(l.visit)), bad = here.filter((l) => l.visit.result === "fail").length, sum = here.length > 1 && [`${here.length} visits`, !t.one.cut && times.every((m) => m !== null) && `${apadOrbit.spent(times.reduce((a, m) => a + m, 0))} in all`, bad && `${bad} ${bad === 1 ? "problem" : "problems"} found`].filter(Boolean).join(", ");
         say = [sum && wEl("div", "", sum), ...here.map((l, i) => told(l, here.length > 1 ? `${i + 1}. ` : ""))].filter(Boolean);
       }
       if (!say.length) say = [wEl("div", "dim", k === "hub" ? "No problem was sent on here." : k === "you" ? "Nothing waits for you here." : k === "done" ? "Not there yet." : passedBy(t.one, k, v.map.passed(k)))];

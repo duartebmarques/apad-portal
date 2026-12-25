@@ -51,11 +51,12 @@ export interface Board {
 }
 /** One task's path (D139 d). `id` of a smaller part that is a section of its file: `<task>#<number>`. */
 export interface Path {
+  /** older steps than those in `visits` were there: what these add up to is not all of it */ cut?: true;
   id: string; title: string; text: string; state: Card["state"]; more: string | null; session: string | null;
   part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string }[];
   visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
-  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done"; since: number | null; /** it runs, without a sign for 15 minutes */ quiet?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
+  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes */ quiet?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
   due: Station[] | null;
   tries: number; notes: Board["notes"];
@@ -226,11 +227,11 @@ export class Work {
     const s = v?.r.sid ? who.open.find((o) => o.id !== null && o.sid === v.r.sid) ?? null : null, asks = v?.result === "running" && s?.turn?.s === "ask" ? s.turn : null, last = Math.max(0, ...all.map((x) => x.ended ?? 0)) || null;
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null) => ({ station: v?.r.station ?? null, state, since });
     const due = it.rec?.due ?? null, next = nextOf(all, due);
-    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const }) } : where.state === "off" || v.result === "stopped" || v.result === null ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
+    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const }) } : v.result === null ? at("unknown", v.ended) : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, state: p.state, text: p.text }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => ({ ...brief(x), state: x.where.state, text: x.where.text }))];
-    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: s?.id ?? null, part: step ? brief(it) : up ? brief(up) : null, parts, visits, now, due, tries: back.tries, notes };
+    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: s?.id ?? null, part: step ? brief(it) : up ? brief(up) : null, parts, visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes };
   }
 
   // ---- what changed, for the pages that are open ----

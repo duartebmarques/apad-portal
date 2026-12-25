@@ -1204,8 +1204,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (!b) return json({ error: "invalid JSON" }, 400);
     if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
-    for (const k of ["label", "resumeId", "mode", "say"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
+    for (const k of ["label", "resumeId", "mode", "say", "task"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
     const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > 4000) return json({ error: "say must be a message of at most 4000 characters" }, 400);
+    if ((b.task ?? "").length > 400) return json({ error: "task must name one task of this project." }, 400);
     const proj = projects.resolve(b.path);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
@@ -1215,7 +1216,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if ("error" in px) return json({ error: px.error }, 400);
     const extra = px.args;
     try {
-      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label), say };
+      const opts = { path, name: proj.name, cols: b.cols, rows: b.rows, mode, resumeId: b.resumeId ?? null, extra, label: cleanLabel(b.label), say, workTask: b.task || undefined };
       if (p.endsWith("/preview")) {
         // the fresh session id is minted at launch: shown as a placeholder; --settings JSON abbreviated in `line`
         const argv = sessions.preview(opts).map((x, i, all) => (all[i - 1] === "--session-id" ? "<new-session-id>" : x));

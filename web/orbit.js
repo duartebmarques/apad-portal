@@ -111,7 +111,8 @@ window.apadOrbit = (() => {
   // ---- which ways a task flew ----
   const NEXT = {}; for (const q of [...ROUND, ...SHORT]) if (q !== "done>idea") { const [a, b] = q.split(">"); (NEXT[a] ||= []).push(b); }
   /** the shortest way forward along the ring; null = there is none, it went back */
-  function forward(a, b) {
+  const FORWARD = {}, forward = (a, b) => (`${a}>${b}` in FORWARD ? FORWARD[`${a}>${b}`] : (FORWARD[`${a}>${b}`] = shortest(a, b)));
+  function shortest(a, b) {
     const from = { [a]: "" }, line = [a]; while (line.length) { const k = line.shift(); if (k === b) break; for (const m of NEXT[k] || []) if (!(m in from)) { from[m] = k; line.push(m); } }
     if (a === b || !(b in from)) return null;
     const out = []; for (let k = b; k !== a; k = from[k]) out.unshift(`${from[k]}>${k}`); return out;
@@ -136,6 +137,7 @@ window.apadOrbit = (() => {
   }
 
   // ---- smoke ----
+  const ROCKETS = 6; // side by side at most
   const size = (m) => 3 + 13 * Math.min(1, Math.log(1 + m) / Math.log(301)), radius = (m) => 1.5 + size(m) * 0.9;
   const WHITE = ["#56647b", "#b4c0d2", "#f3f6fb"], RED = ["#7a3f40", "#d98d86", "#ffd3cd"];
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
@@ -210,7 +212,7 @@ window.apadOrbit = (() => {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
       const times = here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
       const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
-      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
+      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
       for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + 4.5 + (i++ - (shown - 1) / 2) * high)); } rows[0].classList.toggle("tight", tall && texts[0].length > 15); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
       const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
@@ -222,15 +224,17 @@ window.apadOrbit = (() => {
       if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" ? "cur" : ""; // `now` waits between two steps too
       if (n.state === "running" && (k === n.station || list.some((l) => l.to === k && l.visit && l.visit.result === "running"))) return "cur";
       if (n.state === "waiting") { if (task.state !== "waiting") return k === n.next ? "next" : ""; const l = list.findLast((x) => x.to === k && x.visit); return k === n.station && l && l.visit.result === "running" ? "wait" : ""; } // a step whose session asks waits too
-      return k === n.station && n.state === "stopped" ? "halt" : "";
+      return k !== n.station ? "" : n.state === "stopped" ? "halt" : n.state === "unknown" ? "unsure" : "";
     }
     const stations = () => { for (const k in put.nodes) station(k, standing(k)); };
 
     // ---- rockets: one, or one for each step that runs side by side ----
-    function fleet(all) {
+    function fleet(those) {
+      const all = those.slice(0, ROCKETS);
       while (put.fleet.length < all.length) { const g = rocket(); put.fleet.push(g); put.rockets.append(g); }
       put.fleet.forEach((g, i) => { const r = all[i]; if (!r) { g.setAttribute("display", "none"); return; } g.removeAttribute("display"); g.setAttribute("transform", `translate(${one(r.x)} ${one(r.y)}) rotate(${one(r.deg)}) scale(${L.size})`); const c = `rocket${r.on ? " on" : ""}${r.still ? " still" : ""}`; if (g.getAttribute("class") !== c) g.setAttribute("class", c); });
     }
+    const besides = (l) => [...new Set(l.beside.map((i) => list[i].to))].filter((k) => k !== l.to); // the stations at work beside it, each once
     function rest() {
       if (!task || !list.length) return fleet([]);
       const n = task.now || {}, end = list[list.length - 1], runs = n.state === "running" ? [...new Set(list.filter((l) => l.visit && l.visit.result === "running").map((l) => l.to))] : [];
@@ -240,9 +244,11 @@ window.apadOrbit = (() => {
 
     // ---- the flight: `at` legs lie there, `pos` is where the rocket is ----
     const blows = (l) => !!l.visit || l.to === "done", lasts = (l) => (l.visit ? minutes(l.visit) : 0); // the last stretch is no step: the smallest smoke; to “You” it only glides
-    function commit(l) {
+    /** a leg lies there; `lay` false: its smoke is laid later, once for all legs of its way (`legsTo`) */
+    function commit(l, lay = true) {
       for (const q of l.ways) for (const k of q.split(">")) if (k !== l.to && VISITED.includes(k) && !list.some((x) => x.visit && x.to === k)) passed.add(k);
-      const m = lasts(l), on = blows(l); for (const q of l.ways) if (on) { const t = trail(q), first = !t.flown; t.flown = true; t.red ||= l.red; if (m !== null && (l.visit || first)) { t.sum += m; t.timed = true; } } else wire(q, true); at++; if (on) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); lie(q); } }
+      const m = lasts(l), on = blows(l); for (const q of l.ways) if (on) { const t = trail(q), first = !t.flown; t.flown = true; t.red ||= l.red; if (m !== null && (l.visit || first)) { t.sum += m; t.timed = true; } } else wire(q, true); at++; if (on) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); if (lay) lie(q); } }
+    function legsTo(n) { const q = new Set(list.slice(at, n).filter(blows).flatMap((l) => l.ways)); while (at < n) commit(list[at], false); for (const w of q) lie(w); }
     function draw() {
       const upto = Math.min(list.length, Math.floor(pos)); while (at < upto) { const l = list[at]; commit(l); station(l.to, ""); }
       if (at >= list.length) return;
@@ -252,11 +258,11 @@ window.apadOrbit = (() => {
         const c = Math.min(w.pts.length - 1, Math.round(d / 2)), u = w.pts[c], v = w.pts[Math.max(0, c - 2)], x = w.pts[Math.min(w.pts.length - 1, c + 2)]; r = { x: u[0], y: u[1], deg: Math.atan2(x[1] - v[1], x[0] - v[0]) * 180 / Math.PI };
         if (t.adds.full || !blows(l)) continue; const sum = m === null || (!l.visit && t.flown) ? (t.timed ? t.sum : null) : t.sum + m; blow(q, t.adds, d, sum, l.red || t.red, sum === null ? 0 : radius(sum), d < w.len); t.adds.on = true; t.adds.full = d >= w.len;
       }
-      fleet([{ ...r, on: blows(l) }, ...l.beside.filter((i) => list[i].to !== l.to).map((i) => ({ ...L.spots[list[i].to], on: true, still: true }))]);
+      fleet([{ ...r, on: blows(l) }, ...besides(l).map((k) => ({ ...L.spots[k], on: true, still: true }))]);
     }
     /** drawn anew up to `pos`, for new data or the other shape */
-    function redraw() { at = 0; passed = new Set(); for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; const to = Math.min(list.length, Math.floor(pos)); while (at < to) commit(list[at]); stations(); if (frame) draw(); else rest(); }
-    function land() { cancelAnimationFrame(frame); frame = 0; svg.classList.remove("flying"); pos = list.length; if (at < list.length) while (at < list.length) commit(list[at]); stations(); rest(); }
+    function redraw() { at = 0; passed = new Set(); for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; legsTo(Math.min(list.length, Math.floor(pos))); stations(); if (frame) draw(); else rest(); }
+    function land() { cancelAnimationFrame(frame); frame = 0; svg.classList.remove("flying"); pos = list.length; legsTo(list.length); stations(); rest(); }
     function fly(from = 0) {
       cancelAnimationFrame(frame); frame = 0; if (calm.matches || !list.length || from >= list.length) { pos = list.length; redraw(); return; }
       let before = 0; pos = from; svg.classList.add("flying");

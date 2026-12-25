@@ -184,6 +184,8 @@ export interface Meta {
   leftOut?: string[]; reached?: boolean;
   /** The first message of a new session, from a button of the page (not repeated on resume) */
   say?: string;
+  /** D139: the task of the Work page it was opened for, by its id there */
+  workTask?: string;
 }
 
 const takesValue = (a: string) => a === "--session-id";
@@ -555,7 +557,7 @@ export class Session {
 
   info() {
     const m = this.meta;
-    return { id: m.id, name: this.name, path: m.path, label: m.label, mode: m.mode, extra: m.extra,
+    return { id: m.id, name: this.name, path: m.path, label: m.label, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.running && this.turn ? { s: this.turn.s, at: this.turn.at, what: this.turn.what ?? null } : null,
@@ -563,7 +565,7 @@ export class Session {
   }
 }
 
-export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; leftOut?: string[] }
+export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; workTask?: string; leftOut?: string[] }
 
 export class SessionManager {
   readonly sessions = new Map<string, Session>();
@@ -928,7 +930,7 @@ export class SessionManager {
       s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
     } else {
       // a first message that never arrived goes again; one that did stays out, and its conversation goes on where there is one
-      const o = { path: m.path, name: m.name, cols, rows, label: m.label, reduced: true };
+      const o = { path: m.path, name: m.name, cols, rows, label: m.label, workTask: m.workTask, reduced: true };
       s = this.create(!old.reached() ? { ...o, mode: m.mode, resumeId: m.resumeId, extra: m.extra, say: m.say }
         : { ...o, ...(old.canResume() ? { mode: "resume" as Mode, resumeId: m.claudeSessionId } : { mode: m.mode, resumeId: m.resumeId }), ...this.later(m.extra) });
       void this.remove(id);
@@ -1024,7 +1026,7 @@ export class SessionManager {
       // otherwise it is learnt from the first status-line capture.
       claudeSessionId: mode === "new" && !hasSessionFlag(extra) ? crypto.randomUUID() : mode === "resume" ? o.resumeId! : null,
       transcriptPath: null,
-      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}), ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
+      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}), ...(o.workTask ? { workTask: o.workTask } : {}), ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
     };
   }
 
@@ -1040,7 +1042,7 @@ export class SessionManager {
       return s;
     }
     const s = this.create({ path: old.meta.path, name: old.meta.name, cols, rows, mode: "resume", resumeId: old.meta.claudeSessionId,
-      ...this.later(old.meta.extra), label: old.meta.label });
+      ...this.later(old.meta.extra), label: old.meta.label, workTask: old.meta.workTask });
     await this.remove(id);
     return s;
   }
