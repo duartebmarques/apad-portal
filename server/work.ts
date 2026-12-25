@@ -126,7 +126,7 @@ export class Work {
     const { names, note, over } = taskNames(dir); if (note) notes.push({ title: null, text: note });
     if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.` });
     const known = new Set<string>(), titles = new Set<string>(), nameOf = (n: string) => (holdsKey(n) ? HIDDEN : redact(plainText(n), values));
-    const card = (name: string, t: Task | null): Omit<Card, "state" | "text"> => ({ ...blank, kind: "task", id: nameOf(name), title: sentence(text(t?.title ?? "") || text(name.replace(/[-_]+/g, " "))), more: text(t?.goal ?? "") || null, at: t?.at ?? null, day: t?.day ?? false });
+    const card = (name: string, t: Task | null): Omit<Card, "state" | "text"> => ({ ...blank, kind: "task", id: nameOf(name), title: sentence(text(t?.title ?? "") || text(name.replace(/[-_]+/g, " "))), more: sentence(text(t?.goal ?? "")) || null, at: t?.at ?? null, day: t?.day ?? false });
     for (const name of names) {
       known.add(name); const r = file(`${TASKS}/${name}.md`, parseTask); if (!r) continue; // gone since the folder was listed
       const c = card(name, r.got); if (!r.got) { notes.push({ title: c.title, text: `This task ${r.why}` }); continue; }
@@ -146,7 +146,7 @@ export class Work {
 
     const ideas = file(IDEAS, parseBacklog); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     const all = (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), sorted = [...all.filter((i) => i.by === "user"), ...all.filter((i) => i.by === "claude")];
-    for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(text(i.text)), more: text(i.more) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
+    for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(text(i.text)), more: sentence(text(i.more)) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
     if (sorted.length > IDEAS_MAX) notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.` });
 
     for (const f of kept.files.keys()) if (!live.has(f)) kept.files.delete(f);
