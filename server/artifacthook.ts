@@ -23,7 +23,7 @@ const say = (text: string): never => {
 const textOf = (f: string): string | null => { try { const j = JSON.parse(readFileSync(f, "utf8")); return typeof j?.text === "string" ? j.text : null; } catch { return null; } };
 
 /** An answer that was read counts, also when Windows does not let go of its file: the server sweeps it later. */
-const drop = (f: string) => { try { rmSync(f, { force: true }); } catch {} };
+const drop = (base: string) => { for (const x of ["ans", "ack"]) try { rmSync(`${base}.${x}.json`, { force: true }); } catch {} };
 
 // the same folder as the status-line wrapper and the done hook
 const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
@@ -41,10 +41,10 @@ try {
   const end = Date.now() + WAIT_MS;
   while (Date.now() < end) {
     const t = textOf(`${base}.ans.json`);
-    if (t !== null) { drop(`${base}.ans.json`); drop(`${base}.ack.json`); say(t); }
+    if (t !== null) { drop(base); say(t); }
     await Bun.sleep(200);
   }
   const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
-  drop(`${base}.ack.json`);
+  drop(base);
   say(ack || STILL);
 } catch (e) { hookFault(usageDir, id, e); say(""); } // D123 G3: recorded, and the tool call never fails
