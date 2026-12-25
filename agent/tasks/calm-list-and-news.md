@@ -1,16 +1,17 @@
-# Task: a calm list of projects, and the news of each version always at hand
-Goal: the sidebar's projects read as a list again; what is new in this and earlier versions can be read at any time on the Update page.
+# Task: the first view made anew, and the news of each version always at hand
+Goal: a first view that shows at once what needs the user, in the finish of a current app; what is new in this and earlier versions can be read at any time on the Update page.
 Owner: coordinator
 State: open
 Done-when:
-- the side panel answers first "what needs me, what was I doing": *Now* on top (what asks, then what runs, with one short line on what it is about), the other projects below it by name; every row of one height, a line between rows, nothing repeated in each row
-- a tap on a *Now* row opens its session; › opens the project's page: go on, a new session, to do and done, past conversations, settings
+- the first view answers "what needs me, what was I doing" before anything else: what asks (its question in full, never cut), what runs (said in words), then the projects, latest first; a new project and a new session always within reach
+- it stands beside the best current apps on a phone: surfaces, space and type do the grouping, no ruled lines, no boxed rows, no word repeated in each row, one text edge; the usage is said in words a stranger understands
 - what rules updates did is not in the panel but on their page, with Undo for each project and for all
 - the user has chosen the mockup before it is built; ux has judged the mockup and the built panel, filled as after weeks of use
 - APAD menu → Update shows "What is new" of the installed version, and those of earlier ones folded, without a connection and without an update waiting; the text comes with the installed program
 - selftest, uicheck, the tour with its coverage and the hosted checks are green; the short Windows 10 check before a release
 
 Log:
+- 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). To try before building: can an answer given on the page reach the running session safely?
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
 
 ## Step 1: the side panel
