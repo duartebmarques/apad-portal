@@ -1,14 +1,20 @@
-# Task: what Claude learns lies in the private notes, not in a folder on one computer
-Goal: a lesson, a preference or a fact that a session learns is there on each of the user's devices, and nothing depends on Claude Code's own memory.
+# Task: Claude's own memory writes into the private notes
+Goal: what a session learns is there on each of the user's devices, by the ability Claude Code already has; no copy of it is made anywhere, nothing has to be triggered.
 Owner: coordinator
 State: open
 Done-when:
-- with private notes on, a session keeps what it learns in the project's private notes; Claude Code's own memory is off there, helpers too
-- what an existing memory folder of a project holds is carried over once, checked for keys and passwords first; the folder is left as it is; the user is told in one line and can undo it
-- what is not about one project (how the user likes to work, facts about a device) has a place of its own in the private repository, which every session on every device reads
-- with private notes off nothing is switched off: Claude Code's memory stays as the user has it, and the page of private notes says what turning them on would bring
-- on Linux and Windows; two devices that learned different things lose neither
+- with private notes on, each session and helper APAD starts in a project gets `autoMemoryDirectory` = `<project>/agent/private/memory` with APAD's `--settings`; a worktree gets the folder of its main checkout; the notes' sync carries it as any note, checked for keys and passwords
+- what the old folder of a project holds is brought over once (the old one is left as it is), the user is told in one line
+- two devices that learned different things lose neither: the index (MEMORY.md) of both is joined line by line, not kept as "MEMORY (from <device>).md", which no session would read
+- with private notes off nothing changes; the page of private notes says what turning them on brings
+- a lesson about how to work still goes into the playbook or the product: the memory holds what is the user's own
+- on Linux and Windows; a Claude Code that does not know the setting works as before
 
 Log:
-- 2026-12-25 found: Claude Code's memory (a folder for each project in the login folder, on by default) was on although a project's memory is meant to be its own files. The switch works: with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` the folder is gone from a session's instructions, without it it is there (checked against Claude Code itself).
-- 2026-12-25 decided: the private notes are the place. A first build that only switches the memory off, everywhere, is not to be landed as it is: who has no private notes would lose it without a replacement (branch feat/no-claude-memory, D140).
+- 2026-12-25 found: Claude Code's memory (a folder for each project in the login folder, on by default) lies on one computer only. A first build that switches it off was not landed: it gives nothing in its place.
+- 2026-12-25 the idea to keep the ability and only lead what it writes into the private notes was the user's. Tried with the real Claude Code: with `--settings {"autoMemoryDirectory": …}` it wrote the note and its index there, a new session knew it at its start, one without the setting did not.
+
+Open:
+- what is not about one project (how the user likes to work, facts about a device): Claude Code keeps a memory for each project only
+- do helpers use the folder too? the documentation does not say; the first 200 lines or 25 KB of the index load at a session's start
+- the index grows: who tidies it, and when
