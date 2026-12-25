@@ -139,6 +139,7 @@ def hook_state(text):
     """True when route-gate is a pre-tool hook command in this settings text, False when not, None when the text is
     not a JSON object (bin/route-gate --install refuses such a file)."""
     import json
+    text = text.lstrip("\ufeff")  # a byte order mark, which --install reads too
     try:
         cfg = json.loads(text) if text.strip() else {}
     except ValueError:
