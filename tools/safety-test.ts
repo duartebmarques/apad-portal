@@ -57,6 +57,13 @@ try {
     Object.assign(a.sign, { state: "ok", login: "ann" }); a.at.backup.settled = a.at.notes.settled = true; const done = again.view().result?.kind; await again.answer({ answer: "seen" });
     check("\"Later\" at the missing sign-in holds until the next start; once all is on that is said once, also over a restart", first === "signin" && later === null && back === "signin" && done === "done" && again.view().result === null && a.make().view().result === null, [first, later, back, done]); }
 
+  { // the helper of private notes, stopped while it is being given something: the write fails later, and that must not end the server
+    const code = `import { feed } from ${J(join(import.meta.dir, "..", "server", "notes-portal.ts"))};
+      for (const end of [false, true]) { const p = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "pipe", stdout: "ignore", stderr: "ignore", windowsHide: true }); feed(p, "x".repeat(8 << 20), end); p.kill("SIGKILL"); await p.exited; feed(p, "more\\n"); feed(p, "", true); await Bun.sleep(300); }
+      feed(null, "x"); console.log("goes on");`;
+    const p = Bun.spawn([process.execPath, "-e", code], { stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, APAD_TEST: "1" } as any }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    check("a helper that is stopped while it is given something does not end the server", (await p.exited) === 0 && /goes on/.test(out), [p.exitCode, out, err.slice(-400)]); }
+
   // ---- a real server: the yes comes before the sign-in ----
   const env = { APAD_TEST_BACKUP_MS: "150", APAD_TEST_GATE_MS: "150", APAD_TEST_NOTES_TICK_MS: "300", APAD_PLAYBOOK_DIR: PB, APAD_ARTIFACT_POLL_MS: "100", APAD_CONFIG_POLL_MS: "200" };
   const api = async (d: Dev, path: string, body?: unknown) => { const r = await fetch(`${d.s.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }).catch(async (e) => { await Bun.sleep(300); /* a dying server's last lines */ throw new Error(`${body ? "POST" : "GET"} ${path} ${J(body ?? null)}: ${e}; the server ${d.s.proc.exitCode ?? d.s.proc.signalCode ?? "still runs"}: ${d.s.log().slice(-1500)}`); }); return { status: r.status, j: await r.json() as any }; };

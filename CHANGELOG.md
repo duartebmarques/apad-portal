@@ -18,6 +18,7 @@ One yes keeps your work safe, and on a phone the button for fresh usage numbers 
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
+- **APAD could stop by itself**, rarely, when private notes were switched off or a project's notes were stopped just while APAD was handing them to be sent. Nothing was lost; APAD had to be started again.
 - **"resume" stood on sessions that were already running** and read like a button. It is gone from the list.
 - **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
 
