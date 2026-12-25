@@ -85,7 +85,7 @@ const savedForms = (values: string[]) => [...new Set([...values, ...values.map(p
 /** One whole text of the project on one line, with what looks like a key hidden. */
 const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
 /** A hidden text at the length the page takes. */
-const cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
+const HEAD = 90, cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
 /** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
  *  `saved` secrets is in it. */
 function hideName(n: string, hide: Mask, saved: string[]): string {
@@ -124,6 +124,13 @@ function ownState(t: Task): Task["own"] {
   if (DONE.test(s)) return "done";
   if (/^(withdrawn|dropped|cancell?ed|rejected|abandoned)\b/i.test(s)) return "off";
   return t.at !== null || !/^($|open|planned|todo|to do|new|not started)\W*$/i.test(s) ? "progress" : "planned";
+}
+/** A plan of one long line: its first words as the title, to the first colon, semicolon, bracket or full stop, and what follows; a line with none of
+ *  these early on is cut at a word, and then the rest is the whole line. */
+export function headOf(text: string): [string, string] {
+  if (text.length <= HEAD) return [text, ""];
+  const at = /[:;.](?= )| (?=\()/g; for (let m; (m = at.exec(text)) && m.index <= HEAD; ) if (m.index >= 12) return [text.slice(0, m.index), text.slice(m.index + 1).trim()];
+  const s = text.slice(0, HEAD), w = s.lastIndexOf(" "); return [`${(w > 12 ? s.slice(0, w) : s.replace(/[\ud800-\udbff]$/, "")).replace(/[\s,]+$/, "")}…`, text];
 }
 export interface Idea { text: string; more: string; by: "user" | "claude"; task: string | null }
 /** The open lines of a backlog: `- [todo] [asked|idea] <idea> — <what it brings>`. A line without the second mark counts as asked. Each whole line through `hide`, without its mark for a task: the mark is no part of what is said. */
@@ -213,7 +220,7 @@ export class Work {
     }
     for (const c of k.git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
     const sorted = [...k.ideas.filter((i) => i.by === "user"), ...k.ideas.filter((i) => i.by === "claude")];
-    for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(cut(i.text)), more: sentence(cut(i.more)) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
+    for (const i of sorted.slice(0, IDEAS_MAX)) { const [title, rest] = headOf(cut(i.text)); b.planned.push({ ...blank, kind: "idea", title: sentence(title), more: [sentence(rest), sentence(cut(i.more))].filter(Boolean).join(" — ") || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by }); }
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment

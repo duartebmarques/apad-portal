@@ -282,6 +282,20 @@ def ids_text(ids):
 
 
 # ---------------------------------------------------------------- the plan
+def hook_misfit(data):
+    """What in the "hooks" of this settings file (a JSON object, or None for no file) `route-gate --install` refuses, "" for
+    nothing."""
+    if data is not None and not data.decode("utf-8-sig").strip():
+        return "no JSON object is"
+    hooks = json.loads(data.decode("utf-8-sig")).get("hooks", {}) if data is not None else {}
+    if not isinstance(hooks, dict):
+        return '"hooks" is not an object'
+    events = [(e, hooks.get(e, [])) for e in ("PreToolUse", "SubagentStop")]
+    return next(('"%s" in "hooks" is not a list' % e for e, entries in events if not isinstance(entries, list)), "") or \
+        next(('"hooks" of entry %d in "%s" is not a list' % (n, e) for e, entries in events for n, entry in enumerate(entries, 1)
+              if isinstance(entry, dict) and not isinstance(entry.get("hooks", []), list)), "")
+
+
 class Plan:
     def __init__(self, root, takes=(), safe_only=False, backup=None):
         self.root, self.today, self.safe_only = root, datetime.date.today().isoformat(), safe_only
@@ -663,6 +677,12 @@ class Plan:
             self.item(HOOK, "hook", "keep", 2, "%s is not a JSON object, so bin/route-gate does not change it and the "
                       "routing hook stays off: fix the file, then run again" % HOOK, id=iid, have=sha(data),
                       safe=False, for_you=True)
+            return
+        wrong = hook_misfit(data)
+        if wrong:
+            self.item(HOOK, "hook", "keep", 2, "%s in %s, so bin/route-gate does not change it and %s: fix the file, then run "
+                      "again" % (wrong, HOOK, "the routing hook does not see a helper end" if state else
+                                 "the routing hook stays off"), id=iid, have=sha(data), safe=False, for_you=True)
             return
         self.writes[HOOK] = None  # bin/route-gate writes it, keeping every entry already there
         self.item(HOOK, "hook", "add", 2, "the routing hook does not see a helper end: its step would stay open in the "

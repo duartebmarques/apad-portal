@@ -392,6 +392,8 @@ try {
         ["nothing added, only written anew", false, Buffer.from(JSON.stringify(JSON.parse(J([G()], [G()]).toString()), null, 1)), J([G()], [G()])], ["an own entry added last", false, J([G()], [G(), own]), J([G()], null)], ["an own entry added before it", false, J([G()], [own, G()]), J([G()], null)], ["an own first entry beside it", false, J([own, G()], [G()]), J([G()], null)],
         ["only the second, the first was not there", false, J(null, [G()]), null], ["a second one of another command", false, J([G()], [other]), J([G()], null)], ["an own hook in the same entry", false, J([G()], [{ matcher: "*", hooks: [...G().hooks, ...own.hooks] }]), J([G()], null)], ["for some helpers only", false, J([G()], [G(undefined, "Explore")]), J([G()], null)],
         ["a second gate where one was", false, J([G()], [G(), G()]), J([G()], [G()])], ["another setting changed too", false, J([G()], [G()], { a: 2 }), J([G()], null, { a: 1 })], ["no file any more", false, null, J([G()], null)],
+        ["the second alone, beside a line with work of the user's own", true, J([G('echo mine; "python3" "/pb/bin/route-gate"')], [G()]), J([G('echo mine; "python3" "/pb/bin/route-gate"')], null)],
+        ["a line with more than the gate added last", false, J([G()], [G('echo mine; "python3" "/pb/bin/route-gate"')]), J([G()], null)],
         ["a byte order mark in the copy", true, J([G()], [G()]), Buffer.concat([Buffer.from("\ufeff"), J([G()], null)])]];
       const wrong = cases.filter(([, is, now, was]) => hookAdded(now, was) !== is).map(([name]) => name);
       check(`only the entries the tool adds are taken for the update's own (${cases.length} forms)`, !wrong.length, wrong); }

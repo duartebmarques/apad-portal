@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { bornMark, pidSpace, quietNetSelf, WIN } from "../server/os";
 import { living, sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
-import { parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
+import { headOf, parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
 import { look, parseRecord } from "../server/workrecord";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
@@ -90,6 +90,8 @@ try {
     for (const f of ["finished", "left", "old-name"]) rmSync(join(d, "agent", "tasks", `${f}.md`)); put(d, "agent/tasks/new-name.md", task("the renamed one")); commit(d, "clear up"); rmSync(join(d, "agent", "tasks", "aufräumen.md")); commit(d, "more");
     const b = await engine().board(d), t = b.done.filter((c) => c.kind === "task");
     check("a removed task: done when its last state was done, else taken off the list, since that commit; one that was renamed shows once", say(t) === "task:aufräumen:done task:finished:done task:left:off" && t[0].title === "The last one" && t[0].at === clock * 1000 && t[1].at === (clock - 60) * 1000 && t[2].text === "Taken off the list." && say(b.planned.slice(0, 2)) === "task:new-name:planned task:stays:planned", [say(b.done), say(b.planned)]);
+    const long = "a word ".repeat(40).trim(), heads = ["Short: it stays whole", `Windows by hand, end to end: ${long}`, `Remote reach (a network of one's own) ${long}`, long, "x".repeat(200), `a.b ${long}`].map(headOf);
+    check("a long plan has its first words as the title and loses nothing: the rest, or the whole line where it had to be cut", J(heads.slice(0, 3)) === J([["Short: it stays whole", ""], ["Windows by hand, end to end", long], ["Remote reach", `(a network of one's own) ${long}`]]) && heads.slice(3).every(([h, r]) => h.length <= 91 && h.endsWith("…") && r.length > 190) && / (word|a)…$/.test(heads[3][0]), heads);
     check("a plan that names a task shows as the task alone; one that names none that is there shows", b.planned.filter((c) => c.kind === "idea").map((c) => c.title).join() === "On its own", b.planned);
   });
   await part("hostile", async () => {
