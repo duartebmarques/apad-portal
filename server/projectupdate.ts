@@ -354,9 +354,10 @@ export function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
       const had = gateIn(b.hooks[event]); if (had) { commands.add(had.command); continue; }
       if (event === "SubagentStop" && !gateIn(c.hooks[event])) continue;
       const e = c.hooks[event].pop(); if (e?.matcher !== "*" || e.hooks.length !== 1 || !gate(e.hooks[0])) return false;
-      commands.add(e.hooks[0].command); b.hooks[event] ??= []; added++;
+      if (/[;&|<>`]|\$\(/.test(e.hooks[0].command)) return false; commands.add(e.hooks[0].command); b.hooks[event] ??= []; added++;
     }
-    return added > 0 && commands.size === 1 && JSON.stringify(c) === JSON.stringify(b); // both entries run the same command
+    const plain = [...commands].filter((x) => !/[;&|<>`]|\$\(/.test(x)); // beside a line with work of the user's own the tool writes a fresh command: only the plain ones are alike
+    return added > 0 && plain.length === 1 && JSON.stringify(c) === JSON.stringify(b);
   } catch { return false; }
 }
 /** Write `data` over `file` in one step, its mode kept. */

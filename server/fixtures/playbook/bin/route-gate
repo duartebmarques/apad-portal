@@ -118,7 +118,8 @@ Not seen: a command inside a script file, standard input, `eval`, an alias, a re
 variable's value (so nothing of `cp -r $X <project>`; one form is known: `NAME=/plain/path;` at the very beginning, for a
 `cd $NAME/x` or `git -C $NAME/x` after it, by the conditions at filled() in bin/route-gate-part), git settings given by the
 environment (GIT_CONFIG_COUNT). For the folder a command runs in: that an assignment or a bracket before `&&` or `||` failed
-(`T=$(false) && cd x; …`, `(false) && cd x; …`: `cd` counts as run), CDPATH, a HOME the command sets before `cd ~`. For AU3: text written by a script or
+(`T=$(false) && cd x; …`, `(false) && cd x; …`: `cd` counts as run), that a `cd` was not run at all
+or in another process (`</nofile && cd $S; …`, `timeout 5 cd $S; …`), CDPATH, a HOME the command sets before `cd ~`. For AU3: text written by a script or
 by a program other than a redirection, `tee`, `sed -i`, `perl -i`, `dd`, `cp`, `mv`, `ln`, `rsync`, `install`, their
 PowerShell likes, and `patch`, `git apply`, `ex`, `ed` and `vi` where the command itself holds the words; a folder that
 another program copies or the same command fills first, a patch file, an archive unpacked without naming the file, a
@@ -134,9 +135,13 @@ need stands in bin/route-gate-part, loaded only then; while it cannot be loaded,
 agentic-pipeline-playbook of the user's local data folder (%LOCALAPPDATA% on Windows, else $XDG_STATE_HOME, else
 .local/state in the home folder); files older than 14 days are removed; bin/record's compiled form
 is kept there too, in compiled/.
+This file gone or moved while the settings still name it: Python then ends with 2 and "can't open file". On SubagentStop the
+harness takes that as a missing script and the helper ends; on PreToolUse it blocks every tool call until a person
+corrects or removes the entry. No plain command avoids it on every system: take the entry out before moving the playbook.
 Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
 .claude/settings.local.json for PreToolUse and SubagentStop (keeping what is there and the file's mode, dropping a byte
-order mark; a hook that is set stays, and the missing one gets its command) and lists that file in the repository's info/exclude unless git already ignores it.
+order mark; a hook that is set stays, and the missing one gets its command
+where that is only a Python with this script, else a new one: work of the user's own beside it is not run twice) and lists that file in the repository's info/exclude unless git already ignores it.
 Exit 0 installed or already there; 2 = bad folder or unusable settings, naming what is wrong (nothing written).
 """
 import json
@@ -488,8 +493,8 @@ class Line:
     """One simple command: `text` (see the header), `words` (its words, program first), `sep` (the separator after it),
     `deep` (in brackets, a substitution or a -c text), `wrapped` (run by sudo, env or xargs), `before` (git's options
     before the subcommand), `targets` (the files its output is redirected to). The first line of a command for a POSIX shell has the
-    whole of it as `source`."""
-    source = ""
+    whole of it as `source`, and as `exports` the words after each `export` in it."""
+    source, exports = "", ()
 
     def __init__(self, text, words, sep="", deep=False, wrapped=False, before=(), targets=()):
         self.text, self.words, self.sep = text, words, sep
@@ -498,7 +503,7 @@ class Line:
 
 class Reader:
     def __init__(self, text, ps=False, level=0):
-        self.s, self.ps, self.lines, self.esc = text, ps, [], "`" if ps else "\\"
+        self.s, self.ps, self.lines, self.exports, self.esc = text, ps, [], [], "`" if ps else "\\"
         self.level = level  # how many read() calls deep
         self.unread = False  # some of it is nested deeper than MAX_DEPTH
         self.deep = self.control = False  # the command at hand is nested; the text holds conditions, loops or blocks
@@ -690,6 +695,7 @@ class Reader:
                 w = w[1:]
             elif name == "export" and len(w) > 1:
                 w = w[1:]  # its assignments, as before a command
+                self.exports += [x for x, _ in w]
                 if not ASSIGN_RE.match(w[0][0]):
                     break
             elif name in WRAPPERS:
@@ -807,7 +813,7 @@ def read_command(cmd, ps=False):
     if r.unread and re.search(r"\bpush\b", cmd):
         r.lines.append(Line(UNREAD, [], deep=True))
     if r.lines and not ps:
-        r.lines[0].source = cmd
+        r.lines[0].source, r.lines[0].exports = cmd, r.exports
     return r.lines, r.control or r.unread
 
 
@@ -1352,6 +1358,22 @@ def prune(d, keep_s=14 * 86400):
 EVENTS = ("PreToolUse", "SubagentStop")  # what this hook is set on
 
 
+HOOK_WORD = r"""(?:"(?:[^"\n`$]|\$(?!\())*"|'[^'\n]*'|\\ |[^\s;&|()'"`])+"""
+
+
+def plain_gate(hook):
+    """True for a hook that only runs route-gate, in the form --install writes: a Python, its options, the script."""
+    command, args = str(hook.get("command", "")), hook.get("args")
+    if isinstance(args, list):
+        words = [command, *map(str, args)]
+    else:
+        words = [re.sub("[\"']", "", w.replace("\\ ", " ")) for w in re.findall(HOOK_WORD, command)]
+        if re.sub(HOOK_WORD, "", command).strip():
+            return False
+    return len(words) > 1 and bool(re.search(r"(?i)(^|[\\/])(python[\d.]*|py)(\.exe)?$", words[0])) and \
+        all(w[:1] == "-" for w in words[1:-1]) and bool(re.search(r"[\\/]route-gate$", words[-1]))
+
+
 def install(folder):
     import subprocess
     if not os.path.isdir(folder):
@@ -1375,14 +1397,19 @@ def install(folder):
             print(f"route-gate: {path} {wrong}: fix it first; nothing written", file=sys.stderr)
             return 2
     hooks = cfg.setdefault("hooks", {})
-    own = {event: next((h for e in hooks.get(event, []) if isinstance(e, dict) for h in e.get("hooks") or []
+    own = {event: next((h for e in hooks.get(event, []) if isinstance(e, dict) and isinstance(e.get("hooks"), list) for h in e["hooks"]
                         if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in EVENTS}
+    odd = next((f'"hooks" of entry {n} in "{event}" is not a list' for event in EVENTS for n, e in enumerate(hooks.get(event, []), 1)
+                if isinstance(e, dict) and not isinstance(e.get("hooks", []), list)), "")
     if all(own.values()):
         print(f"route-gate: already on in {rel}")
+    elif odd:
+        print(f'route-gate: {path} is not usable: {odd}: fix it first; nothing written', file=sys.stderr)
+        return 2
     else:
         script = os.path.abspath(__file__).replace("\\", "/")
         new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
-        there = next(filter(None, own.values()), new)  # both events run the same copy of this file
+        there = next((h for h in own.values() if h and plain_gate(h)), new)  # both events run the same copy of this file
         for event in EVENTS:
             if not own[event]:
                 hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{k: there[k] for k in ("type", "command", "args", "shell", "timeout") if k in there}]})
