@@ -1226,17 +1226,18 @@
   // a session changes (setSessions) and when the page is looked at again; `more`: the long lists shown whole ----
   const wEl = (tag, cls, ...kids) => nEl(tag, cls, ...kids.filter(Boolean)); // what a card lacks is left out
   const WORK_PLANS = 3, WORK_ROWS = 8;
-  // path: the tasks opened one from the other, the last one is shown ({ id, title, one: the server's answer })
+  // path: the pages opened one from the other, the last one is shown: a task ({ id, title, one: the server's answer }) or "How a
+  // task moves" ({ how, title, from: the station whose smaller task this is }). Each keeps where one was on it (top, pick, wk)
   let work = null; // { p, board, at, err, plans, more, busy, again, drawn, top, path, view }
   function openWork(p) {
     if (work) leaveTask();
     work = { p, board: null, at: 0, err: "", plans: false, more: new Set(), busy: false, again: false, drawn: "", top: 0, path: [], view: null };
     $("work-title").textContent = `Work in ${p.name}`; drawWork();
     if (!$("work").open) $("work").showModal();
-    $("work-back").focus(); askWork();
+    $("work-back").focus(); workTrail(); askWork();
   }
   async function askWork() {
-    const w = work; if (!w) return;
+    const w = work; if (!w || (w.path.length && w.path.at(-1).how)) return; // that page asks nothing
     if (w.busy) { w.again = true; return; } // one question at a time; what changed meanwhile is asked for once more
     w.busy = true; const t = w.path.at(-1); let err = "";
     try {
@@ -1289,7 +1290,7 @@
     workStart(`${file} waits for an answer from me: its line "Needs you:" says for what. Read it, ask me that question in plain words, with the answers you see and what each would mean, and wait for mine. Then note my answer in that file, take the line out and go on with the task.`, [...c.title].slice(0, 40).join("").trim());
   }
   /** while APAD does not answer nothing can be opened or started */
-  function workLive() { for (const b of $("work").querySelectorAll("[data-live]")) if (workGone()) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
+  function workLive(on = $("work")) { for (const b of on.querySelectorAll("[data-live]")) if (workGone()) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
   /** a long list starts with its newest ones; `max` null = all of it */
   function workRows(id, list, max, say, first) {
     const w = work, all = w.more.has(id), box = wEl("div", "work-rows", ...(all ? list : list.slice(0, max)).map((c, i) => workCard(c, say(c), first ? i : undefined)));
@@ -1299,14 +1300,14 @@
   function workPlans(on) {
     const w = work, s = $("work-scroll"); if (on) w.top = s.scrollTop;
     w.plans = on; drawWork(); s.scrollTop = on ? 0 : w.top;
-    ((!on && $("work-body").querySelector("[data-wk=plans]")) || $("work-back")).focus({ preventScroll: true });
+    ((!on && $("work-body").querySelector("[data-wk=plans]")) || $("work-back")).focus({ preventScroll: true }); workTrail();
   }
   function drawWork() {
-    const w = work, t = w.path.at(-1), b = w.board, has = t ? t.one : b, body = $("work-body"), from = w.path.at(-2);
+    const w = work, t = w.path.at(-1), b = w.board, has = t ? t.how || t.one : b, body = $("work-body"), from = w.path.at(-2);
     $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; $("work-err-text").textContent = w.err ? `${t ? "This task" : "The work of this project"} could not be read. ${w.err}` : ""; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !/APAD menu → Settings/.test(w.err);
-    $("work-offline").hidden = !has; $("work-offline").textContent = has ? `APAD is not answering. This is how it stood at ${workClock((t || w).at)}. Trying again by itself.` : "";
+    $("work-offline").hidden = !has || !!(t && t.how); $("work-offline").textContent = has ? `APAD is not answering. This is how it stood at ${workClock((t || w).at)}. Trying again by itself.` : "";
     $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
-    if (t) { drawTask(t); return; }
+    if (t) { if (t.how) drawHow(t); else drawTask(t); return; }
     const sign = JSON.stringify([b, w.plans, [...w.more]]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
     const had = body.contains(document.activeElement) && document.activeElement.dataset.wk, top = $("work-scroll").scrollTop; body.replaceChildren();
     if (!b) return;
@@ -1349,14 +1350,29 @@
     if (i >= 0) w.path.length = i + 1; else w.path.push({ id: c.id, title: c.title, one: null, at: 0 });
     showTask();
   }
-  function leaveTask() { if (work.view && work.view.map) work.view.map.end(); work.view = null; work.drawn = ""; }
-  function showTask() { work.err = ""; $("work-body").replaceChildren(); drawWork(); $("work-scroll").scrollTop = 0; $("work-back").focus({ preventScroll: true }); askWork(); }
-  function workBack() {
-    const w = work, was = w.path.pop(); if (!was) { if (w.plans) workPlans(false); return; }
-    leaveTask(); if (w.path.length) { showTask(); return; }
-    w.err = ""; $("work-body").replaceChildren(); drawWork(); $("work-scroll").scrollTop = w.top;
-    ([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === `task ${was.id}`) || $("work-back")).focus({ preventScroll: true }); askWork();
+  function openHow(from) { leaveTask(); work.path.push({ how: true, id: null, title: HOW, from }); showTask(); }
+  function leaveTask() {
+    const w = work, t = w.path.at(-1), a = document.activeElement; if (t && w.view) { t.top = $("work-scroll").scrollTop; t.pick = w.view.pick; t.wk = $("work-body").contains(a) ? a.dataset.wk || "" : ""; t.seen = true; }
+    if (w.view && w.view.map) w.view.map.end(); w.view = null; w.drawn = "";
   }
+  function showTask() {
+    const t = work.path.at(-1); work.err = ""; $("work-body").replaceChildren(); drawWork();
+    const back = work.view && t.seen, at = back && t.wk && [...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === t.wk); $("work-scroll").scrollTop = back ? t.top : 0; (at || $("work-back")).focus({ preventScroll: true }); workTrail(); askWork();
+  }
+  function workBack() {
+    const w = work; leaveTask(); const was = w.path.pop(); if (!was) { if (w.plans) workPlans(false); return; }
+    if (w.path.length) { showTask(); return; }
+    w.err = ""; $("work-body").replaceChildren(); drawWork(); $("work-scroll").scrollTop = w.top;
+    ([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === `task ${was.id}`) || $("work-back")).focus({ preventScroll: true }); workTrail(); askWork();
+  }
+  // the browser's own Back (a phone's too): one entry for each page deep. What is open decides, the entries only follow it
+  let workAt = (history.state && history.state.work) || 0, workGoing = false; // the entry the browser is at; a step of ours that has not arrived
+  const workDeep = () => (work && $("work").open ? 1 + Number(work.plans) + work.path.length : 0), workUp = () => { if (workIn()) workBack(); else $("work").close(); };
+  function workTrail() {
+    if (workGoing) return; const deep = workDeep(); while (workAt < deep) history.pushState({ work: ++workAt }, "");
+    if (workAt > deep) { workGoing = true; history.go(deep - workAt); }
+  }
+  addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; if (!ours) while (workDeep() > workAt) workUp(); workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
   /** since when, as a time of day; with the day when it was not today */
   const workSince = (t) => (new Date(t).toDateString() === new Date(now()).toDateString() ? "" : `${new Date(t).toLocaleDateString([], { month: "short", day: "numeric" })}, `) + workClock(t);
   const orbitFor = (t) => Number.isFinite(t) ? apadOrbit.spent(Math.max(0, now() - t) / 60e3) : "";
@@ -1383,17 +1399,18 @@
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Fly again";
       E.session = btn("work-open primary", "", "", () => workSession(t.one.session)); E.session.textContent = "Open the session"; E.session.dataset.live = "";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title })); E.answer.textContent = ANSWER; E.answer.dataset.live = "";
+      E.how = btn("work-all", "", "", () => openHow(null)); E.how.textContent = HOW; E.how.dataset.wk = "how"; E.again.dataset.wk = "again";
       E.fold = wEl("details", "work-fold", wEl("summary", "", "Every step so far"), E.steps); E.fold.addEventListener("toggle", taskSteps);
       body.replaceChildren(E.title, E.where, E.more, E.kin, E.none, E.map, E.say, E.parts, E.fold, E.notes);
     }
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more || ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.map, E.say, E.fold]) e.hidden = !legs.length;
     const kin = JSON.stringify([one.part, one.session, one.state === "waiting", legs.length > 0]);
-    if (v.kin !== kin) { v.kin = kin; const up = one.part && btn("work-all", "", "", () => openTask(one.part)); if (up) up.textContent = `Part of: ${one.part.title}`; E.kin.replaceChildren(...[one.session ? E.session : one.state === "waiting" && E.answer, up, legs.length && !matchMedia("(prefers-reduced-motion: reduce)").matches && E.again].filter(Boolean)); E.kin.hidden = !E.kin.childElementCount; }
+    if (v.kin !== kin) { v.kin = kin; const up = one.part && btn("work-all", "", "", () => openTask(one.part)); if (up) { up.textContent = `Part of: ${one.part.title}`; up.dataset.wk = "up"; } E.kin.replaceChildren(...[one.session ? E.session : one.state === "waiting" && E.answer, up, E.how, legs.length && !matchMedia("(prefers-reduced-motion: reduce)").matches && E.again].filter(Boolean)); }
     const parts = JSON.stringify(one.parts || []);
     if (v.parts !== parts) {
       const had = E.parts.contains(document.activeElement) && document.activeElement.dataset.wk; v.parts = parts; const l = Array.isArray(one.parts) ? one.parts : []; E.parts.hidden = !l.length;
-      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), wEl("div", "work-rows", ...l.map((c) => workCard({ kind: "task", at: null, session: null, ...c }, true)))); if (had) ([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
+      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one, "")); if (had) ([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
     }
     const notes = Array.isArray(one.notes) ? one.notes : []; E.notes.replaceChildren(...notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))); E.notes.hidden = !notes.length;
     if (legs.length) {
@@ -1401,16 +1418,45 @@
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.id = "work-orbit"; svg.setAttribute("role", "group"); svg.setAttribute("aria-label", "The way of this task from station to station. “Every step so far” below tells it as a list."); E.map.append(svg);
         v.map = apadOrbit.chart(svg, { pick: pickStation, tick: taskTold, now });
       }
-      v.map.show(one, fresh);
+      v.map.show(one, fresh); if (fresh && t.seen) v.map.stop(); // come back to: it stands as it was left
     }
+    if (fresh && t.pick && v.map) { v.pick = t.pick; v.map.choose(t.pick); }
     taskTold(); workLive();
+  }
+  /** the smaller tasks of a task; they stand in two places, `pre` tells them apart */
+  function partRows(one, pre) {
+    const box = wEl("div", "work-rows", ...(Array.isArray(one.parts) ? one.parts : []).map((c) => workCard({ kind: "task", at: null, session: null, ...c }, true, c.state === "waiting" ? 1 : undefined)));
+    for (const e of box.querySelectorAll("[data-wk]")) e.dataset.wk = pre + e.dataset.wk; return box;
+  }
+
+  // ---- "How a task moves": the same drawing without a task. A station opens to the smaller steps inside it, a smaller task
+  // among them to the whole drawing again, a page deeper ----
+  const HOW = "How a task moves", stationName = (k) => STATION[k][0].replace("?", "");
+  function drawHow(t) {
+    const w = work; if (w.view) return; const v = w.view = { pick: t.pick || "", map: null, el: {} }, E = v.el, svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), level = w.path.filter((x) => x.how).length;
+    E.map = wEl("div", "work-map", svg); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status");
+    svg.id = "work-orbit"; svg.setAttribute("role", "group"); svg.setAttribute("aria-label", "The stations of a task, in the order of the work. Choose one to get the smaller steps inside it as a list.");
+    $("work-body").replaceChildren(...[wEl("h3", "work-line", HOW), t.from && wEl("p", "work-where", `A smaller task inside “${stationName(t.from)}” · level ${level}`),
+      wEl("p", "dim work-more", `${t.from ? "It goes the same way as the whole task. " : "Every station has its own role. "}A no goes to the coordinator, who sends the task to whoever can fix it. Choose a station to see the smaller steps inside it.`), E.map, E.say].filter(Boolean));
+    v.map = apadOrbit.chart(svg, { pick: pickStation, now }); v.map.show(null); v.map.choose(v.pick); howTold(v);
+  }
+  function howTold(v) {
+    const k = v.pick, steps = apadOrbit.INSIDE[k];
+    const list = steps && wEl("ol", "work-inside", ...steps.map(([step, who]) => { if (!who) { const b = btn("work-all", "", "The whole drawing again, for a smaller task", () => openHow(k)); b.textContent = step; b.dataset.wk = "deeper"; return wEl("li", "", b); }
+      const r = wEl("small", "work-role", who); r.style.color = apadOrbit.HUE[who] || ""; return wEl("li", "", wEl("span", "", step, r)); })); if (list) list.setAttribute("role", "list"); // without its numbers some screen readers no longer call it one
+    sayBox(v, k && `Inside “${stationName(k)}”`, !k ? [] : [list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea of Claude's." : "Here a task ends, and the next idea can begin.")]);
+  }
+  /** what a station tells: its head with Close, and below it `say` */
+  function sayBox(v, head, say) {
+    const E = v.el.say; E.classList.toggle("chosen", !!v.pick); if (!E.childElementCount) { v.told = wEl("div", "work-told"); v.head = wEl("h4", ""); const x = btn("work-all", "", "", () => { const g = $("work-orbit").querySelector(`[data-n="${work.view.pick}"]`); pickStation(""); g.focus({ preventScroll: true }); }); x.textContent = "Close"; v.bar = wEl("div", "work-sayhead", v.head, x); E.append(v.bar, v.told); }
+    v.bar.hidden = !v.pick; if (v.head.textContent !== head) v.head.textContent = head; setKids(v.told, say);
   }
   function pickStation(k) { const v = work.view; v.pick = k; v.map.choose(k); taskTold(); if (!k) return;
     const at = $("work-orbit").querySelector(`[data-n="${k}"] .sh`).getBoundingClientRect(), under = at.bottom + 12 - v.el.say.getBoundingClientRect().top; if (under > 0 && at.top < innerHeight) $("work-scroll").scrollTop += under; } // what it tells never lies over the station itself
-  const setKids = (e, kids) => { const n = wEl("div", "", ...kids); if (e.innerHTML !== n.innerHTML) e.replaceChildren(...n.childNodes); }; // what says the same stays
+  const setKids = (e, kids) => { const n = wEl("div", "", ...kids); workLive(n); if (e.innerHTML === n.innerHTML) return; const at = e.contains(document.activeElement) && document.activeElement.dataset.wk; e.replaceChildren(...n.childNodes); const to = at && [...e.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === at); if (to) to.focus({ preventScroll: true }); }; // what says the same stays, and so does the focus
   /** all that goes on with the time: where it is, the station chosen, the steps */
   function taskTold() {
-    const w = work, v = w && w.view, t = w && w.path.at(-1); if (!v || !t || !t.one) return;
+    const w = work, v = w && w.view, t = w && w.path.at(-1); if (v && t && t.how) { howTold(v); return; } if (!v || !t || !t.one) return;
     setKids(v.el.where, taskWhere(t.one)); if (!v.map) return;
     const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[l.visit.result] || "dim", `${head}${RESULT[l.visit.result] || "result not recorded"}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
     let say = [], head = "";
@@ -1422,9 +1468,9 @@
       else if (k === "done") say = legs.at(-1).visit ? [] : [wEl("div", "", t.one.text || "Done.")];
       else say = here.map((l, i) => told(l, here.length > 1 ? `${i + 1}. ` : ""));
       if (!say.length) say = [wEl("div", "dim", k === "hub" ? "No problem was sent on here." : k === "you" ? "Nothing waits for you here." : k === "done" ? "Not there yet." : "This task has not been here.")];
+      if ((k === "backend" || k === "frontend") && Array.isArray(t.one.parts) && t.one.parts.length) say.push(wEl("div", "work-partsat", wEl("b", "", "Smaller tasks"), partRows(t.one, "at "))); // both build them
     } else say = [wEl("div", "dim", `The rocket is where the task is${legs.at(-1).visit ? " now" : ""}. The bigger the clouds, the longer the step they lead to took${v.map.unknown() ? "; a dashed line means that its time is not recorded" : ""}. Red smoke goes over the coordinator to whoever fixes a problem. Choose a station to see what happened there.`)];
-    const E = v.el.say; E.classList.toggle("chosen", !!k); if (!E.childElementCount) { v.told = wEl("div", "work-told"); v.head = wEl("h4", ""); const x = btn("work-all", "", "", () => { const g = $("work-orbit").querySelector(`[data-n="${work.view.pick}"]`); pickStation(""); g.focus({ preventScroll: true }); }); x.textContent = "Close"; v.bar = wEl("div", "work-sayhead", v.head, x); E.append(v.bar, v.told); }
-    v.bar.hidden = !k; if (v.head.textContent !== head) v.head.textContent = head; setKids(v.told, say); taskSteps();
+    sayBox(v, head, say); taskSteps();
   }
   function taskSteps() {
     const v = work && work.view; if (!v || !v.map || !v.el.fold.open) return;
@@ -1433,12 +1479,13 @@
   }
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
-  $("work-back").onclick = () => { if (workIn()) workBack(); else $("work").close(); };
+  $("work-back").onclick = workUp;
+  $("work-body").addEventListener("click", (e) => { const b = e.target.closest("button[data-wk]"); if (b && document.activeElement !== b) b.focus({ preventScroll: true }); }, true); // Safari gives a pressed button no focus: Back returns to it
   $("work-retry").onclick = () => { $("work-back").focus(); work.err = ""; drawWork(); askWork(); };
   $("work-settings").onclick = () => { workShut(); openMenu("settings"); };
-  $("work").addEventListener("keydown", (e) => { if (e.key === "Escape" && workIn()) { e.preventDefault(); workBack(); } }); // the browser lets a page hold back only the first of two Escapes, unless the key itself is taken
-  $("work").addEventListener("cancel", (e) => { if (workIn()) { e.preventDefault(); workBack(); } }); // a phone's own way back
-  $("work").addEventListener("close", () => { if ($("work").open || !work) return; leaveTask(); work = null; $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
+  document.addEventListener("keydown", (e) => { const d = e.target.closest && e.target.closest("dialog"); if (e.key === "Escape" && $("work").open && (!d || d === $("work"))) { e.preventDefault(); workUp(); } }); // `closedby` none: Escape is taken here, a phone's Back goes to the browser's entries (popstate)
+  $("work").addEventListener("cancel", (e) => { if (workIn()) { e.preventDefault(); workBack(); } }); // a browser that does not know `closedby`
+  $("work").addEventListener("close", () => { workTrail(); if ($("work").open || !work) return; leaveTask(); work = null; $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
   for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => { if (!document.hidden) askWork(); });
 
   // ---- launch options dialog ----

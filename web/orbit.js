@@ -15,6 +15,16 @@ window.apadOrbit = (() => {
     use: ["Works in use?", "QA", "Being tried out", "the trying out"], looks: ["Looks right?", "UX", "Its screens are being looked at", "the look at its screens"], words: ["Reads well?", "Product", "Its texts are being read", "the reading of its texts"],
     systems: ["Runs on both?", "Scripts", "Being tried on Linux and Windows", "the checks on Linux and Windows"], release: ["Ship it", "Release", "Being shipped", "the shipping"], done: ["Done"], hub: ["Coordinator"], you: ["You"],
   };
+  // the smaller steps inside a station, each with who does it; one without a role is the task's own smaller tasks
+  const INSIDE = {
+    outcome: [["Who is it for?", "Product"], ["What do they see?", "Product"], ["How is it judged?", "Product"]], design: [["The ways it could go", "Architect"], ["The choice", "Architect"], ["Split into steps", "Architect"]],
+    mockup: [["A mockup to try", "Designer"], ["Your answer", "You"]], backend: [["A test that fails first", "Backend"], ["The change", "Backend"], ["Smaller tasks, if it is big"], ["Tests of this change", "Backend"]],
+    frontend: [["A test that fails first", "Frontend"], ["The change", "Frontend"], ["Smaller tasks, if it is big"], ["Pictures of each screen", "Frontend"]], docs: [["The decision", "Docs"], ["The release note", "Docs"]],
+    checks: [["Checks without a screen", "Scripts"], ["Checks in a browser", "Scripts"], ["Pictures of every screen", "Scripts"]], review: [["Read what changed", "Reviewer"], ["Note what is wrong", "Reviewer"]],
+    use: [["Take a copy", "QA"], ["Use it like a person", "QA"], ["Try to break it", "QA"]], looks: [["Pictures, computer and phone", "UX"], ["Note what is in the way", "UX"]], words: [["Read as a newcomer", "Product"], ["Name what is unclear", "Product"]],
+    systems: [["Make it one change", "Coordinator"], ["Run on Linux and Windows", "Scripts"], ["Add it", "Coordinator"]], release: [["Short check on Windows", "Scripts"], ["Pack and publish", "Release"], ["Check the download", "Release"]],
+    hub: [["Is it real?", "Coordinator"], ["Who can fix it?", "Coordinator"], ["Send it there", "Coordinator"]], you: [["Only what is yours to decide", "You"]],
+  };
   const HUE = { Product: "#ffb38a", Architect: "#8fb8ff", Designer: "#ff9fce", Backend: "#ffc46b", Frontend: "#f7e36a", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#7fe0d0", UX: "#ff8fb1", Release: "#9ee37d" };
   const RING = ["idea", "outcome", "design", "mockup", "build", "docs", "checks", "review", "use", "looks", "words", "systems", "release", "done"], ASK = ["checks", "review", "use", "looks", "words", "systems"];
   const ROUND = ["idea>outcome", "outcome>design", "design>mockup", "mockup>backend", "mockup>frontend", "backend>docs", "frontend>docs", "docs>checks", "checks>review", "review>use", "use>looks", "looks>words", "words>systems", "systems>release", "release>done", "done>idea"];
@@ -262,5 +272,5 @@ window.apadOrbit = (() => {
       end() { cancelAnimationFrame(frame); clearInterval(timer); seen.disconnect(); off.abort(); },
     };
   }
-  return { chart, legs, size, spent, roleOf, STATION, HUE };
+  return { chart, legs, size, spent, roleOf, STATION, INSIDE, HUE };
 })();
