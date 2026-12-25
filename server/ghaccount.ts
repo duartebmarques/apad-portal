@@ -4,6 +4,7 @@
 // <state>/github-account.json; `auth()` hands out the CLI's token only while its hash is that one (`guardCli`, in the server and
 // in its helper processes alike), so a token that changed is compared before its first use, and GitHub is asked only then.
 // The same account goes on by itself; another one, or one that is not known to be the same, waits for the user's yes.
+// Where the private copies and the published pages go has a guard of its own, for a saved token too: server/copyaccount.ts.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +33,7 @@ export class GitHubAccount {
   private met = { cli: "", until: 0 }; private retry: Timer | undefined;
   /** `cli`: the plain sign-in, not compared yet, or null. `before`: accounts that hold copies made before the account was noted.
    *  `told`: something to say, or another sign-in counts now. */
-  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; again?: number }) {}
+  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; /** the account the copies go to: its sign-in goes on without a word, also after another one's token was saved for a while */ copiesOf?: (login: string) => boolean; told: () => void; again?: number }) {}
   private keep(k: Kept) { try { writeAtomic(join(this.o.state, "github-account.json"), JSON.stringify(k) + "\n"); } catch (e) { console.error(`apad: could not note which GitHub account is used: ${(e as Error).message}`); } }
   /** The account is this one now, with this sign-in of the CLI's; what was asked about another one counts no more, so that one is
    *  asked about again when it comes back. */
@@ -56,7 +57,7 @@ export class GitHubAccount {
       if (!now.ok) {
         const wait = this.o.again ?? limit(60_000); this.met = { cli, until: Date.now() + wait }; if (was.length) this.shown = { kind: "unsure", was: was[0], now: "", cli };
         this.retry = setTimeout(() => { const c = this.o.cli(); if (c) this.allows(c); }, wait + 10); (this.retry as any).unref?.();
-      } else if (!was.length || (was.length === 1 && same(was[0], now.login))) { this.take(now.login, a, k.saved); this.shown = null; if (!compared(this.o.state)(a)) this.met = { cli, until: Infinity }; } // could not be noted (a folder that cannot be written): not used, and not asked about without end
+      } else if (!was.length || (was.length === 1 && same(was[0], now.login)) || this.o.copiesOf?.(now.login)) { this.take(now.login, a, k.saved); this.shown = null; if (!compared(this.o.state)(a)) this.met = { cli, until: Infinity }; } // could not be noted (a folder that cannot be written): not used, and not asked about without end
       else { this.met = { cli, until: Infinity }; this.shown = { kind: "switch", was: was.find((x) => !same(x, now.login))!, now: now.login, cli }; }
     })().finally(() => { this.meeting = null; this.o.told(); });
   }
@@ -70,7 +71,7 @@ export class GitHubAccount {
   note(): AccountNote | null { const n = this.current(); return !n || read(this.o.state).seen?.includes(seenAs(n)) ? null : { kind: n.kind, was: n.was, now: n.now }; }
   answered() { const n = this.current(); if (!n) return; const k = read(this.o.state); this.keep({ ...k, seen: [...(k.seen ?? []).slice(-20), seenAs(n)] }); if (n.kind === "over" || n.kind === "choice") this.shown = null; }
 
-  /** GitHub said whose the saved token is (while it works): saving it was the choice of that account. */
+  /** GitHub said whose the saved token is (while it works): saving it was the choice of that account, but no yes to sending it the copies (server/copyaccount.ts). */
   known(token: string, login: string) {
     if (!token || token !== this.token()) return; const k = read(this.o.state); if (k.saved?.id === id(token) && k.saved.login === login && k.login === login) return;
     this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) });
@@ -100,6 +101,6 @@ export class GitHubAccount {
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
     if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
       ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? New private copies, private notes and copies of published pages then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
-    this.take(now.login, cli); this.shown = null; return { done: true };
+    this.take(now.login, cli); this.shown = null; return { done: true, now: now.login };
   }
 }

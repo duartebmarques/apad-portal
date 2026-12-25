@@ -2,6 +2,15 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
+Private copies never go to another GitHub account without your yes, also when you save that account's token.
+
+### Fixed
+- **Private copies of your projects, and copies of the pages Claude publishes, went to another GitHub account** as soon as its token was saved in *Sign-in & secrets*. Now they wait: APAD names both accounts, and *Use …* makes new copies go to the other one. When the first account is signed in again, they go on there by themselves.
+
+### After updating
+Nothing to do. APAD asks once for which account your copies are if it cannot tell: when none was made yet, when they are in more than one account, or when another account is signed in now.
+
+## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 
 ### Added

@@ -17,6 +17,7 @@ export interface Repo { owner: string; name: string; id: number; private: boolea
 export type Answer = { ok: true; status: number; json: any } | { ok: false; why: string };
 
 const OFF = "Talking to GitHub is switched off (test run).";
+export const ENDED = "The sign-in to GitHub has changed.";
 const NO_ANSWER = "GitHub could not be reached (no internet connection?).";
 /** The settings' GitHub token, else the GitHub CLI's sign-in on this computer, or null (`gh` argv replaceable for
  *  tests; null = no GitHub CLI). */
@@ -79,12 +80,13 @@ async function judge(a: Auth, r: Repo): Promise<Found> {
   return { state: "refused", why: `${full} already exists and holds other content, so APAD left it untouched. Rename it, or choose another name.` };
 }
 /** Find the notes repository of `owner` by name and marker, else create it private (D101). "Name exists" = look again.
- *  create false: one that is not there stays so (404). */
-export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO, create = true): Promise<Found> {
+ *  create false: one that is not there stays so (404). `still`: asked right before one is made; no = none is. */
+export async function findOrCreate(a: Auth, owner: string, name = NOTES_REPO, create = true, still?: () => Promise<boolean>): Promise<Found> {
   const g = await getRepo(a, owner, name);
   if (!g.ok) return { state: "local", why: g.why, status: g.status };
   if (g.repo) return judge(a, g.repo);
   if (!create) return { state: "local", why: `GitHub has no repository ${owner}/${name} that this sign-in can open.`, status: 404 };
+  if (still && !(await still())) return { state: "local", why: ENDED };
   const c = await api("POST", "/user/repos", a, { name, description: NOTES_DESC, private: true, auto_init: true, has_issues: false, has_wiki: false, has_projects: false });
   if (c.ok && c.status === 201) return { state: "created", repo: repoOf(c.json) };
   if (c.ok && c.status === 422) { const again = await getRepo(a, owner, name); if (again.ok && again.repo) return judge(a, again.repo); }
