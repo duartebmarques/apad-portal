@@ -2,9 +2,13 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-The Work page is easier to skim, and it no longer misses a check that ran after a last small fix.
+What is new in APAD can be read at any time, and what Claude learns in a project stays with the project.
+
+### Added
+- **What is new, always at hand**: APAD menu → Update shows the news of your version and of the earlier ones, also without a connection.
 
 ### Changed
+- **Claude's own memory is off in sessions that APAD starts.** It is a folder on one computer only. What Claude learns goes into the project's own notes instead, which every device and helper sees. What such a folder holds already stays where it is.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 
 ### Fixed
