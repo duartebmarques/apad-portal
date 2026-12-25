@@ -1,7 +1,7 @@
 # Task: one question for all safety parts (D138), for 1.2.0
 Goal: branch `feat/safety-one-yes` passes every due stage and lands on main.
 Owner: coordinator
-State: open
+State: done
 Done-when:
 - the whole selftest and uicheck pass on the branch's head; the tour covers every control
 - a second review of the account guard passes (nothing is sent to an account other than the one a yes named)
