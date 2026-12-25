@@ -50,58 +50,74 @@ export interface Board {
 /** A session of this project that is open now; `id` null = not started in this APAD. */
 export interface Open { id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null }
 
-const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3;
+const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000;
 const HIDDEN = "(hidden: it looks like a password or key)";
 
-/** A text of the project as the page gets it. Hidden before it is cut: half a key is not recognised. */
-export function shown(t: string, max: number, values: string[]): string {
-  const one = maskShown(plainText(t.slice(0, 4 * 2000)), values), s = holdsKey(one) ? HIDDEN : one;
-  return s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s;
+// What looks like a key is hidden in the text as the file or git has it. Only then is the text cut, split or changed: a key in
+// two halves, with other signs in it, or without the name that stood before it is not recognised.
+type Mask = (t: string) => string;
+const COLOUR = /\x1b\[[0-9;]{0,20}m/g; // as maskShown takes them out: after plainText their rest would stand inside a key
+/** One whole text of the project on one line, with what looks like a key hidden. A saved secret counts also as plainText leaves it. */
+const hider = (values: string[]): Mask => {
+  const all = [...new Set([...values, ...values.map(plainText)])];
+  return (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
+};
+/** A hidden text at the length the page takes. */
+const cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
+/** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long. */
+function hideName(n: string, hide: Mask): string {
+  const p = plainText(n), m = hide(p), low = p.toLowerCase(); if (m === p) return p;
+  return p.split(/[-_]+/).every((w) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)\d{0,5}\p{Ll}{0,2}$/u.test(w)) && !holdsKey(p) && hide(low) === low && m === "…" ? p : m;
 }
 /** The first word with a capital, unless it is a name of its own kind (`iPhone`, `v1.2`, `web/app.js`). */
 const sentence = (t: string) => (/^\p{Ll}+(?=[\s,:;]|$)/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export interface Task { title: string; goal: string; state: string; needs: string; at: number | null; day: boolean }
-/** A task file: its title, a few `Key: text` lines, and the newest date in its log. */
-export function parseTask(text: string): Task {
-  const t: Task = { title: "", goal: "", state: "", needs: "", at: null, day: false }; let fence = false, log = false;
+/** `head`: its title as the file has it, only to compare with another file's; never shown */
+export interface Task { head: string; title: string; goal: string; state: string; needs: string; at: number | null; day: boolean }
+/** A task file: its title, a few `Key: text` lines, and the newest date in its log; its texts through `hide`. */
+export function parseTask(text: string, hide: Mask = (t) => t): Task {
+  const t: Task = { head: "", title: "", goal: "", state: "", needs: "", at: null, day: false }; let fence = false, log = false;
   for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
     if (/^\s{0,3}(```|~~~)/.test(l)) { fence = !fence; continue; }
     if (fence) continue;
-    const h = /^#{1,6}\s+(.*)$/.exec(l); if (h) { if (!t.title) t.title = h[1].replace(/^task\s*[:—–-]\s*/i, "").trim(); log = /^log\b/i.test(h[1]); continue; }
+    const h = /^#{1,6}\s+(.*)$/.exec(l); if (h) { if (!t.title) { t.head = h[1].trim(); t.title = hide(h[1]).replace(/^task\s*[:—–-]\s*/i, "").trim(); } log = /^log\b/i.test(h[1]); continue; }
     const k = /^(?:[-*]\s+)?\*{0,2}(Goal|State|Needs you|Log)\*{0,2}:\*{0,2}(.*)$/i.exec(l);
-    if (k) { const w = k[1].toLowerCase(), v = k[2].trim(); if (w === "log") log = true; else if (w === "goal") t.goal ||= v; else if (w === "state") t.state ||= v; else t.needs ||= v; continue; }
+    if (k) { const w = k[1].toLowerCase(), v = k[2].trim(); if (w === "log") log = true; else if (w === "goal") t.goal ||= hide(v); else if (w === "state") t.state ||= v; else t.needs ||= hide(v); continue; }
     const d = log && /^\s*[-*]\s+(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?(?!\d)/.exec(l); if (!d) continue;
     const [y, m, dd, hh, mm] = d.slice(1).map((x) => Number(x ?? 0)), at = new Date(y, m - 1, dd, hh, mm);
     if (at.getFullYear() === y && at.getMonth() === m - 1 && at.getDate() === dd && hh < 24 && mm < 60 && at.getTime() >= (t.at ?? -Infinity)) { t.at = at.getTime(); t.day = !d[4]; }
   }
   return t;
 }
-/** Where a task's own `State:` puts it. "done but for the review" is not done. */
+const DONE = /^(done|finished|completed?|closed)[\s.,;:!()—–-]*((on|in|since|at)?\s*\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d)?Z?)?[\s.,;:!()—–-]*)?$/i;
+/** Where a task's own lines put it. What it needs from the user comes first; done is only a State that says nothing else but
+ *  its date: "done, not merged yet" and "Done: no" are not. */
 export function stateOf(t: Task): "done" | "off" | "waiting" | "progress" | "planned" {
   const s = t.state.replace(/[*_`]/g, "").trim();
-  if (/^(done|finished|completed?|closed)\s*($|[.,;:(—–-]|(on|in|since)\s|\d)/i.test(s) && !/\bbut\b/i.test(s)) return "done";
-  if (/^(withdrawn|dropped|cancell?ed|rejected|abandoned)\b/i.test(s)) return "off";
   if (t.needs && !/^(no|none|nothing|-|—)\.?$/i.test(t.needs)) return "waiting";
+  if (DONE.test(s)) return "done";
+  if (/^(withdrawn|dropped|cancell?ed|rejected|abandoned)\b/i.test(s)) return "off";
   return t.at !== null || !/^($|open|planned|todo|to do|new|not started)\W*$/i.test(s) ? "progress" : "planned";
 }
 export interface Idea { text: string; more: string; by: "user" | "claude"; task: string | null }
-/** The open lines of a backlog: `- [todo] [asked|idea] <idea> — <what it brings>`. A line without the second mark counts as asked. */
-export function parseBacklog(text: string): Idea[] {
+/** The open lines of a backlog: `- [todo] [asked|idea] <idea> — <what it brings>`. A line without the second mark counts as asked. Each whole line through `hide`, without its mark for a task: the mark is no part of what is said. */
+export function parseBacklog(text: string, hide: Mask = (t) => t): Idea[] {
   const out: Idea[] = [];
   for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
     const m = /^[-*]\s+\[todo\]\s*(?:\[(asked|idea)\]\s*)?(.*)$/i.exec(l); if (!m) continue;
-    const task = /\(task:\s*([^()]{1,200})\)/i.exec(m[2]), t = (task ? m[2].replace(task[0], " ") : m[2]).trim(), i = t.lastIndexOf(" — ");
+    const TASK = /\(task:\s*([^()]{1,200})\)/i, task = TASK.exec(m[2]), t = hide(m[2].replace(TASK, " ")).trim(), i = t.lastIndexOf(" — ");
     if (t) out.push({ text: i > 0 ? t.slice(0, i) : t, more: i > 0 ? t.slice(i + 3) : "", by: m[1]?.toLowerCase() === "idea" ? "claude" : "user", task: task?.[1].trim().replace(/\.md$/i, "") ?? null });
   }
   return out;
 }
 
-interface Git { commits: { id: string; at: number; subject: string }[]; removed: { name: string; at: number; task: Task | null }[]; failed: boolean }
+/** `task` null = its last text could not be read. `seen`: the commits looked through for `removed`; none after a failure. */
+interface Git { commits: { id: string; at: number; title: string }[]; removed: { name: string; at: number; commit: string; task: Task | null }[]; seen: Set<string>; failed: boolean }
 type Read<T> = { mark: string; got: T | null; why: string };
-interface Kept { files: Map<string, Read<unknown>>; git: { sign: string; at: number; answer: Promise<Git> } | null }
-const NO_GIT: Git = { commits: [], removed: [], failed: false }, HEX = /^[0-9a-f]{40,64}$/;
+/** What is known of a project, its texts hidden already by the secrets of `values`. */
+interface Kept { values: string; hide: Mask; files: Map<string, Read<unknown>>; names: Map<string, string>; git: { sign: string; at: number; answer: Promise<Git> } | null }
+const NO_GIT: Git = { commits: [], removed: [], seen: new Set(), failed: false }, HEX = /^[0-9a-f]{40,64}$/;
 
 export class Work {
   private kept = new Map<string, Kept>();
@@ -109,9 +125,10 @@ export class Work {
 
   /** The board of a listed project (`dir`: its real path). */
   async board(dir: string, open: Open[] = []): Promise<Board> {
-    const kept = this.kept.get(key(dir)) ?? { files: new Map(), git: null }; this.kept.set(key(dir), kept);
-    const values = this.secrets(), text = (t: string, max = 300) => shown(t, max, values), notes: Board["notes"] = [], live = new Set<string>();
-    const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(kept, dir, rel, parse); };
+    const secrets = this.secrets(), values = secrets.join("\0"); let kept = this.kept.get(key(dir));
+    if (kept?.values !== values) this.kept.set(key(dir), kept = { values, hide: hider(secrets), files: new Map(), names: new Map(), git: null });
+    const { hide, names: shownNames } = kept, all = kept, text = (t: string) => cut(hide(t)), notes: Board["notes"] = [], live = new Set<string>();
+    const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, dir, rel, parse); };
     const b: Board = { line: "", empty: false, waiting: [], planned: [], progress: [], done: [], notes };
     const waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
@@ -125,13 +142,14 @@ export class Work {
 
     const { names, note, over } = taskNames(dir); if (note) notes.push({ title: null, text: note });
     if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.` });
-    const known = new Set<string>(), titles = new Set<string>(), nameOf = (n: string) => (holdsKey(n) ? HIDDEN : redact(plainText(n), values));
-    const card = (name: string, t: Task | null): Omit<Card, "state" | "text"> => ({ ...blank, kind: "task", id: nameOf(name), title: sentence(text(t?.title ?? "") || text(name.replace(/[-_]+/g, " "))), more: text(t?.goal ?? "") || null, at: t?.at ?? null, day: t?.day ?? false });
+    const known = new Set<string>(), titles = new Set<string>();
+    const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide)); return s; };
+    const card = (name: string, t: Task | null): Omit<Card, "state" | "text"> => ({ ...blank, kind: "task", id: nameOf(name), title: sentence(cut(t?.title ?? "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), more: cut(t?.goal ?? "") || null, at: t?.at ?? null, day: t?.day ?? false });
     for (const name of names) {
-      known.add(name); const r = file(`${TASKS}/${name}.md`, parseTask); if (!r) continue; // gone since the folder was listed
+      known.add(name); const r = file(`${TASKS}/${name}.md`, (t) => parseTask(t, hide)); if (!r) continue; // gone since the folder was listed
       const c = card(name, r.got); if (!r.got) { notes.push({ title: c.title, text: `This task ${r.why}` }); continue; }
-      titles.add(r.got.title); const state = stateOf(r.got);
-      if (state === "waiting") waits(stateOf({ ...r.got, needs: "" }) === "planned" ? b.planned : b.progress, { ...c, state, text: sentence(text(r.got.needs)) });
+      titles.add(r.got.head); const state = stateOf(r.got), own = stateOf({ ...r.got, needs: "" });
+      if (state === "waiting") waits(own === "planned" || own === "progress" ? b[own] : b.done, { ...c, state, text: sentence(cut(r.got.needs)) });
       else if (state === "progress") b.progress.push({ ...c, state, text: "In progress, steps not recorded." });
       else if (state === "planned") b.planned.push({ ...c, state, text: "Planned, not started." });
       else b.done.push({ ...c, state, text: state === "done" ? "Done." : "Taken off the list." });
@@ -139,17 +157,18 @@ export class Work {
 
     const git = await this.git(kept, dir); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
     for (const { name, at, task } of git.removed) { // one that only got another file name is on the board already
-      if (known.has(name) || (task?.title && titles.has(task.title))) continue; known.add(name);
-      const done = !!task && stateOf(task) === "done"; b.done.push({ ...card(name, task), at, day: false, state: done ? "done" : "off", text: done ? "Done." : "Taken off the list." });
+      if (known.has(name) || (task?.head && titles.has(task.head))) continue; known.add(name);
+      const done = !!task && stateOf({ ...task, needs: "" }) === "done"; b.done.push({ ...card(name, task), at, day: false, state: done ? "done" : "off", text: done ? "Done." : task ? "Taken off the list." : "Removed from the project. Its last state is not known." });
     }
-    for (const c of git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: text(sentence(c.subject.replace(/^[a-z]{2,12}(\([^()]{0,60}\))?!?:\s+/, ""))) || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
+    for (const c of git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
 
-    const ideas = file(IDEAS, parseBacklog); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
-    const all = (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), sorted = [...all.filter((i) => i.by === "user"), ...all.filter((i) => i.by === "claude")];
-    for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(text(i.text)), more: text(i.more) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
+    const ideas = file(IDEAS, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
+    const left = (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), sorted = [...left.filter((i) => i.by === "user"), ...left.filter((i) => i.by === "claude")];
+    for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(cut(i.text)), more: cut(i.more) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
     if (sorted.length > IDEAS_MAX) notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.` });
 
     for (const f of kept.files.keys()) if (!live.has(f)) kept.files.delete(f);
+    for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
     return { ...b, ...firstLine(b) };
@@ -178,7 +197,7 @@ export class Work {
     const m = `refs/heads/${mainBranch(common, now.slice(11))}`, main = fine(m) ? m : "refs/heads/main";
     const sign = [head, main, small(main), fine(now) ? small(now) : "", mark("packed-refs"), small("reftable", "tables.list")].join("\n");
     if (kept.git?.sign === sign && Date.now() - kept.git.at < GIT_RETRY) return kept.git.answer;
-    const answer = readGit(dir, main).catch((): Git => ({ ...NO_GIT, failed: true })), mine = { sign, at: Date.now(), answer }; kept.git = mine;
+    const before = kept.git?.answer, answer = (async () => readGit(dir, main, kept.hide, await before))().catch((): Git => ({ ...NO_GIT, failed: true })), mine = { sign, at: Date.now(), answer }; kept.git = mine;
     void answer.then((g) => { if (!g.failed) mine.at = Infinity; });
     return answer;
   }
@@ -196,29 +215,37 @@ function taskNames(dir: string): { names: string[]; note: string; over: number }
   return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), note: "", over: Math.max(0, all.length - TASKS_MAX) };
 }
 
-/** The last commits of the main branch, and the task files it no longer has. */
-async function readGit(dir: string, main: string): Promise<Git> {
+/** The last commits of the main branch, and the task files removed in its last WALK commits. Of these only the ones that
+ *  `was`, the answer before, had not seen are looked into, so a new commit costs little in a long history. */
+async function readGit(dir: string, main: string, hide: Mask, was: Git = NO_GIT): Promise<Git> {
   const guard = await repoGuard(dir, undefined, undefined, undefined, "outside"), env = { ...gitEnv(), GIT_NO_LAZY_FETCH: "1", GIT_LITERAL_PATHSPECS: "1" }; // a partial copy asks no server for what it left out
   const git = async (cmd: string[], input?: string) => run(inFolder("git", guard, dir, cmd), { env, timeout: limit(10_000), input, quiet: true });
   const failed = { ...NO_GIT, failed: true }, last = (at: string) => git(["log", `-${LATELY}`, "--no-merges", "--format=%x01%H%x00%ct%x00%s", at, "--"]), none = /bad revision|unknown revision|does not have any commits/;
   let at = main, r = await last(at); if (r.code !== 0 && none.test(r.err)) r = await last(at = "HEAD"); // no branch of that name
   if (r.code !== 0) return none.test(r.err) ? NO_GIT : failed;
-  const commits = r.out.split("\n").flatMap((l) => { const [id, ct, ...s] = l.split("\0"); return l[0] === "\x01" && HEX.test(id.slice(1)) ? [{ id: id.slice(1, 13), at: Number(ct) * 1000, subject: s.join(" ") }] : []; });
+  const commits = r.out.split("\n").flatMap((l) => { const [id, ct, ...s] = l.split("\0"), title = () => sentence(cut(hide(s.join("\0")).replace(/^[a-z]{2,12}(\([^()]{0,60}\))?!?:\s+/, ""))); return l[0] === "\x01" && HEX.test(id.slice(1)) ? [{ id: id.slice(1, 13), at: Number(ct) * 1000, title: title() }] : []; });
   if (!commits.length) return NO_GIT;
-  const d = await git(["log", "-100", "--format=%x01%ct", "-z", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=D", at, "--", TASKS]); if (d.code !== 0) return { ...failed, commits };
-  const gone: { name: string; at: number; blob: string }[] = [], parts = d.out.split("\0"); let when = 0;
+  const list = await git(["rev-list", `--max-count=${WALK}`, "--timestamp", at, "--"]); if (list.code !== 0) return { ...failed, commits };
+  const times = new Map(list.out.split("\n").flatMap((l) => { const [ct, id] = l.trim().split(" "); return HEX.test(id ?? "") ? [[id, Number(ct) * 1000] as const] : []; }));
+  const old = was.removed.every((r) => times.has(r.commit)) ? was : NO_GIT, fresh = [...times.keys()].filter((id) => !old.seen.has(id)); // a commit that is gone (a rewritten branch): all anew
+  const d = fresh.length ? await git(["diff-tree", "--stdin", "-r", "-z", "--raw", "--no-renames", "--diff-filter=D", "--", TASKS], fresh.map((id) => `${id}\n`).join("")) : null; if (d && d.code !== 0) return { ...failed, commits };
+  const gone: { name: string; at: number; commit: string; blob: string }[] = [], parts = d?.out.split("\0") ?? []; let commit = "";
   for (let i = 0; i < parts.length && gone.length < LATELY; i++) {
-    const p = parts[i].trimStart(), c = /\x01(\d+)\s*$/.exec(p); if (c) { when = Number(c[1]) * 1000; continue; }
+    const p = parts[i].trim(); if (HEX.test(p)) { commit = p; continue; }
     const m = /^:100\d{3} 0+ ([0-9a-f]{40,64}) 0+ D$/.exec(p); if (!m) { if (p[0] === ":") i++; continue; }
-    const name = /^agent\/tasks\/([^/.][^/]*)\.md$/.exec(parts[++i] ?? "")?.[1]; if (name && !/^readme$/i.test(name) && !gone.some((g) => g.name === name)) gone.push({ name, at: when, blob: m[1] });
+    const name = /^agent\/tasks\/([^/.][^/]*)\.md$/.exec(parts[++i] ?? "")?.[1]; if (name && !/^readme$/i.test(name) && !gone.some((g) => g.name === name)) gone.push({ name, at: times.get(commit) ?? 0, commit, blob: m[1] });
   }
-  if (!gone.length) return { commits, removed: [], failed: false };
-  const sizes = await git(["cat-file", "--batch-check"], gone.map((g) => `${g.blob}\n`).join("")), small = new Set(sizes.out.split("\n").flatMap((l) => { const m = /^([0-9a-f]+) blob (\d+)$/.exec(l); return m && Number(m[2]) <= FILE_MAX ? [m[1]] : []; }));
-  const texts = new Map<string, string>(); if (small.size) {
-    const raw = Buffer.from((await git(["cat-file", "--batch"], [...small].map((b) => `${b}\n`).join(""))).raw);
-    for (let i = 0; i < raw.length;) { const e = raw.indexOf(10, i), m = /^([0-9a-f]+) blob (\d+)$/.exec(raw.toString("latin1", i, e < 0 ? i : e)); if (!m) break; texts.set(m[1], raw.toString("utf8", e + 1, e + 1 + Number(m[2]))); i = e + 2 + Number(m[2]); }
+  const texts = new Map<string, string>(); let bad = false; if (gone.length) { // a text git does not have, or a large one, is not known; a call that failed is tried again
+    const sizes = await git(["cat-file", "--batch-check"], gone.map((g) => `${g.blob}\n`).join("")), small = new Set(sizes.out.split("\n").flatMap((l) => { const m = /^([0-9a-f]+) blob (\d+)$/.exec(l.trim()); return m && Number(m[2]) <= FILE_MAX ? [m[1]] : []; })); bad = sizes.code !== 0;
+    if (small.size) {
+      const r = await git(["cat-file", "--batch"], [...small].map((b) => `${b}\n`).join("")), raw = Buffer.from(r.raw);
+      for (let i = 0; i < raw.length;) { const e = raw.indexOf(10, i), m = /^([0-9a-f]+) blob (\d+)$/.exec(raw.toString("latin1", i, e < 0 ? i : e)), end = e + 1 + Number(m?.[2]); if (!m || end > raw.length) break; texts.set(m[1], raw.toString("utf8", e + 1, end)); i = end + 1; }
+      bad ||= r.code !== 0 || texts.size < small.size;
+    }
   }
-  return { commits, removed: gone.map((g) => ({ name: g.name, at: g.at, task: texts.has(g.blob) ? parseTask(texts.get(g.blob)!) : null })), failed: false };
+  const now = gone.map((g) => ({ name: g.name, at: g.at, commit: g.commit, task: texts.has(g.blob) ? parseTask(texts.get(g.blob)!, hide) : null })), names = new Set<string>();
+  const removed = [...now, ...old.removed].sort((x, y) => y.at - x.at).filter((r) => !names.has(r.name) && !!names.add(r.name)).slice(0, LATELY);
+  return { commits, removed, seen: bad ? new Set() : new Set(times.keys()), failed: bad };
 }
 
 /** The page's first line: what is under way and what waits, else what there is instead. */

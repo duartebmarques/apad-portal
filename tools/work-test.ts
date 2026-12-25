@@ -36,9 +36,11 @@ try {
   await part("states", () => {
     const st = (state: string, more = "") => stateOf(parseTask(task("x", state, more)));
     const got = ["open", "", "done", "done.", "done 2026-01-01", "Done (v1.2)", "done but for the pull request", "built, in review", "withdrawn", "donely"].map((x) => st(x)).join(" ");
-    check("a task's own state: open and empty are planned, done is done, done but for something is in progress", got === "planned planned done done done done progress progress off progress", got);
+    check("a task's own state: open and empty are planned, done is done, done but for something is in progress", got === "planned planned done done done progress progress progress off progress", got);
+    const not = ["done, not merged yet", "done; review pending", "done, except the tests", "done (code only), QA open", "finished 2026-01-01, QA failed", "Done: no", "done?"].filter((x) => st(x) !== "progress"), is = ["Done!", "**done**", "finished 2026-01-01.", "done on 2026-01-01 14:30", "Completed (2026-01-01)", "closed — 2026-01-01T10:00:00Z"].filter((x) => st(x) !== "done");
+    check("done only when the State says nothing else but its date", !not.length && !is.length, [not, is]);
     const more = [st("open", LOG), st("open", "Needs you: say yes\n" + LOG), st("done", "Needs you: say yes\n"), st("open", "Needs you: nothing\n"), st("open", "```\nNeeds you: an example\n```\n"), st("open", "Log:\n- 2026-13-45 no day\n"), st("open", "- 2026-01-02 not in a log\n")].join(" ");
-    check("a dated line of its log puts it in progress, Needs you in front; an example, no real date, or a date outside the log do not", more === "progress waiting done planned planned planned planned", more);
+    check("a dated line of its log puts it in progress, Needs you in front; an example, no real date, or a date outside the log do not", more === "progress waiting waiting planned planned planned planned", more);
     const t = parseTask(`\ufeff# Task: a: b\r\n**State:** open\r\n## Log\r\n- 2026-01-03 14:30 x\r\n- 2026-01-02 y\r\n## Step 1: z\r\n- 2027-01-01 a plan\r\n`);
     check("Windows line ends, a byte order mark, bold keys, a log as a heading: read; the newest line of the log counts, a later section's dates do not", t.title === "a: b" && t.state === "open" && t.at === new Date(2026, 0, 3, 14, 30).getTime() && !t.day, t);
     const b = parseBacklog("# B\n- [todo] [idea] one — more — gain\n- [todo] two (task: t1)\n- [rejected] three\n- [todo] [asked] four\n- [todo] [asked]\nplain");
@@ -63,9 +65,11 @@ try {
   await part("many", async () => {
     const d = project("many", true); for (let i = 0; i < 40; i++) put(d, `agent/tasks/t${i}.md`, task(`${i} ${"a long title ".repeat(40)}`, i < 10 ? "done" : "open", i % 4 === 3 ? "Needs you: choose a colour\n" : i % 4 === 2 ? LOG : "")); commit(d, "docs: forty tasks");
     const e = engine(), b = await e.board(d), n = gits.length;
-    check("40 tasks: each in its column, titles bounded, the first line counts them", b.done.length === 11 && b.waiting.length === 8 && b.progress.length === 8 && b.planned.length === 22 && b.waiting.every((c) => c.state === "waiting" && b.planned.filter((x) => J(x) === J(c)).length === 1) && b.line === "8 tasks under way, 8 wait for you." && cards(b).every((c) => c.title.length <= 300) && b.waiting[0].text === "Choose a colour", [b.line, say(cards(b))]);
-    const again = await e.board(d); check("nothing changed: the second answer is the same and starts no git", n > 0 && gits.length === n && J(again) === J(b), gits.slice(n));
-    put(d, "agent/tasks/t39.md", task("t39", "done, all of it")); const c = await e.board(d); check("a changed file is read again, still without git", c.waiting.length === 7 && c.planned.length === 21 && c.done.length === 12 && gits.length === n, [c.line, gits.slice(n)]);
+    check("40 tasks: each in its column, titles bounded, the first line counts them", b.done.length === 11 && b.waiting.length === 10 && b.progress.length === 8 && b.planned.length === 22 && b.waiting.every((c) => c.state === "waiting" && [...b.planned, ...b.done].filter((x) => J(x) === J(c)).length === 1) && b.done.filter((c) => c.state === "waiting").length === 2 && b.line === "8 tasks under way, 10 wait for you." && cards(b).every((c) => c.title.length <= 300) && b.waiting[0].text === "Choose a colour", [b.line, say(cards(b))]);
+    let masked = 0; const look = String.prototype.matchAll; String.prototype.matchAll = function (this: string, re: any) { masked++; return look.call(this, re); }; // each text that is looked through for keys goes through it
+    let again: Board; try { again = await e.board(d); } finally { String.prototype.matchAll = look; }
+    check("nothing changed: the second answer is the same, starts no git and looks through no text again", n > 0 && gits.length === n && J(again) === J(b) && !masked, [masked, gits.slice(n)]);
+    put(d, "agent/tasks/t39.md", task("t39", "done 2026-01-01")); const c = await e.board(d); check("a changed file is read again, still without git", c.waiting.length === 9 && c.planned.length === 21 && c.done.length === 12 && gits.length === n, [c.line, gits.slice(n)]);
     commit(d, "one more"); const f = await e.board(d); check("a new commit is seen", gits.length > n && f.done.some((x) => x.title === "One more"), f.done);
     const o = project("over"); for (let i = 0; i < 205; i++) put(o, `agent/tasks/t${i}.md`, task(`${i}`)); put(o, "agent/ideas/BACKLOG.md", "- [todo] x\n".repeat(203)); const ob = await engine().board(o);
     check("more than 200 tasks or plans: 200 of each, and a line for the rest", ob.planned.length === 400 && J(ob.notes.map((x) => x.text)) === J(["5 older tasks are not shown.", "3 more plans are not shown."]), [ob.planned.length, ob.notes]);
@@ -91,6 +95,43 @@ try {
     check("markup stays text, without signs that turn or hide it", c("html")?.title === "<img src=x onerror=alert(1)> end", c("html"));
     check("a planted key, a saved secret and a password in an address are nowhere in the answer, not in a commit or a file's name either", ![FAKE, GH, SAVED, "Pa55"].some((k) => all.includes(k)) && c("keys")?.state === "waiting", all);
     const l = project("linked"); mkdirSync(join(l, "agent")); symlinkSync(join(out, "tasks"), join(l, "agent", "tasks"), "junction"); const lb = await engine().board(l); check("a folder of tasks that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && /^The folder with/.test(lb.notes[0].text) && !/folder outside/i.test(J(lb)) && !lb.empty, lb);
+  });
+  await part("hidden first", async () => {
+    const d = project("hidden first", true), V = ["hunter2", "Secret9"].join(""), P = "pass" + "word", DASH = "my-own_saved-value", TASK = "Task-saved-9x", WIDE = "two  blanks", GAIN = "left — right", half = FAKE.slice(0, 20);
+    const subjects = [`${P}: ${V}`, `fix: ${P}: ${V}`, `saved-value: more of ${FAKE}`]; for (const s of subjects) commit(d, s);
+    put(d, `agent/tasks/${FAKE}.md`, ""); put(d, `agent/tasks/${DASH}.md`, "a\0b"); put(d, "agent/tasks/cut.md", task(TASK).replace("# Task: ", "# ")); put(d, "agent/tasks/wide.md", task(`use ${WIDE} here`));
+    put(d, "agent/tasks/far.md", task(`x${" ".repeat(8000 - 8 - 20)}${FAKE}`)); put(d, "agent/tasks/red.md", task(`see ${FAKE.slice(0, 12)}\x1b[31m${FAKE.slice(12)}`)); put(d, "agent/tasks/Fix-the-2nd-page-of-the-long-login-form.md", ""); put(d, "agent/tasks/gone_my-own_saved-value.md", task("gone")); commit(d, "all in");
+    rmSync(join(d, "agent", "tasks", "gone_my-own_saved-value.md")); commit(d, "one out"); put(d, "agent/ideas/BACKLOG.md", `- [todo] take ${GAIN} away\n- [todo] its ${P}: (task: none) ${V}\n`);
+    const b = await new Work(() => [DASH, TASK, WIDE, GAIN, "Saved-value"]).board(d), all = J(b), out = [V, FAKE, FAKE.replace(/_/g, " "), half, FAKE.slice(12), DASH, "own saved", "saved-9x", "two blanks", "left", "right"].filter((k) => all.toLowerCase().includes(k.toLowerCase()));
+    check("what looks like a key or is saved is hidden before a text is cut, split or changed: a commit's prefix, a file's name, a title's mark, an idea's gain, blanks, colours", !out.length && b.done.length === 6 && b.planned.length === 8, [out, b]);
+    check("a long file name of words and a number is no key", b.planned.some((c) => c.title === "Fix the 2nd page of the long login form" && c.id === "Fix-the-2nd-page-of-the-long-login-form"), say(b.planned));
+    let saved = ["nothing yet"]; const w = new Work(() => saved), first = await w.board(d); saved = ["all in"]; const next = await w.board(d); check("a secret saved later is hidden in what was read before", first.done.some((c) => c.title === "All in") && !next.done.some((c) => /all in/i.test(c.title)) && next.done.length === first.done.length, next.done);
+  });
+  await part("not known", async () => {
+    const d = project("not known", true), gone = async (b: Board, n: string) => b.done.find((c) => c.id === n); put(d, "agent/tasks/large.md", task("large", "done") + "x".repeat(300 * 1024)); put(d, "agent/tasks/lost.md", task("lost", "done")); put(d, "agent/tasks/asks.md", task("asks", "done", "Needs you: say yes\n")); commit(d, "begin");
+    const blob = G(d, "rev-parse", "HEAD:agent/tasks/lost.md").trim(); for (const n of ["large", "lost", "asks"]) rmSync(join(d, "agent", "tasks", `${n}.md`)); commit(d, "clear");
+    const e = engine(), now = Date.now, real = Bun.spawn, UNKNOWN = "Removed from the project. Its last state is not known."; let fail = "--batch"; (Bun as any).spawn = (a: string[], o: any) => (real as any)(fail && a.includes(fail) ? [process.execPath, "-e", "process.exit(3)"] : a, o); // one git call fails
+    try {
+      const b = await e.board(d); check("a git call for the old texts that failed: said, and no state is claimed", b.notes.some((n) => /could not be read just now/.test(n.text)) && (await gone(b, "lost"))?.text === UNKNOWN && (await gone(b, "asks"))?.text === UNKNOWN, b);
+      fail = "--batch-check"; Date.now = () => now() + 61e3; const c = await e.board(d); check("the first of the two calls too", c.notes.length === 1 && (await gone(c, "lost"))?.text === UNKNOWN, c);
+      fail = ""; Date.now = () => now() + 122e3; const f = await e.board(d); check("asked again after a minute: the state is there; one too large to read stays not known", !f.notes.length && (await gone(f, "lost"))?.state === "done" && (await gone(f, "asks"))?.text === "Done." && (await gone(f, "large"))?.text === UNKNOWN && (await gone(f, "large"))?.state === "off", f);
+    } finally { (Bun as any).spawn = real; Date.now = now; }
+    rmSync(join(d, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true }); const m = await engine().board(d); check("a text git no longer has: its state is not known", (await gone(m, "lost"))?.text === UNKNOWN && (await gone(m, "asks"))?.text === "Done.", m);
+  });
+  await part("long history", async () => {
+    const d = project("long history", true); put(d, "agent/tasks/old.md", task("old", "done")); put(d, "agent/tasks/mid.md", task("mid")); commit(d, "begin"); rmSync(join(d, "agent", "tasks", "old.md")); commit(d, "old out"); const tip = G(d, "rev-parse", "HEAD").trim();
+    const many = Array.from({ length: 5100 }, (_, i) => `commit refs/heads/main\ncommitter t <t@example.com> ${clock + i + 1} +0000\ndata 1\nx${i ? "" : `\nfrom ${tip}`}\n`).join("\n"); const r = Bun.spawnSync(["git", "-C", d, "fast-import", "--quiet"], { stdin: Buffer.from(many), env, stderr: "pipe", windowsHide: true } as any); if (r.exitCode !== 0) throw new Error(String(r.stderr)); clock += 6000; G(d, "reset", "-q", "--hard");
+    let looked: number[] = []; const real = Bun.spawn; (Bun as any).spawn = (a: string[], o: any) => { if (a.includes("diff-tree")) looked.push(Buffer.from(o.stdin).toString().trim().split("\n").length); return (real as any)(a, o); };
+    try {
+      const e = engine(), t = (b: Board) => say(b.done.filter((c) => c.kind === "task")), a = await e.board(d); check("a long history is looked through 5000 commits back, not to its begin", J(looked) === "[5000]" && t(a) === "" && !a.notes.length, [looked, t(a)]);
+      rmSync(join(d, "agent", "tasks", "mid.md")); commit(d, "mid out"); looked = []; const b = await e.board(d); check("after a new commit only that one is looked into", J(looked) === "[1]" && t(b) === "task:mid:off", [looked, t(b)]);
+      commit(d, "more"); looked = []; const c = await e.board(d); check("what was found before is kept", J(looked) === "[1]" && t(c) === "task:mid:off", [looked, t(c)]);
+      G(d, "reset", "-q", "--hard", "HEAD~2"); looked = []; const f = await e.board(d); check("a branch set back: what is no longer in it is gone", J(looked) === "[5000]" && t(f) === "" && f.planned.some((x) => x.id === "mid"), [looked, t(f)]);
+    } finally { (Bun as any).spawn = real; }
+  });
+  await part("git's own files", async () => {
+    const d = project("order", true); put(d, "agent/tasks/a.md", task("a", "done")); commit(d, "begin"); rmSync(join(d, "agent", "tasks", "a.md")); commit(d, "out"); G(d, "config", "diff.orderFile", join(base, "no such file").replace(/\\/g, "/")); if (!WIN) Bun.spawnSync(["mkfifo", join(d, ".mailmap")]); // a pipe holds a git that reads it
+    const b = await engine().board(d); check("an order file its settings name and a .mailmap that is a pipe are not read", !b.notes.length && say(b.done.filter((c) => c.kind === "task")) === "task:a:done" && b.done.length === 3, b);
   });
   await part("server", async () => {
     const d = project("served", true), cfg = join(base, "c.md"), state = join(base, "state"), prog = join(base, "prog.ts"); commit(d, "feat: begun"); put(d, "agent/tasks/a.md", task("a", "open", "Needs you: say which\n" + LOG));
