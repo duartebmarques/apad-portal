@@ -38,7 +38,7 @@ try {
   if (!py) console.log("ok   guards: skip: no Python 3 runs here, so the playbook's route-gate cannot be tested");
   else {
     const rows = run([...gateOf(PB), "--rows", APAD_DIR], "");
-    check("the rows of this project are read without a fault and only restrict", rows.code === 0 && /^RU1 .*deny \(agent\/guards\.json\)/m.test(rows.out) && !/not relaxed/.test(rows.out) && Object.keys(JSON.parse(readFileSync(join(APAD_DIR, "agent", "guards.json"), "utf8"))).join() === "rows", rows.out + rows.err);
+    check("the rows of this project are read without a fault and only restrict, apart from what the integration branch permits", rows.code === 0 && /^RU1 .*deny \(agent\/guards\.json\)/m.test(rows.out) && !/not relaxed/.test(rows.out) && Object.keys(JSON.parse(readFileSync(join(APAD_DIR, "agent", "guards.json"), "utf8"))).join() === "rows", rows.out + rows.err);
     // [rule, refused calls, near misses that pass]; "P " = the PowerShell tool, "F " = a file an editor tool writes
     const T: [string, string, string[], string[]][] = [
       ["RU1", "the private test network stays on",

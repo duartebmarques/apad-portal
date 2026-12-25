@@ -34,8 +34,14 @@ export function accountSays(kind: "switch" | "ask" | "unsure" | "token", was: st
   return `${signedIn(now)} ${why} If you switch to ${now}, ${kind === "switch" ? "" : "APAD removes that token; "}new project copies go to ${now}, and so do ${PAGES}. ${stays(was)}`;
 }
 /** The same while only copies wait (server/copyaccount.ts): of the projects, of the published pages, or of both. A yes sends the
- *  whole branch of the pages (server/artifacts.ts), and only those projects that have no copy in another account. */
-export function copiesSay(w: { was: string; now: string; what: string }): string {
+ *  whole branch of the pages (server/artifacts.ts), and only those projects that have no copy in another account.
+ *  `pages`: the account of the pages, where it is not that of the projects (`was`); "" = not known. */
+export function copiesSay(w: { was: string; now: string; what: string; pages?: string }): string {
+  if (w.pages !== undefined) {
+    const of = [["The private copies of your projects", w.was], ["The copies of published pages", w.pages]].sort((a, b) => +!a[1] - +!b[1]), low = (s: string) => `t${s.slice(1)}`, [[one, first], [two, second]] = of;
+    return `${signedIn(w.now)} ${one} go to ${first}${second ? ` and ${low(two)} go to ${second}, so APAD has paused them` : `, and APAD cannot tell which account ${low(two)} are for, so it has paused both`}. If you send copies to ${w.now}, new project copies go there, and so do ${PAGES}. `
+      + (second ? `What is in ${first} and in ${second} stays there but is no longer updated. To go on there, sign in as ${first} again for the projects, or sign in as ${second} again for the pages.` : stays(first).replace(`in ${first} stays`, `in ${first}, or in another account, stays`));
+  }
   const pages = /published pages/.test(w.what), projects = /projects/.test(w.what);
   return `${signedIn(w.now)} ${w.was ? `The ${w.what} go to ${w.was}, so APAD has paused them.` : `APAD cannot tell which account the ${w.what} are for, so it has paused them.`} `
     + (!pages ? `If you send new copies to ${w.now}, w${stays(w.was).slice(1)}` : `If you send ${projects ? `copies to ${w.now}, new project copies go there, and so do ${PAGES}` : `them to ${w.now}, all copies of published pages kept on this computer go there, the earlier ones too`}. ${stays(w.was)}`);

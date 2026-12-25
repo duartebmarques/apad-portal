@@ -16,8 +16,8 @@ export type Part = "backup" | "pages";
 const PARTS: Part[] = ["backup", "pages"], WHAT = { backup: "private copies of your projects", pages: "copies of published pages" };
 /** `held`: it waits for the user's yes. `changed`: another sign-in counts by now, so the work begins anew. `status`: GitHub's answer where it did not say whose the sign-in is. */
 export type May = { login: string } | { login?: undefined; why: string; held?: boolean; changed?: boolean; status?: number };
-/** For the page. `was`: "" = not known which. `what`: what waits. */
-export interface CopyWait { was: string; now: string; what: string }
+/** For the page. `was`: "" = not known which. `what`: what waits. `pages`: where the published pages go, only where that is not `was` too. */
+export interface CopyWait { was: string; now: string; what: string; pages?: string }
 export const same = (a = "", b = "") => !!a && a.toLowerCase() === b.toLowerCase();
 
 export class CopyAccount {
@@ -26,7 +26,7 @@ export class CopyAccount {
   constructor(private o: {
     state: string; /** the sign-in that counts now */ sign: () => Auth | null; /** is there one that is not used, as it is another account's? */ unused: () => boolean;
     /** are private copies of the projects switched on? */ on: () => boolean; /** the accounts that hold some */ copies: () => string[];
-    /** the account the pages were sent to; "" = none ever was; null = not known */ pages: () => string | null;
+    /** the account the pages were sent to; "" = none ever was; null = not known */ pages: () => string | null; /** are pages kept here that were not sent yet? */ kept: () => boolean;
     /** something to say */ told: () => void; /** nothing is held any more: what waited can go */ free: () => void }) {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch {}
     for (const p of PARTS) if (typeof j?.accounts?.[p] === "string") this.at[p] = j.accounts[p];
@@ -44,12 +44,12 @@ export class CopyAccount {
     if (y && y !== this.at[p]) this.keep({ ...this.at, [p]: y });
     return y;
   }
-  /** Is there anything of this part to hold? Pages only once one was sent. */
-  private concerns(p: Part) { return p === "backup" ? this.o.on() : this.at.pages !== undefined || this.o.pages() !== ""; }
+  /** Is there anything of this part to hold? Pages once one was sent, or where some are kept here that go with the project copies. */
+  private concerns(p: Part) { return p === "backup" ? this.o.on() : this.at.pages !== undefined || this.o.pages() !== "" || (this.o.on() && this.o.kept()); }
   private judge(token: string, login: string, asks?: Part): CopyWait | null {
     const other = PARTS.filter((p) => p === asks || this.concerns(p)).flatMap((p) => { const y = this.whose(p, login); return same(y, login) ? [] : [{ p, y: y ?? "" }]; });
-    const before = JSON.stringify(this.held), was = other.find((x) => x.y)?.y ?? "";
-    this.held = other.length ? { was, now: login, what: other.map((x) => WHAT[x.p]).join(" and "), token } : null;
+    const before = JSON.stringify(this.held), was = other[0]?.y ?? "", pages = other[1] && other[1].y.toLowerCase() !== was.toLowerCase() ? { pages: other[1].y } : {};
+    this.held = other.length ? { was, now: login, what: other.map((x) => WHAT[x.p]).join(" and "), ...pages, token } : null;
     if (this.held) this.waiting = true; else if (this.seen.length) this.keep(this.at, []); // "Not now" was for that change alone
     if (JSON.stringify(this.held) !== before) this.o.told();
     if (!this.held && this.waiting) { this.waiting = false; this.o.free(); }
@@ -77,7 +77,7 @@ export class CopyAccount {
     const me = await whoami(a); if (me.ok && !this.at.backup && this.counts(a)) this.keep({ ...this.at, backup: me.login });
   }
   /** What waits for the user's yes, with the sign-in as it is now, also after a "Not now". */
-  waits(): CopyWait | null { const h = this.held; return h && this.o.sign()?.token === h.token ? { was: h.was, now: h.now, what: h.what } : null; }
+  waits(): CopyWait | null { const h = this.held; if (!h || this.o.sign()?.token !== h.token) return null; const { token: _, ...w } = h; return w; }
   /** The same in words. */
   says(): string | null { const w = this.waits(); return w && copiesSay(w); }
   /** The same for the page's note, until it was answered. */
@@ -85,17 +85,19 @@ export class CopyAccount {
   answered() { const w = this.waits(); if (w) this.keep(this.at, [w.now.toLowerCase()]); }
   /** Do all copies go to this account? */
   only(login: string) { const l = PARTS.map((p) => this.at[p]).filter(Boolean); return l.length > 0 && l.every((x) => same(x, login)); }
-  /** The user said yes to this very account, by name. */
-  yesTo(login: string) {
-    this.keep({ ...this.at, ...(this.concerns("pages") || !this.o.on() ? { pages: login } : {}), ...(this.o.on() || this.at.backup !== undefined ? { backup: login } : {}) }, []);
+  /** The user said yes to this very account, by name, for these parts. */
+  yesTo(login: string, of = PARTS) {
+    this.keep({ ...this.at, ...(of.includes("pages") && (this.concerns("pages") || !this.o.on()) ? { pages: login } : {}), ...(of.includes("backup") && (this.o.on() || this.at.backup !== undefined) ? { backup: login } : {}) }, []);
     this.held = null; this.waiting = false; this.o.told(); this.o.free();
   }
-  /** The page's yes to the sign-in in use. The account it names must be that one; else what to ask. */
-  async use(yes = ""): Promise<{ done?: true; ask?: string; now?: string; what?: string; none?: boolean; error?: string }> {
+  /** The page's yes to the sign-in in use. The account it names must be that one, and `of` (what its button covered) all that
+   *  waits by now; else what to ask. */
+  async use(yes = "", of = ""): Promise<{ done?: true; ask?: string; now?: string; what?: string; none?: boolean; error?: string }> {
     const a = this.o.sign(); if (!a) return { none: true };
     const me = await whoami(a); if (!me.ok) return { error: me.why };
     const w = this.counts(a) ? this.judge(a.token, me.login) : null; if (!w) return yes && !same(yes, me.login) ? { error: notThatOne(yes, me.login) } : { done: true, now: me.login };
-    if (same(yes, me.login)) { this.yesTo(me.login); return { done: true, now: me.login }; }
+    const said = PARTS.filter((p) => of.includes(WHAT[p]));
+    if (same(yes, me.login) && PARTS.every((p) => said.includes(p) || !w.what.includes(WHAT[p]))) { this.yesTo(me.login, said); return { done: true, now: me.login }; }
     return { now: me.login, what: w.what, ask: copiesSay(w) };
   }
 }

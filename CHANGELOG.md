@@ -2,15 +2,15 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Private copies never go to another GitHub account without your yes, also when you save that account's token.
+If you use one GitHub account with APAD, there is nothing to do; if you saved the token of a second one, private copies may have gone there without your yes, and now APAD asks first.
 
 ### Fixed
-- **Private copies of your projects, and copies of the pages Claude publishes, went to another GitHub account** as soon as its token was saved in *Sign-in & secrets*. Now they wait, and APAD names both accounts. If you say yes to the other one, new project copies go there, and so do all copies of published pages kept on this computer, the earlier ones too. When the first account is signed in again, they go on there by themselves.
+- **Private copies of your projects, and of the pages Claude publishes, went to a second GitHub account** as soon as you saved its token in *Sign-in & secrets*. The notes of 1.1.0 said APAD would ask first; for a saved token it did not. Now the copies wait, and APAD names both accounts and asks. If you say yes to the second one, new project copies go there, and so do all copies of published pages kept on this computer, the earlier ones too. If you sign in with the first account again, the copies go on there by themselves.
 
 ### After updating
-If you had saved the token of another GitHub account in APAD: look in that account on GitHub for copies that should not be there (your projects, and the repository *apad-private-notes* with the published pages) and delete them. APAD cannot tell when pages already went to the wrong account, so it does not ask about them.
+**Only if you had saved the token of a second GitHub account in APAD:** look in that account on GitHub for copies you do not want there: your projects, and the repository *apad-private-notes*, which holds the published pages. Delete those on GitHub, but keep *apad-private-notes* if you keep private notes in that account: they are in it too. Your projects on this computer stay as they are. Please look yourself: APAD cannot tell whether pages went to the wrong account, so it will not ask about them, and new pages go on going there while you stay signed in with that account.
 
-Else there is nothing to do. APAD asks once for which account your project copies are if it cannot tell: when none was made yet, when they are in more than one account, or when another account is signed in now.
+**Everybody else:** nothing to do. APAD may ask once which account your project copies belong to. It does so when it cannot tell: no copy was made yet, copies are in more than one account, or another account is signed in now.
 
 ## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.

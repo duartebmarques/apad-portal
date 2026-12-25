@@ -227,7 +227,7 @@ const cliSign = () => (inTestRun() && !ghCli.gh ? null : ghCli.gh ? cliAuth(ghCl
 /** D137 (g): the account APAD works with; every use of the CLI's sign-in, here and in the helper processes, goes through it. */
 const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), copiesOf: (login) => copyAccount.only(login), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); if (!SAFE) void copyAccount.look(); } });
 /** The account the private copies and the published pages go to: what GitHub names for a sign-in is compared with it before each step. */
-const copyAccount = new CopyAccount({ state: STATE, sign: () => ghSign(), unused: () => !!account.waits(), on: () => !!(SAFE ? fileCfg : cfg).projectBackup, copies: () => copyOwners(projects.names().map((p) => p.path)), pages: () => artifacts.sentTo(),
+const copyAccount = new CopyAccount({ state: STATE, sign: () => ghSign(), unused: () => !!account.waits(), on: () => !!(SAFE ? fileCfg : cfg).projectBackup, copies: () => copyOwners(projects.names().map((p) => p.path)), pages: () => artifacts.sentTo(), kept: () => artifacts.unsent(),
   told: () => broadcast({ type: "config", info: configInfo() }), free: () => { backupSoon(); void artifacts.retry(); } });
 guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
 const unusedSignIn = () => account.says() ?? "";
@@ -1417,8 +1417,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
     if (b?.do === "copies-seen") { copyAccount.answered(); return json({ ok: true }); }
-    if (b?.do === "copies") { // the yes that the copies go to the account in use from now on
-      await account.ready(); const w = await copyAccount.use(typeof b.account === "string" ? b.account : "");
+    if (b?.do === "copies") { // the yes that these copies (`what`) go to the account in use from now on
+      await account.ready(); const w = await copyAccount.use(typeof b.account === "string" ? b.account : "", typeof b.what === "string" ? b.what : "");
       return w.none ? json({ error: "Sign in to GitHub first.", none: true }, 409) : w.error ? json({ error: w.error }, 502) : w.ask ? json({ error: w.ask, confirm: w.ask, account: w.now, what: w.what }, 409) : json({ ok: true });
     }
     if (b?.do !== "use") return json({ error: "do must be use, seen, copies or copies-seen" }, 400);
