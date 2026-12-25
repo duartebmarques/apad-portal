@@ -1,7 +1,7 @@
 # Task: the account question says the truth with copies in two accounts, and an old page hides no new question
 Goal: two small faults of the account question (D138) are gone before 1.2.0.
 Owner: coordinator
-State: open
+State: done
 Done-when:
 - with copies in two accounts the text names the chosen account's existing copies too and says that what is in another account is no longer updated; a check fails without it
 - "Not now" names the account its text named; the server ignores one that is not what waits now; a check fails without it
