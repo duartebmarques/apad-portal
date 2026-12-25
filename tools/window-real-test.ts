@@ -7,6 +7,7 @@
 // The close box = the window manager's close request (a KWin script, by the window's own process id: never
 // another window with the same title), so the close-box cases need KWin scripting: they are skipped (not failed)
 // when org.kde.KWin is not on the session bus. A button = its accessibility action (AT-SPI), no pointer or key input.
+import "./help";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

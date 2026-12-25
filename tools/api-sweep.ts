@@ -3,6 +3,7 @@
 // no Claude folder), settings that name only the OTHER system's folders, no Claude Code. Every route found in
 // server/main.ts is called without a body and with bodies of the wrong shape. Nothing real is opened or downloaded
 // (APAD_TEST_NO_OPEN, APAD_NO_FETCH); everything lives in a temp folder. One line per finding; exit 1 on any.
+import "./help";
 import { CAP_MS } from "./wait";
 import { join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

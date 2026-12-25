@@ -6,6 +6,7 @@
 //  switch: off and on again, one press each; a project with hooks of its own has the words and no button
 //  partly: another program's hook in place of one of ours: which part still works
 //  settings: No there switches them off everywhere
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

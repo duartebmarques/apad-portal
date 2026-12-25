@@ -2,6 +2,7 @@
 // Code and the real plugin from GitHub, into a TEMPORARY Claude login folder (never the real one; HOME is a temp folder
 // too). Needs internet; no sign-in, no model request. Install → the probe says OK → the status line command prints the
 // HUD → Undo → Claude Code's settings exactly as before → the temp folders removed. Not part of the selftest (network).
+import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

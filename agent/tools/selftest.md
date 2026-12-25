@@ -21,3 +21,8 @@
 
 ## Starting the server in a test tool
 - `startTestServer(o)` (`tools/test-server.ts`) — the one way a test starts `server/main.ts`: returns its address, token and log, or throws `TestServerError` with why (ended with its code and last lines; no address within the limit, the time this process itself was stalled left out); `mayEnd` for a server meant to end by itself. Phase `ci-tools` refuses a tool that starts it by hand (two window tests are excepted there, with their reasons).
+
+## Nothing a test starts outlives it
+- `launchBrowser` and `startTestServer` tie what they start to their own process (`tools/test-guard.ts` `tie`): a guard program apart ends, within a second of the test's end however it came, every program that names the browser's profile or the server's state folder, with all it started, and deletes the profile. At its start it ends what a test without a guard left in the same temp folder (its starter gone; never a `--daemon` server or another browser). A tool that starts such a program another way calls `tie` first. Record while it runs: `test-guard-<pid>-<mark>.txt` in the temp folder.
+- `bun tools/orphans-test.ts [-v]` — phase `orphans`, both systems, about 60 s: that, for a kill, a time limit, Ctrl+C, a whole ui-tour and ui-check; and `--help`.
+- A new test or long tool imports `tools/help.ts` first: `--help` prints the comment at the top of its file and starts nothing.

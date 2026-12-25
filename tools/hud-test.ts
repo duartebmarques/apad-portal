@@ -2,6 +2,7 @@
 // Claude folder: a temporary Claude login folder (config_dir), a Claude Code stand-in that implements the plugin
 // commands on that folder, a small stand-in plugin (its setup.mjs `inspect` and launcher), a local web server for the
 // online check and the no-git archive. In the selftest as phase `hud`. Prints one line per check; exit 1 on a failure.
+import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";

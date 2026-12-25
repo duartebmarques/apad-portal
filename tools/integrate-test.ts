@@ -2,6 +2,7 @@
 // (a local bare repository stands in for GitHub through APAD_TEST_GITHUB_BASE), no model tokens (a stand-in Claude Code
 // prints its argv). Temp folders only; never the real ~/.claude. In the selftest as phase `integrate`.
 // --real-github (manual, network): also clones one small public GitHub repository.
+import "./help";
 import { checker, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

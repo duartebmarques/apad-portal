@@ -6,6 +6,7 @@
 // into the older open report; a later reporter's comment counted; a regression comment reopening a fixed report (and
 // not one closed for another reason, nor one made before the close); a non-report issue and a pull request left
 // alone; forged markers ignored; a report of an older release checked against that release's vocabulary (--history).
+import "./help";
 import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

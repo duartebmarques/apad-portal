@@ -10,6 +10,7 @@
 //           and the issue found later by search; an existing issue → its address; security sites → a private report.
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the outbox, retried; Stop reporting empties it; Not this one / Never this kind.
+import "./help";
 import { checker, NO_AGENTS } from "./suite";
 import { CAP_MS, until } from "./wait";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

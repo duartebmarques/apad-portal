@@ -1,6 +1,7 @@
 // bun tools/port-filter-test.ts [-v] — D125, withdrawn (selftest phase `port-filter`): a real server started over what an
 // earlier version left ends the setting and never touches the service that carries the phone's connections. Everything is
 // a stand-in folder (files, /proc, sudo): no test ever reaches this machine's own service, /run or sudo.
+import "./help";
 import { checker } from "./suite";
 import { until } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

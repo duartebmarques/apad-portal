@@ -194,6 +194,35 @@ export async function killTreeAsync(pid: number): Promise<void> {
   if (sameProcess(pid, mark)) try { process.kill(pid); } catch {}
 }
 
+export interface Program { pid: number; ppid: number; /** its command line, without quotes */ line: string }
+/** Every program of this computer that can be seen. */
+export async function programs(): Promise<Program[]> {
+  if (process.platform === "linux") return (require("node:fs").readdirSync("/proc") as string[]).filter((n) => /^\d+$/.test(n)).flatMap((n) => {
+    try { const s = readFileSync(`/proc/${n}/stat`, "utf8"); return [{ pid: Number(n), ppid: Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]), line: readFileSync(`/proc/${n}/cmdline`, "utf8").replace(/\0/g, " ") }]; } catch { return []; } // ended meanwhile
+  });
+  const q = WIN ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"] : ["ps", "-axo", "pid=,ppid=,command="];
+  const p = Bun.spawn(q, { stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true } as any), out = await new Response(p.stdout as any).text();
+  return out.split(/\r?\n/).map((l) => l.trim().match(/^(\d+)\s+(\d+)\s(.*)$/)).filter((m) => !!m).map((m) => ({ pid: Number(m![1]), ppid: Number(m![2]), line: m![3].replace(/"/g, "") }));
+}
+/** Ends every program whose command line `is` one meant, with all it started; looks again until there is none. For what
+ *  descent does not reach: a Flatpak browser's pages are children of Flatpak's own service, and one that does not end
+ *  keeps the browser's sandbox with it. So `is` must ask for something only the program meant has: a folder made for it. */
+export async function endPrograms(is: (line: string) => boolean): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    const found = (await programs()).filter((p) => p.pid !== process.pid && is(p.line)); if (!found.length) return;
+    const all = [...new Set(found.flatMap((p) => [p.pid, ...descendants(p.pid)]))].map((pid) => ({ pid, mark: bornMark(pid) }));
+    for (const p of all) if (WIN) await killTreeAsync(p.pid); else if (sameProcess(p.pid, p.mark)) try { process.kill(p.pid, "SIGKILL"); } catch {}
+    await Bun.sleep(100);
+  }
+}
+/** Is this a browser, or one of its parts, whose profile is the folder `dir` or lies in it? */
+export function browserIn(line: string, dir: string): boolean {
+  const same = (x: string) => (WIN ? x.toLowerCase().replace(/\//g, "\\") : x), l = `${same(line).trimEnd()} `, at = same(`--user-data-dir=${dir}`);
+  return l.includes(`${at} `) || l.includes(at + (WIN ? "\\" : "/"));
+}
+/** Linux: ends every part of a browser whose profile is `dir` or lies in it. Windows: `endTogether` does it. */
+export const endBrowsers = async (dir: string): Promise<void> => { if (process.platform === "linux") await endPrograms((line) => browserIn(line, dir)); };
+
 /** A program and its step for the log ("git fetch", "bun doctor.ts"), never a path or another argument. */
 export function programName(argv: string[]): string {
   const base = (p: string) => p.split(/[\\/]/).pop()!, name = base(argv[0] ?? "").replace(/\.exe$/i, "");

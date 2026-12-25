@@ -10,7 +10,7 @@
 set -u
 SRC="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 KEEP=0
-for a in "$@"; do case "$a" in --keep) KEEP=1;; esac; done
+for a in "$@"; do case "$a" in --keep) KEEP=1;; -h|--help) sed -n '2,/^set -u/{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 0;; esac; done
 T="$(mktemp -d "${TMPDIR:-/tmp}/apad stick XXXXXX")"
 C="$T/my stick/APAD copy"; H="$T/other home"
 mkdir -p "$C" "$H/Projects/demo"

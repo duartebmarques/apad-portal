@@ -4,6 +4,7 @@
 // session-start line (`apad __session`); hooks that fail. The counter and the hook's state go to a temp folder.
 // `--time [N]` only measures: the middle time of N (20) calls of both hooks beside a program that does nothing.
 // One line per check; selftest phase `guards` reads them.
+import "./help";
 import { checker } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

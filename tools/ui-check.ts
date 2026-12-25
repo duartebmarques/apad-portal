@@ -4,6 +4,7 @@
 // Covers: QA-01 (query replies once per query: reload replays, two tabs), QA-02 (server restart →
 // tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
+import "./help";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
