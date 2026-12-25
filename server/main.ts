@@ -1232,6 +1232,8 @@ async function api(req: Request, url: URL): Promise<Response> {
       // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that
       // takes longer than 15 s goes on while the session starts)
       if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]);
+      // D139 (e): two pages that answer the same task at once get one session (nothing is awaited between this look and the start)
+      const there = mode === "new" && opts.workTask ? [...sessions.sessions.values()].find((x) => x.running && x.meta.workTask === opts.workTask && samePath(x.meta.path, path)) : null; if (there) return json({ session: there.info(), created: false });
       const s = sessions.create(opts);
       return json({ session: s.info() }, 201);
     } catch (e) {

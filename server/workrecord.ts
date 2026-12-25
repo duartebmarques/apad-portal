@@ -2,7 +2,7 @@
 // read and put into words for the Work page. The record is a file in somebody's project: a line that is not what the writer
 // writes is skipped and counted, a kind of step that is not known here is counted too, and nothing is taken for passed or
 // running that the record and the living processes do not show. Texts stay as the file has them: server/work.ts hides them.
-import { stillRuns } from "./os";
+import { pidSpace, stillRuns } from "./os";
 
 export type Station = "outcome" | "design" | "mockup" | "backend" | "frontend" | "docs" | "checks" | "review" | "use" | "looks" | "words" | "systems" | "release";
 export type Result = "pass" | "fail" | "stopped";
@@ -14,8 +14,10 @@ export interface Run { run: string; step: number | null; station: Station; role:
 export interface Rec { title: string; runs: Run[]; old: Run[]; heads: { head: string; at: number }[]; due: Station[] | null; bad: number; strange: number; cut: boolean; next: number }
 /** A Claude Code session that lives, and when its process began. */
 export interface Alive { sid: string; startedAt: number | null }
-/** The file of a run that has not ended: its time is the last sign. */
-export interface Live { at: number; agent: boolean; pid: number | null; born: string }
+/** The file of a run that has not ended: its time is the last sign. `space`: the process namespace `pid` counts in, null = not
+ *  noted; `left`: the run has ended so, and its end could not be written into the record yet. */
+export interface Live { at: number; agent: boolean; pid: number | null; born: string; space?: string | null; left?: Left | null }
+export interface Left { at: number; result: Result | null; why: string }
 
 export const RECORD_MAX = 528 * 1024; // the writer shortens a file once it is over 512 KB: one line more can be there for a moment
 export const RUNS_MAX = 500, OPEN_MAX = 50; // of one task: runs that a look goes through, and how many of these without an end
@@ -32,6 +34,13 @@ export function breath(most = 3): () => Promise<void> | void {
 }
 const time = (v: unknown): number | null => { if (typeof v !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)) return null; const t = Date.parse(v); return t >= BEGIN && new Date(t).toISOString().slice(0, 19) === v.slice(0, 19) ? t : null; };
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+const resultOf = (v: unknown): Result | null => (v === "pass" || v === "fail" || v === "stopped" ? v : null);
+/** What a live file holds beside its time; what is not as the writer writes it counts as not there. */
+export function parseLive(j: any): Omit<Live, "at"> {
+  const l = j?.left, at = typeof l?.at === "number" ? Math.floor(l.at * 1000) : 0;
+  return { agent: typeof j?.agent === "string", pid: Number.isInteger(j?.pid) && j.pid > 0 && j.pid < 2 ** 31 ? j.pid : null, born: text(j?.born), space: typeof j?.space === "string" ? j.space : null,
+    left: at >= BEGIN && at < 2 ** 33 * 1000 ? { at, result: resultOf(l.result), why: text(l.why) } : null };
+}
 
 interface Place { head: string; at: number; built: boolean }
 /** A record file of the task `name`, taken apart; null = it is no record at all. */
@@ -62,7 +71,7 @@ export async function parseRecord(file: string, name: string, now: number, pause
       if (!run) continue;
       if (e.e === "start") run.start ??= t;
       else if (e.e === "gap") run.silent += to! - from!;
-      else { run.end = t; run.result = e.result === "pass" || e.result === "fail" || e.result === "stopped" ? e.result : null; run.why = text(e.why); if (before && FIXES.has(run.station)) before.built = true; } // a hand-back notes where the work is, right before its end
+      else { run.end = t; run.result = resultOf(e.result); run.why = text(e.why); if (before && FIXES.has(run.station)) before.built = true; } // a hand-back notes where the work is, right before its end
       run.sign = Math.max(run.sign, t);
     } else bad();
   }
@@ -73,14 +82,19 @@ export async function parseRecord(file: string, name: string, now: number, pause
 
 /** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
 export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean; /** it runs: its last sign */ sign: number | null }
+const ends = new WeakMap<Left, { of: Run; run: Run }>();
+/** A run with the end that only its live file knows; the same object each time, because its reason is looked through once. */
+function endedAs(r: Run, l: Left): Run { let k = ends.get(l); if (k?.of !== r) ends.set(l, k = { of: r, run: { ...r, end: l.at, sign: Math.max(r.sign, l.at), result: l.result, why: l.why } }); return k!.run; }
 /** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. */
 export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number): Visit[] {
   let last: Visit | null = null; const asked = new Set(runs.filter((r) => r.end === null).slice(-OPEN_MAX)); // of older ones without an end nothing is known
-  return runs.map((r) => {
+  const here = pidSpace();
+  return runs.map((noted) => {
+    const l = asked.has(noted) ? live(noted.run) : null, r = l?.left && l.left.at <= now + SKEW ? endedAs(noted, l.left) : noted;
     let result: Visit["result"] = r.result, ended = r.end, sign: number | null = r.end;
     if (r.end === null) {
-      const l = asked.has(r) ? live(r.run) : null, heard = l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = l ? alive_.filter((a) => a.sid === r.sid) : [];
-      const lives = !asked.has(r) ? null : !l ? false : r.script ? (!l.pid ? null : !stillRuns(l.pid, l.born || undefined) ? false : l.born ? true : null) : // without its mark the number can be any program's
+      const heard = l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = l ? alive_.filter((a) => a.sid === r.sid) : [];
+      const lives = !asked.has(noted) ? null : !l ? false : r.script ? (!l.pid || (typeof l.space === "string" && l.space !== here) ? null : !stillRuns(l.pid, l.born || undefined) ? false : l.born ? true : null) : // without its mark the number can be any program's
         of.some((a) => a.startedAt !== null && a.startedAt <= at + 1000) || (r.sid && (sure || of.length) ? false : null);
       const never = !!l && !r.script && !l.agent && now - at > FIRST_CALL; // its call may have been refused after the line was written
       result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
@@ -92,8 +106,8 @@ export function look(runs: Run[], live: (run: string) => Live | null, alive_: Al
 }
 const round = (ms: number) => Math.round(ms / MIN * 10) / 10;
 
-/** Where the task is: what runs (the last begun), else its last visit. */
-export const current = (l: Visit[]): Visit | null => l.findLast((v) => v.result === "running") ?? l.at(-1) ?? null;
+/** Where the task is: what runs (the last begun, one that gives signs before a silent one), else its last visit. */
+export const current = (l: Visit[]): Visit | null => l.findLast((v) => v.result === "running" && !v.quiet) ?? l.findLast((v) => v.result === "running") ?? l.at(-1) ?? null;
 /** `tries`: 1 more than the times a question's no brought it back to someone who fixes; `fixing`: the visits of which the last such way is not over, each with the visits that said no. */
 export function returns(l: Visit[]): { tries: number; fixing: Map<Visit, Visit[]> } {
   const open = new Map<Station, Visit>(), fixing = new Map<Visit, Visit[]>(); let tries = 1, back: Visit[] | null = null;
