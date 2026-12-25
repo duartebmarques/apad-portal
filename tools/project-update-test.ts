@@ -10,7 +10,7 @@ import { until as waitFor } from "./wait";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { lockFile, ProjectUpdates, stats, type Entry } from "../server/projectupdate";
+import { hookAdded, lockFile, ProjectUpdates, stats, type Entry } from "../server/projectupdate";
 import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
 import { bornMark, pythonArgv, quietNetSelf } from "../server/os";
@@ -375,6 +375,25 @@ try {
       const st = g(d, "status", "--porcelain").out, w = await mk().refresh(proj(d), { auto: true }); aged(d);
       const e = await mk().refresh(proj(d), { auto: true });
       check("killed with only some files written: first waiting, said as APAD's own stopped update and not as the user's change; then put back and made whole, in one commit", st !== "" && w.state === "waiting" && w.cause === "stopped" && !w.unsaved.length && /was stopped part-way/.test(w.sentence ?? "") && ended(d, e, h), { st, w, e, now: g(d, "status", "--porcelain").out }); }
+    { // the routing hook was on before the end of a helper was recorded: its entry comes with the next update
+      const gate = (d: string) => [...py!, join(PB, "bin", "route-gate"), "--install", d], S = (d: string) => join(d, ".claude", "settings.local.json");
+      const own = { matcher: "*", hooks: [{ type: "command", command: "echo mine" }] };
+      /** up to date but for that entry; `own` stands in both lists */
+      const before = async () => { const d = fixture(AGES[0]); await mk().refresh(proj(d), { auto: true }); if (!existsSync(S(d))) Bun.spawnSync(gate(d)); const c = JSON.parse(txt(S(d))); c.hooks.PreToolUse.unshift(own); c.hooks.SubagentStop = [own]; writeFileSync(S(d), JSON.stringify(c)); return { d, c, b: read(S(d))! }; };
+      const one = await before(), want = JSON.parse(JSON.stringify(one.c)); want.hooks.SubagentStop.push(want.hooks.PreToolUse[1]);
+      const seen = await mk().refresh(proj(one.d), { auto: false }), why = (await mk().view(proj(one.d))).groups.change.map((i) => i.reason), e = await mk().refresh(proj(one.d), { auto: true }), ok = JSON.stringify(JSON.parse(txt(S(one.d)))) === JSON.stringify(want), u = await mk().undo(proj(one.d));
+      check("a project whose hook is on already gets the entry for the end of a helper with its next update, own entries stay, and Undo gives the bytes of before", seen.state === "can-update" && why.length === 1 && !/bin\//.test(why[0]) && e.state === "up-to-date" && ok && "ok" in u && !u.left.length && read(S(one.d))!.equals(one.b), { seen, why, e, u, t: txt(S(one.d)) });
+      const cut = await before(); kill(cut.d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "1" }); const wrote = !read(S(cut.d))!.equals(cut.b); aged(cut.d);
+      const f = await mk().refresh(proj(cut.d), { auto: true }), uf = await mk().undo(proj(cut.d));
+      check("... killed right after that entry was written, before its record: known as the update's own, finished, and Undo gives the bytes of before", wrote && f.state === "up-to-date" && !mk().record(cut.d).pending && "ok" in uf && !uf.left.length && read(S(cut.d))!.equals(cut.b), { wrote, f, uf, t: txt(S(cut.d)) });
+      const G = (command = '"python3" "/pb/bin/route-gate"', matcher = "*") => ({ matcher, hooks: [{ type: "command", command }] }), J = (pre: object[] | null, end: object[] | null, more = {}) => Buffer.from(JSON.stringify({ ...more, hooks: { ...(pre && { PreToolUse: pre }), ...(end && { SubagentStop: end }) } })), other = G('"python3" "/other/route-gate"');
+      const cases: [string, boolean, Buffer | null, Buffer | null][] = [
+        ["both added to no file", true, J([G()], [G()]), null], ["both added after own entries", true, J([own, G()], [own, G()], { a: 1 }), J([own], [own], { a: 1 })], ["the first alone (an older playbook)", true, J([G()], null), null], ["the second alone, the first was there", true, J([G()], [G()]), J([G()], null)],
+        ["nothing added, only written anew", false, Buffer.from(JSON.stringify(JSON.parse(J([G()], [G()]).toString()), null, 1)), J([G()], [G()])], ["an own entry added last", false, J([G()], [G(), own]), J([G()], null)], ["an own entry added before it", false, J([G()], [own, G()]), J([G()], null)], ["an own first entry beside it", false, J([own, G()], [G()]), J([G()], null)],
+        ["only the second, the first was not there", false, J(null, [G()]), null], ["a second one of another command", false, J([G()], [other]), J([G()], null)], ["an own hook in the same entry", false, J([G()], [{ matcher: "*", hooks: [...G().hooks, ...own.hooks] }]), J([G()], null)], ["for some helpers only", false, J([G()], [G(undefined, "Explore")]), J([G()], null)],
+        ["a second gate where one was", false, J([G()], [G(), G()]), J([G()], [G()])], ["another setting changed too", false, J([G()], [G()], { a: 2 }), J([G()], null, { a: 1 })], ["no file any more", false, null, J([G()], null)]];
+      const wrong = cases.filter(([, is, now, was]) => hookAdded(now, was) !== is).map(([name]) => name);
+      check(`only the entries the tool adds are taken for the update's own (${cases.length} forms)`, !wrong.length, wrong); }
     { // the killed server's and tool's numbers now belong to another program (Windows hands them out again at once)
       const recs = join(base, "state", "project-updates.json"), d = mk2(), h = head(d);
       kill(d, "update", { APAD_TEST_RULES_CUT: "written", UPDATE_PROJECT_TEST_EXIT_AFTER: "2" }); aged(d);
