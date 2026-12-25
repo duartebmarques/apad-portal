@@ -634,9 +634,10 @@
   const HUB = ["backup", "notes", "pages"], hubOn = () => (info.safety ? HUB.filter(safeOn) : []);
   /** What pressing the button does */
   const keepIn = (parts, login) => { const l = parts.filter((p) => p !== "gate"); return !l.length ? `Switch APAD to ${login}` : `Keep ${l.length > 1 || l[0] === "backup" ? "copies" : l[0] === "notes" ? "private notes" : "published pages"} in ${login}`; };
-  /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too */
-  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: "private copies of projects that have none yet", notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
-  const leftIn = (was) => `What ${was ? `is in ${esc(was)}` : "was sent before"} is then no longer updated.`;
+  /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too. `was` "" = the first
+   *  account is not known (copies in several): those the chosen one has already go on as well, and only what is in another one stands still */
+  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
+  const leftIn = (was) => `What is in ${was ? esc(was) : "another account"} is then no longer updated.`;
   /** The choice as it is now, or null. `only`: the parts a page is about; a sign-in that waits is chosen for all of them */
   function accountChoice(only = HUB) {
     const w = info.githubWaits, s = info.safety;
@@ -665,7 +666,8 @@
   /** what the page says of a saved token and the sign-in beside it; null = nothing */
   function githubNote() {
     const n = info.githubNote; if (!n) return null;
-    const seen = async () => { try { await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "seen" }) }); } catch {} info.githubNote = null; setInfo(info); }, use = (label) => ({ label, run: () => useSignIn() });
+    // the answer names the question it is for; where another one waits by now, that one is not answered by it and is shown
+    const seen = async () => { let now; try { now = (await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "seen", kind: n.kind, was: n.was, account: n.now }) })).info; } catch {} if (!now && info.githubNote === n) info.githubNote = null; setInfo(now || info); }, use = (label) => ({ label, run: () => useSignIn() });
     if (n.kind === "over") return [`GitHub no longer accepts the saved token, so APAD now uses your sign-in to GitHub (${esc(n.now)}).`, [use("Remove it"), { label: "OK", quiet: true, run: seen }]];
     if (n.kind === "unsure") return [`The sign-in to GitHub changed, and APAD could not ask GitHub whose it is. Until it knows, nothing is sent; it tries again by itself.`, [{ label: "OK", quiet: true, run: seen }]];
     if (n.kind === "ask" || n.kind === "switch") return choiceNote({ label: "Not now", quiet: true, run: seen });
@@ -814,8 +816,8 @@
   /** the question on the start page: topnote's arguments */
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
-    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
-      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
+    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
+      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
