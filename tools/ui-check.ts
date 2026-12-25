@@ -368,10 +368,13 @@ try {
       await Bun.sleep(150);
     };
     const vy = () => p1.ev(`window.apad.term.buffer.active.viewportY`);
-    // a finger that rests 550 ms opens the text view (D92), and on a loaded computer the slow taps and drags here can take that long: the view
-    // then covers the terminal for every later touch. So the hold's clock never starts in this part (a timer set while a touchstart is handled); the hold has its own check below
-    await p1.ev(`(()=>{const real=window.setTimeout,c=window.__holdOff=new AbortController(),o={signal:c.signal,passive:true};
-      window.addEventListener('touchstart',()=>{window.setTimeout=()=>0},{...o,capture:true});window.addEventListener('touchstart',()=>{window.setTimeout=real},o);return 0})()`);
+    // a finger that rests opens the text view (D92), and on a loaded computer the slow taps and drags here can take that long: the view then covers
+    // the terminal for every later touch. So in this part the hold's timer (one set while a touchstart is handled) never runs: its delay and the
+    // event that cancels it are recorded and checked, with no clock. The hold on the real timer has its own check below
+    await p1.ev(`(()=>{const set=window.setTimeout,clear=window.clearTimeout,c=window.__holdOff=new AbortController(),o={signal:c.signal,passive:true},holds=window.__holds=[];
+      window.addEventListener('touchstart',()=>{window.setTimeout=(f,ms)=>-holds.push({ms:ms||0,cancel:null})},{...o,capture:true});window.addEventListener('touchstart',()=>{window.setTimeout=set},o);
+      window.clearTimeout=(id)=>{if(!(id<0))return clear(id);const h=holds[-id-1];if(h&&!h.cancel)h.cancel=window.event?window.event.type:'no event'};
+      c.signal.addEventListener('abort',()=>{window.setTimeout=set;window.clearTimeout=clear});return 0})()`);
     // what of the finger reaches the page, and what lies under it, for the detail of a failure
     await p1.ev(`(()=>{window.__touch=[];for(const k of ['touchstart','touchmove','touchend','touchcancel'])document.addEventListener(k,e=>{const t=e.changedTouches[0];window.__touch.push([k.slice(5),t&&Math.round(t.clientX),t&&Math.round(t.clientY),e.cancelable,e.target.className||e.target.id].join(' '));window.__touch=window.__touch.slice(-24)},{capture:true,passive:true});return 0})()`);
     const touches = async () => JSON.stringify(await p1.ev(`({t:window.__touch,mouse:window.apad.term.modes.mouseTrackingMode,buf:window.apad.term.buffer.active.type,scale:visualViewport.scale,coarse:matchMedia('(pointer: coarse)').matches,textView:!!document.getElementById('selview')&&!document.getElementById('selview').hidden,under:((e)=>{const p=[];for(;e&&e!==document.body;e=e.parentElement)p.push(e.tagName.toLowerCase()+(e.id?'#'+e.id:e.classList[0]?'.'+e.classList[0]:''));return p.join(' < ')})(document.elementFromPoint(${box}))})`));
@@ -384,6 +387,10 @@ try {
     await drag(-80);
     const down = await vy();
     check("touch: a finger drag scrolls the screen history (down = older, up = newer; a tap does not)", bottom > 0 && afterTap === bottom && up < bottom - 3 && down > up && down < bottom, `${bottom} ${afterTap} ${up} ${down} ${box} ${await touches()}`);
+    const holds = await p1.ev(`window.__holds`) as { ms: number; cancel: string | null }[]; // of the tap and the two drags
+    check("touch: each touch on the terminal starts one press-and-hold of 400 to 800 ms", holds.length === 3 && holds.every((h) => h.ms >= 400 && h.ms <= 800), JSON.stringify(holds));
+    check("touch: a drag ends the press-and-hold at its move", holds[1]?.cancel === "touchmove" && holds[2]?.cancel === "touchmove", JSON.stringify(holds));
+    check("touch: a tap ends the press-and-hold when the finger lifts", holds[0]?.cancel === "touchend", JSON.stringify(holds));
     // a program that takes the mouse gets the drag as wheel reports, as from a real wheel
     await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000h\\x1b[?1006h',()=>{window.apad.term.scrollToBottom();r(1)}))`);
     const m2 = recText().length;
