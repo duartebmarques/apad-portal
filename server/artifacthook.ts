@@ -4,7 +4,7 @@
 // through files — <usage dir>/<id>.artifacts/<time>-<pid>.req.json (0600, written atomically) — waits for the server's
 // <same>.ans.json (at most 20 s), and gives its text to Claude as `additionalContext`. No answer in time: the server's
 // interim <same>.ack.json, else a line that the copy is still being made. A call that is not a successful publish (an
-// error answer, a shape it cannot read) writes nothing. It never fails the tool call: exit 0 in every case. No token,
+// error answer, a shape it cannot read) writes nothing; one it could not hand over is said and recorded. It never fails the tool call: exit 0 in every case. No token,
 // port or portal key is known here.
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -15,11 +15,15 @@ import { hookFault, hookTestFault } from "./hookfault";
 
 const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000);
 const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Artifacts), with its link to your private GitHub repository.";
+const LOST = "APAD made no copy of this artifact: it could not write to its folder on this computer (is the disk full?). Publish it again, and a copy is made.";
 const say = (text: string): never => {
   if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));
   process.exit(0);
 };
 const textOf = (f: string): string | null => { try { const j = JSON.parse(readFileSync(f, "utf8")); return typeof j?.text === "string" ? j.text : null; } catch { return null; } };
+
+/** An answer that was read counts, also when Windows does not let go of its file: the server sweeps it later. */
+const drop = (base: string) => { for (const x of ["ans", "ack"]) try { rmSync(`${base}.${x}.json`, { force: true }); } catch {} };
 
 // the same folder as the status-line wrapper and the done hook
 const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
@@ -32,16 +36,15 @@ try {
   let h: unknown = null; try { h = JSON.parse(raw); } catch {}
   if (!readHook(h)) say("");
   const dir = join(usageDir, `${id}.artifacts`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const base = join(dir, `${Date.now()}-${process.pid}`);
-  try { writeAtomic(`${base}.req.json`, raw); } catch { say(""); }
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeAtomic(`${base}.req.json`, raw); } catch (e) { hookFault(usageDir, id, e); say(LOST); }
   const end = Date.now() + WAIT_MS;
   while (Date.now() < end) {
     const t = textOf(`${base}.ans.json`);
-    if (t !== null) { rmSync(`${base}.ans.json`, { force: true }); rmSync(`${base}.ack.json`, { force: true }); say(t); }
+    if (t !== null) { drop(base); say(t); }
     await Bun.sleep(200);
   }
   const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
-  rmSync(`${base}.ack.json`, { force: true });
+  drop(base);
   say(ack || STILL);
 } catch (e) { hookFault(usageDir, id, e); say(""); } // D123 G3: recorded, and the tool call never fails

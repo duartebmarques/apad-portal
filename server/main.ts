@@ -13,6 +13,7 @@ import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
+import { addNote } from "./penpotnote";
 import { hider, savedForms, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
@@ -429,7 +430,7 @@ setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && 
 // D138: only after the yes (`artifact_copies`). Never answered, on a computer that sent copies before there was a switch: that goes on
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
 const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= artifacts.sentBefore())); let pagesBefore: boolean | null = null; // safe mode does not know the answers
-const artifacts = new Artifacts({ on: pagesOn, safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
+const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
 const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,

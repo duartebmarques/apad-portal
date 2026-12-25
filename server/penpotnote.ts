@@ -1,4 +1,5 @@
-// D135: what a session is told about its project's mockups in Penpot, as data. The server (server/penpot.ts) writes one small
+// D135: what a session is told about its project's mockups in Penpot, as data, and D120 of a published page that got no copy.
+// The server (server/penpot.ts, server/artifacts.ts through main.ts) writes one small
 // file for the session, <state>/penpot/notes/<session id>.json; the hook that runs with each prompt and tool call
 // (server/cutoffhook.ts) takes it and gives its text to Claude, once. Kept free of APAD's bigger modules: a hook starts often.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
