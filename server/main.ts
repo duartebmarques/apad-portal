@@ -230,7 +230,7 @@ const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSi
 const copyAccount = new CopyAccount({ state: STATE, sign: () => ghSign(), unused: () => !!account.waits(), on: () => !!(SAFE ? fileCfg : cfg).projectBackup, copies: () => copyOwners(projects.names().map((p) => p.path)), pages: () => artifacts.sentTo(),
   told: () => broadcast({ type: "config", info: configInfo() }), free: () => { backupSoon(); void artifacts.retry(); } });
 guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
-const unusedSignIn = () => { const w = account.waits(); return !w ? "" : w.now ? `You are signed in to GitHub as ${w.now}, but APAD worked with ${w.was || "another account"}.` : "APAD could not ask GitHub whose the sign-in is, and tries again by itself."; };
+const unusedSignIn = () => account.says() ?? "";
 /** The saved GitHub token as it is to be used; "" = the plain sign-in counts. */
 function githubToken(): string { return account.token(); }
 heard.refused = (a) => { if (a.from === "settings") void account.look(a.token); };
@@ -563,7 +563,7 @@ function tellUpdateResult() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), copiesNote: copyAccount.note(), copiesWait: copyAccount.waits(), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), githubSays: account.says(), copiesNote: copyAccount.note(), copiesWait: copyAccount.waits(), copiesSay: copyAccount.says(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -1388,7 +1388,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     // write-only: only set / not set and the last 4 characters
     const c = loadConfig(CONFIG_PATH), kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
     const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : k === "penpot_token" ? c.penpotToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
-    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; }).concat([["github_from", (ghSign()?.from ?? null) as any], ["github_waits", account.waits() as any], ["copies_wait", copyAccount.waits() as any], ["penpot_refused", penpot.refused() as any]])));
+    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; }).concat([["github_from", (ghSign()?.from ?? null) as any], ["github_waits", account.waits() as any], ["github_says", account.says() as any], ["copies_wait", copyAccount.waits() as any], ["copies_say", copyAccount.says() as any], ["penpot_refused", penpot.refused() as any]])));
   }
   if (p === "/api/secrets" && req.method === "POST") {
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409); // D60
@@ -1419,7 +1419,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (b?.do === "copies-seen") { copyAccount.answered(); return json({ ok: true }); }
     if (b?.do === "copies") { // the yes that the copies go to the account in use from now on
       await account.ready(); const w = await copyAccount.use(typeof b.account === "string" ? b.account : "");
-      return w.none ? json({ error: "Sign in to GitHub first.", none: true }, 409) : w.error ? json({ error: w.error }, 502) : w.ask ? json({ error: w.ask, confirm: w.ask, account: w.now }, 409) : json({ ok: true });
+      return w.none ? json({ error: "Sign in to GitHub first.", none: true }, 409) : w.error ? json({ error: w.error }, 502) : w.ask ? json({ error: w.ask, confirm: w.ask, account: w.now, what: w.what }, 409) : json({ ok: true });
     }
     if (b?.do !== "use") return json({ error: "do must be use, seen, copies or copies-seen" }, 400);
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);

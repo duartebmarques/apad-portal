@@ -576,7 +576,7 @@ const treeLink = (r: { owner: string; name: string }, folder: string) => `https:
 const publicText = () => `Your ${NOTES_REPO} repository on GitHub is public, so APAD sent nothing. Make it private again on GitHub (the repository's Settings page).`;
 const CHANGED: Sent = { sent: false, why: "No copy was sent to GitHub yet: the sign-in to GitHub has just changed. The copy is kept on this computer and sent with the next one." };
 /** The guard said no: why, for the session. */
-const refusedText = (m: Extract<May, { why: string }>): Sent => m.changed ? CHANGED : { sent: false, why: m.held ? `No copy was sent to GitHub: ${m.why} The copy is kept on this computer; the choice is on APAD's page (${PLACE}).` : signInText(m.why, m.status) };
+const refusedText = (m: Extract<May, { why: string }>): Sent => m.changed ? CHANGED : { sent: false, why: m.held ? `No copy was sent to GitHub. ${m.why} The copy is kept on this computer; the choice is on APAD's page (${PLACE}).` : signInText(m.why, m.status) };
 function signInText(why: string, status?: number): string {
   if (status === 401) return `No copy was sent to GitHub: GitHub did not accept APAD's GitHub sign-in. Check the GitHub token in the APAD portal (${PLACE}), or choose Use the sign-in instead there; copies kept on this computer are sent with the next one.`;
   if (status === 403) return `No copy was sent to GitHub: GitHub refused APAD's GitHub sign-in. The GitHub token in the APAD portal (${PLACE}) needs "Administration: write" once to create the private repository, and "Contents: write" on it; copies kept on this computer are sent with the next one.`;

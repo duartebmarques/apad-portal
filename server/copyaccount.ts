@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic";
+import { copiesSay, notThatOne } from "./ghaccount";
 import { whoami } from "./github";
 import type { Auth } from "./release";
 
@@ -62,7 +63,7 @@ export class CopyAccount {
     const me = await whoami(a); if (!this.counts(a)) { this.waiting = true; return changed; }
     if (!me.ok) return { why: me.why, status: me.status };
     const w = this.judge(a.token, me.login, p); if (!w) return { login: me.login };
-    return { held: true, why: `APAD works with the GitHub account ${me.login} now, but ${this.at[p] ? `the ${WHAT[p]} go to ${this.at[p]}` : `for which account you wanted ${WHAT[p]} is not known`}. Until you choose, none is sent.` };
+    return { held: true, why: copiesSay({ was: this.at[p] ?? "", now: me.login, what: WHAT[p] }) };
   }
   /** Another sign-in may count now: whose is it, and does something wait for a yes? GitHub is asked only where there is something to hold. */
   async look(): Promise<void> {
@@ -77,6 +78,8 @@ export class CopyAccount {
   }
   /** What waits for the user's yes, with the sign-in as it is now, also after a "Not now". */
   waits(): CopyWait | null { const h = this.held; return h && this.o.sign()?.token === h.token ? { was: h.was, now: h.now, what: h.what } : null; }
+  /** The same in words. */
+  says(): string | null { const w = this.waits(); return w && copiesSay(w); }
   /** The same for the page's note, until it was answered. */
   note(): CopyWait | null { const w = this.waits(); return w && !this.seen.includes(w.now.toLowerCase()) ? w : null; }
   answered() { const w = this.waits(); if (w) this.keep(this.at, [w.now.toLowerCase()]); }
@@ -88,11 +91,11 @@ export class CopyAccount {
     this.held = null; this.waiting = false; this.o.told(); this.o.free();
   }
   /** The page's yes to the sign-in in use. The account it names must be that one; else what to ask. */
-  async use(yes = ""): Promise<{ done?: true; ask?: string; now?: string; none?: boolean; error?: string }> {
+  async use(yes = ""): Promise<{ done?: true; ask?: string; now?: string; what?: string; none?: boolean; error?: string }> {
     const a = this.o.sign(); if (!a) return { none: true };
     const me = await whoami(a); if (!me.ok) return { error: me.why };
-    const w = this.counts(a) ? this.judge(a.token, me.login) : null; if (!w) return { done: true, now: me.login };
+    const w = this.counts(a) ? this.judge(a.token, me.login) : null; if (!w) return yes && !same(yes, me.login) ? { error: notThatOne(yes, me.login) } : { done: true, now: me.login };
     if (same(yes, me.login)) { this.yesTo(me.login); return { done: true, now: me.login }; }
-    return { now: me.login, ask: `APAD works with the GitHub account ${me.login} now. ${w.was ? `Until now the ${w.what} went to ${w.was}, another account.` : `For which account you wanted ${w.what}, APAD cannot tell.`} Use ${me.login} from now on? New private copies and copies of published pages then go to ${me.login}; what ${w.was || "another account"} has stays there and is no longer kept current.` };
+    return { now: me.login, what: w.what, ask: copiesSay(w) };
   }
 }

@@ -22,6 +22,26 @@ interface Kept { /** the account */ login?: string; /** the CLI's token that was
 export interface AccountNote { kind: "over" | "ask" | "choice" | "switch" | "unsure"; was: string; now: string }
 const id = (t: string) => createHash("sha256").update(t).digest("hex").slice(0, 24), same = (a = "", b = "") => !!a && a.toLowerCase() === b.toLowerCase();
 const CHANGE = /^(switch|ask|unsure):/, seenAs = (n: AccountNote & { cli: string }) => `${n.kind}:${n.now || n.cli}`;
+const PAUSED = "has paused everything it does with your GitHub account, such as private copies and private notes", PAGES = "all copies of published pages kept on this computer, the earlier ones too";
+const signedIn = (now: string) => `You are signed in to GitHub as ${now} now.`, stays = (first: string) => `What is in ${first || "another account"} stays there but is no longer updated.${first ? ` To go on with ${first}, sign in as ${first} again.` : ""}`;
+/** The words on the page while the sign-in waits for a yes, the same in every place; the yes itself is the button "Switch APAD to <now>".
+ *  `token`: the question where a saved token is still in use. Private notes keep the account they were turned on for, so none are promised. */
+export function accountSays(kind: "switch" | "ask" | "unsure" | "token", was: string, now: string): string {
+  if (kind === "unsure") return `The sign-in to GitHub has changed, and APAD could not find out whose it is now. Until now it worked with ${was || "another account"}, so it ${PAUSED}. It tries again by itself.`;
+  const why = kind === "switch" ? `APAD worked with ${was}, so it ${PAUSED}.`
+    : kind === "ask" ? `GitHub no longer accepts the saved token${was ? ` of ${was}` : ", and APAD cannot tell whose it was"}, so APAD ${PAUSED}.`
+    : was ? `The saved token is ${was}'s, another account.` : "Whose the saved token is, APAD cannot tell.";
+  return `${signedIn(now)} ${why} If you switch to ${now}, ${kind === "switch" ? "" : "APAD removes that token; "}new project copies go to ${now}, and so do ${PAGES}. ${stays(was)}`;
+}
+/** The same while only copies wait (server/copyaccount.ts): of the projects, of the published pages, or of both. A yes sends the
+ *  whole branch of the pages (server/artifacts.ts), and only those projects that have no copy in another account. */
+export function copiesSay(w: { was: string; now: string; what: string }): string {
+  const pages = /published pages/.test(w.what), projects = /projects/.test(w.what);
+  return `${signedIn(w.now)} ${w.was ? `The ${w.what} go to ${w.was}, so APAD has paused them.` : `APAD cannot tell which account the ${w.what} are for, so it has paused them.`} `
+    + (!pages ? `If you send new copies to ${w.now}, w${stays(w.was).slice(1)}` : `If you send ${projects ? `copies to ${w.now}, new project copies go there, and so do ${PAGES}` : `them to ${w.now}, all copies of published pages kept on this computer go there, the earlier ones too`}. ${stays(w.was)}`);
+}
+/** The yes named an account that is not signed in any more, and with the one that is there is nothing to ask. */
+export const notThatOne = (yes: string, now: string) => `You are signed in to GitHub as ${now} now, not as ${yes}, so nothing was changed.`;
 const read = (state: string): Kept => { try { const k = JSON.parse(readFileSync(join(state, "github-account.json"), "utf8")); return k && typeof k === "object" ? k : {}; } catch { return {}; } };
 /** The saved token as it is to be used: "" where there is none, or the sign-in took its place. */
 export const usable = (state: string, saved: string) => { const s = read(state).saved; return saved && !(s?.over && s.id === id(saved)) ? saved : ""; };
@@ -65,6 +85,8 @@ export class GitHubAccount {
   async ready() { const c = this.token() ? null : this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c); }
   /** The sign-in that waits for the user's yes, also after a "Not now"; null = none. */
   waits(): { was: string; now: string } | null { const n = this.current(); return n && ["ask", "switch", "unsure"].includes(n.kind) ? { was: n.was, now: n.now } : null; }
+  /** the same in words; null = none */
+  says(): string | null { const n = this.waits() && this.current(); return n ? accountSays(n.kind as "ask" | "switch" | "unsure", n.was, n.now) : null; }
   /** what is so for the sign-in as it is now */
   private current() { const n = this.shown, c = n && n.kind !== "over" ? this.o.cli() : null; return !n || (n.kind !== "over" && (!c || id(c.token) !== n.cli)) || (["over", "ask", "choice"].includes(n.kind) && !this.o.saved()) ? null : n; }
   /** the note for the page, until it was answered */
@@ -99,8 +121,8 @@ export class GitHubAccount {
     const now = await whoami(cli); if (!now.ok) return { error: now.why };
     const k = read(this.o.state); let was = t ? this.mine(t)?.login ?? "" : k.login ?? this.o.before?.().find((x) => !same(x, now.login)) ?? now.login;
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
-    if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
-      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? New private copies, private notes and copies of published pages then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
+    if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login, ask: accountSays(!t ? "switch" : this.current()?.kind === "ask" ? "ask" : "token", was, now.login) };
+    if (yes && !same(yes, now.login)) return { error: notThatOne(yes, now.login) };
     this.take(now.login, cli); this.shown = null; return { done: true, now: now.login };
   }
 }
