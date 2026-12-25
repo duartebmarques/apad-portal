@@ -767,7 +767,7 @@ async function fullTour() {
       const of = async (n: string) => ((await sU.api("/api/project-update")).projects ?? []).find((e: any) => e.name === n);
       for (let i = 0; i < 240; i++) { const a = await of("alpha"), d = await of("delta"), z = await of("zeta"), n = await of("nogit"); if (a?.state === "up-to-date" && a.last && n?.last && d?.state === "waiting" && z?.state === "needs-you") break; await Bun.sleep(250); }
       const pU = await b.page(sU.url);
-      await pU.waitFor(`document.body && !document.body.classList.contains('locked') && !!document.querySelector('#projects .rules-done')`, 20000); await hideGetStarted(pU);
+      await pU.waitFor(`document.body && !document.body.classList.contains('locked') && !!document.querySelector('#projects .rd-all')`, 20000); await hideGetStarted(pU);
       const rail = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") { await pg.ev(`document.getElementById('rail-toggle').click(); 1`); await still(pg); } };
       const row = (n: string) => `[...document.querySelectorAll('#projects li.proj')].find((l)=>l.querySelector('.nm').textContent===${J(n)})`;
       const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
@@ -830,9 +830,9 @@ async function fullTour() {
       await shoot(pU, "rules-rows-waiting-only", "no project needs the user, one waits (staged): the sidebar's Playbook tag says \"1 waiting\"", async (pg, size) => { await pg.ev(unfake); await rail(pg, size); await staged(pg, `(j)=>{for(const e of j.projects)if(e.name!=='delta'){e.state='up-to-date';e.sentence=null;e.cause=null}}`); });
       await pU.ev(unfake); await pU.ev(closeAll); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       await shoot(pU, "rules-quiet-what", "a click on alpha's quiet line: the result card of its automatic update (Updated …: N files · See what changed · Undo), See what changed open with one file's Show change open", async (pg, size) => {
-        await rail(pg, size); await pg.ev(`${row("alpha")}.querySelector('.rd-what').click(); 1`); await still(pg);
+        await rail(pg, size); await pg.ev(`(()=>{const b=document.querySelector('#projects .rd-all');if(b.getAttribute('aria-expanded')==='false')b.click();return document.querySelector('#projects .rules-done[data-name=alpha]')})().querySelector('.rd-what').click(); 1`); await still(pg);
         await pg.ev(`(()=>{const b=[...document.querySelectorAll('#rules-result button')].find((x)=>x.textContent==='See what changed');b.click();const d=document.querySelector('#rules .rr-files details');d.open=true;return 1})()`); await still(pg); }, "#rules");
-      await shoot(pU, "rules-undo-confirm", "the quiet line's Undo: it asks once and says what it puts back", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("alpha")}.querySelector('.rd-undo').click(); 1`); await still(pg); });
+      await shoot(pU, "rules-undo-confirm", "the quiet line's Undo: it asks once and says what it puts back", async (pg, size) => { await rail(pg, size); await pg.ev(`(()=>{const b=document.querySelector('#projects .rd-all');if(b.getAttribute('aria-expanded')==='false')b.click();return document.querySelector('#projects .rules-done[data-name=alpha]')})().querySelector('.rd-undo').click(); 1`); await still(pg); });
       await pU.ev(`document.getElementById('ask-no').click(); 1`);
       // Undo for real: alpha is offered again (held), its plan shows what will change
       await sU.api("/api/project-update/undo", { method: "POST", body: J({ path: join(rootU, "alpha") }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);

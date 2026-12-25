@@ -79,14 +79,17 @@ setInterval(() => {}, 1000);
     const row = (n: string) => `[...document.querySelectorAll('#projects li.proj')].find((l)=>l.querySelector('.nm')&&l.querySelector('.nm').textContent===${J(n)})`;
     const rulesText = `document.getElementById('rules').textContent`;
 
-    // automatic: the quiet line, its Undo
-    const quiet = await p.waitFor(`(()=>{const l=${row("alpha")};const d=l&&l.querySelector('.rules-done');return !!d&&/Rules updated (just now|\\d+ min ago) \\(\\d+ files?\\)/.test(d.textContent)&&!l.querySelector('.rules-due')&&!l.querySelector('.tag')})()`, 15000);
+    // automatic: one line under the list for all of them, which opens into a row for each, with its Undo
+    const done = (n: string) => `(()=>{const b=document.querySelector('#projects .rd-all');if(b&&b.getAttribute('aria-expanded')==='false')b.click();return document.querySelector('#projects .rules-done[data-name=${n}]')})()`;
+    const quiet = await p.waitFor(`(()=>{const l=${row("alpha")},b=document.querySelector('#projects .rd-all'),d=${done("alpha")};return !!l&&!!b&&/^Rules updated in (alpha|\\d+ projects)$/.test(b.textContent)&&!!d&&/^alpha (just now|\\d+ min ago), \\d+ files?Undo$/.test(d.textContent)&&!l.querySelector('.rules-due')&&!l.querySelector('.tag')})()`, 15000);
     await shot(p, "rules-quiet-line");
-    await p.ev(`(()=>{${row("alpha")}.querySelector('.rd-undo').click();return 1})()`);
+    const calm = JSON.parse(String(await p.ev(`JSON.stringify((()=>{const v=(e)=>e&&e.getClientRects().length>0,rows=[...document.querySelectorAll('#projects li.proj')],bare=rows.filter((l)=>!l.querySelector('.p-sub,.rd-line,.rules-due')),h=bare.map((l)=>Math.round(l.getBoundingClientRect().height));return {rows:rows.length,same:new Set(h).size<=1,frames:rows.flatMap((l)=>[...l.querySelectorAll('.act')]).filter((b)=>getComputedStyle(b).borderTopWidth!=='0px').length,under:rows.every((l)=>{const s=l.querySelector('.p-sub');return !s||s.getBoundingClientRect().top>=l.querySelector('.nm').getBoundingClientRect().bottom-1}),notes:document.querySelectorAll('#projects .rd-all').length,search:v(document.getElementById('filter'))}})())`)));
+    check("the list of projects is a list: plain rows are of one height, their actions have no frame, what stands out is below the name, one line for all updates, a search field only for more than eight", calm.rows > 0 && calm.same && calm.frames === 0 && calm.under && calm.notes === 1 && calm.search === (calm.rows > 8), J(calm));
+    await p.ev(`(()=>{${done("alpha")}.querySelector('.rd-undo').click();return 1})()`);
     const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test(document.getElementById('ask-text').textContent)`, 5000);
     await p.ev(`(()=>{document.getElementById('ask-yes').click();return 1})()`);
     const undone = await p.waitFor(`document.getElementById('rules').open && /, undone /.test(${rulesText})`, 30000);
-    check("automatic update: the row shows a quiet \"Rules updated (N files)\" line with Undo; Undo asks once and puts the files back (in the project too)", quiet && asked && undone && txt(join(alpha, "CLAUDE.md")) === alpha0 && g(alpha, "status", "--porcelain") === "",
+    check("automatic update: one quiet line under the list opens into a row for each project with Undo, and the project's own row stays bare; Undo asks once and puts the files back (in the project too)", quiet && asked && undone && txt(join(alpha, "CLAUDE.md")) === alpha0 && g(alpha, "status", "--porcelain") === "",
       J({ quiet, asked, undone, same: txt(join(alpha, "CLAUDE.md")) === alpha0, status: g(alpha, "status", "--porcelain") }));
     await p.ev(`(()=>{document.getElementById('rules').close();return 1})()`);
 
@@ -167,7 +170,7 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-row-check");
     rmSync(merging, { force: true }); g(lambda, "commit", "-qam", "committed now");
     await p.ev(`(()=>{${row("lambda")}.querySelector('.rd-now').click();return 1})()`);
-    const rowUpd = await p.waitFor(`!!${row("lambda")}.querySelector('.rules-done') && !${row("lambda")}.querySelector('.rules-due')`, 60000);
+    const rowUpd = await p.waitFor(`!!${done("lambda")} && !${row("lambda")}.querySelector('.rules-due')`, 60000);
     check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now

@@ -2,9 +2,10 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-The Work page is easier to skim, and it no longer misses a check that ran after a last small fix.
+The list of projects is calm again, and the Work page is easier to skim.
 
 ### Changed
+- **The list of projects reads as a list.** Each project is one row: its name, what stands out in small below it, *Work* and + at the right without frames. What an automatic rules update did stands once under the list, with Undo for each project. The search field comes with the ninth project.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 
 ### Fixed
