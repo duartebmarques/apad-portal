@@ -50,8 +50,8 @@ try {
 const d = process.argv[2]; mkdirSync(join(d, "state"), { recursive: true }); const b = await launchBrowser(join(d, "browser")); await b.page("about:blank");
 await startTestServer({ apad: ${J(A)}, config: "none", state: join(d, "state"), env: process.env }); mkdirSync(join(d, "state0")); (await startTestServer({ apad: ${J(A)}, config: "none", state: join(d, "state0"), env: process.env })).proc.kill("SIGKILL"); // its own program stays
 writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.close(); process.exit(0); } ${STAY}`);
-    // as tests did before the guard: a program of its own session, which only their own end-of-test code ended
-    writeFileSync(old, `const [up, ...argv] = process.argv.slice(2); Bun.spawn([...(process.platform === "win32" ? [] : ["setsid"]), ...argv], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); require("node:fs").writeFileSync(up, ""); ${STAY}`);
+    // as tests did before the guard: a program of its own session, which only their own end-of-test code ended (Windows: detached, for Bun there ends its other children with itself)
+    writeFileSync(old, `const [up, cmd, ...args] = process.argv.slice(2); require("node:child_process").spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }); require("node:fs").writeFileSync(up, ""); ${STAY}`);
     writeFileSync(idle, STAY);
     const hold = (n: string, what: string, end: (p: Bun.Subprocess) => unknown, ...more: string[]) => { const t = place(n), d = join(t, "apad-x"); return endsWith(what, holder, [d, ...more], t, () => existsSync(join(d, "up")), end); };
     await hold("killed", "a browser, a server and what a server that ended before left end with their test when it is killed, the browser's profile goes, and so does the guard", kill);
