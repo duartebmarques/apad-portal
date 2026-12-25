@@ -119,7 +119,7 @@ export class Safety {
   }
   /** `parts`: what the page showed, so that the answer covers what was read and nothing else. `account`: the GitHub account it
    *  named ("" = the one the user signs in to next, or chooses); while APAD uses another one, nothing is written. Left out: the same yes
-   *  once more, so only for the account it was given for. */
+   *  once more, so only for the account it was given for. A no that names an account answers the question about that one alone. */
   async answer(b: any): Promise<Reply> {
     if (b?.answer === "seen") { // the result was read: over, but for what goes on by itself
       const r = this.view().result; if (r) { if (["done", "held", "notes", "pages"].includes(r.kind)) this.keep([]); else this.read.add(r.kind); }
@@ -129,10 +129,12 @@ export class Safety {
     if (!Array.isArray(b.parts) || !b.parts.length || !b.parts.every((p: any) => PARTS.includes(p))) return no(400, `parts must name one or more of ${PARTS.join(", ")}`);
     if (b.account !== undefined && typeof b.account !== "string") return no(400, "account must be the name of a GitHub account, or empty");
     const answer: Answer = b.answer; let parts = PARTS.filter((p) => b.parts.includes(p)), account = "";
+    const changed = (login: string) => no(409, login ? `APAD is signed in to GitHub as ${login} now. Read once more where the copies go.` : "The sign-in to GitHub has changed. Read once more where the copies go.", { account: login, safety: this.view() });
+    if (answer === "no" && parts.some(github) && b.account !== undefined && !same(this.d.sign().login, b.account)) return changed(this.d.sign().login);
     if (answer === "yes" && parts.some(github)) {
       await this.d.ready(); this.bind(); const { login, unnamed } = this.d.sign(); account = login;
       if (unnamed) return no(409, `${UNNAMED}, so it cannot say where the copies go. Try again in a moment.`, { safety: this.view() });
-      if (b.account === undefined ? !login || parts.some((p) => github(p) && !same(this.accounts[p] ?? "", login)) : !same(login, b.account)) return no(409, login ? `APAD is signed in to GitHub as ${login} now. Read once more where the copies go.` : "The sign-in to GitHub has changed. Read once more where the copies go.", { account: login, safety: this.view() });
+      if (b.account === undefined ? !login || parts.some((p) => github(p) && !same(this.accounts[p] ?? "", login)) : !same(login, b.account)) return changed(login);
     }
     const now = this.parts(this.d.sign()), but = (l: Part[]): Accounts => Object.fromEntries(Object.entries(this.accounts).filter(([p]) => !l.includes(p as Part)));
     if (answer === "no") parts = parts.filter((p) => !now[p].answered || now[p].again !== undefined); // answered meanwhile on another page: that stands

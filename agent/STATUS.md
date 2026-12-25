@@ -9,6 +9,6 @@ Where to develop: a clone outside any installed copy; never read any `PERSONAL/`
 Machine changes (outside this folder, each with how to undo it): the routing hook's per-session files in the user's state folder (`agentic-pipeline-playbook/route-gate`; removed after 14 days by the hook; undo: switch the hook off and delete that folder).
 Pending restore: none.
 In flight (started, not finished): `agent/tasks/work-page.md` (the new views, in design).
-Open: of the three checks that failed in the loaded Windows run of v1.1.0, two had their cause in the selftest and are fixed on main (not yet seen in a loaded run); the private notes round under load stays open (KNOWN_ISSUES). The loaded Windows run of v1.1.1 is to be read.
+Open: of the three checks that failed in the loaded Windows run of v1.1.0, two had their cause in the selftest and are fixed on main (not yet seen in a loaded run); the same three failed in the loaded run of v1.1.1, which is built on that code; the private notes round under load stays open (KNOWN_ISSUES). The loaded Windows run of v1.1.1 is to be read.
 Next: agent/ideas/BACKLOG.md; the intermittent checks in KNOWN_ISSUES name their cause on the next failure.
 Private notes: `agent/private/` (never committed; missing = none).

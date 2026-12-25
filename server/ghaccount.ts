@@ -83,7 +83,8 @@ export class GitHubAccount {
   private current() { const n = this.shown, c = n && n.kind !== "over" ? this.o.cli() : null; return !n || (n.kind !== "over" && (!c || id(c.token) !== n.cli)) || (["over", "ask", "choice"].includes(n.kind) && !this.o.saved()) ? null : n; }
   /** the note for the page, until it was answered */
   note(): AccountNote | null { const n = this.current(); return !n || read(this.o.state).seen?.includes(seenAs(n)) ? null : { kind: n.kind, was: n.was, now: n.now }; }
-  answered() { const n = this.current(); if (!n) return; const k = read(this.o.state); this.keep({ ...k, seen: [...(k.seen ?? []).slice(-20), seenAs(n)] }); if (n.kind === "over" || n.kind === "choice") this.shown = null; }
+  /** The note was read, or its question left open: only the one that the page showed (`account`: whom it named as signed in now). */
+  answered(q: { kind?: unknown; was?: unknown; account?: unknown }) { const n = this.current(); if (!n || q.kind !== n.kind || q.was !== n.was || q.account !== n.now) return; const k = read(this.o.state); this.keep({ ...k, seen: [...(k.seen ?? []).slice(-20), seenAs(n)] }); if (n.kind === "over" || n.kind === "choice") this.shown = null; }
 
   /** GitHub said whose the saved token is (while it works): saving it was the choice of that account. */
   known(token: string, login: string) {

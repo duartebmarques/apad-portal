@@ -1456,7 +1456,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
     const b = await body(req);
-    if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
+    if (b?.do === "seen") { account.answered(b); return json({ ok: true, info: configInfo() }); } // with what there is to ask now
     if (b?.do !== "use") return json({ error: "do must be use or seen" }, 400);
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);
     const HUB = ["backup", "notes", "pages"] as const, GOES = { backup: "private copies of projects that have none yet", notes: "private notes", pages: "all published pages kept on this computer" };

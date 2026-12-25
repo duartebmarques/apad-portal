@@ -181,9 +181,10 @@ def main(argv):
               f"(first: {miss[0]}); map their folders in agent/PIPELINE.md (`-> gate` when they need no review)",
               file=sys.stderr)
         sys.stderr.flush()
-    record_due(project, rng, stages)
     note = "" if path == own else ", default map"
     print(f"stages: OK — {len(stages)} due for {len(paths)} changed files{note}")
+    sys.stdout.flush()   # the record can wait for its lock or for git, the answer does not
+    record_due(project, rng, stages)
     return 0
 
 

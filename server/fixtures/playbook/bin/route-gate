@@ -18,8 +18,9 @@ The session the user talks to is the coordinator (CORE.md CO20): its first edit 
 file, doc or this playbook's own text) is held back once per session with one line naming the coordinator profile and
 DL1; the repeat goes through. A helper (a call carrying `agent_id`, or an `agent_type` other than coordinator) is
 never held for that.
-Each call of a helper, and each that starts or stops one, goes into the record of stages (bin/record). The first start of
-a role's helper without a task file is held back once per session, naming bin/brief.
+Each call of a helper, and each that starts or stops one, goes into the record of stages (bin/record). So does the end of
+a helper, for which this hook is also set on SubagentStop: there it says nothing and holds nothing back. The first start
+of a role's helper without a task file is held back once per session, naming bin/brief.
 
 Guard rows: a rule that a command can break is a row of data, checked on every call of the coordinator and of each
 helper alike (a route is told once, a guard row acts every time). A row holds the rule's id and name, a pattern, an
@@ -51,12 +52,14 @@ for the project (default: $CLAUDE_PROJECT_DIR, else that of the current folder) 
 and is kept outside git: one small file in the folder unattended beside the state folder below. Exit 0 with one line
 saying the end and the project; 2 = a time that is unreadable or past, or a bad folder. `--rows` says it too.
 Permissions written: an editor tool is judged by the text that is new in the file, a shell command that writes such a
-file by the words anywhere in it, a copy (also `git checkout <commit> -- <file>`) by the text of its source too. A
+file by the words anywhere in it and by the files it reads with cat, head, tail or `git show <commit>:<file>`, a copy
+(also `git checkout <commit> -- <file>`) by the text of its source too. A
 folder that is copied is judged by such files at its top, in its agent/ and in the agent/ of each folder right below it
 (more than 20000 of those ask), a glob by what it means (more than 3000 matches ask). `cp` and its likes bring
 nothing new when the replaced file has the permission already; under the temp folder, where no such file is there yet, also
-when the session's own project has it, as committed on origin's main, else master: a copy of the whole project to there
-passes. An agent folder or such a file that is copied from below a variable (`$X/agent`) to a named place outside the temp
+when the session's own project has it, as committed on origin's main, else master (in a project that never had a remote: on
+the current branch), unless that is a clone with a remote the session's project does not have: a copy of the whole project
+to there passes. An agent folder or such a file that is copied from below a variable (`$X/agent`) to a named place outside the temp
 folder asks. rsync to another host is not looked at. A path under /proc or /dev, but
 /dev/null, may mean another file to this hook than to the command: written with such words, or copied to such a file, it
 asks.
@@ -112,11 +115,15 @@ PowerShell for that tool. In a line: an absolute program path is its bare name w
 end the line (`> path`). Left out: heredoc bodies, here-strings and comments. So writing about a command is no hit.
 Not seen: a command inside a script file, standard input, `eval`, an alias, a remote shell or another program's argument
 (only `sh -c '<text>'`, `cmd /c`, `wsl` and Invoke-Expression with a literal text are opened; `Start-Process` is not), a
-variable's value (so nothing of `cp -r $X <project>`), git settings given by the environment (GIT_CONFIG_COUNT). For AU3: text written by a script or
+variable's value (so nothing of `cp -r $X <project>`; one form is known: `NAME=/plain/path;` at the very beginning, for a
+`cd $NAME/x` or `git -C $NAME/x` after it, by the conditions at filled() in bin/route-gate-part), git settings given by the
+environment (GIT_CONFIG_COUNT). For the folder a command runs in: that an assignment or a bracket before `&&` or `||` failed
+(`T=$(false) && cd x; …`, `(false) && cd x; …`: `cd` counts as run), CDPATH, a HOME the command sets before `cd ~`. For AU3: text written by a script or
 by a program other than a redirection, `tee`, `sed -i`, `perl -i`, `dd`, `cp`, `mv`, `ln`, `rsync`, `install`, their
 PowerShell likes, and `patch`, `git apply`, `ex`, `ed` and `vi` where the command itself holds the words; a folder that
 another program copies or the same command fills first, a patch file, an archive unpacked without naming the file, a
-merge, a file deeper in a copied folder. It stops slips, not evasion.
+merge, a file deeper in a copied folder, a folder taken from another commit (`git checkout <commit> -- agent`), `cp --parents`,
+a file read by `<` or by another program (`grep`, `sed`). It stops slips, not evasion.
 Each hit adds one line to the breach counter (bin/breaches: time, rule id, agent type, action; never the command).
 
 Input (the harness's hook protocol): `tool_name`, `tool_input` (`command` for a shell call, `file_path` for an
@@ -128,8 +135,8 @@ agentic-pipeline-playbook of the user's local data folder (%LOCALAPPDATA% on Win
 .local/state in the home folder); files older than 14 days are removed; bin/record's compiled form
 is kept there too, in compiled/.
 Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
-.claude/settings.local.json (keeping what is there and the file's mode, dropping a byte order mark; nothing when a
-route-gate hook is already set) and lists that file in the repository's info/exclude unless git already ignores it.
+.claude/settings.local.json for PreToolUse and SubagentStop (keeping what is there and the file's mode, dropping a byte
+order mark; a hook that is set stays, and the missing one gets its command) and lists that file in the repository's info/exclude unless git already ignores it.
 Exit 0 installed or already there; 2 = bad folder or unusable settings, naming what is wrong (nothing written).
 """
 import json
@@ -480,7 +487,10 @@ IN_QUOTES_RE = re.compile(r"""[^\\"`$]+""")
 class Line:
     """One simple command: `text` (see the header), `words` (its words, program first), `sep` (the separator after it),
     `deep` (in brackets, a substitution or a -c text), `wrapped` (run by sudo, env or xargs), `before` (git's options
-    before the subcommand), `targets` (the files its output is redirected to)."""
+    before the subcommand), `targets` (the files its output is redirected to). The first line of a command for a POSIX shell has the
+    whole of it as `source`."""
+    source = ""
+
     def __init__(self, text, words, sep="", deep=False, wrapped=False, before=(), targets=()):
         self.text, self.words, self.sep = text, words, sep
         self.deep, self.wrapped, self.before, self.targets = deep, wrapped, list(before), targets
@@ -796,6 +806,8 @@ def read_command(cmd, ps=False):
     r.read()
     if r.unread and re.search(r"\bpush\b", cmd):
         r.lines.append(Line(UNREAD, [], deep=True))
+    if r.lines and not ps:
+        r.lines[0].source = cmd
     return r.lines, r.control or r.unread
 
 
@@ -845,8 +857,8 @@ def git_out(folder, *args):
 
 def folder_of(ln, lines, control, cwd):
     """The folder a line runs in, '' when the text does not tell."""
-    def move(base, to):
-        to = os.path.expanduser(to)
+    def move(base, to, at):
+        to = os.path.expanduser(part().filled(to, at, lines) if "$" in to else to)
         if not to or re.search(r"[$*?\[`]", to) or to == "-":
             return ""
         d = os.path.normpath(os.path.join(base, to))
@@ -862,12 +874,12 @@ def folder_of(ln, lines, control, cwd):
             if not plain or x.deep or control or x.wrapped or before in ("||", "|", "|&", "&") or \
                     x.sep not in ("&&", ";", "\n") or before == "&&" and x.sep != "&&":
                 return ""
-            d, chained = move(d, x.words[1]), before == "&&"
+            d, chained = move(d, x.words[1], x), before == "&&"
         before = x.sep
     i = 0
     while d and i < len(ln.before):
         if ln.before[i] in ("-C", "-c"):
-            d = move(d, "".join(ln.before[i + 1:i + 2])) if ln.before[i] == "-C" else d
+            d = move(d, "".join(ln.before[i + 1:i + 2]), ln) if ln.before[i] == "-C" else d
             i += 2
         elif ln.before[i] in ("--no-pager", "-P"):
             i += 1
@@ -1337,6 +1349,9 @@ def prune(d, keep_s=14 * 86400):
             pass
 
 
+EVENTS = ("PreToolUse", "SubagentStop")  # what this hook is set on
+
+
 def install(folder):
     import subprocess
     if not os.path.isdir(folder):
@@ -1354,19 +1369,23 @@ def install(folder):
             wrong = "is not a JSON object"
         if not wrong and not isinstance(cfg.get("hooks", {}), dict):
             wrong = 'is not usable: "hooks" is not an object'
-        elif not wrong and not isinstance(cfg.get("hooks", {}).get("PreToolUse", []), list):
-            wrong = 'is not usable: "PreToolUse" in "hooks" is not a list'
+        elif not wrong:
+            wrong = next((f'is not usable: "{e}" in "hooks" is not a list' for e in EVENTS if not isinstance(cfg.get("hooks", {}).get(e, []), list)), "")
         if wrong:
             print(f"route-gate: {path} {wrong}: fix it first; nothing written", file=sys.stderr)
             return 2
-    pre = cfg.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    if any("route-gate" in str(h.get("command", "")) for e in pre if isinstance(e, dict)
-           for h in e.get("hooks") or [] if isinstance(h, dict)):
+    hooks = cfg.setdefault("hooks", {})
+    own = {event: next((h for e in hooks.get(event, []) if isinstance(e, dict) for h in e.get("hooks") or []
+                        if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in EVENTS}
+    if all(own.values()):
         print(f"route-gate: already on in {rel}")
     else:
         script = os.path.abspath(__file__).replace("\\", "/")
-        pre.append({"matcher": "*", "hooks": [{"type": "command",
-                                                "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}]})
+        new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
+        there = next(filter(None, own.values()), new)  # both events run the same copy of this file
+        for event in EVENTS:
+            if not own[event]:
+                hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{k: there[k] for k in ("type", "command", "args", "shell", "timeout") if k in there}]})
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
         mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else None
@@ -1419,6 +1438,12 @@ def main():
             print(f"route-gate: nothing changed ({type(e).__name__}: {e})", file=sys.stderr)
             return 2
     call = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))  # UTF-8 on every system
+    if call.get("hook_event_name") == "SubagentStop":  # a word or another exit code would send the helper back to work
+        try:
+            load_record().hook(call, project_root(str(call.get("cwd") or "")), True)
+        except Exception as e:
+            fault_record(e)
+        return 0
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
     hits, root, fault, lines = find_hits(tool, inp, str(call.get("cwd") or ""))
     code, noted = guard(call, hits, root) if hits else (0, None)
