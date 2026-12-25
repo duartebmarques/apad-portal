@@ -59,7 +59,7 @@ try {
 
   // ---- a real server: the yes comes before the sign-in ----
   const env = { APAD_TEST_BACKUP_MS: "150", APAD_TEST_GATE_MS: "150", APAD_TEST_NOTES_TICK_MS: "300", APAD_PLAYBOOK_DIR: PB, APAD_ARTIFACT_POLL_MS: "100", APAD_CONFIG_POLL_MS: "200" };
-  const api = async (d: Dev, path: string, body?: unknown) => { const r = await fetch(`${d.s.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }); return { status: r.status, j: await r.json() as any }; };
+  const api = async (d: Dev, path: string, body?: unknown) => { const r = await fetch(`${d.s.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }).catch(async (e) => { await Bun.sleep(300); /* a dying server's last lines */ throw new Error(`${body ? "POST" : "GET"} ${path} ${J(body ?? null)}: ${e}; the server ${d.s.proc.exitCode ?? d.s.proc.signalCode ?? "still runs"}: ${d.s.log().slice(-1500)}`); }); return { status: r.status, j: await r.json() as any }; };
   const safe = async (d: Dev) => (await api(d, "/api/info")).j.safety, say = (d: Dev, answer: string, parts: readonly Part[], account = "") => api(d, "/api/safety", { answer, parts, account });
   /** both parts that look by themselves have looked, from start to end, since now: only then does "nothing went" say something */
   const seenLooks = (d: Dev, what: string) => d.s.log().split(`looked: ${what}`).length - 1; let bell = false;
