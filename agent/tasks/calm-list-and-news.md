@@ -13,9 +13,11 @@ Done-when:
 Log:
 - 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). The user chose the drawer with surfaces (E); the home screen (F) is kept as an idea.
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
+- 2026-12-25 the user approved the finished mockup of the drawer (three rounds, each judged by a fresh ux); it is built as drawn.
 
 ## Step 1: the side panel
-Step: as the mockup the user chose; the sessions' own controls (rename, restart, dismiss) find a place; can the server give Claude's question as a short text? A first repair (the old list with quieter parts) was dropped: uneven rows, no lines, a second list of the same projects.
+Step: as the approved mockup, in every state it shows; first settle what the server must give: Claude's question as text, since when a session asks or works, new result and error told apart, a kept colour for each project, the source of to-do and done
+Constraints: the terminal stays raw; Claude's question is never cut; no ruled lines, boxed rows or repeated words; Linux and Windows, phone and computer; what the present panel can do stays reachable; the entry that asks can later grow into an answer card
 Start from: web/app.js `renderProjects`, `renderSessions`, `rulesRowParts`; web/app.css `#rail`
 
 ## Step 2: what is new, always
