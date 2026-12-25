@@ -15,6 +15,9 @@ Log:
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
 - 2026-12-25 the user approved the finished mockup of the drawer (three rounds, each judged by a fresh ux); it is built as drawn.
 - 2026-12-25 the build is designed, eight steps: 1 what a session asks, since when, why it stopped; 2 a project's colour, last session, to-do and done; 3 one door for the checks; 4 one ground of colours for the whole product; 5 new homes for what leaves the panel; 6 the drawer and the page bar; 7 a project's page; 8 clear out and prove it. No regular release between 4 and 8. Step 1 in work.
+- 2026-12-25 step 1 built, in review. Before step 6: an answered form of a connected tool stays "asks" until the turn ends; it would stand in amber (fixed the same day).
+- 2026-12-25 step 1 is on main: reviewed twice, selftest, uicheck and the hosted checks on both systems green. With step 2: a connected tool's end counts for a question only if the tool began after it; the done sound is held back for subagents and workflows only, not for teammates (review: M2, M3). No black-box pass of its own: nothing new to see but two words; it comes with step 6.
+- 2026-12-25 for step 5: the notice of an update that did not finish gets the button Restart APAD, and one sentence with the Update page.
 
 ## Step 1: the side panel
 Step: as the approved mockup, in every state it shows; first settle what the server must give: Claude's question as text, since when a session asks or works, new result and error told apart, a kept colour for each project, the source of to-do and done

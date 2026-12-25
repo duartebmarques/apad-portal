@@ -938,7 +938,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   { const live = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.find((x: any) => x.state === "live" && x.mode !== "task");
     const mark = (m: Record<string, unknown>) => writeFileSync(join(state, "usage", `${live.id}.turn`), JSON.stringify({ ...m, at: Date.now() }));
     const row = `[...document.querySelectorAll('#sessions li.sess')].map(l=>l.textContent).join('|')`, says = (w: string, title: string) => p1.waitFor(`${row}.includes(${JSON.stringify(w)}) && document.title === ${JSON.stringify(title)}`, 5000);
-    await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
+    await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
     const fold = (word: string) => p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.more .item')].find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
     await fold("show all"); // a session at work may be folded away; one that waits never is
     const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return !i?'none':i.checked?'yes':'no'})()`);
@@ -946,10 +946,15 @@ echo HELPER-STANDIN; exec cat > /dev/null
     mark({ s: "work" }); const w = await says("working", "APAD");
     mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("needs your permission", "(1) APAD"); await shot(p1, "turn-ask");
     await p1.ev(`(()=>{window.__focus=false;return 0})()`);
-    mark({ s: "done" }); const d = await says("finished", "(1) APAD"); await shot(p1, "turn-done");
-    const told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
+    mark({ s: "ask", what: "question", text: ["Shall the Zebrafish <b>go</b>?"], choices: [["Zebrafish"]] }); const aq = await says("has a question for you", "(1) APAD");
+    const p5 = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`), other = (e: string) => p5.waitFor(e, 5000); // a second page of the same APAD
+    mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("finished", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
+    const words = await p1.ev(`document.documentElement.outerHTML.includes('Zebrafish')`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
     await p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.sess')].find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
     const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
+    const seen5 = await other(`document.title === 'APAD' && !${row}.includes('finished')`); await p5.close();
+    check("Sessions: a finished turn opened on one page is seen on every page of this APAD (D131)", d5 && seen5, JSON.stringify([d5, seen5]));
+    check("Sessions: what a session asks is in no notification of the browser, which a locked screen shows, and not yet on the page (D131)", aq && told.some((x) => /question/.test(x)) && !JSON.stringify(told).includes("Zebrafish") && words === false, JSON.stringify([aq, told, words]));
     check("Sessions: the list says working, needs your permission, finished; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.checked=false;i.onchange();window.__focus=false;return 0})()`);
     mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
@@ -963,7 +968,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(`(()=>{const b=document.querySelector('#topnote .banner-act');if(b)b.click();return 0})()`); const closed = await p1.ev(`document.getElementById('topnote').hidden`), gone = await p1.ev(`document.getElementById('tell-me').hidden`);
     check("Notify me: offered beside Sessions within the sidebar's width; a refusal by the browser is said once in a note that closes (D131)", offer && fits === true && refused && closed === true && gone === true, JSON.stringify([offer, fits, refused, closed, gone]));
     await p1.ev(`document.getElementById('menu').showModal(); 0`);
-    await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;return 0})()`);
+    await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;delete document.hidden;return 0})()`);
   }
   // D60: the menu says what a copy of the whole folder would carry (counts only, no value)
   const stmt = await p1.waitFor(`/copy this whole APAD folder yourself/.test(document.getElementById('personal-statement').textContent) && /use Claude as you/.test(document.getElementById('personal-statement').textContent)`, 5000);

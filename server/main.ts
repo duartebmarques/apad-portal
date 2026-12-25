@@ -13,7 +13,7 @@ import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
-import { Work, type Who } from "./work";
+import { hider, savedForms, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
@@ -279,9 +279,10 @@ gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
 const work = new Work(logSecrets, (id) => notes.called(id));
+sessions.hide = (t) => hider(savedForms(logSecrets()))(t); // D131: what a session asks, as every text on the Work page
 /** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
 function workWho(path: string): Who {
-  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
+  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn && { s: s.turn.s, at: s.turn.at, what: s.turn.what } /* never what is asked: the board has its own words for it */, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
   return { open: [...mine.filter((s) => samePath(s.path, path)), ...foreign.filter((f) => samePath(f.project, path)).map((f) => ({ sid: f.sessionId, id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))],
     alive: living(mine, foreign, listed), sure: listed !== null };
 }
@@ -420,8 +421,8 @@ setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS)
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
-// D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
+// D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on; not while helpers work on (D131 g)
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start.
@@ -1293,6 +1294,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req);
     if (!b || typeof b.label !== "string") return json({ error: "body must be {label: string}" }, 400);
     return sessions.setLabel(m[1], b.label) ? json({ session: sessions.sessions.get(m[1])!.info() }) : json({ error: "no such session" }, 404);
+  }
+  const sn = p.match(/^\/api\/sessions\/([0-9a-f-]{36})\/seen$/);
+  if (sn && req.method === "POST") { // D131
+    const b = await body(req); if (typeof b?.at !== "number") return json({ error: "body must be {at: number}" }, 400);
+    try { return sessions.seen(sn[1], b.at) ? json({ ok: true }) : json({ error: "no such session" }, 404); } catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
   }
   if (m && m[2] === "/resume" && req.method === "POST") {
     const b = (await body(req)) ?? {};
