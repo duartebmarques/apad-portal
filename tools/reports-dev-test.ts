@@ -8,6 +8,7 @@
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
 //            never shows them.
+import "./help";
 import { numbered } from "../server/report-schema";
 import { checker, testGit } from "./suite";
 import { CAP_MS, until } from "./wait";

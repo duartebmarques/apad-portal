@@ -3,6 +3,7 @@
 // Windows, the python-build-standalone release layout on Linux) and stand-in Pythons; temp home, nothing real is
 // downloaded or installed. In the selftest as phase `python`; both systems. One line per check; exit 1 on a failure.
 process.env.APAD_TEST = "1";
+import "./help";
 import { checker } from "./suite";
 import { chmodSync, existsSync, linkSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

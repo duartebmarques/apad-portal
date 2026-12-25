@@ -5,6 +5,7 @@
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
+import "./help";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";

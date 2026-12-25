@@ -11,6 +11,7 @@
 // latest run is for HEAD, and repeat.yml never does: it is started by hand to count how often a failure comes back, so
 // a red run of it is its purpose, not a verdict on the commit. Sign-in: the GitHub CLI's login, as for releases (the token only in the Authorization header).
 // One line per problem, then one verdict line; exit 1 on any problem.
+import "./help";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 

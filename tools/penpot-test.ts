@@ -3,13 +3,14 @@
 // real browser of this computer: what a mockup becomes, a new version, what the user changed there, every way Penpot can
 // fail, and where the token went. Without a browser only what needs none is checked. `--real <file.html> <out>`: one file
 // with the real library, fetched from npm (by hand; needs the internet). Selftest phase `penpot` reads the lines.
+import "./help";
 import { checker } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { browserIn, hasEnded, programs, quietNetSelf } from "../server/os";
 import { MOCKUPS, Penpot, type View } from "../server/penpot";
-import { findBrowser } from "../server/penpotmake";
+import { findBrowser, openBrowser } from "../server/penpotmake";
 import { addNote, takeNote } from "../server/penpotnote";
 import { penpotStandIn } from "./penpot-standin";
 import { startTestServer } from "./test-server";
@@ -40,7 +41,7 @@ const hold = async (d: string): Promise<() => Promise<void>> => {
   mkdirSync(d, { recursive: true }); writeFileSync(join(d, "held"), "x"); if (process.platform !== "win32") { chmodSync(d, 0o500); return async () => chmodSync(d, 0o700); }
   const p = spawn([process.execPath, "-e", "console.log(1); setInterval(() => {}, 1000)"], { cwd: d, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true } as any); await (p.stdout as any).getReader().read(); return async () => { p.kill(); await p.exited; };
 };
-let srv: Awaited<ReturnType<typeof startTestServer>> | null = null;
+let srv: Awaited<ReturnType<typeof startTestServer>> | null = null, srvEnv: Record<string, string | undefined> = {};
 try {
   const real = process.argv.indexOf("--real");
   if (real > 0) { // by hand: the real library in this Bun, on this computer
@@ -115,9 +116,9 @@ try {
     put(p, "b.html", PAGE("<p>e</p>")); rmSync(join(p, ...MOCKUPS.split("/"), "k.html")); await y.look(p); const had = pen.find("b")!; pen.setWho("user-2"); pen.projects.length = 1; const other = await y.look(p, undefined, true), now = [...pen.files.values()].filter((f) => f.name === "b"); check("another account: a project of its own, every mockup anew, and nothing of the first account is touched", other?.n === 1 && pen.projects[1]?.name === "APAD - fail" && now.length === 2 && now[1].project === pen.projects[1].id && pen.files.has(had.id), [other, now.length]); pen.setWho("user-1");
   });
   { // the server: the token saved in the page, a session's turn, a session's start
-    const served = join(base, "served"), n = join(served, "novel"), cfg = join(base, "settings.md"), state = join(base, "state"), prog = join(base, "prog.ts"); put(n, "one.html", PAGE(BUTTON)); writeFileSync(prog, "if (process.argv[2] === \"agents\") process.exit(0); setInterval(() => {}, 1000);\n");
+    const served = join(base, "served"), n = join(served, "novel"), cfg = join(base, "settings.md"), state = join(base, "state"), prog = join(base, "prog.ts"); put(n, "one.html", PAGE(BUTTON)); writeFileSync(prog, "if ([\"agents\", \"--version\"].includes(process.argv[2])) process.exit(0); setInterval(() => {}, 1000);\n");
     writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${served}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${base}\n`);
-    srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    srv = await startTestServer({ config: cfg, state, env: srvEnv = { ...process.env, APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const api = async (path: string, body?: unknown) => { const r = await fetch(`${srv!.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${srv!.token}`, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }), t = await r.text(); said.push(t); return { status: r.status, ...JSON.parse(t) }; };
     const line = async () => (await api(`/api/penpot?path=${encodeURIComponent(n)}`)).mockups, wrong = await api("/api/settings", { key: "penpot_url", values: ["http://penpot.example.org"] }), seen = pen.seen.length, before = await line();
     await api("/api/settings", { key: "penpot_url", values: [pen.url] }); const saved = await api("/api/secrets", { key: "penpot_token", value: TOKEN }), first = await until(async () => (await line())?.n === 1, 60_000);
@@ -134,6 +135,21 @@ try {
     const list = async () => { const p = spawn(cmd, { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return (await new Response(p.stdout as any).text()).split(/\r?\n/).filter(Boolean).map((l) => l.slice(0, 160)); };
     const maker = join(base, "maker.ts"), at = join(base, "state-maker", "penpot", "work"); mkdirSync(at, { recursive: true }); writeFileSync(maker, `import { findBrowser, openBrowser } from ${J(join(import.meta.dir, "..", "server", "penpotmake.ts"))}; const b = await openBrowser(findBrowser(${J(at)}), ${J(join(at, "browser-x"))}); void b.page("<p>x</p>", { w: 100, h: 100 }).catch(() => {}); console.log("open"); setInterval(() => {}, 1000);`);
     const m = spawn([process.execPath, maker], { stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true } as any); await (m.stdout as any).getReader().read(); const ran = (await list()).length; m.kill("SIGKILL"); await m.exited;
+    if (process.platform === "linux") { // a page that does not end (here: stopped) once kept its Flatpak browser's sandbox for ever, which is no child of the command that ended
+      const stop = async (dir: string) => { const r = (await programs()).filter((q) => browserIn(q.line, dir) && / --type=renderer/.test(q.line) && !/^\S*bwrap /.test(q.line)); for (const q of r) try { process.kill(q.pid, "SIGSTOP"); } catch {} return r.length; };
+      const gone = (dir: string) => until(async () => !(await programs()).some((q) => browserIn(q.line, dir)), 0, 200, "no part of the browser runs any more");
+      const w1 = join(base, "state-stuck", "penpot", "work"); mkdirSync(w1, { recursive: true }); const b = await openBrowser(findBrowser(w1)!, join(w1, "browser-x")); await b.page("<p>x</p>", { key: "x", name: "x", w: 100, h: 100, x: 0 }); const held1 = await stop(w1); await b.close(); check("closing a browser ends all of it, also a page that does not end by itself", held1 > 0 && await gone(w1), held1);
+      const d = join(base, "served2"), st = join(base, "state-hard"), w2 = join(st, "penpot", "work"), cf = join(base, "settings2.md"); put(join(d, "novel"), "stuck.html", PAGE("<p>x</p>", "for(;;){}")); writeFileSync(cf, `## Portal\n- port: 0\n- penpot_url: ${pen.url}\n- penpot_token: ${TOKEN}\n## Projects\n- root: ${d}\n## Claude\n- command: "${process.execPath}" "${join(base, "prog.ts")}"\n- config_dir: ${base}\n`);
+      const hard = await startTestServer({ config: cf, state: st, env: srvEnv }); await fetch(`${hard.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${hard.token}`, "content-type": "application/json" }, body: J({ path: join(d, "novel") }) });
+      let n = 0, was = 0; await until(async () => { was = n; n = (await programs()).filter((q) => browserIn(q.line, w2) && / --type=renderer/.test(q.line)).length; return n > 0 && n === was; }, 60_000, 2000, "the browser is up, its page hangs"); const held2 = await stop(w2); hard.proc.kill("SIGKILL"); await hard.proc.exited;
+      check("APAD ended hard while it draws a mockup: no part of the browser stays, also a page that does not end by itself", held2 > 0 && await gone(w2), held2);
+    }
+    { // the browser's helpers (Windows). Stand-ins, judged by the looks at the list and not by time: the first helper is gone at the second look, the other stays until it is ended
+      const w = join(base, "state-helpers", "penpot", "work"); mkdirSync(w, { recursive: true }); const helper = () => spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any), ends = helper(), stays = helper(); let looks = 0;
+      try { const b = await openBrowser(findBrowser(w)!, join(w, "browser-x"), { others: () => [...(looks++ ? [] : [ends.pid]), ...(hasEnded(stays) ? [] : [stays.pid])] }); await b.close();
+        const ended = await until(() => hasEnded(stays)); check("closing a browser waits for its helpers to end by themselves, and ends the one that stays", looks > 1 && ended && !hasEnded(ends), { looks, ended, spared: !hasEnded(ends) });
+      } finally { for (const h of [ends, stays]) { h.kill("SIGKILL"); await h.exited; } }
+    }
     let l: string[] = []; await until(async () => !(l = await list()).length, 60_000, 500, "no browser runs any more"); check("a browser ends with what started it, also when that is ended hard", ran > 0 && !l.length, { ran, running: l });
     const works = readdirSync(base).filter((n) => /^state/.test(n)).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => join(base, n, "penpot", "work", q)); } catch { return []; } }), kept = works.filter((w) => { try { rmSync(w, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); return false; } catch { return true; } });
     check("then nothing holds a folder of these mockups", !kept.length, kept);

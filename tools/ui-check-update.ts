@@ -4,6 +4,7 @@
 //           restart, above any other notice and the Get started list, also in a page opened later, until OK.
 //  confirm: the question names the version; another copy made ready while it is open is not put in.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { killTree } from "../server/os";
 import { OwnPids, until } from "./wait";

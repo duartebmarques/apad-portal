@@ -2,6 +2,7 @@
 // runs it on Windows, where tools/stick-test.sh cannot run; it works on Linux too). Makes a program-only copy with Bun
 // by the portal's own Make a copy… code into a temp path with spaces and non-ASCII characters, starts it with another
 // home folder and a bare PATH, checks UI + API from the copy, stops it and removes everything. One verdict line.
+import "./help";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

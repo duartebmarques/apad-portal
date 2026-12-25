@@ -4,6 +4,7 @@
 // projects made here), with backups, the path-limited commit, choices, Undo, the waits and the change-key cache.
 // `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
+import "./help";
 import { checker, testGit } from "./suite";
 import { until as waitFor } from "./wait";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";

@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { run, writeAtomic } from "./os";
+import { endBrowsers, run, writeAtomic } from "./os";
 import { key } from "./paths";
 import { addNote, passOn } from "./penpotnote";
 import { changes, shapes } from "./penpotread";
@@ -174,7 +174,7 @@ export class Penpot {
   }
   private async make(html: Buffer, title: string): Promise<{ bytes: Uint8Array; map: string; lost: string[] } | { error: string }> {
     // a folder of its own: what the browser before still holds (Windows, a busy computer) stops nothing, and is cleared away here the next time
-    const lib = await this.library(), all = join(this.d.state, "penpot", "work"); mkdirSync(all, { recursive: true, mode: 0o700 }); let held = 0; for (const n of readdirSync(all)) try { rmSync(join(all, n), { recursive: true, force: true }); } catch { held++; }
+    const lib = await this.library(), all = join(this.d.state, "penpot", "work"); mkdirSync(all, { recursive: true, mode: 0o700 }); await endBrowsers(all); let held = 0; for (const n of readdirSync(all)) try { rmSync(join(all, n), { recursive: true, force: true }); } catch { held++; }
     if (held >= MAX_HELD) { console.error(`apad: ${held} folders of earlier mockups cannot be deleted (${all}): a program still holds them`); throw new Wait(`A mockup could not be measured. ${AGAIN}`); }
     const work = mkdtempSync(join(all, "m-")), f = join(work, "mockup.html"), out = join(work, "mockup.penpot"); writeFileSync(f, html, { mode: 0o600 });
     try { // it ends by itself after 60 s, its browser with it
@@ -183,6 +183,6 @@ export class Penpot {
       if (!r && !this.d.ending()) { console.error(`apad: a mockup's drawing ended without an answer: ${x.err.slice(-400)}`); return { error: "drawing it took too long or broke off" }; }
       if (!r || r.kind === "again") { if (!this.d.ending()) console.error(`apad: a mockup could not be measured: ${r?.error}`); throw new Wait(`A mockup could not be measured. ${AGAIN}`); }
       if (r.error) return { error: String(r.error) }; return { bytes: readFileSync(out), map: readFileSync(`${out}.map.json`, "utf8"), lost: Array.isArray(r.lost) ? r.lost.map(String) : [] };
-    } finally { this.child = null; try { rmSync(work, { recursive: true, force: true }); } catch {} }
+    } finally { this.child = null; await endBrowsers(work); try { rmSync(work, { recursive: true, force: true }); } catch {} }
   }
 }

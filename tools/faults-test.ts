@@ -2,6 +2,7 @@
 // network, ~1 s: the record check (malformed and oversized records dropped and counted), stack frames of either system,
 // the attribution table of SPEC D123 section 5, the thresholds of section 6, the storm breaker, the journal kept across
 // a restart, and the run mark that tells an unexpected end. One line per check; selftest phase `faults` reads them.
+import "./help";
 import { checker } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";

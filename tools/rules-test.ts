@@ -1,6 +1,7 @@
 // bun tools/rules-test.ts [-v] — SPEC D126, both systems, headless, ~1 s: the limits of the files every session loads
 // (tools/doc-limits.ts) on this checkout and on planted faults, and the text the Explore and Plan helpers get.
 // One line per check; selftest phase `rules` reads them.
+import "./help";
 import { checker } from "./suite";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

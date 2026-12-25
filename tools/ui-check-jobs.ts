@@ -2,6 +2,7 @@
 // that cuts silent connections after a moment (APAD_TEST_IDLE_S), and a stand-in GitHub that holds the package back
 // longer than that. The page that asked for the download and one opened meanwhile both say that it runs, and both show its
 // result. A part of ./apad uicheck; alone: bun tools/ui-check-jobs.ts [--shots DIR]
+import "./help";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

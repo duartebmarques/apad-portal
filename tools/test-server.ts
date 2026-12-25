@@ -4,9 +4,10 @@
 // stalled (a loaded hosted Windows runner freezes it for tens of seconds): such a stall says nothing about the server.
 // So a caller never holds an address that was not there. `mayEnd`: for a server that is meant to end by itself; `up` is
 // then false when it ended before giving an address. The selftest's ci-tools phase refuses a test tool that starts
-// server/main.ts any other way.
+// server/main.ts any other way. The server never outlives this process, however that ends (tools/test-guard.ts).
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tie } from "./test-guard";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 let stalled = 0;
@@ -31,6 +32,7 @@ export async function startTestServer(o: TestServerOptions): Promise<TestServer>
   const file = join(o.state, "url"), ms = o.ms ?? (process.platform === "win32" ? 45000 : 20000);
   rmSync(file, { force: true }); // an earlier server's address is not this one's
   const argv = [process.execPath, join(o.apad ?? APAD_DIR, "server", "main.ts"), "--config", o.config, "--state", o.state, ...(o.args ?? [])];
+  tie("server", o.state);
   const proc = Bun.spawn(o.umask ? ["sh", "-c", `umask ${o.umask}; exec "$@"`, "sh", ...argv] : argv,
     { env: o.env, ...(o.cwd ? { cwd: o.cwd } : {}), stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
   o.onProc?.(proc);
