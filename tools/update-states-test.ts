@@ -51,7 +51,7 @@ try {
     "alive, unreadable, journal written just now": { pid: P.unrelated, words: "nocmd", live: true }, "alive, unreadable, journal written 11 min ago": { pid: P.unrelated, words: "nocmd", written: 11 * MIN, live: false } };
   const MOVING = "An update is being put in place right now.", FIN = "The last update is still being finished. Try again in a moment.", CUT = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
   const HALF = "Going back to version n did not finish. Quit APAD and start it again: it finishes that then.";
-  const STOP = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.", NOUNDO = "There is no update to undo.";
+  const STOP = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.", NOUNDO = "There is no version to go back to.";
   type Row = { start: "nothing" | "hold" | "put back"; status: string; stage: string; apply: string; undo: string };
   const mid = { live: { start: "hold", status: "busy", stage: `${MOVING} Wait until APAD has restarted.`, apply: MOVING, undo: MOVING }, gone: { start: "put back", status: "interrupted", stage: CUT, apply: STOP, undo: STOP } } as const;
   const over = { live: { start: "hold", status: "free", stage: "ok", apply: "ok", undo: NOUNDO }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: NOUNDO } } as const;

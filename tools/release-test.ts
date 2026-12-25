@@ -220,7 +220,7 @@ try {
     !w7.ok && /does not look like an APAD release/.test(w7.error!) && !w8.ok && /not the size the release states/.test(w8.error!) && !w9.ok && /checksum file is larger/.test(w9.error!) && !existsSync(STAGING), JSON.stringify([w7, w8, w9]));
   { const prev = process.env.APAD_TEST_GITHUB_API; delete process.env.APAD_TEST_GITHUB_API; process.env.APAD_NO_FETCH = "1"; gh.seen.length = 0;
     const w10 = keep(await R.download(A, o)), c10 = keep(await R.check(A, o)); delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = prev;
-    check("a test run (APAD_NO_FETCH, no stand-in) never contacts GitHub — neither Check nor Download and check (QK-01)", !w10.ok && /switched off \(test run\)/.test(w10.error!) && c10.state === "error" && /switched off/.test(c10.text) && gh.seen.length === 0, JSON.stringify([w10, c10])); }
+    check("a test run (APAD_NO_FETCH, no stand-in) never contacts GitHub — neither Check nor Download (QK-01)", !w10.ok && /switched off \(test run\)/.test(w10.error!) && c10.state === "error" && /switched off/.test(c10.text) && gh.seen.length === 0, JSON.stringify([w10, c10])); }
   pub();
 
   // ---- the good one: staged by the update core ----
@@ -240,6 +240,8 @@ try {
     const k = JSON.parse(read(kf)); k.at = new Date(Date.now() - R.KEEP_MS - 1000).toISOString(); writeFileSync(kf, JSON.stringify(k));
     const ck4 = await R.checkKept(A, o);
     check("the portal opening asks afresh after APAD started again, and once the kept answer is an hour old (D118)", !(ck3 as any).cached && n1 > n0 && !(ck4 as any).cached && gh.seen.length > n1, JSON.stringify([ck3, ck4]));
+    const when = Date.parse(JSON.parse(read(kf)).at), was = process.env.APAD_TEST_GITHUB_API; process.env.APAD_TEST_GITHUB_API = `http://127.0.0.1:${testPort()}`; const no1 = await R.checkKept(A, o, Infinity), no2 = await R.checkKept(A, o); process.env.APAD_TEST_GITHUB_API = was;
+    check("without an answer it is said when the last one came, as often as asked, and that answer is not used as today's", [no1, no2].every((x) => x.state === "error" && x.text === R.OFFLINE && x.lastAt === when && !x.cached) && !(await R.checkKept(A, o) as any).cached, JSON.stringify([when, no1, no2]));
   }
 
   { // D102: a repository that moved (server/moved.json of the install's own program): asked at the new place
@@ -493,6 +495,28 @@ try {
     { // every front-page heading the page-only hint names (*…* on the front page) exists in README.md
       const named = N.hintHeadings(), missing = N.missingHeadings(read(join(APAD_DIR, "README.md")));
       check("the download hint names only headings the front page has", named.length > 0 && !missing.length, `named ${JSON.stringify(named)}; not in README ${JSON.stringify(missing)}`);
+    }
+    { // (h) the same file in the installed program: what the Update page shows of it
+      const W = await import("../server/news"), D = join(base, "news"), log = join(D, "CHANGELOG.md"); mkdirSync(D);
+      check("What is new (D122 g): the program's own CHANGELOG.md is read (its form is the document check's), and a mark that the page cannot draw, or an empty version, is a problem of that check", W.news(APAD_DIR).sections.length > 0
+        && N.shownProblems("## APAD next\nOne.\n\n## APAD 1.0.0 (2026-01-02)\n- **open\n\n## APAD 0.9.0 (2026-01-01)\n").length === 2 && !N.shownProblems("## APAD next\nOne **b** `**`.\n").length, JSON.stringify(N.shownProblems("## APAD next\nOne.\n\n## APAD 1.0.0 (2026-01-02)\n- **open\n\n## APAD 0.9.0 (2026-01-01)\n")));
+      const text = "# Changelog\nhead\n\n## APAD next\nOne\nsentence.\n\n### Added\n- **Bold *and* more** and *slanted* and `x`.\n  goes on\n- See [the page](javascript:alert(1)) 2 * 3 * 4\n\n1. first\n2. second\n\n## APAD 1.0.0 (2026-01-02)\nOld <img src=x onerror=alert(1)>.\n";
+      const want = [{ version: "1.1.0", date: "", blocks: [{ kind: "p", lines: [[["One sentence."]]] }, { kind: "h", lines: [[["Added"]]] }, { kind: "ul", lines: [[["Bold and more", "b"], [" and "], ["slanted", "i"], [" and "], ["x", "c"], [". goes on"]], [["See the page 2 * 3 * 4"]]] }, { kind: "ol", lines: [[["first"]], [["second"]]] }] },
+        { version: "1.0.0", date: "2026-01-02", blocks: [{ kind: "p", lines: [[["Old <img src=x onerror=alert(1)>."]]] }] }];
+      check("What is new (D122 g): \"APAD next\" is the running version; headings, lists, bold, italics and code come as pieces, a link as its words, HTML as text; Windows line ends read the same", [text, text.replace(/\n/g, "\r\n")].every((t) => JSON.stringify(W.sections(t, "1.1.0").map(({ version, date, blocks }) => ({ version, date, blocks }))) === JSON.stringify(want)) && W.sections(text, null)[0].version === null, JSON.stringify(W.sections(text, "1.1.0")));
+      const J2 = (x: { date: string }[]) => x.map((s) => s.date).join();
+      const list = (n: number) => Array.from({ length: n }, (_, i) => `- Entry ${i + 1}. More of it.`).join("\n"), parts = (x: import("../server/news").Block[]) => x.map((b) => (b.kind === "h" ? b.lines[0][0][0] : b.lines.length)).join(), g = W.shownOf(`First. All of it.\n\n### Added\n${list(3)}\n\n### Fixed\n${list(4)}\n\n### After updating\n${list(7)}\n`), six = W.shownOf(`First.\n\n### Added\n${list(6)}\n\n### After updating\nNothing to do.\n`), even = W.shownOf(`First.\n\n### Added\n${list(5)}\n\n### Fixed\n${list(2)}\n`);
+      check("What is new (D122 g): at a glance a version of more than six entries shows its first five, whole, and says how many there are; the others follow in the file's order, so that they stand below; what is to do after updating is always shown, \"Nothing to do.\" never; six stand whole", parts(g.brief) === "1,Added,3,Fixed,2" && parts(g.rest) === "2" && parts(g.after) === "After updating,7" && g.all === 7 && JSON.stringify([...g.brief, ...g.rest].flatMap((b) => b.lines)) === JSON.stringify(g.blocks.slice(0, 5).flatMap((b) => b.lines)) && parts(six.brief) === "1,Added,6" && !six.rest.length && !six.after.length && six.all === 0 && parts(even.brief) === "1,Added,5" && parts(even.rest) === "Fixed,2", JSON.stringify([g, six, even].map((x) => [parts(x.brief), parts(x.rest), parts(x.after), x.all])));
+      check("What is new (D122 g): stars that mark nothing stay: file names with a star in one line, a star before a space", ["Takes *.md and *.ts files", "2 * 3 and 4 *5"].every((t) => JSON.stringify(W.bits(t)) === JSON.stringify([[t]])) && JSON.stringify(W.bits("a *b c* d")) === JSON.stringify([["a "], ["b c", "i"], [" d"]]), JSON.stringify([W.bits("Takes *.md and *.ts files"), W.bits("2 * 3 and 4 *5")]));
+      check("What is new (D122 g): the version that runs has the day it was made while the file names none, another the day in its heading", J2(W.sections("## APAD next\nA.\n\n## APAD 1.0.0 (2026-01-02)\nB.\n", "1.1.0", "2026-01-05")) === "2026-01-05,2026-01-02" && J2(W.sections("## APAD 1.1.0 (2026-01-04)\nA.\n", "1.1.0", "2026-01-05")) === "2026-01-04");
+      check("What is new (D122 g): a release's notes keep their marks for the page: its title and what is below the page's own part are left out", R.marked(`# APAD 1.2.3\n\nOne.\n\n### Added\n- **B.** c\n\n${R.PAGE_ONLY}\nhint`) === "One.\n\n### Added\n- **B.** c" && R.marked("") === "" && R.plain("### Added\n- **B.** `c`") === "Added\n- B. c", JSON.stringify(R.marked("# APAD 1.2.3\n\nOne.")));
+      const got: unknown[] = [], ask = () => { const n = W.news(D); got.push([n.sections.length, n.releases]); return n; };
+      writeFileSync(join(D, "program-manifest.json"), JSON.stringify({ version: "v1.1.0", committed: "2026-01-05T10:00:00Z", repo: rp, files: {} }));
+      const link = `https://github.com/${rp}/releases`, none = ask(); mkdirSync(log); const folder = ask(); rmSync(log, { recursive: true });
+      writeFileSync(log, "no section here\n"); const odd = ask(); writeFileSync(log, `## APAD next\n${"x".repeat(W.NEWS_LIMITS.file)}\n`); const huge = ask();
+      writeFileSync(log, `## a\n${"**[`*".repeat(60)}\n`.repeat(4000).slice(0, W.NEWS_LIMITS.file)); const many = ask(); writeFileSync(log, text); const good = ask();
+      check("What is new (D122 g): a missing file, a folder in its place, a file without sections and one over the size limit give the Releases page only; of thousands of sections the newest are kept", [none, folder, odd, huge].every((n) => !n.sections.length && n.releases === link) && many.sections.length === W.NEWS_LIMITS.sections && good.sections[0].version === "1.1.0" && good.sections[0].date === "2026-01-05" && good.releases === link, JSON.stringify(got));
+      check("What is new (D122 g): CHANGELOG.md is part of what a copy, an install and a release's package carry", (await import("../server/layout")).programFiles(APAD_DIR, "install").includes("CHANGELOG.md"));
     }
     const p1 = R.plain(body, rp), p2 = R.plain("APAD 2026-04-04 1234abc", rp), p3 = R.plain("APAD 2026-04-05 5678def — pre-release: checked on Linux only, not yet on Windows", rp);
     gh.publish("v2026.03.03-bbbbbbb", body.replace(/\n/g, "\r\n"), []); const c9 = keep(await R.check(A, o));

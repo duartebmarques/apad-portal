@@ -7,7 +7,7 @@
 // start → rolled back, the previous version runs again; a program file held by another program → rolled back,
 // named, Retry works once it is free; an update cut off half-way → the next double-click puts it back; no old manifest
 // → nothing deleted. D68: the latest GitHub release (a local stand-in for GitHub, the token from the settings) is
-// found by Check for updates, downloaded, checked and staged by "Download and check", put in place by Restart to
+// found by Check for updates, downloaded, checked and staged by "Download ‹version›", put in place by Restart to
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
 // The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
@@ -155,7 +155,7 @@ async function swapCases() {
 
   // ---- stage + verify ----
   const s1 = await api("/api/update/stage", "POST", { source: B });
-  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
+  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 2 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
   { // the page shows one staged copy; another one is staged before its Restart to update arrives
     const shown = s1.j.staged.id, again = await api("/api/update/stage", "POST", { source: B }), none = journal(), p0 = pidNow();
     const other = await api("/api/update/apply", "POST", { id: shown }), bare = await api("/api/update/apply", "POST");
@@ -178,6 +178,7 @@ async function swapCases() {
   check("swap: the new version runs after Restart to update", ok1 && await pageHas(MARK), read(join(U, "swap.log")).slice(-500) + " | " + JSON.stringify(journal())?.slice(0, 300));
   check("swap: a file the old manifest lists and the new one not is removed (kept for Undo); a new file is added", !existsSync(join(A, "README.md")) && existsSync(join(U, "previous", "README.md")) && existsSync(join(A, "docs", "added-by-b.txt")));
   check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
+  { const n = await api("/api/update/news"); check("swap: an install from before the program carried its CHANGELOG.md has it after the update, and the Update page's news come from it (D122 g)", !T0["CHANGELOG.md"] && !!T1["CHANGELOG.md"] && n.status === 200 && n.j.sections.length > 1, `${n.status} ${JSON.stringify([n.j.releases, n.j.sections?.length, !!T0["CHANGELOG.md"], !!T1["CHANGELOG.md"]])}`); }
   check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
   { // I3: once done, the version just installed is never offered as staged, while the staged copy may still be deleted
     await until(async () => (await api("/api/update/core")).j.busy === false, WIN ? 60000 : 20000); // busy while the finished swapper still deletes the leftover
@@ -193,12 +194,13 @@ async function swapCases() {
 
   // ---- undo ----
   { const j0 = journal(), p0 = pidNow(), other = await api("/api/update/undo", "POST", { id: "2020-01-01T00:00:00.000Z" }), bare = await api("/api/update/undo", "POST");
-    check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was undone\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
+    check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was changed\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
   const ok2 = await restartVia("/api/update/undo", "undone");
+  { const n = await api("/api/update/news"); check("undo to a version without CHANGELOG.md: the file is gone again, and the Update page is left with the Releases page (D122 g)", !existsSync(join(A, "CHANGELOG.md")) && n.status === 200 && n.j.sections.length === 0 && !!n.j.releases, `${n.status} ${JSON.stringify(n.j).slice(0, 200)}`); }
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
   { const c = await api("/api/update/core"); check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && c.j.canUndo === false, `${diff(P0, personalTree()).join(", ")} | core ${c.status} canUndo ${c.j.canUndo} ${JSON.stringify(c.j.error ?? null)}`); }
 
-  // ---- D68: the latest GitHub release → Check for updates → Download and check → Restart to update → Undo ----
+  // ---- D68: the latest GitHub release → Check for updates → Download → Restart to update → Undo ----
   {
     const R = await import("../server/release"), { programFiles } = await import("../server/layout");
     const GMARK = "<!-- update-test: a GitHub release -->";
@@ -206,14 +208,15 @@ async function swapCases() {
     const G = newer("release G", num, (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
     const commit = "abcdef1".padEnd(40, "0");
     const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: tag, commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
-    gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
+    gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }], { published: "2099-01-02T03:04:05Z" });
     const said: unknown[] = [];
     const a1 = await api("/api/update?auto=1"); said.push(a1.j);
     check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === num, JSON.stringify(a1.j));
+    { const kept = await api("/api/update?auto=1"), told = [a1, kept].map((x) => [x.j.release?.date, x.j.release?.size, x.j.at]); check("github: the page is told the day of the newer release, the size of its package and when GitHub was asked, also from the answer that is kept", told.every((x) => x[0] === "2099-01-02" && x[1] === pkg.length && Math.abs(Date.now() - x[2]) < 3600e3) && Math.abs(told[0][2] - told[1][2]) < 60e3, JSON.stringify(told)); }
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === `Version ${num} is available.` && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
-    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === `Version ${num} is ready. Restart to update.` && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
+    check("github: Download → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === `Version ${num} is ready. Restart to update.` && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
     const okG = await restartVia("/api/update/apply", "done");
     check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === tag && (await api("/api/update/core")).j.version === num && (await api("/api/info")).j.update?.version === num && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
     const a2 = await api("/api/update?auto=1"); said.push(a2.j);
@@ -328,6 +331,17 @@ async function swapCases() {
   }
   const st2 = cli("start", "-d"); pids.add(pidNow());
   check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state, ok6 ? null : lastApply]));
+  { // the same from the portal: Restart APAD on the Update page (a restart starts the server without the launcher)
+    const p0 = pidNow(), cut2 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut2.error; SW.saveJournal(A, cut2); SW.place(A, cut2); cut2.state = "swapping"; SW.saveJournal(A, cut2);
+    const half = diff(T0, tree(A)).length, told = (await api("/api/update/core")).j.interrupted, r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow());
+    const c = up ? (await api("/api/update/core")).j : {}; check("an update cut off half-way is put back by Restart APAD in the portal too, before the new server runs", half > 0 && !!told && r.status === 200 && up && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback" && c.interrupted === null && c.last?.state === "rolledback", JSON.stringify([half, told, r.status, up, diff(T0, tree(A)).slice(0, 5), journal()?.state, c.interrupted]));
+  }
+  { // the repair itself fails in the restart (its record cannot be written: a folder has the name of its temporary file): APAD starts again all the same, and the next restart repairs
+    const go = async () => { const p0 = pidNow(), r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow()); return r.status === 200 && up; };
+    const cut3 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut3.error; SW.saveJournal(A, cut3); SW.place(A, cut3); cut3.state = "swapping"; SW.saveJournal(A, cut3); const inWay = join(U, `journal.json.${pidNow()}.tmp`); mkdirSync(inWay);
+    const first = await go(), left = journal()?.state; rmSync(inWay, { recursive: true, force: true }); const second = await go();
+    check("a restart whose repair of an unfinished update fails starts APAD all the same, and the next one repairs", first && left === "swapping" && second && journal()?.state === "rolledback" && diff(T0, tree(A), true).length === 0, JSON.stringify([first, left, second, journal()?.state]));
+  }
 
   // ---- no old manifest → nothing is deleted ----
   rmSync(join(A, "program-manifest.json"));
@@ -474,6 +488,9 @@ try {
   // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
   const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
   { const f = join(A, "program-manifest.json"), m = JSON.parse(read(f)); m.repo = "test-owner/APAD"; m.committed ||= "2026-01-01T00:00:00Z"; writeFileSync(f, JSON.stringify(m, null, 1) + "\n"); } // D68: where its releases are
+  { // D122 g: an install from before the program carried its CHANGELOG.md
+    const list = join(A, "PROGRAM.files"), mf = join(A, "program-manifest.json"), m = JSON.parse(read(mf)); writeFileSync(list, read(list).replace(/^CHANGELOG\.md$/m, "dev CHANGELOG.md")); rmSync(join(A, "CHANGELOG.md"));
+    delete m.files["CHANGELOG.md"]; m.files["PROGRAM.files"] = { ...m.files["PROGRAM.files"], sha256: sha(list), size: statSync(list).size }; writeFileSync(mf, JSON.stringify(m, null, 1) + "\n"); }
   mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
   const fake = join(base, "fake-claude.ts");
   writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);

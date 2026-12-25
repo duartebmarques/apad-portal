@@ -15,13 +15,13 @@ Start APAD
 Start APAD (Windows).vbs
 APAD.config.example.md
 README.md
+CHANGELOG.md
 PROGRAM.files
 dev agent/
 dev .github/
 dev CLAUDE.md
 dev CONTRIBUTING.md
 dev SECURITY.md
-dev CHANGELOG.md
 dev .claude/settings.json
 dev .claude/agents/
 dev .gitignore
