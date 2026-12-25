@@ -132,7 +132,7 @@ export async function sessionLine(dir: string, sid: string): Promise<string> {
       };
       mend("PreToolUse", stale, fresh, (kept) => !works && !kept.some((e) => hooksIn(e).some((h) => h?.command === fresh.command && !args(h) && forAll(e, h))));
       // as `route-gate --install` does: both events run the same command
-      const same = works ? Object.fromEntries(["type", "command", "args", "shell", "timeout"].filter((k) => k in works.h).map((k) => [k, (works.h as any)[k]])) : fresh;
+      const same = works && plain(works.h) /* a line with work of the user's own beside the gate is not run a second time */ ? Object.fromEntries(["type", "command", "args", "shell", "timeout"].filter((k) => k in works.h).map((k) => [k, (works.h as any)[k]])) : fresh;
       if (open && Array.isArray(cfg.hooks[ENDS] ?? [])) mend(ENDS, staleEnds, same, (kept) => noEnds && !kept.some((e) => hooksIn(e).some((h) => isGate(h) && forAll(e, h))));
       mkdirSync(dirname(file), { recursive: true });
       if (changed) writeAtomic(real(file), (now?.bom ?? "") + JSON.stringify(cfg, null, 2) + "\n", now ? statSync(file).mode & 0o777 : 0o600);

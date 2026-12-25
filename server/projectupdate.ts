@@ -347,7 +347,7 @@ export function keepOwnLines(before: Buffer, after: Buffer, items: Item[], take:
  *  first alone. The tool knows these bytes only after writing them, so a run stopped right then left no hash of them. */
 export function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
   try {
-    const c = JSON.parse(now!.toString("utf8")), b = was ? JSON.parse(was.toString("utf8")) : {}, commands = new Set<string>(); let added = 0;
+    const read = (x: Buffer) => JSON.parse(x.toString("utf8").replace(/^\ufeff/, "")), c = read(now!), b = was ? read(was) : {}, commands = new Set<string>(); let added = 0;
     const gate = (h: any) => String(h?.command ?? "").includes("route-gate"), gateIn = (list: any) => (list ?? []).flatMap((e: any) => e?.hooks ?? []).find(gate);
     b.hooks ??= {};
     for (const event of ["PreToolUse", "SubagentStop"]) {
