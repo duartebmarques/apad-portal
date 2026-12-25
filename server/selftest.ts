@@ -2661,8 +2661,6 @@ console.log("stand-in installer: claude placed");`);
     let ce: Record<string, string>;
     try { process.env.PATH = WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin"; process.env.HOME = env.HOME; process.env.USERPROFILE = env.HOME; ce = SS.childEnv(cfgWith("claude")); }
     finally { for (const [k, v] of Object.entries(sv)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-    { const V = "CLAUDE_CODE_DISABLE_AUTO_MEMORY", was = process.env[V]; let on: Record<string, string>; try { process.env[V] = "0"; on = SS.childEnv(cfgWith("claude")); } finally { if (was === undefined) delete process.env[V]; else process.env[V] = was; }
-      check("Claude Code's own memory is off in everything APAD starts, also where this computer turns it on: what is learned lies in the project (D140)", ce[V] === "1" && on[V] === "1", JSON.stringify([ce[V], on[V]])); }
     const fresh = await CL.probeClaude(cfgWith("claude"), ce);
     check("a Claude Code installed into the official place after APAD started is reached without any click (child PATH gets <home>/.local/bin)", fresh.state !== "missing" && fresh.path === join(homeBin, CN), JSON.stringify([fresh.state, fresh.path, fresh.detail]));
     if (WINS) { // E2E-22: the Python APAD installed for the user is on every session's PATH (the helper runs the playbook's check with it)

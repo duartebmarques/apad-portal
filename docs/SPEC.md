@@ -164,7 +164,6 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D137 The page says one thing in one place, in plain words, with one first action. [spec/D137.md](spec/D137.md)
 - D138 One yes for everything that keeps the user's work safe. [spec/D138.md](spec/D138.md)
 - D139 The Work page and the record of stages. [spec/D139.md](spec/D139.md)
-- D140 What is learned goes with the project, never with one computer: a project's memory is its own files (agent/, the playbook). Claude Code's own memory (a folder under the user's home on one computer, on by default) is off in every session and helper APAD starts: `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in `childEnv` (server/sessions.ts), which ranks above every settings file; an inherited `0` does not turn it on. CLAUDE.md files are loaded as before; what an existing memory folder holds stays where it is. A lesson about how to work goes into the playbook or the product, not into a file under the user's home.
 
 ## Process
 - Each milestone: Opus dev agent builds + extends `./apad selftest` → independent black-box QA agent (Sonnet; drives the real portal in a headless browser + raw HTTP/WS, never reads `server/`/`web/` source; its report is a working note in the private notes, `agent/private/review/`) → fixes → SPEC/brain updated → commit + push. Development runs autonomously, with independent QA along the way.
