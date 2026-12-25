@@ -121,6 +121,17 @@ try {
     }
     check("a start that waits for a running swapper leaves what that swapper finished as it is (done; put back with its own reason; another update begun meanwhile)", bad.length === 0, bad.join(" || ")); }
 
+  // a swapper, or the owner of a left staging lock, that ends in the middle of a question about it: alive when asked
+  // whether it lives, gone when its command line is read. Each question of a stage in turn is made that one.
+  { const bad: string[] = [], kill = process.kill; let asks = 0;
+    for (const whose of ["swapper", "lock"] as const) for (let nth = 1, n = nth; n >= nth; nth++) {
+      reset("done", { ...SWAPPERS.ended, at: () => Date.now() - 60e3 - nth * 1000 }, false); /* a time of its own each: Windows keeps an answer for each start */ if (whose === "lock") { const j = JSON.parse(read(J)); delete j.swapPid; writeFileSync(J, JSON.stringify(j)); put(join(U, "stage.lock", `${P.dead}-${Date.now()}-00cc00cc`), ""); }
+      n = 0; process.kill = ((pid: number, s?: any) => pid === P.dead && ++n === nth ? true : kill.call(process, pid, s)) as typeof process.kill;
+      let r; try { await core.waitFinished(D, HANG_MS); r = await core.stage(src, D); } finally { process.kill = kill; }
+      if (n >= nth) asks++; if (!r.ok) bad.push(`${whose}, ended during question ${nth}: ${r.error}`);
+    }
+    check("a finished update's swapper, or a staging lock's owner, that ends just while the server asks about it is not taken for a running one: the stage goes in", asks >= 4 && bad.length === 0, `${asks} asked; ${bad.join(" || ")}`); }
+
   // ---- 3: whose process it is ----
   { const N = (SW as any).names as undefined | typeof SW.names, bad: string[] = [], t = (what: string, want: boolean | null, got: boolean | null | undefined) => { if (got !== want) bad.push(`${what}: ${got}`); };
     const link = join(base, "link to APAD"); symlinkSync(D, link, "junction"); const s = join(U, "swap.ts"), m = join(D, "server", "main.ts");

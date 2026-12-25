@@ -334,7 +334,8 @@ function is(w: Who, wait: boolean): boolean {
     else if (!wait) void refresh(w);
     a = asked.get(keyOf(w))?.is ?? null;
   }
-  return a ?? Math.abs(Date.now() - w.since) < 600_000; // not readable: believed for 10 minutes, then no longer
+  // not readable: believed for 10 minutes, then no longer; not when it ended while it was asked about (between the two questions)
+  return a ?? (alive(w.pid) && Math.abs(Date.now() - w.since) < 600_000);
 }
 /** Asks again when the kept answer is due, without blocking; resolves when the answer is there. One query at a time per question. */
 function refresh(w: Who): Promise<void> {
