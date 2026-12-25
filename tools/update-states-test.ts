@@ -125,7 +125,7 @@ try {
   // whether it lives, gone when its command line is read. Each question of a stage in turn is made that one.
   { const bad: string[] = [], kill = process.kill; let asks = 0;
     for (const whose of ["swapper", "lock"] as const) for (let nth = 1, n = nth; n >= nth; nth++) {
-      reset("done", SWAPPERS.ended, false); if (whose === "lock") { const j = JSON.parse(read(J)); delete j.swapPid; writeFileSync(J, JSON.stringify(j)); put(join(U, "stage.lock", `${P.dead}-${Date.now()}-00cc00cc`), ""); }
+      reset("done", { ...SWAPPERS.ended, at: () => Date.now() - 60e3 - nth * 1000 }, false); /* a time of its own each: Windows keeps an answer for each start */ if (whose === "lock") { const j = JSON.parse(read(J)); delete j.swapPid; writeFileSync(J, JSON.stringify(j)); put(join(U, "stage.lock", `${P.dead}-${Date.now()}-00cc00cc`), ""); }
       n = 0; process.kill = ((pid: number, s?: any) => pid === P.dead && ++n === nth ? true : kill.call(process, pid, s)) as typeof process.kill;
       let r; try { await core.waitFinished(D, HANG_MS); r = await core.stage(src, D); } finally { process.kill = kill; }
       if (n >= nth) asks++; if (!r.ok) bad.push(`${whose}, ended during question ${nth}: ${r.error}`);
