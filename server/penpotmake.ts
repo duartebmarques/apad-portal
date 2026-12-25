@@ -38,8 +38,9 @@ const HANG = 15_000, slowly = <T>(p: Promise<T>, what: string): Promise<T> => { 
 let last = ""; // what the browser was asked last, for the log when it never answers
 type Send = (method: string, params?: any) => Promise<any>;
 let job: ReturnType<typeof endTogether> | undefined; // Windows: the browser and all it starts cannot outlive this program
-export async function openBrowser(cmd: string[], profile: string) {
-  if (job === undefined) job = endTogether();
+/** `tied`: for a test, in place of the system's own list of what runs beside this program. */
+export async function openBrowser(cmd: string[], profile: string, tied?: ReturnType<typeof endTogether>) {
+  if (tied === undefined) { if (job === undefined) job = endTogether(); tied = job; }
   const p = spawn(cmd[0], [...cmd.slice(1), "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
   const wait = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>(), heard = new Set<(m: any) => void>(); let n = 0, gone: Error | null = null, rest = Buffer.alloc(0);
   const end = (why: string) => { gone ??= new Error(why); for (const w of wait.values()) w.no(gone); wait.clear(); };
@@ -80,8 +81,8 @@ export async function openBrowser(cmd: string[], profile: string) {
     async close() {
       const over = () => p.exitCode !== null || p.signalCode !== null, wait = async (f: () => boolean, ms: number) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await Bun.sleep(30); };
       raw("Browser.close").catch(() => {}); await wait(over, 8000); if (p.pid && !over()) await killTreeAsync(p.pid);
-      await endBrowsers(profile); if (!job) return; // Flatpak: a page that does not end stays when the browser has ended await wait(() => !job!.others().length, 2000); // Windows: its helpers can outlive it and hold the profile's files
-      for (const id of job.others()) try { process.kill(id); } catch {} await wait(() => !job!.others().length, 10_000); // what is left then ends with this program
+      await endBrowsers(profile); if (!tied) return; // Flatpak: a page that does not end stays when the browser has ended await wait(() => !tied!.others().length, 2000); // Windows: its helpers can outlive it and hold the profile's files
+      for (const id of tied.others()) try { process.kill(id); } catch {} await wait(() => !tied!.others().length, 10_000); // what is left then ends with this program
     },
   };
 }

@@ -194,7 +194,7 @@ export async function killTreeAsync(pid: number): Promise<void> {
   if (sameProcess(pid, mark)) try { process.kill(pid); } catch {}
 }
 
-export interface Program { pid: number; ppid: number; /** its command line, without quotes */ line: string }
+export interface Program { pid: number; ppid: number; /** its command line, without quotes */ line: string; /** bornMark of the program that is meant; "" = not known, or its number is another's by now */ mark?: string }
 /** Every program of this computer that can be seen. */
 export async function programs(): Promise<Program[]> {
   if (process.platform === "linux") return (require("node:fs").readdirSync("/proc") as string[]).filter((n) => /^\d+$/.test(n)).flatMap((n) => {
@@ -207,9 +207,9 @@ export async function programs(): Promise<Program[]> {
 /** Ends every program whose command line `is` one meant, with all it started; looks again until there is none. For what
  *  descent does not reach: a Flatpak browser's pages are children of Flatpak's own service, and one that does not end
  *  keeps the browser's sandbox with it. So `is` must ask for something only the program meant has: a folder made for it. */
-export async function endPrograms(is: (line: string) => boolean): Promise<void> {
+export async function endPrograms(is: (line: string) => boolean, list = programs): Promise<void> {
   for (let i = 0; i < 40; i++) {
-    const found = (await programs()).filter((p) => p.pid !== process.pid && is(p.line)); if (!found.length) return;
+    const found = (await list()).filter((p) => p.pid !== process.pid && is(p.line)); if (!found.length) return;
     const all = [...new Set(found.flatMap((p) => [p.pid, ...descendants(p.pid)]))].map((pid) => ({ pid, mark: bornMark(pid) }));
     for (const p of all) if (WIN) await killTreeAsync(p.pid); else if (sameProcess(p.pid, p.mark)) try { process.kill(p.pid, "SIGKILL"); } catch {}
     await Bun.sleep(100);

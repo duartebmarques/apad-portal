@@ -8,7 +8,7 @@ import { checker } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { browserIn, programs, quietNetSelf } from "../server/os";
+import { browserIn, hasEnded, programs, quietNetSelf } from "../server/os";
 import { MOCKUPS, Penpot, type View } from "../server/penpot";
 import { findBrowser, openBrowser } from "../server/penpotmake";
 import { addNote, takeNote } from "../server/penpotnote";
@@ -143,6 +143,12 @@ try {
       const hard = await startTestServer({ config: cf, state: st, env: srvEnv }); await fetch(`${hard.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${hard.token}`, "content-type": "application/json" }, body: J({ path: join(d, "novel") }) });
       let n = 0, was = 0; await until(async () => { was = n; n = (await programs()).filter((q) => browserIn(q.line, w2) && / --type=renderer/.test(q.line)).length; return n > 0 && n === was; }, 60_000, 2000, "the browser is up, its page hangs"); const held2 = await stop(w2); hard.proc.kill("SIGKILL"); await hard.proc.exited;
       check("APAD ended hard while it draws a mockup: no part of the browser stays, also a page that does not end by itself", held2 > 0 && await gone(w2), held2);
+    }
+    { // the browser's helpers (Windows). Stand-ins, judged by the looks at the list and not by time: the first helper is gone at the second look, the other stays until it is ended
+      const w = join(base, "state-helpers", "penpot", "work"); mkdirSync(w, { recursive: true }); const helper = () => spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any), ends = helper(), stays = helper(); let looks = 0;
+      try { const b = await openBrowser(findBrowser(w)!, join(w, "browser-x"), { others: () => [...(looks++ ? [] : [ends.pid]), ...(hasEnded(stays) ? [] : [stays.pid])] }); await b.close();
+        const ended = await until(() => hasEnded(stays)); check("closing a browser waits for its helpers to end by themselves, and ends the one that stays", looks > 1 && ended && !hasEnded(ends), { looks, ended, spared: !hasEnded(ends) });
+      } finally { for (const h of [ends, stays]) { h.kill("SIGKILL"); await h.exited; } }
     }
     let l: string[] = []; await until(async () => !(l = await list()).length, 60_000, 500, "no browser runs any more"); check("a browser ends with what started it, also when that is ended hard", ran > 0 && !l.length, { ran, running: l });
     const works = readdirSync(base).filter((n) => /^state/.test(n)).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => join(base, n, "penpot", "work", q)); } catch { return []; } }), kept = works.filter((w) => { try { rmSync(w, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); return false; } catch { return true; } });

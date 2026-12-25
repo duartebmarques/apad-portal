@@ -6,11 +6,12 @@
 // per check; exit 1 on a failure. Leaves no temp folder and no program.
 import "./help";
 import { checker, programsNaming } from "./suite";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { bornMark, descendants, killTreeAsync, quietNetSelf, sameProcess } from "../server/os";
+import { bornMark, descendants, endPrograms, hasEnded, killTreeAsync, quietNetSelf, sameProcess } from "../server/os";
 import { findBrowser } from "../server/penpotmake";
+import { sweep } from "./test-guard";
 import { never, until } from "./wait";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
@@ -39,6 +40,8 @@ async function endsWith(what: string, file: string, args: string[], t: string, u
   check(what, ready && before.length > 1 && quiet && clean, J({ ready, programs: before.length, ms, left: show(left), profiles: profiles(t), guards: guards(t) }));
 }
 const kill = (p: Bun.Subprocess) => p.kill("SIGKILL");
+/** While this test runs, no other test's sweep ends what it plants (a selftest started beside it, or within it: phase `gate`). */
+const OWN = `test-guard-${process.pid}-${bornMark(process.pid)}.txt`; writeFileSync(join(base, OWN), "");
 
 try {
   if (!findBrowser(base)) console.log("ok   orphans: skipped: no Chromium-family browser on this computer, so nothing it leaves can be tested");
@@ -57,6 +60,12 @@ writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.clo
     await hold("killed", "a browser, a server and what a server that ended before left end with their test when it is killed, the browser's profile goes, and so does the guard", kill);
     await hold("limit", "the same when it is ended with its whole tree, as at a time limit", (p) => killTreeAsync(p.pid));
     if (!WIN) await hold("ctrl-c", "the same by Ctrl+C in its terminal", (p) => process.kill(-p.pid, "SIGINT"));
+
+    { // a test whose home folder is in its own temp folder, as tests that run git have it
+      const f = join(base, "home.ts"), t = place("home"), d = join(t, "apad-x"); writeFileSync(f, `import { startTestServer } from ${J(join(TOOLS, "test-server.ts"))}; import { mkdirSync, rmSync } from "node:fs"; import { join } from "node:path";
+const d = process.argv[2], h = join(d, "home"); mkdirSync(h, { recursive: true }); mkdirSync(join(d, "state")); process.env.HOME = process.env.USERPROFILE = h; const s = await startTestServer({ apad: ${J(A)}, config: "none", state: join(d, "state"), env: process.env }); s.proc.kill("SIGKILL"); await s.proc.exited; rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); process.exit(0);`);
+      const p = start(f, [d], t), code = await p.exited, over = await until(() => !guards(t).length && !named(t).length); check("the guard makes nothing again in a folder that its test deleted, also when that held the test's home folder", code === 0 && over && !existsSync(d), J({ code, over, made: existsSync(d) ? readdirSync(d, { recursive: true }) : [] }));
+    }
 
     for (const [n, args] of [["ui-tour", ["--pictures"]], ["ui-check", []]] as [string, string[]][]) {
       const t = place(n), up = () => { const l = named(t); return l.some((p) => /main\.ts/.test(p.line)) && l.some((p) => /--type=renderer/.test(p.line)); };
@@ -79,6 +88,29 @@ writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.clo
       check("a test that ends in order leaves no program, no profile and no guard", await until(() => !named(next).length && !profiles(next).length && !guards(t).length), J([show(named(next)), profiles(next), guards(t)]));
       for (const p of runs) kill(p); for (const d of all) for (const p of named(join(t, d))) await killTreeAsync(p.pid);
     }
+  }
+
+  { // a test that runs has a temp folder of its own in the one that is swept: what is in there is its business
+    const t = place("around"), run = join(t, "apad-t-run"), prof = join(run, "ui-shot-profile-dddddd"), rec = join(run, OWN), old = join(base, "leave.ts"), idle = join(base, "stay.ts"), up = join(base, "up-around"); mkdirSync(prof, { recursive: true }); writeFileSync(rec, ""); writeFileSync(idle, STAY);
+    writeFileSync(old, `require("node:child_process").spawn(process.execPath, process.argv.slice(3), { detached: true, stdio: "ignore", windowsHide: true }); require("node:fs").writeFileSync(process.argv[2], ""); ${STAY}`);
+    const p = start(old, [up, idle, "--remote-debugging-port=1", `--user-data-dir=${prof}`], t); await until(() => existsSync(up)); kill(p); await p.exited; const there = await until(() => named(prof).length === 1);
+    await sweep(t); const kept = named(prof).length === 1 && existsSync(prof); rmSync(rec); await sweep(t); const swept = !named(prof).length && !existsSync(prof);
+    check("a sweep leaves alone what lies in the temp folder of a test that runs, and ends it once that is gone", there && kept && swept, J({ there, kept, swept }));
+  }
+  { // a number of the list that another program has got since then
+    const idle = join(base, "listed.ts"), t = place("listed"); writeFileSync(idle, STAY); const stranger = start(idle, [], t), meant = start(idle, [], t); let looks = 0;
+    await endPrograms(() => true, async () => looks++ ? [] : [{ pid: stranger.pid, ppid: 0, line: "x", mark: `${bornMark(stranger.pid)}0` }, { pid: meant.pid, ppid: 0, line: "x", mark: bornMark(meant.pid) }]);
+    const ended = await until(() => hasEnded(meant)), spared = await never(() => hasEnded(stranger), 1000);
+    check("a program that got the number of a listed one is left alone, the listed one ends", ended && spared, J({ ended, spared }));
+  }
+  if (WIN) { // the list cannot be had: a program that only fails stands in for PowerShell
+    const t = place("no list"), bin = place("no list bin"), prof = join(t, "ui-shot-profile-cccccc"), f = join(t, `test-guard-${process.pid}-0.txt`); copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe"), join(bin, "powershell.exe"));
+    const guard = async (path: string) => {
+      mkdirSync(prof, { recursive: true }); writeFileSync(f, `browser\t${prof}\n`); const env: Record<string, string | undefined> = { ...envOf(t), APAD_TEST_GUARD: f, APAD_SELFTEST_TMP: t }; for (const k of Object.keys(env)) if (/^path$/i.test(k)) delete env[k]; env.Path = path;
+      const p = Bun.spawn([process.execPath, join(TOOLS, "test-guard.ts"), "watch"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true } as any); own.push(p); const err = await new Response(p.stderr as any).text(); return { code: await p.exited, record: existsSync(f), profile: existsSync(prof), err: err.slice(-300) };
+    };
+    const path = process.env.PATH ?? "", without = await guard(`${bin};${path}`), withIt = await guard(path);
+    check("a guard that cannot list the running programs keeps its record for the next test; one that can does its work", without.code !== 0 && without.record && without.profile && withIt.code === 0 && !withIt.record && !withIt.profile, J({ without, withIt }));
   }
 
   { // --help
