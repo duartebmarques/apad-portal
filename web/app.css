@@ -571,7 +571,7 @@ ol.steps { margin: 6px 0 8px; padding-left: 22px; } ol.steps li { margin: 10px 0
 #copy-msg.err { border-color: var(--bad); }
 #menu details.set-more { margin-top: 10px; } #menu details.set-more > summary { font-size: 13px; }
 #secrets li { display: grid; grid-template-columns: 1fr minmax(10em, 16em) auto auto; gap: 8px; align-items: center; padding: 10px 0; }
-#secrets .s-label small, .s-other small { font-size: 12px; } #secrets .s-other { grid-column: 1 / -1; } #secrets .s-again { justify-self: start; } #secrets li[data-key=github_token] { grid-template-columns: 1fr auto; }
+#secrets .s-label small, .s-other small { font-size: 12px; } #secrets .s-other { grid-column: 1 / -1; } #secrets .s-again { justify-self: start; } #secrets .s-card { grid-column: 1 / -1; margin: 0; } #secrets li[data-key=github_token] { grid-template-columns: 1fr auto; }
 @media (max-width: 720px) { #secrets li { grid-template-columns: 1fr auto auto; } #secrets .s-label { grid-column: 1 / -1; } }
 #launch .dim, #launch p { word-break: normal; overflow-wrap: anywhere; }
 #launch .lb-text { margin: 12px 0 4px; } #launch .lb-opt { margin: 4px 0; }
@@ -675,6 +675,8 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--fg); }
 .art-note { margin: 8px 0 10px; padding: 8px 12px; border-left: 3px solid var(--warn); background: #e3b3410f; border-radius: 0 4px 4px 0; font-size: 13px; }
 .art-note p { margin: 0; }
 .art-note .row { margin-top: 8px; }
+.to-signin { color: inherit; padding: 14px 0; } /* a link inside a sentence: the padding makes it a target for a finger without moving the lines */
+#topnote .banner-act, #launch-copy .banner-act, .art-note .fix, #ask .row button { overflow-wrap: anywhere; } /* an account name of 39 letters */
 .art-note.art-bad { border-left-color: var(--bad); background: #fca5a50f; }
 #art-offline { display: none; }
 body.offline #art-offline { display: block; }

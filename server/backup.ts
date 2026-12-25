@@ -9,12 +9,13 @@
 // holdsKey in redact.ts): a find waits until the user says it is only an example (`apad.backup-reviewed = <commit>`), and a secret
 // of this APAD itself never goes. `apad.backup-off` = the user stopped this project. Every git call goes through the guard
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
+// Right before each step on GitHub the guard is asked whether this very sign-in is the account the yes was for (copyaccount.ts).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
 import { takeOut } from "./say";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
-import { api, getRepo, NOTES_REPO, reason, signIn, whoami } from "./github";
+import { api, getRepo, NOTES_REPO, reason, signIn } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
 import { findGitDir } from "./projects";
@@ -23,6 +24,7 @@ import { holdsKey, KEY_FILES, maskUrls, redact } from "./redact";
 import { killTreeAsync, run } from "./os";
 import { limit } from "./testswitch";
 import type { Auth } from "./release";
+import { same as sameName, type May } from "./copyaccount";
 import { remoteRepo, Scanner } from "../tools/leak-check";
 
 export const BACKUP_DESC = "Private copy of a project, made by APAD. Keep this repository private.";
@@ -43,7 +45,7 @@ export interface CopyView { path: string; state: "ok" | "working" | "waits" | "f
 type View = Omit<CopyView, "path">;
 export interface BackupDeps {
   apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null; /** why the sign-in there is is not used ("" = there is none) */ unused?: () => string;
-  /** the switch: null = never answered */ on: () => boolean | null; projects: () => string[]; ending: () => boolean; /** at least this long between two pushes of one project after turns */ gap?: number; now?: () => number;
+  /** the switch: null = never answered */ on: () => boolean | null; /** the guard (server/copyaccount.ts): may this sign-in be used now, and whose is it? */ may: (a: Auth) => Promise<May>; projects: () => string[]; ending: () => boolean; /** at least this long between two pushes of one project after turns */ gap?: number; now?: () => number;
   /** a line changed (view null = none); how many projects a yes would cover; a project's server is new or got commits */
   say: (path: string, view: CopyView | null) => void; offer: (n: number) => void; changed: (path: string) => void;
   /** the first round after the yes is over: how many projects have a copy, which ones need the user */ done: (copied: number, held: string[]) => void; /** start a look at this project now */ kick: (path: string) => void;
@@ -69,7 +71,7 @@ const USER = { needs: true }, SIGN = { needs: true, signin: true };
 
 export class Backups {
   private views = new Map<string, CopyView>(); private todo = new Set<string>(); private working = false;
-  private me: Promise<Me | string> | null = null; // asked once for a round
+  private me: Promise<Me | Wait> | null = null; // asked once for a round
   private searched = new Map<string, { of: string; got: Search }>(); // a copy that waits is not searched again for the same commits
   private seen = new Map<string, number>(); // when GitHub last said that the copy is there, private and the same one
   private held = new Map<string, { head: string; token: string; tries: number; next: number }>(); // pushes GitHub refused
@@ -108,7 +110,7 @@ export class Backups {
     if (!on) { this.halt(); this.first = false; for (const v of this.views.values()) this.d.say(v.path, null); this.views.clear(); this.todo.clear(); this.held.clear(); if (!paths) this.d.offer(on === null && signIn(this.d.token(), this.d.gh) ? await this.alone() : 0); return; }
     if (!paths) this.d.offer(0);
     for (const p of paths ?? this.d.projects()) this.todo.add(p);
-    if (this.working) return; this.working = true; this.me = null;
+    this.me = null; if (this.working) return; this.working = true; // asked for while one is at work, perhaps as another sign-in counts now: the rest of it asks again whose that is
     try { for (const p of this.todo) { this.todo.delete(p); if (this.d.ending() || !this.d.on()) break; await this.one(p); } } finally { this.working = false; }
     if (this.first && !this.d.ending() && this.d.on()) { this.first = false; const v = this.all(); this.d.done(v.filter((x) => x.state === "ok").length, v.filter((x) => x.needs).map((x) => x.path)); }
   }
@@ -160,7 +162,7 @@ export class Backups {
       if (same && this.now() - (this.seen.get(k) ?? -Infinity) < 24 * HOUR) return this.set(dir, ok(url)); // once a day GitHub is asked although nothing is new
       const h = this.held.get(k); if (was && h && h.head === r.head && h.token === (signIn(this.d.token(), this.d.gh)?.token ?? "") && this.now() < h.next) return;
       const risk = await netRisk(dir, gitVars()); if (risk) throw new Wait(`APAD leaves this project alone, for safety: ${risk}.`);
-      const me = await (this.me ??= this.account()); if (typeof me === "string") throw new Wait(me, { signin: me === NO_SIGN_IN || me === NOT_ACCEPTED || me === this.d.unused?.(), needs: me === NOT_ACCEPTED }); // one that ran out: nobody is told unless the project shows it
+      const me = await (this.me ??= this.account()); if (me instanceof Wait) throw me;
       if (!same && !h && (was?.state !== "found" || was.head !== r.head)) this.set(dir, { state: "working", ...(r.remotes.length ? { url } : {}) });
       const s = r.remotes.length ? await this.update(r, me, Number(id), repo) : await this.make(r, me);
       end = ok(s.url, s.unsearched); this.seen.set(k, this.now()); this.searched.delete(k); this.held.delete(k); if (!same) this.d.changed(dir);
@@ -173,10 +175,17 @@ export class Backups {
     this.set(dir, !this.d.on() ? null : r && await this.stopped(r) ? await this.still(r) : end); // all switched off is no stop of this project
   }
 
-  private async account(): Promise<Me | string> {
-    const a = signIn(this.d.token(), this.d.gh); if (!a) return this.d.unused?.() || NO_SIGN_IN;
-    const me = await whoami(a); if (me.ok) return { a, login: me.login };
-    return me.status === 401 ? NOT_ACCEPTED : me.why;
+  private async account(): Promise<Me | Wait> {
+    const a = signIn(this.d.token(), this.d.gh); if (!a) return new Wait(this.d.unused?.() || NO_SIGN_IN, { signin: true });
+    const m = await this.d.may(a); return m.login === undefined ? this.no(m) : { a, login: m.login };
+  }
+  /** Why the guard says no. A sign-in that ran out marks the project; one that waits for a yes has the page's own note. */
+  private no(m: Extract<May, { why: string }>) { return m.status === 401 ? new Wait(NOT_ACCEPTED, SIGN) : new Wait(m.why, { signin: m.held }); }
+  /** Right before something is asked of GitHub, made there or sent: not stopped, and the account is still the one of the yes. */
+  private async go(r: Ready, { a, login }: Me) {
+    if (await this.stopped(r)) throw new Wait("Stopped.");
+    const m = await this.d.may(a); if (sameName(m.login, login)) return;
+    this.me = null; throw m.login === undefined ? this.no(m) : new Wait("The sign-in to GitHub has changed, so APAD looks again.");
   }
 
   /** The branches GitHub has: name → commit. */
@@ -207,13 +216,14 @@ export class Backups {
     const s = await this.clean(r, []), refused = new Set<string>(); let at = { name: "", id: 0 };
     while (!at.id) {
       at = await this.place(r, me, refused); if (at.id) break;
-      if (await this.stopped(r)) throw new Wait("Stopped.");
+      await this.go(r, me);
       const c = await api("POST", "/user/repos", me.a, { name: at.name, description: BACKUP_DESC, private: true, auto_init: false });
       if (c.ok && c.status === 422 && refused.size < 5) { refused.add(at.name); continue; } // there, but this sign-in cannot see it
       if (!c.ok || c.status !== 201) throw c.ok && c.status === 403 ? new Wait("This GitHub sign-in has no right to create repositories.", SIGN) : new Wait(reason(c, "making the repository"));
       if (c.json?.private !== true) throw new Wait(notPrivate(`${me.login}/${at.name}`), USER);
       at.id = Number(c.json.id) || 0; if (!at.id) throw new Wait("GitHub did not answer as expected.");
     }
+    await this.go(r, me); // the answer may have been long in coming
     const repo = `${me.login}/${at.name}`, url = remoteUrl(me.login, at.name), unsearched = await this.bring(r, me, url);
     // the remote last: until then the project counts as one without a copy, and the next round finishes the work
     await this.note(r, [["config", "apad.backup", `${at.id} ${repo}`], ["remote", "add", "origin", url]]);
@@ -222,7 +232,8 @@ export class Backups {
 
   /** The new commits of the branch the project is on; only onto what the copy has. */
   private async update(r: Ready, me: Me, id: number, repo: string): Promise<{ url: string; unsearched: number }> {
-    const [owner, name] = repo.split("/"), g = await getRepo(me.a, owner, name); if (!g.ok) throw new Wait(g.status === 301 ? `${repo} has another name on GitHub now.` : g.why);
+    const [owner, name] = repo.split("/"); if (!sameName(owner, me.login)) throw new Wait(`This project's private copy is in the GitHub account ${owner}, and APAD works with ${me.login} now, so nothing is sent.`, USER);
+    await this.go(r, me); const g = await getRepo(me.a, owner, name); if (!g.ok) throw new Wait(g.status === 301 ? `${repo} has another name on GitHub now.` : g.why);
     if (!g.repo || g.repo.id !== id) throw new Wait(`GitHub no longer has ${repo}, or this sign-in cannot open it.`, USER);
     if (!g.repo.private) throw new Wait(notPrivate(repo), USER);
     const unsearched = await this.bring(r, me, remoteUrl(owner, name)); await this.note(r, []); return { url: `https://github.com/${repo}`, unsearched };
@@ -236,10 +247,10 @@ export class Backups {
     const known: string[] = []; for (const t of new Set(tips.values())) if (await this.here(r, t)) known.push(t);
     const { unsearched } = await this.clean(r, known), before = `${r.branch}-before-`;
     if (rewritten && ![...tips].some(([n, id]) => id === old && n.startsWith(before))) {
-      let n = before + new Date(this.now()).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-"); while (tips.has(n)) n += "a"; await this.push(r, me.a, url, old!, n);
+      let n = before + new Date(this.now()).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-"); while (tips.has(n)) n += "a"; await this.push(r, me, url, old!, n);
       if ((await this.tips(r, me.a, url)).get(n) !== old) throw new Wait("GitHub did not keep the older version of this project, so APAD left the copy as it is.");
     }
-    await this.push(r, me.a, url, r.head, r.branch, rewritten ? old : ""); // the very commit that was searched
+    await this.push(r, me, url, r.head, r.branch, rewritten ? old : ""); // the very commit that was searched
     r.at = this.now(); return unsearched;
   }
 
@@ -254,8 +265,8 @@ export class Backups {
   private here = async (r: Ready, id: string) => (await r.git(["cat-file", "-e", `${id}^{commit}`])).code === 0;
 
   /** `from`: the branch is moved by force, and only while it still is this commit. */
-  private async push(r: Ready, a: Auth, url: string, id: string, branch: string, from = "") {
-    if (await this.stopped(r)) throw new Wait("Stopped.");
+  private async push(r: Ready, me: Me, url: string, id: string, branch: string, from = "") {
+    await this.go(r, me); const { a } = me;
     const k = key(r.dir); this.sent.set(k, this.now());
     const x = await r.net(a)(["push", "-q", ...(from ? [`--force-with-lease=${branch}:${from}`] : []), url, `${id}:refs/heads/${branch}`], { ms: LONG, started: (p) => { this.pushing.set(k, p); } }); this.pushing.delete(k); if (x.code === 0) return;
     if (await this.stopped(r)) throw new Wait("Stopped.");

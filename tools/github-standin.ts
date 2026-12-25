@@ -96,7 +96,7 @@ export function githubStandIn() {
     if (u.pathname === "/user" && req.method === "GET") return j({ login: who ?? login, id: 1 });
     if (u.pathname === "/user/repos" && req.method === "POST") {
       let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
-      const k = `${login}/${b.name}`.toLowerCase(), r: StandInRepo = { id: ++nextId, name: String(b.name), owner: { login }, private: b.private === true, description: String(b.description ?? "") };
+      const by = who ?? login, k = `${by}/${b.name}`.toLowerCase(), r: StandInRepo = { id: ++nextId, name: String(b.name), owner: { login: by }, private: b.private === true, description: String(b.description ?? "") };
       if (mode === "422") { if (!repos.has(k)) { repos.set(k, r); onCreate?.(r); } return j({ message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] }, 422); }
       if (repos.has(k)) return j({ message: "Repository creation failed." }, 422);
       repos.set(k, r); onCreate?.(r); return j(r, 201);

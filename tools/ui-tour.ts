@@ -1,10 +1,11 @@
-// ./apad ui-tour [--out DIR] [--only desktop|phone] [--pictures] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
+// ./apad ui-tour [--out DIR] [--only desktop|phone] [--match REGEX] [--pictures] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
 // D76: also every dialog, every page of the APAD menu and each confirmation open, scrolled to the end (`-partNofM`).
 // Headless (no window on the desktop, no model request): its own server on a free port with temp state, a stand-in
 // Claude Code that answers `--version`, `--help`, `auth status` and `-p /usage` (D71) and shows a still screen as a
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
+import { accountSays, copiesSay } from "../server/ghaccount";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -25,6 +26,7 @@ const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uitour-")));
 const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`));
 const pictures = process.argv.includes("--pictures"), only = pictures ? undefined : arg("--only"); // both sizes for the pictures
 mkdirSync(out, { recursive: true });
+const match = arg("--match") ? new RegExp(arg("--match")!) : null; // only these shots, while you work on them
 const WIN = process.platform === "win32";
 
 // ---- fixture: projects, a missing root (a sidebar notice), the stand-in Claude Code ----
@@ -133,6 +135,7 @@ const still = (p: Page) => p.ev(`new Promise((done) => { const t0 = performance.
   const look = () => { const n = performance.now(); if (window.__open > 0 && n - t0 < 30000) { free = 0; at = n; } else free ||= n; const moving = document.getAnimations().some((a) => a.playState === "running" && a.effect && a.effect.getComputedTiming().endTime !== Infinity);
     if (free && ((n - at >= 150 && !moving) || n - free > 1000)) { o.disconnect(); done(1); } else setTimeout(look, 16); }; setTimeout(look, 16); })`);
 async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size: string) => Promise<void>, scroller?: string | ((size: string) => string)) {
+  if (match && !match.test(name)) return;
   for (const [size, w, h, dpr, mobile] of sizes) {
     await p.viewport(w, h, dpr, mobile); await still(p);
     if (prep) await prep(p, size);
@@ -455,6 +458,27 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "project-dialog-copy-stopped", "the same after Stop: Start again", copyLine({ state: "stopped", at: at.getTime(), url: web }), "#launch");
   await shoot(p, "project-dialog-copy-off", "the same with private copies switched off in Settings: when the last copy was made", copyLine({ state: "off", at: at.getTime(), url: web }), "#launch");
   await shoot(p, "project-dialog-copy-signin", "the same when there is no GitHub sign-in: the button to sign in", copyLine({ state: "waits", signin: true, why: "APAD needs your GitHub sign-in for this." }), "#launch");
+  // D137 (g): another GitHub account than the one before (staged): the same words and button in every place
+  const what = "private copies of your projects", pagesToo = `${what} and copies of published pages`, copiesAre = (w: string) => { const c = { was: "ann", now: "bea", what: w }; return { githubWaits: null, githubNote: null, githubSays: null, copiesWait: c, copiesNote: c, copiesSay: copiesSay(c) }; };
+  const copiesIn = (pages: string) => { const c = { was: "ann", now: "bea", what: pagesToo, pages }; return { ...copiesAre(pagesToo), copiesWait: c, copiesNote: c, copiesSay: copiesSay(c) }; };
+  const signIs = (kind: "switch" | "ask" | "unsure") => { const n = { kind, was: "ann", now: kind === "unsure" ? "" : "bea" }; return { copiesWait: null, copiesNote: null, copiesSay: null, githubWaits: n, githubNote: n, githubSays: accountSays(kind, n.was, n.now) }; };
+  const withAccount = (x: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`window.apad.withInfo(${J(x)}); 1`); };
+  await shoot(p, "project-dialog-copy-account", "the same after another account's GitHub token was saved: it waits, names both accounts, and offers the choice", async (q) => { await withAccount(copiesAre(what))(q); await copyLine({ state: "waits", signin: true, why: copiesSay({ was: "ann", now: "bea", what }) })(q); }, "#launch");
+  await shoot(p, "project-dialog-copy-account-pages", "the same when copies of published pages wait too: its words and its button are for both", async (q) => { await withAccount(copiesAre(pagesToo))(q); await copyLine({ state: "waits", signin: true, why: copiesSay({ was: "ann", now: "bea", what }) })(q); }, "#launch");
+  await shoot(p, "project-dialog-copy-account-other", "only copies of published pages wait, and this project's copy for another reason: no button that sends them stands beside it", async (q) => { await withAccount(copiesAre("copies of published pages"))(q); await copyLine({ state: "waits", signin: true, needs: true, why: "This GitHub sign-in has no right to create repositories." })(q); }, "#launch");
+  await shoot(p, "note-copies-account", "the start page's note in that state", withAccount(copiesAre(what)));
+  await shoot(p, "note-copies-account-pages", "the same when copies of published pages wait too", withAccount(copiesAre(pagesToo)));
+  await shoot(p, "note-copies-account-two", "the same when the pages go to a third account: each is named", withAccount(copiesIn("carl")));
+  await shoot(p, "note-copies-account-unknown", "the same when APAD cannot tell which account the pages are for", withAccount(copiesIn("")));
+  await shoot(p, "note-github-account", "the start page's note after the computer's own sign-in to GitHub became another account's", withAccount(signIs("switch")));
+  await shoot(p, "note-github-account-token", "the same when GitHub no longer accepts the saved token of the first account", withAccount(signIs("ask")));
+  await shoot(p, "note-github-account-unsure", "the same when APAD could not find out whose the new sign-in is", withAccount(signIs("unsure")));
+  const onPage = (page: string, x: Record<string, unknown>, sel: string) => async (q: Page) => { await q.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u)!=='/api/secrets'||(o&&o.method==='POST'))return r;const i=${J(x)};return new Response(JSON.stringify({...await r.json(),github_from:i.githubWaits?null:'settings',github_waits:i.githubWaits,github_says:i.githubSays,copies_wait:i.copiesWait,copies_say:i.copiesSay}),{status:200,headers:{'content-type':'application/json'}})};return 1})()`);
+    try { await menuAt(page)(q); await q.ev(`window.apad.withInfo(${J(x)}); 1`); await q.waitFor(`!!document.querySelector(${J(sel)})?.checkVisibility()`, 8000); } finally { await q.ev(`window.fetch=window.__f; 1`); } };
+  await shoot(p, "menu-signin-copies-account", "APAD menu → Sign-in & secrets with another account's token saved: the copies wait", onPage("signin", copiesAre(pagesToo), "#secrets .s-card button"), PAGES);
+  await shoot(p, "menu-signin-account", "APAD menu → Sign-in & secrets after the sign-in to GitHub became another account's: not used, and the choice", onPage("signin", signIs("switch"), "#secrets .s-card button"), PAGES);
+  await shoot(p, "menu-artifacts-account", "APAD menu → Artifacts while the copies of published pages wait for the choice of an account", onPage("artifacts", copiesAre("copies of published pages"), "#art-account button"), PAGES);
+  await p.ev(closeAll); await p.ev(`window.apad.withInfo({copiesWait:null,copiesNote:null,copiesSay:null,githubWaits:null,githubNote:null,githubSays:null}); 1`);
   // D135: the line about the mockups in Penpot, staged in the same way
   const mockupLine = (m: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).startsWith('/api/penpot?')?Promise.resolve(new Response(JSON.stringify({mockups:{url:'https://design.penpot.app/#/dashboard/files',...${J(m)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
     [...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!document.getElementById('launch-mockups').hidden`, 5000); await q.ev(`window.fetch=window.__f; 1`); };
@@ -858,7 +882,7 @@ try {
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
-  else if (failed) {} else if (cov.missing.length && !only && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
+  else if (failed) {} else if (cov.missing.length && !only && !match && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
   if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }

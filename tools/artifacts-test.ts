@@ -5,12 +5,14 @@
 // content refused; each tool kind to its path; edit_version applied and a missing old text refused; public → nothing
 // sent; 401/403 → the portal place, no command; no sign-in → recorded here; APAD_NO_FETCH → the branch link; two
 // devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
-// Authorization header and git's environment. One line per check.
-import { checker, testGit } from "./suite";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+// Authorization header and git's environment; the account the pages go to (D137 g). One line per check.
+import { checker, NO_AGENTS, testGit } from "./suite";
+import { startTestServer } from "./test-server";
+import { until } from "./wait";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { githubStandIn } from "./github-standin";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -33,7 +35,9 @@ const r = Bun.spawnSync(["git", ...process.argv.slice(2)], { stdin: "inherit", s
 process.exit(r.exitCode ?? 1);`);
 const GITREC = [process.execPath, join(base, "git-rec.ts")];
 process.env.APAD_TEST_LEAK_LOCAL = "1";
-const A = await import("../server/artifacts");
+const A = await import("../server/artifacts"), { whoami } = await import("../server/github");
+/** the guard of a copy whose account is not what a check is about */
+const anyone = async (a: { token: string; from: "settings" | "gh" }) => { const m = await whoami(a); return m.ok ? { login: m.login } : { why: m.why, status: m.status }; };
 
 const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "core.hooksPath=", ...a]);
 function bare(owner: string, name: string, readme: boolean) {
@@ -63,7 +67,7 @@ if (fail.includes(a[i] ?? "")) process.exit(1);
 const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true });
 process.exit(r.exitCode ?? 1);`);
 const GITFAIL = [process.execPath, join(base, "git-fail.ts")];
-const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
+const device = (name: string, rec: boolean | string[] = false) => new A.Artifacts({ apad: APAD, store: join(base, name, "notes"), token: () => tokenNow, may: anyone, gh: null, git: Array.isArray(rec) ? rec : rec ? GITREC : undefined,
   deny: () => [APAD, LOGIN], origin: () => ORIGIN });
 const RB = (owner = "test-owner") => join(GB, owner, "apad-private-notes.git");
 const remote = (owner = "test-owner") => G(RB(owner), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out;
@@ -290,6 +294,44 @@ try {
   check("a repository of that name with other content, fetched for a view first → the next publish is still refused, the repository untouched",
     !r12v.sent && /already exists on your GitHub account and holds other content/.test(r12v.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12v.text);
   check("a repository of that name with other content → refused, untouched, nothing sent", !r12.sent && /already exists on your GitHub account and holds other content/.test(r12.text) && G(RB("o-content"), "rev-parse", "main").out === hc && !remote("o-content"), r12.text);
+
+  // ---- the account the pages go to (D137 g) ----
+  { // another sign-in right after the repository was made, or before the push: nothing is sent
+    gh.setLogin("half"); let asked = 0, until_ = 0; const half = (n: string, k: number) => { asked = 0; until_ = k; return new A.Artifacts({ apad: APAD, store: join(base, n, "notes"), token: () => tokenNow, gh: null, deny: () => [], origin: () => ORIGIN, may: async () => (++asked > until_ ? { why: "changed", changed: true } : { login: "half" }) }); };
+    const none = await run(half("half0", 1), fixture("publish_version-create")), unmade = !gh.repos.has("half/apad-private-notes"), made2 = await run(half("half1", 2), fixture("publish_version-create")), there = gh.repos.has("half/apad-private-notes"), full = half("half2", 99); await run(full, fixture("publish_version-create")); await run(half("half3", 99), fixture("publish_version-create")); const steps = asked, tip = remote("half"); // how often a computer asks that finds the repository made
+    const D = half("half4", steps - 1), last = await run(D, fixture("publish_version-republish")); gh.setLogin("test-owner");
+    check("another sign-in counts while a page is on its way: it stops before its next step (the repository, its first commit, the push), nothing is sent, and the answer says that it is kept here", !none.sent && unmade && !made2.sent && there && tip !== "" && !last.sent && remote("half") === tip && [none, made2, last].every((r) => r.ok && /sign-in to GitHub has just changed\. The copy is kept on this computer/.test(r.text)), JSON.stringify([none.text, unmade, made2.text, there, steps, last.text])); }
+  { // the yes went to another account and nothing was sent since, also after a restart (a new Artifacts on the same folder)
+    gh.setLogin("first"); let to = "first"; const on = () => new A.Artifacts({ apad: APAD, store: join(base, "moved", "notes"), token: () => tokenNow, gh: null, deny: () => [], origin: () => ORIGIN, goes: () => to, may: async () => ({ login: to }) }), look = (d: InstanceType<typeof A.Artifacts>) => d.list().map((a) => [a.sent, a.github?.split("/")[3] ?? null]);
+    const D = on(); await run(D, fixture("publish_version-create")); const sent = look(D), was = remote("first"); gh.setLogin("second"); to = "second"; const yes = look(D), later = on(), anew = look(later); await later.retry(); const went = look(later); gh.setLogin("test-owner");
+    check("a yes to another account when every page is on GitHub already: the list says of each that it is not on GitHub yet, with no link to the first account; the next start sends them all, and then it says so", JSON.stringify([sent, yes, anew, went]) === JSON.stringify([[[true, "first"]], [[false, null]], [[false, null]], [[true, "second"]]]) && remote("second") === was && remote("first") === was, JSON.stringify([sent, yes, anew, went])); }
+  { // the server: pages went to one account, and a token of another one is saved
+    const S = join(base, "two"), GH = githubStandIn(), ANN = ["fake", "ann", "page", "0123456789"].join("-"), BEA = ["fake", "bea", "page", "0123456789"].join("-"), cfg = join(S, "settings.md"), state = join(S, "state"), GB2 = join(S, "github"), prog = join(S, "prog.ts"); mkdirSync(join(S, "projects"), { recursive: true }); GH.setToken(ANN, "ann"); GH.setToken(BEA, "bea");
+    const at = (o: string) => join(GB2, o, "apad-private-notes.git"), tip = (o: string) => (existsSync(at(o)) ? G(at(o), "rev-parse", "--verify", "--quiet", "refs/heads/artifacts").out : ""), page = (o: string) => (tip(o) ? G(at(o), "show", `artifacts:${FA}/index.html`).out : ""); GH.onCreate((r) => { mkdirSync(at(r.owner.login), { recursive: true }); G(at(r.owner.login), "init", "-q", "--bare", "-b", "main"); });
+    writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(S, "projects")}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${LOGIN}\n## GitHub\n- token: ${ANN}\n`);
+    const srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST_GH: "none", APAD_TEST_GITHUB_API: GH.url, APAD_TEST_GITHUB_BASE: GB2, APAD_CONFIG_POLL_MS: "200", APAD_ARTIFACT_POLL_MS: "100", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    try {
+      const api = async (path: string, body?: unknown) => { const r = await fetch(`${srv.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: r.status, ...(await r.json() as any) }; };
+      let k = 0; const publish = async (name: string) => { const dir = join(state, "usage", "two.artifacts"), f = join(dir, `${Date.now()}-${++k}`); mkdirSync(dir, { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(fixture(name))); renameSync(`${f}.tmp`, `${f}.req.json`); await until(() => existsSync(`${f}.ans.json`), 30_000); return String(JSON.parse(readFileSync(`${f}.ans.json`, "utf8")).text); };
+      const save = (value: string) => api("/api/secrets", { key: "github_token", value }), waits = async () => (await api("/api/secrets")).copies_wait, wrote = () => GH.seen.filter((x) => x.auth === `Bearer ${BEA}` && x.method !== "GET").length;
+      const one = await publish("publish_version-create"), sent = page("ann").includes("<p>one</p>"), was = tip("ann"); await save(BEA); const two = await publish("publish_version-republish"), w = await waits();
+      check("published pages went to one account and a token of another one is saved: no repository is made there, no page is sent, the session is told why with both names, and the page has the question", sent && one.includes("github.com/ann/") && !GH.repos.has("bea/apad-private-notes") && wrote() === 0 && tip("bea") === "" && tip("ann") === was && /^No copy was sent to GitHub\. You are signed in to GitHub as bea now\. The copies of published pages go to ann, so APAD has paused them\. If you send them to bea, all copies of published pages kept on this computer go there, the earlier ones too\. What is in ann stays there but is no longer updated\. .*The copy is kept on this computer/.test(two) && w?.was === "ann" && w.now === "bea", JSON.stringify([one, two, [...GH.repos.keys()], wrote(), w]));
+      await save(ANN); const back = await until(() => page("ann").includes("<p>two</p>"), 30_000), quiet = await waits(); check("the first account's sign-in is back: the page that waited goes there by itself", back && quiet === null && !GH.repos.has("bea/apad-private-notes"), JSON.stringify([back, quiet]));
+      await save(BEA); await until(async () => (await waits())?.now === "bea", 30_000); await publish("edit_version"); const annTip = tip("ann"), less = await api("/api/github/sign-in", { do: "copies", account: "bea", what: "private copies of your projects" }), held = less.status === 409 && less.what === "copies of published pages" && tip("bea") === "", yes = await api("/api/github/sign-in", { do: "copies", account: "bea", what: "copies of published pages" }), went = await until(() => page("bea").includes("<p>three</p>"), 30_000);
+      check("a yes that did not name the pages is asked again; the yes to the other account by name: the page that waited goes there with every earlier version kept on this computer, as the question says, and so do the next ones, and what the first one has stays", held && yes.status === 200 && went && G(at("bea"), "log", "--format=%s", "artifacts").out.split("\n").length >= 3 && tip("ann") === annTip && (await publish("publish_version-republish")).includes("github.com/bea/") && await waits() === null, JSON.stringify([held, yes, went]));
+      await save(ANN); const asks = await until(async () => (await waits())?.now === "ann", 30_000), none = !(await api("/api/artifacts")).artifacts.some((a: any) => !a.sent), old = tip("ann"); await api("/api/github/sign-in", { do: "copies", account: "ann", what: "copies of published pages" }); const all = await until(() => tip("ann") === tip("bea"), 30_000), listed = await until(async () => (await api("/api/artifacts")).artifacts.every((a: any) => a.sent && a.github.includes("github.com/ann/")), 10_000);
+      check("a yes when no page waits, as all are in the account before it: they are sent at once, without a new page or a restart, and the list links to them there", asks && none && old !== tip("bea") && all && listed, JSON.stringify([asks, none, old, tip("ann"), tip("bea"), listed]));
+    } finally { srv.proc.kill("SIGTERM"); await srv.proc.exited; }
+    // the plain sign-in alone, and it is another account's than the one APAD worked with: a stand-in GitHub CLI, first on PATH too
+    const T = ["plain", "bea", "token", "0123456789"].join("_"), bin = join(S, "bin"), WIN = process.platform === "win32", cli = join(bin, WIN ? "gh.cmd" : "gh"), st = join(S, "state2"), cfg2 = join(S, "settings2.md"); mkdirSync(bin); mkdirSync(st); GH.setToken(T, "bea");
+    writeFileSync(cli, WIN ? `@echo off\r\necho ${T}\r\n` : `#!/bin/sh\necho '${T}'\n`, { mode: 0o755 }); writeFileSync(join(st, "github-account.json"), JSON.stringify({ login: "ann" })); writeFileSync(cfg2, readFileSync(cfg, "utf8").replace(/^- token: .*$/m, "- token:"));
+    const env: Record<string, string> = { ...process.env as any }, path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"; for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) delete env[k]; const before = GH.repos.size;
+    const srv2 = await startTestServer({ config: cfg2, state: st, env: { ...env, [path]: `${bin}${delimiter}${env[path]}`, APAD_TEST_GH: cli, APAD_TEST_GITHUB_API: GH.url, APAD_TEST_GITHUB_BASE: GB2, APAD_ARTIFACT_POLL_MS: "100", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    try {
+      const dir = join(st, "usage", "plain.artifacts"), f = join(dir, `${Date.now()}-1`); mkdirSync(dir, { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(fixture("publish_version-create"))); renameSync(`${f}.tmp`, `${f}.req.json`); await until(() => existsSync(`${f}.ans.json`), 30_000); const said = String(JSON.parse(readFileSync(`${f}.ans.json`, "utf8")).text); answers.push(said);
+      check("the plain sign-in is another account's and not used: the session is told which account is signed in and where to choose, not that there is no sign-in", said.startsWith("No copy was sent to GitHub. You are signed in to GitHub as bea now. APAD worked with ann, so it has paused everything") && said.includes("The copy is kept on this computer; the choice is on APAD's page (APAD menu → Sign-in & secrets).") && !/no GitHub sign-in|Add a GitHub token/.test(said) && GH.repos.size === before, said);
+    } finally { srv2.proc.kill("SIGTERM"); await srv2.proc.exited; GH.stop(); }
+  }
 
   // ---- the token; the words ----
   const argvs = readFileSync(REC, "utf8"), cfgs = ["dev1", "dev2"].flatMap((d) => [join(base, d, "notes", "artifacts", "config"), join(base, d, "notes", "main", ".git", "config")]).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");

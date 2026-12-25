@@ -15,6 +15,7 @@ import { Penpot } from "./penpot";
 import { signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
+import { CopyAccount, same } from "./copyaccount";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
@@ -224,9 +225,12 @@ const ghCli = testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === 
 /** The one GitHub sign-in: the token of the settings, else the GitHub CLI's login (a test never uses this computer's). */
 const cliSign = () => (inTestRun() && !ghCli.gh ? null : ghCli.gh ? cliAuth(ghCli.gh) : cliAuth()), ghSign = () => signIn(githubToken(), inTestRun() && !ghCli.gh ? null : ghCli.gh);
 /** D137 (g): the account APAD works with; every use of the CLI's sign-in, here and in the helper processes, goes through it. */
-const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); } });
+const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), copiesOf: (login) => copyAccount.only(login), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); if (!SAFE) void copyAccount.look(); } });
+/** The account the private copies and the published pages go to: what GitHub names for a sign-in is compared with it before each step. */
+const copyAccount = new CopyAccount({ state: STATE, sign: () => ghSign(), unused: () => !!account.waits(), on: () => !!(SAFE ? fileCfg : cfg).projectBackup, copies: () => copyOwners(projects.names().map((p) => p.path)), pages: () => artifacts.sentTo(), kept: () => artifacts.unsent(),
+  told: () => broadcast({ type: "config", info: configInfo() }), free: () => { backupSoon(); void artifacts.retry().then(() => broadcast({ type: "artifacts" })); } });
 guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
-const unusedSignIn = () => { const w = account.waits(); return !w ? "" : w.now ? `You are signed in to GitHub as ${w.now}, but APAD worked with ${w.was || "another account"}.` : "APAD could not ask GitHub whose the sign-in is, and tries again by itself."; };
+const unusedSignIn = () => account.says() ?? "";
 /** The saved GitHub token as it is to be used; "" = the plain sign-in counts. */
 function githubToken(): string { return account.token(); }
 heard.refused = (a) => { if (a.from === "settings") void account.look(a.token); };
@@ -251,7 +255,7 @@ async function scanRules(force = false) {
 // and every 15 minutes, one project at a time. In a test only with APAD_TEST_BACKUP_MS (the wait before the first two)
 let backupOffer = 0, backupDone: { copied: number; held: { name: string; path: string }[] } | null = null;
 const BACKUP_MS = Number(testSwitch("APAD_TEST_BACKUP_MS")) || (inTestRun() || process.env.APAD_NO_FETCH ? 0 : 30_000);
-const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, on: () => cfg.projectBackup, ending: () => stopping,
+const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, may: (a) => copyAccount.may("backup", a), on: () => cfg.projectBackup, ending: () => stopping,
   projects: () => projects.names().map((p) => p.path).filter((p) => DEV || !samePath(p, APAD_DIR)), say: (path, copy) => broadcast({ type: "backup", path, copy }),
   ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), offer: (n) => { if (n !== backupOffer) { backupOffer = n; broadcast({ type: "config", info: configInfo() }); } }, changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
   kick: (p) => { if (BACKUP_MS && !SAFE) void backups.round([p]); },
@@ -413,14 +417,15 @@ setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) br
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
-const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
+const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), may: (a) => copyAccount.may("pages", a), goes: () => copyAccount.of("pages"),
+  unused: async () => { await account.ready(); const w = account.waits(), why = account.says(); return w && why ? { why, choice: !!w.now } : null; },
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
 const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
   projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings") { if (s.trouble?.kind === "signin") void account.look(savedGithub()); else if (s.account && !s.trouble) account.known(savedGithub(), s.account); } broadcast({ type: "notes", notes: s }); },
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
-if (!SAFE) void account.ready(); // whose the sign-in is, before the first thing that needs it
+if (!SAFE) void account.ready().then(() => copyAccount.look()); // whose the sign-in is, before the first thing that needs it
 sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
@@ -559,7 +564,7 @@ function tellUpdateResult() {
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), githubSays: account.says(), copiesNote: copyAccount.note(), copiesWait: copyAccount.waits(), copiesSay: copyAccount.says(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -691,7 +696,10 @@ function pollConfig() {
   cfg.source = next.source; cfg.warnings = next.warnings;
   configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
-  void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
+  void scanPlaybook(false); void reprobe();
+  // a yes to the copies, or another token: which account may they go to?
+  const yes = backed !== true && !!cfg.projectBackup, given = async () => { await account.ready(); if (yes) await copyAccount.given(); await copyAccount.look(); }, looked = given();
+  if (yes) void looked.then(() => (BACKUP_MS ? backups.begin() : undefined)); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
   gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
   if (cfg.penpotToken && pen !== `${cfg.penpotUrl} ${cfg.penpotToken}`) penpotAll();
   broadcast({ type: "config", info: configInfo() });
@@ -1381,7 +1389,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     // write-only: only set / not set and the last 4 characters
     const c = loadConfig(CONFIG_PATH), kv = existsSync(CONFIG_PATH) ? parseConfigText(readFileSync(CONFIG_PATH, "utf8")) : new Map();
     const val = (k: string) => (k === "oauth_token" ? c.oauthToken : k === "api_key" ? c.apiKey : k === "access_token" ? c.accessToken : k === "penpot_token" ? c.penpotToken : (kv.get("github.token")?.find((e: any) => e.v)?.v ?? ""));
-    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; }).concat([["github_from", (ghSign()?.from ?? null) as any], ["github_waits", account.waits() as any], ["penpot_refused", penpot.refused() as any]])));
+    return json(Object.fromEntries(Object.keys(SECRET_KEYS).map((k) => { const v = val(k); return [k, { set: !!v, last4: tail4(v) || null }]; }).concat([["github_from", (ghSign()?.from ?? null) as any], ["github_waits", account.waits() as any], ["github_says", account.says() as any], ["copies_wait", copyAccount.waits() as any], ["copies_say", copyAccount.says() as any], ["penpot_refused", penpot.refused() as any]])));
   }
   if (p === "/api/secrets" && req.method === "POST") {
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409); // D60
@@ -1403,19 +1411,26 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
     setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
-    if (b.key === "github_token") void account.ready();
+    if (b.key === "github_token") void account.ready().then(() => copyAccount.look());
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
     const b = await body(req);
-    if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
-    if (b?.do !== "use") return json({ error: "do must be use or seen" }, 400);
+    const tell = () => broadcast({ type: "config", info: configInfo() }); // the other open pages too
+    if (b?.do === "seen") { account.answered(); tell(); return json({ ok: true }); }
+    if (b?.do === "copies-seen") { copyAccount.answered(); tell(); return json({ ok: true }); }
+    if (b?.do === "copies") { // the yes that these copies (`what`) go to the account in use from now on
+      await account.ready(); const w = await copyAccount.use(typeof b.account === "string" ? b.account : "", typeof b.what === "string" ? b.what : "");
+      return w.none ? json({ error: "Sign in to GitHub first.", none: true }, 409) : w.error ? json({ error: w.error }, 502) : w.ask ? json({ error: w.ask, confirm: w.ask, account: w.now, what: w.what }, 409) : json({ ok: true });
+    }
+    if (b?.do !== "use") return json({ error: "do must be use, seen, copies or copies-seen" }, 400);
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);
     const w = await account.use(typeof b.account === "string" ? b.account : "");
     if (w.none) return json({ error: "Sign in to GitHub first.", none: true }, 409);
     if (w.error) return json({ error: w.error }, 502);
     if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now }, 409); // the yes names the account it is for
     if (savedGithub()) { setConfigValues(CONFIG_PATH, "token", null, "GitHub"); configState.mtime = -1; }
+    if (w.now && typeof b.account === "string" && same(b.account, w.now)) copyAccount.yesTo(w.now); else void copyAccount.look(); // the question named where the copies go
     broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn();
     return json({ ok: true });
   }

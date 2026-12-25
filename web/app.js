@@ -610,26 +610,43 @@
   const loadCopy = (p) => api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderCopy(r.copy); }).catch(() => {});
   const copyRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short copy-due", `<span class="rd-in"><span class="rd-chip">not backed up</span></span>`, `${p.name}: its private copy on GitHub waits for you. ${copyOf(p).why || ""}`, () => openCopy(p))); return d; };
   function openCopy(p) { copyShow = true; openLaunch(p); }
-  const signInGitHub = () => info.githubWaits && info.githubWaits.now ? btn("banner-act", `Use ${esc(info.githubWaits.now)}…`, "Asks first: APAD then works with this GitHub account", () => useSignIn()) : info.githubSaved ? btn("banner-act", USE_SIGN_IN, "Removes the saved GitHub token; APAD then uses your sign-in to GitHub", useSignIn) : btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); goGitHub(); });
+  // the sign-in to GitHub, or the copies alone, wait for a yes to another account (server/ghaccount.ts, copyaccount.ts): the
+  // same words and the same button in every place. The words say all there is to know, so the button is the yes itself.
+  // `what`: the copies it is about; "" = the whole sign-in. All published pages go along, of the projects only new copies
+  const ofPages = (what) => /published pages/.test(what), ofProjects = (what) => /projects/.test(what);
+  const yesTo = (now, what) => (!what ? `Switch APAD to ${now}` : !ofPages(what) ? `Send new copies to ${now}` : ofProjects(what) ? `Send copies to ${now}` : `Send all pages to ${now}`);
+  const waitsFor = (g, c) => (g ? (g.now ? { now: g.now, what: "" } : null) : c ? { now: c.now, what: c.what } : null); // the sign-in first: without it nothing is sent at all
+  const accountBtn = (cls, w) => btn(cls, esc(yesTo(w.now, w.what)), "", () => useSignIn(w.now, w.what));
+  // the way back to the first account is a link to where one signs in
+  const accountHtml = (says) => esc(says || "").replace(/sign in as \S+ again/g, (x) => `<a href="#" class="to-signin">${x}</a>`);
+  document.addEventListener("click", (e) => { if (!e.target.closest || !e.target.closest("a.to-signin")) return; e.preventDefault(); if ($("launch").open) $("launch").close(); openMenu("signin"); });
+  // `w`: what waits for a yes. Only beside the words that say what that yes does (`accountSays`), never beside another reason
+  const accountSays = () => (info.githubWaits ? info.githubSays : info.copiesSay);
+  const signInGitHub = (w) => w ? accountBtn("banner-act", w) : info.githubSaved ? btn("banner-act", USE_SIGN_IN, "Removes the saved GitHub token; APAD then uses your sign-in to GitHub", () => useSignIn()) : btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); goGitHub(); });
   // a saved token that is refused, or lacks a right: the plain sign-in takes its place (another account: asked first)
   const USE_SIGN_IN = "Use the sign-in instead";
-  async function useSignIn(account = "") { // `account`: the one the yes was given for
-    try { await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "use", account: typeof account === "string" ? account : "" }) }); actionTopnote("Done: APAD now uses your sign-in to GitHub.", []); if ($("menu").open) loadSecrets(); }
+  async function useSignIn(account = "", what = "") { // `account`: the one the yes is for; `what`: the copies it is about, "" = the whole sign-in
+    try {
+      await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: what ? "copies" : "use", account, what }) });
+      // the pages are on their way only: said so, and where to see it
+      const to = esc(account), copies = !ofProjects(what) ? "" : `Done: ${ofPages(what) ? "new project copies" : "new private copies"} now go to ${to}.`, pages = ofPages(what) ? `APAD now sends all copies of published pages kept on this computer to ${to}. Those that are not there yet are marked in the APAD menu under Artifacts.` : "";
+      actionTopnote(!what ? "Done: APAD now uses your sign-in to GitHub." : [copies, pages].filter(Boolean).join(" "), []); if ($("menu").open) { loadSecrets(); artAgain(); }
+    }
     catch (e) {
       if (e.message === "unauthorized") return;
       if (e.body && e.body.none) { if ($("launch").open) $("launch").close(); goGitHub(); }
-      else if (e.body && e.body.confirm) { if (await ask(e.body.confirm, `Use ${e.body.account}`)) useSignIn(e.body.account); }
+      else if (e.body && e.body.confirm) { const now = e.body.account, w = e.body.what || ""; if (await ask(e.body.confirm, yesTo(now, w))) useSignIn(now, w); }
       else actionTopnote(esc(e.message), []);
     }
   }
-  /** what the page says of a saved token and the sign-in beside it; null = nothing */
+  /** what the page says of a saved token and the sign-in beside it, or of copies that wait for a yes; null = nothing */
   function githubNote() {
-    const n = info.githubNote; if (!n) return null;
+    const n = info.githubNote, c = info.copiesNote; if (!n && !c) return null;
+    if (!n) return [accountHtml(info.copiesSay), [{ label: yesTo(c.now, c.what), run: () => useSignIn(c.now, c.what) }, { label: "Not now", quiet: true, run: async () => { try { await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "copies-seen" }) }); } catch {} info.copiesNote = null; setInfo(info); } }]];
     const seen = async () => { try { await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "seen" }) }); } catch {} info.githubNote = null; setInfo(info); }, use = (label) => ({ label, run: () => useSignIn() });
     if (n.kind === "over") return [`GitHub no longer accepts the saved token, so APAD now uses your sign-in to GitHub (${esc(n.now)}).`, [use("Remove it"), { label: "OK", quiet: true, run: seen }]];
-    if (n.kind === "ask") return [`GitHub no longer accepts the saved token. You are signed in to GitHub as ${esc(n.now)}; ${n.was ? `the token was ${esc(n.was)}'s, another account` : "whose the token was, APAD cannot tell"}. Until you choose, nothing is sent.`, [use(`Use ${esc(n.now)}`), { label: "Not now", quiet: true, run: seen }]];
-    if (n.kind === "unsure") return [`The sign-in to GitHub changed, and APAD could not ask GitHub whose it is. Until it knows, nothing is sent; it tries again by itself.`, [{ label: "OK", quiet: true, run: seen }]];
-    if (n.kind === "switch") return [`You are signed in to GitHub as ${esc(n.now)}, but APAD worked with ${esc(n.was)}. Until you choose, nothing is sent.`, [use(`Use ${esc(n.now)}…`), { label: "Not now", quiet: true, run: seen }]];
+    if (n.kind === "unsure") return [accountHtml(info.githubSays), [{ label: "OK", quiet: true, run: seen }]];
+    if (n.kind === "ask" || n.kind === "switch") return [accountHtml(info.githubSays), [{ label: yesTo(n.now, ""), run: () => useSignIn(n.now) }, { label: "Not now", quiet: true, run: seen }]];
     return [`You are signed in to GitHub as ${esc(n.now)}. APAD still uses the saved token${n.was && n.was.toLowerCase() !== n.now.toLowerCase() ? ` of ${esc(n.was)}, another account` : ""}.`, [use(USE_SIGN_IN), { label: "Keep the token", quiet: true, run: seen }]];
   }
   // the one GitHub sign-in; without the GitHub tools: getting them (Windows), else the page with the other way
@@ -638,10 +655,10 @@
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) return;
     const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
     const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
-    el.append(`Private copy on GitHub: ${word}${c.why ? ` ${c.why}` : ""}${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
+    const says = document.createElement("span"), w = c.signin && waitsFor(info.githubWaits, info.copiesWait && ofProjects(info.copiesWait.what) ? info.copiesWait : null), why = w ? accountSays() : c.why; says.innerHTML = accountHtml(why); el.append(`Private copy on GitHub: ${word}${why ? " " : ""}`, says, `${c.unsearched ? ` ${c.unsearched === 1 ? "One file over 20 MB was" : `${c.unsearched} files over 20 MB were`} not searched for keys.` : ""}`);
     const act = (body) => async () => { try { const r = await api("/api/backup", { method: "POST", body: JSON.stringify({ path: c.path, ...body }) }); setCopy(c.path, r.copy); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
     if (c.url) { const a = document.createElement("a"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = c.url.replace("https://", ""); el.append(" ", a); }
-    if (c.signin) el.append(" ", signInGitHub());
+    if (c.signin) el.append(w ? document.createElement("br") : " ", signInGitHub(w)); // after that many words the buttons have a line of their own
     if (c.claude) el.append(" ", askLine("Ask Claude to take it out", c.claude));
     if (c.state === "found") el.append(" ", btn("banner-act quiet", "These are only examples: send anyway", "The history goes to your private repository as it is", act({ do: "send", head: c.head })));
     if (c.state === "stopped") el.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
@@ -684,7 +701,7 @@
   function copySwitch() {
     const row = $("set-project_backup") && $("set-project_backup").closest(".set-row"); if (!row) return;
     const old = row.querySelector(".set-lacks"); if (old) old.remove(); if (!info || !info.backupNoSignIn) return;
-    const s = document.createElement("span"); s.className = "set-lacks"; s.setAttribute("role", "status"); s.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); row.append(s);
+    const s = document.createElement("span"); s.className = "set-lacks"; s.setAttribute("role", "status"); const w = waitsFor(info.githubWaits, null), says = document.createElement("span"); says.innerHTML = w ? accountHtml(accountSays()) : "APAD needs your GitHub sign-in for this."; s.append(says, " ", signInGitHub(w)); row.append(s);
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
   // start, and another device or person (the project's git server moved, not by a push from here)
@@ -1392,14 +1409,14 @@
   { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote", "getstarted"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
-    const backed = info && info.projectBackup; info = i || {};
+    const backed = info && info.projectBackup, said = () => JSON.stringify([info.copiesWait || null, info.githubSays || null]), waited = said(), asks = () => { const n = info.githubNote, a = [n && ["ask", "switch"].includes(n.kind) ? n : null, info.copiesNote || null]; return a.some(Boolean) ? JSON.stringify(a) : ""; }, asked = asks(); info = i || {}; if (asks() && asks() !== asked) actionNote = null; /* a new question comes before what was said earlier */ if ($("menu").open && waited !== said()) loadSecrets();
     if (info.os) knownOs = info.os; else info.os = knownOs; // a pushed update may carry no system name: keep the one we know (D76)
     $("dev-chip").hidden = !info.devFolder; $("daily-box").hidden = !info.devFolder; // D60
     if (info.os === "windows") { // R11: Windows words for Windows users
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    renderGetStarted(); renderHome(); copySwitch(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
+    renderGetStarted(); renderHome(); copySwitch(); artAccount(); if ((backed !== info.projectBackup || (waited !== said() && (info.copiesWait || info.githubWaits))) && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice(info.warnings, info.stateWarnings);
     if (restarting) topnote(restartText); // nothing else counts until a server answers
@@ -1420,7 +1437,7 @@
     } else if (actionNote) {
       topnote(actionNote.html, actionNoteButtons());
     } else if (githubNote()) {
-      topnote(...githubNote(), ["ask", "switch"].includes(info.githubNote.kind) ? "warn" : undefined);
+      topnote(...githubNote(), !info.githubNote || ["ask", "switch"].includes(info.githubNote.kind) ? "warn" : undefined);
     } else if (info.claude && info.claude.hud && info.claude.hud.running && !hudBannerHidden) {
       topnote("Installing Claude HUD (the status bar that shows your usage) for your Claude Code…", [{ label: "Watch", run: watchHud }, { label: "Hide", quiet: true, run: () => { hudBannerHidden = true; setInfo(info); } }]);
     } else if (info.claude && info.claude.hud && info.claude.hud.installedNote && info.claude.hud.state === "ok") {
@@ -2506,7 +2523,7 @@
   const SECRET_LABEL = { github_token: "GitHub", oauth_token: "Portable sign-in token", api_key: "Claude API key", penpot_token: "Penpot token", access_token: "Password for this page" };
   const SECRET_WHY = { oauth_token: "Signs in to your Claude plan on any computer a copy of this APAD folder runs on. To make one, use Create a portable sign-in token… below.", api_key: "Only if you pay Claude per use instead of a plan (billed for each request).",
     github_token: "One sign-in for private copies of your projects, private notes, copies of what Claude publishes, and private GitHub projects you add.",
-    github_other: "A GitHub token instead, for example where a browser cannot sign in. APAD then uses it for everything. Notes and copies of published pages are kept in your private GitHub repository apad-private-notes, which APAD creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" to create repositories; a classic token needs \"repo\".",
+    github_other: "A GitHub token instead, for example where a browser cannot sign in. APAD then uses it for everything; when it is another account's, APAD asks before private copies go there. Notes and copies of published pages are kept in your private GitHub repository apad-private-notes, which APAD creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" to create repositories; a classic token needs \"repo\".",
     penpot_token: "Every mockup made in your projects then appears in your Penpot by itself, and Claude learns what you change there. The mockups, with their texts and pictures, are sent to design.penpot.app, or to your own Penpot (Settings → More settings). The token opens your whole Penpot account to APAD; a separate account limits that. In Penpot: Your account → Access tokens.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
   const SECRET_NAME = { ...SECRET_LABEL, github_token: "GitHub token" }; // in a sentence
   const SECRET_GONE = { oauth_token: "This APAD then signs in the way this computer does; a copy on another computer has to sign in there.", api_key: "Sessions then use your Claude plan again.",
@@ -2514,9 +2531,9 @@
     penpot_token: "Mockups then stay on this computer; what is in your Penpot stays there.", access_token: "APAD makes its own password again (after a restart); double-click APAD to open the page." };
   const openKeys = () => { $("secrets-more").open = true; openMenu("signin"); }; // for a key other than GitHub's
   async function loadSecrets() {
-    const first = $("secrets-first"), rest = $("secrets-rest"); first.replaceChildren(); rest.replaceChildren();
+    const first = $("secrets-first"), rest = $("secrets-rest");
     try {
-      const r = await api("/api/secrets");
+      const r = await api("/api/secrets"); first.replaceChildren(); rest.replaceChildren(); // emptied only now: two loads at once draw one list
       for (const k of Object.keys(SECRET_LABEL)) {
         const l = li("secret"); l.dataset.key = k;
         const st = document.createElement("span"); st.className = "s-label";
@@ -2529,7 +2546,10 @@
           const other = document.createElement("details"), why = document.createElement("small"), row = document.createElement("div"); other.className = "s-other"; other.open = !info.ghCli && !tasks.some((t) => t.id === "install-gh");
           other.innerHTML = `<summary>Other ways${r[k].set ? ": a token is saved" : ""}</summary>`; why.textContent = SECRET_WHY.github_other; row.className = "row"; row.append(...field); other.append(why, row);
           st.querySelector("b").nextSibling.textContent = r.github_from ? `: signed in${r.github_from === "settings" ? ` with a token${r[k].last4 ? ` (…${r[k].last4})` : ""}` : ""}` : r.github_waits ? (r.github_waits.now ? `: signed in as ${r.github_waits.now}, not used` : ": not known whose the sign-in is") : ": not signed in";
-          l.append(st, r.github_waits && r.github_waits.now && !r.github_from ? btn("fix primary", `Use ${esc(r.github_waits.now)}…`, "Asks first: APAD then works with this GitHub account", () => useSignIn()) : r.github_from === "settings" ? btn("fix", USE_SIGN_IN, "Removes the saved token; APAD then uses your sign-in to GitHub", () => useSignIn()) : btn(r.github_from ? "fix" : "fix primary", r.github_from ? "Sign in again…" : "Sign in to GitHub…", "Opens the sign-in to GitHub", goGitHub), ...(r.github_waits ? [btn("fix s-again", "Sign in again…", "Opens the sign-in to GitHub, for example for the account APAD worked with", () => goGitHub(true))] : []), other);
+          const g = r.github_waits, c = r.copies_wait, w = waitsFor(g, c), card = [];
+          if (c && r.github_from) st.querySelector("b").nextSibling.textContent += `, as ${c.now}`;
+          if (g || c) { const d = document.createElement("div"), p = document.createElement("p"); d.className = "art-note s-card"; p.textContent = g ? r.github_says : r.copies_say; d.append(p); if (w) { const at = document.createElement("div"); at.className = "row"; at.append(accountBtn("fix primary", w)); d.append(at); } card.push(d); }
+          l.append(st, ...(g && g.now ? [] : [r.github_from === "settings" ? btn("fix", USE_SIGN_IN, "Removes the saved token; APAD then uses your sign-in to GitHub", () => useSignIn()) : btn(r.github_from ? "fix" : "fix primary", r.github_from ? "Sign in again…" : "Sign in to GitHub…", "Opens the sign-in to GitHub", goGitHub)]), ...(g ? [btn("fix s-again", "Sign in again…", "Opens the sign-in to GitHub, for example for the account APAD worked with", () => goGitHub(true))] : []), ...card, other);
         }
         (k === "github_token" ? first : rest).append(l);
       }
@@ -2562,6 +2582,15 @@
   const artGithub = (a, fromMenu) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return !fromMenu && m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
   // a failed call in plain words: no answer at all (APAD stopped, the network dropped) or the server's own sentence
   const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD may have stopped, or the connection to it dropped." : e.message);
+  // what stands above the list: another account waits for a yes, no sign-in at all, or copies that go with the next one
+  let artSend = true, artUnsent = false;
+  function artAccount() {
+    const g = info.githubWaits, c = info.copiesWait, waits = !!g || !!(c && ofPages(c.what)), w = waits && waitsFor(g, c), el = $("art-account");
+    el.hidden = !waits; el.replaceChildren(); $("art-nosend").hidden = artSend || waits; $("art-unsent").hidden = !artSend || !artUnsent || waits; if (!waits) return;
+    const p = document.createElement("p"); p.innerHTML = accountHtml(accountSays()); el.append(p);
+    if (w) { const row = document.createElement("div"); row.className = "row"; row.append(accountBtn("fix primary", w)); el.append(row); }
+  }
+  const artAgain = () => { if ($("menu").open && !$("artifacts-sec").hidden) loadArtifacts(); };
   let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
     const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
@@ -2576,8 +2605,7 @@
     const list = r.artifacts, send = r.github !== false;
     $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
       : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
-    $("art-nosend").hidden = send;
-    $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
+    artSend = send; artUnsent = list.some((a) => !a.sent); artAccount();
     ul.replaceChildren();
     if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
     for (const a of list) {
@@ -3585,6 +3613,7 @@
       else if (m.type === "usage") setUsage(m.usage);
       else if (m.type === "done") { if (info.doneSound !== false) doneSound.play(); }
       else if (m.type === "config") setInfo(m.info);
+      else if (m.type === "artifacts") artAgain(); // the copies that waited were sent
       else if (m.type === "restarting") { restartUnderWay(m); sock.close(); } // closing it is the answer: this page knows
       else if (m.type === "playbook") setPlaybook(m.playbook);
       else if (m.type === "notes") nSet(m.notes);

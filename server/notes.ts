@@ -27,7 +27,7 @@ import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Auth
 import { alive, renameRetry, writeAtomic } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
-import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
+import { ENDED, MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
 import type { Auth } from "./release";
 export { LOCAL_MAX_MS, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
@@ -57,6 +57,7 @@ export interface Ctx {
   token?: string;               // the settings' GitHub token; none = the GitHub CLI's sign-in
   create?: boolean;             // false: a repository that is not there is not made (a round by itself)
   owner?: string;               // the GitHub account private notes were turned on for: signed in as another one, nothing is read or written on GitHub
+  still?: () => Promise<boolean>; // asked again right before the repository is made, downloaded or written: may it still be? none = yes
   gh?: string[] | null;         // the GitHub CLI (tests: a stand-in); undefined = the real one
   out?: (line: string) => void;
   guards?: Guards;              // what the folders' own git settings said, kept by a caller of several calls (the portal's worker); none = read anew by each call
@@ -167,7 +168,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   const me = await whoami(a);
   if (!me.ok) return { ok: false, kind: "local", why: me.why, status: me.status };
   if (c.owner !== undefined && me.login.toLowerCase() !== c.owner.toLowerCase()) return { ok: false, kind: "account", why: me.login };
-  const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false);
+  const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false, c.still);
   if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
   const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
@@ -180,6 +181,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
     const m: Ctx & GitCtx = { ...c, ended: () => gitEnded(join(reg, ".git")) }; let fresh = false;
     // a clone of another repository (another account, or one made anew under the same name): it only repeats what is on GitHub
     if (existsSync(join(reg, ".git"))) { const g = (...x: string[]) => runGit(m, reg, x).out.trim(), id = json(g("show", `${MAIN}:${MARKER}`))?.repo_id; if (g("config", "remote.origin.url") !== url || (id && id !== repo.id)) rmSync(reg, { recursive: true, force: true }); }
+    if (c.still && !(await c.still())) return { ok: false, kind: "local", why: ENDED };
     if (!existsSync(join(reg, ".git"))) { // downloaded aside: a download that was cut off never counts as the clone
       const part = join(storeOf(c), "main.part"); rmSync(part, { recursive: true, force: true });
       const cl = await runGitNet(c, storeOf(c), ["clone", "-q", "--no-checkout", url, "main.part"], { token: a.token });
@@ -236,6 +238,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
       if (cm.code !== 0) return end({ ok: false, why: cm.why });
     }
     const head = rev("HEAD"); if (!head || head === there) return end(null);
+    if (c.still && !(await c.still())) return end({ ok: false, why: ENDED });
     const pu = await runGitNet(c, reg, ["push", "-q", "origin", "HEAD:refs/heads/main"], { token: a.token });
     if (pu.code === 0) return end({ ok: true, why: "" });
     if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return end({ ok: false, why: pu.why });
