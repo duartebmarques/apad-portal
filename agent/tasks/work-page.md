@@ -13,8 +13,8 @@ Done-when:
 - 40 tasks with long titles at phone width: no sideways scrolling; desktop and phone, Linux and Windows
 Decided:
 - one project at a time, opened from that project; read only (the coordinator's defaults: the user was asked and left it open; both can be widened later)
-- the page is called Work, an entry of each project; its first line is a sentence ("2 tasks under way, 1 waits for you"). Views: a board with four columns (Waiting for you, In progress, Planned, Done; on a phone one list in that order); Planned opens the whole backlog, the user's own requests first, then "Suggested by Claude"; a task opens to one sentence on where it is and why, then its path, which draws itself when opened, "Every step so far" folded; the general pipeline as a recursive diagram behind "How a task moves"
-- the task on its path is a small rocket: it travels the path when the task is opened and stands where the task is now, engine on while a stage runs; its trail is thicker the longer a stage took, red where the task went back and was fixed; the same in words for who cannot see it, and still for who switched motion off
+- the page is called Work, an entry of each project; its first line is a sentence ("2 tasks under way, 1 waits for you"). Views: above the board a strip with what waits for the user, not there when nothing does; a board with three columns in the order of the work (Planned, In progress, Done; on a phone one list in that order); Planned opens the whole backlog, the user's own requests first, then "Suggested by Claude"; a task opens to one sentence on where it is and why, then its path, which draws itself when opened, "Every step so far" folded; the general pipeline as a recursive diagram behind "How a task moves"
+- a task's path is a real flowchart (boxes, diamonds with yes and no, curves back through "Fix the problem"), and the task a small rocket that flies along it and leaves smoke: bigger puffs where a step took longer, red on the way to a fix; the same in words, and still for who switched motion off (D139 e, the mockup shows it)
 - words on screen: Added to the project (land), Tried out (qa), Automatic checks (selftest, uicheck), Done, Planned, "third try" for the third time through, "found a problem, fixing it" (a step back); no test counts, no progress bar per card, no filter chips, no statistics
 - a first mockup exists and shows the drawing: path across the stages, one line per round, red where it went back; on a phone upright
 - sources that exist: agent/ideas/BACKLOG.md, agent/tasks/*.md, git, the playbook's bin/stages, bin/brief, bin/run-checks; what is missing is the record of stage events
@@ -35,12 +35,12 @@ Start from: bin/route-gate (`main`, `untold`), bin/breaches (`Turn`), bin/gate (
 Done-when: `bin/selftest` proves with recorded hook inputs: start, hand-back pass and fail, a continued helper, a stopped one, two helpers of one role at once, a missing call id, a gap (clock given), 20 writers at once without a lost line, a worktree writing to the common folder, planted keys absent; a failing record never blocks a call; the median added time over 200 calls is under 10 ms; after one real helper run `record show` prints its start and end
 
 ## Step 2: the server tells what a project's work is, without a record
-Step: APAD, backend. `server/work.ts` and `GET /api/work`: task files, backlog, commits, sessions, and the four columns.
+Step: APAD, backend. `server/work.ts` and `GET /api/work`: task files, backlog, commits, sessions; what waits for the user, and the three columns.
 Start from: server/projects.ts, server/gitsafe.ts, server/parallel.ts, server/turnmark.ts, server/redact.ts, server/main.ts (`/api/penpot` as pattern)
 Done-when: selftest phase `work`: no git, git only, 40 tasks, a removed task, a 10 MB file, a link out of the project, broken UTF-8 and a planted key each give the right answer; an unchanged second request starts no git
 
 ## Step 3: the Work page: board and backlog
-Step: APAD, frontend. An entry in each project's dialog and row; the first line as a sentence; four columns, one list on a phone; the whole backlog; one tap to the session.
+Step: APAD, frontend. An entry in each project's dialog and row; the first line as a sentence; the strip of what waits; three columns, one list on a phone; the whole backlog; one tap to the session.
 Start from: web/app.js (`openLaunch`, `renderHome`, `openEvents`), web/index.html, web/app.css, the mockup
 Done-when: uicheck shows points 1 and 2 of the task and 40 long titles at 360 px without sideways scrolling; the tour covers each control
 
@@ -57,7 +57,7 @@ Done-when: selftest: two returns with reasons; a session ended in the middle of 
 ## Step 6: one task's path, with the rocket
 Step: APAD, frontend. The drawing of D139 (e), upright on a phone; "Every step so far" folded.
 Start from: the mockup (path and rocket), web/app.js, web/app.css
-Done-when: uicheck: points 3 and 4 of the task; engine on, off and landed; the thickness for 1 minute, 30 minutes and 5 hours as computed; times in words; with motion switched off the final picture and no animation; 14 tries fit 360 px
+Done-when: uicheck: points 3 and 4 of the task; engine on, off and landed; the size of the puffs for 1 minute, 30 minutes and 5 hours as computed; every return goes through "Fix the problem"; times and number of visits in words; with motion switched off the final picture and no animation; nothing overlaps a label at 360 px; a flight with 14 returns stays smooth on a phone (one frame under 16 ms on this computer at a sixth of its speed)
 
 ## Step 7: smaller tasks, and How a task moves
 Step: APAD, frontend. Smaller tasks inside the Build stop with their state, their own path and a way back; the general pipeline as a diagram that opens inwards.

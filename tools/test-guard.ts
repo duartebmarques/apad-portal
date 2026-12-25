@@ -58,7 +58,7 @@ function orphan(p: Program): boolean {
  *  also what lies in the temp folder of a test that runs (it holds the record of a guard): that is swept from within. */
 export async function sweep(tmp = tmpdir()): Promise<void> {
   const root = same((() => { try { return realpathSync.native(tmp); } catch { return tmp; } })()).replace(/[\\/]+$/, "") + (WIN ? "\\" : "/"), left: Tied[] = [], done: string[] = [];
-  const busy = (path: string): boolean => { for (let d = dirname(path); same(d).startsWith(root); d = dirname(d)) try { if (readdirSync(d).some((n) => { const m = n.match(RECORD); return !!m && !gone(Number(m[1]), m[2]); })) return true; } catch {} return false; };
+  const busy = (path: string): boolean => { for (let d = dirname(path), last = path; d !== last && same(d).startsWith(root); last = d, d = dirname(d)) try { if (readdirSync(d).some((n) => { const m = n.match(RECORD); return !!m && !gone(Number(m[1]), m[2]); })) return true; } catch {} return false; };
   for (const n of readdirSync(tmp)) {
     const m = n.match(RECORD), f = join(tmp, n); if (!m || !gone(Number(m[1]), m[2])) continue;
     try { const s = lstatSync(f); if (!s.isFile() || (process.getuid && s.uid !== process.getuid())) continue; await Bun.sleep(1000); left.push(...parse(readFileSync(f, "utf8"))); done.push(f); } catch {} // gone within that second: its own guard did it
