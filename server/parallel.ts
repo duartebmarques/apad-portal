@@ -4,9 +4,9 @@
 // project's git server (D98, in gitcheck.ts). Reads only; no tokens; never a window (windowsHide).
 import { limit } from "./testswitch";
 import { readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { alive, dirKey, startable } from "./os";
-import { findGitDir } from "./projects";
+import { commonDir, findGitDir } from "./projects";
 import { inside, real } from "./paths";
 
 export interface Foreign { pid: number; cwd: string; sessionId: string | null; startedAt: number | null; status: string | null; name: string | null; kind: string | null }
@@ -14,7 +14,7 @@ export interface Foreign { pid: number; cwd: string; sessionId: string | null; s
 /** The same project = the same repository (a git worktree of it counts), else the same real folder. */
 export function repoKey(path: string): string {
   const gd = findGitDir(path);
-  if (gd) { const common = basename(dirname(gd)) === "worktrees" ? dirname(dirname(gd)) : gd; return "git:" + dirKey(common); }
+  if (gd) return "git:" + dirKey(commonDir(gd));
   return "dir:" + dirKey(path);
 }
 

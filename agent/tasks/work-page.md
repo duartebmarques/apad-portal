@@ -28,6 +28,7 @@ Log:
 - 2026-12-25 the user asked for it, on a diagram of the pipeline, and for a breakdown into focused tasks. First mockup made with one night's real tasks.
 - 2026-12-25 product stage: pass, 5 acceptance checks (now the Done-when). Kept against its proposal: columns on a computer (the user asked for a board) and the path that draws itself.
 - 2026-12-25 architect: pass, D139, 9 steps.
+- 2026-12-25 step 2 built on `feat/work-server`: `server/work.ts`, `GET /api/work?path=`, phase `work` (31 checks; each of 10 planted faults turns one red, the link to a folder of tasks once its check was made sharper). `&task=`, smaller tasks and the push stay with step 5; `steps` of a card is null until then, "not recorded". git's `log` with `--raw --diff-filter=D` is a new form of `server/gitsafe.ts`, with its row in phase `git-nested`. Seen on this project: a task file deleted while its State said open reads "Taken off the list", also when the work was finished, until step 5 knows its branch. Not run on Windows yet.
 
 ## Step 1: the record writes itself for helpers
 Step: playbook, backend. New `bin/record` (write, read, `show <task>` as text) and a small call in `bin/route-gate`; no settings change, so it works where the hook is on. It alone lets the coordinator see each task's path, and history starts to collect. Keep the logic in `bin/record`: other branches change `bin/route-gate` too.

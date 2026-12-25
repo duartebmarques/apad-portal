@@ -4,7 +4,7 @@
 import { limit as maxTime } from "./testswitch";
 import { badPathReason, inside, key, real, samePath } from "./paths";
 import { existsSync, lstatSync, openSync, readFileSync, readSync, closeSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
@@ -182,7 +182,7 @@ export class Projects {
 
 /** The project's main branch: the one its guardrails guard, else its server's, else main or master (`now`: the branch checked
  *  out). Read from git's own files, as the list is asked for often. */
-function mainBranch(gitDir: string, now: string): string {
+export function mainBranch(gitDir: string, now: string): string {
   const read = (f: string) => { try { return readFileSync(join(gitDir, f), "utf8"); } catch { return ""; } };
   return /^\[gate\][^[]*?^\s*main\s*=\s*(\S+)/m.exec(read("config"))?.[1] ?? /^ref: refs\/remotes\/origin\/(\S+)/.exec(read("refs/remotes/origin/HEAD"))?.[1] ?? (now === "master" ? "master" : "main");
 }
@@ -203,6 +203,9 @@ export function findGitDir(p: string): string | null {
     return m ? resolve(dirname(g), m[1].trim()) : null;
   } catch { return null; }
 }
+
+/** The git folder a worktree shares with its repository (`gitDir` itself elsewhere): its settings and branches are there. */
+export const commonDir = (gitDir: string) => (basename(dirname(gitDir)) === "worktrees" ? dirname(dirname(gitDir)) : gitDir);
 
 /** The working directory recorded in the transcript (first `"cwd":"…"` within the first 64 KiB). */
 function transcriptCwd(f: string, size: number): string | null {

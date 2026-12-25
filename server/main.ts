@@ -12,6 +12,7 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { Backups, copyOwners } from "./backup";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
+import { Work } from "./work";
 import { signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
@@ -273,6 +274,7 @@ function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(ga
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
+const work = new Work(logSecrets);
 const penpotAll = () => { for (const p of projects.names()) penpot.look(p.path, undefined, true); };
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
@@ -1121,6 +1123,11 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/penpot" && req.method === "GET") { // D135: the project's mockups in Penpot
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     return json({ mockups: penpot.view(proj.path) });
+  }
+  if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
+    const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    const own = sessions.list().filter((s) => s.running && s.mode !== "task" && samePath(s.path, proj.path)).map((s) => ({ id: s.id, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn }));
+    return json({ work: await work.board(proj.path, [...own, ...foreign.filter((f) => samePath(f.project, proj.path)).map((f) => ({ id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))]) });
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
