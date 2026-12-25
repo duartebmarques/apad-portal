@@ -293,6 +293,7 @@ async function notesTour(p: Page) {
   const W = "/sample/website", menu = "APAD menu → Private notes";
   const shots: [string, string, (pg: Page) => Promise<void>][] = [
     ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
+    ["turn-on", "Turn on pressed for the first time: the question that names what goes, where to and who can see it", at(STATES.off, ["on"])],
     ["wants", "a yes that waits for the GitHub sign-in: what is missing and the button (D138)", at(STATES.wants)],
     ["starting", "a yes at work: private notes are being turned on", at(STATES.starting)],
     ["stuck", "a yes that cannot go through, as the repository is public: what strangers can read and how to end it, as where private notes are on", at(STATES.stuck)],
@@ -309,6 +310,7 @@ async function notesTour(p: Page) {
     ["out-open", "a stopped project opened: Sync again", at(STATES.on, ["list", "row:/sample/notes-app"])],
     ["empty", "on, no project has notes yet", at(STATES.empty)],
     ["record", "a project without a note of its own: the record of its tasks goes, the list opened", at(STATES.record, ["list"])],
+    ["record-open", "that project opened: Stop syncing", at(STATES.record, ["list", `row:${W}`])],
     ["waiting", "a change waits to be sent, the list opened", at(STATES.waiting, ["list"])],
     ["account", "signed in to GitHub as another account: nothing is sent; the way back to the first one, or turning on for it, as on the start page's card", at(STATES.account)],
     ["account-clash", "turning on for the other account, where another device has this computer's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, state: { ...STATES.account, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],

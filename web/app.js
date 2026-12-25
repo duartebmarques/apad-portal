@@ -732,7 +732,7 @@
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
   const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
-    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran, how they ended and why, in one line), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and the record of their tasks (titles, which steps ran, how they ended and why, in one line), the same on each computer where you turn this on."],
+    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on."],
     ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", " (Artifacts): a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page (Artifact) Claude publishes in an APAD session, earlier ones too."],
     ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
@@ -1724,7 +1724,7 @@
     if (one.now && one.now.next === k) return "This comes next."; if (!by) return "This task has not been here.";
     return Array.isArray(one.due) && !one.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k) ? "Skipped: this change does not need it." : "Passed by: no stop recorded here.";
   }
-  const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `how it ended is not known here (${x.on})`) : RESULT[x.result] || "result not recorded");
+  const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `ran ${x.on === "this computer" ? "in another copy of this project" : `on ${x.on}`}; ending not known here`) : RESULT[x.result] || "result not recorded");
   function taskSteps() {
     const v = work && work.view; if (!v || !v.map || !v.el.fold.open) return;
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";
@@ -1982,7 +1982,7 @@
     } else if (safeResult()) { // D138: how the yes went, the first that is so
       const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
     } else if (info.notesRecord || recordLine) { // D101, once: who said yes before the notes carried the record
-      topnote("<span id=\"record-line\">Private notes now also carry the record of your projects' tasks: their titles, which steps ran, how they ended and why, in one line. To stop that for one project or for all: <b>APAD menu → Private notes</b>.</span>",
+      topnote("<span id=\"record-line\">Private notes now also carry a record of your projects' tasks: titles, which steps ran, how each ended, one line on why. It goes to your private GitHub repository, which only you and people you add can open. None of it is sent for the next 15 minutes, unless you press Sync now. To stop a project or turn private notes off (notes and record together): <b>APAD menu → Private notes</b>. What was sent stays on GitHub until you delete it there.</span>",
         [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
@@ -3190,7 +3190,7 @@
   // `seen` is a day without a time: read as this place's day, not as midnight in London
   const nDay = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || ""); if (!m) return "unknown"; const d = new Date(+m[1], m[2] - 1, +m[3]), n = new Date();
     return d.toDateString() === n.toDateString() ? "today" : d.toLocaleDateString(undefined, d.getFullYear() === n.getFullYear() ? { month: "short", day: "numeric" } : { dateStyle: "medium" }); };
-  const N_LEAD = "Private notes are each project's working notes and the record of its tasks: they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
+  const N_LEAD = "Private notes are each project's working notes and the record of its tasks (task titles, which steps ran, how each ended and why): they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
   const N_EVERY = [[5, "every 5 minutes"], [15, "every 15 minutes"], [60, "every hour"], [0, "never"]];
 
   // nav: the menu was opened on another page, only its line is needed (while off, the server then looks at nothing)
@@ -3402,7 +3402,7 @@
     return nFold("list", `Projects (${all.length})`, "adv", nUi.list, (open) => { nUi.list = open; }, find, ...group(stopped ? "Stopped for now" : "Syncing", of(hit, "in")), ...group("Not syncing", of(hit, "out")), hit.length ? null : nEl("p", "dim", "No project has that in its name."));
   }
   function nMain() {
-    return [nEl("p", "m-lead", "Each project's working notes and the record of its tasks, the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
+    return [nEl("p", "m-lead", "Each project's working notes and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}? The notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");

@@ -2,13 +2,13 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-The Work page is easier to skim, it shows the steps of all your devices, and it no longer misses a check that ran after a last small fix.
+The Work page is easier to skim, with private notes on it shows the steps from all your devices, and it no longer misses a check that ran after a last small fix.
 
 ### Added
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
 
 ### Changed
-- **Private notes also carry the record of steps** of each project (the titles, which steps ran, how they ended and why, in one line), so projects without a note of yours can appear in the list there. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. You can stop any project, or all, as before.
+- **Private notes also carry the record of steps** of each project (titles, which steps ran, how each ended, and one line on why); the record also covers projects that have no notes, so they now appear in the list under *Private notes*. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. Stopping a project, or turning private notes off, stops its notes and its record together; there is no switch for the record alone. What was already sent stays on GitHub until you delete it there.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 - **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done.
 - **Seen once is seen everywhere.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
