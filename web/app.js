@@ -633,18 +633,21 @@
   /** What pressing the button does */
   const keepIn = (parts, login) => { const l = parts.filter((p) => p !== "gate"); return !l.length ? `Switch APAD to ${login}` : `Keep ${l.length > 1 || l[0] === "backup" ? "copies" : l[0] === "notes" ? "private notes" : "published pages"} in ${login}`; };
   /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too */
-  const goesTo = (parts, login) => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: "private copies of projects that have none yet", notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}.` : ""; };
+  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: "private copies of projects that have none yet", notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
+  const leftIn = (was) => `What ${was ? `is in ${esc(was)}` : "was sent before"} is then no longer updated.`;
   /** The choice as it is now, or null. `only`: the parts a page is about; a sign-in that waits is chosen for all of them */
   function accountChoice(only = HUB) {
     const w = info.githubWaits, s = info.safety;
     if (w && w.now) {
       const now = w.now, parts = hubOn(), n = info.githubNote, dead = n && n.kind === "ask";
       const what = dead ? `GitHub no longer accepts the saved token${w.was ? ` of ${esc(w.was)}` : ""}, and you are signed in as ${esc(now)}.` : w.was ? `You are signed in to GitHub as ${esc(now)}, but APAD worked with ${esc(w.was)}.` : `You are signed in to GitHub as ${esc(now)}, and APAD cannot tell which account it worked with before.`;
-      return { now, back: w.was || "", html: `${what} Nothing is sent to ${esc(now)} without your yes, and what ${w.was ? `is in ${esc(w.was)} stays there` : "was sent before stays where it is"}.`, goes: goesTo(parts, now), yes: keepIn(parts, now), run: (fail) => useAccount(now, parts, fail) };
+      return { now, back: w.was || "", html: `${what} Nothing is sent to ${esc(now)} without your yes, and what ${w.was ? `is in ${esc(w.was)} stays there` : "was sent before stays where it is"}.`, goes: goesTo(parts, now, w.was), yes: keepIn(parts, now), run: (fail) => useAccount(now, parts, fail) };
     }
     const held = s ? HUB.filter((p) => only.includes(p) && s.parts[p].again !== undefined) : []; if (!held.length || !s.login) return null;
-    const now = s.login, m = safeMoved(held); return m && { now, back: m.back, html: m.html, goes: goesTo(held, now), yes: keepIn(held, now), run: (fail) => safeAnswer("yes", held, now, fail) };
+    const now = s.login, m = safeMoved(held); return m && { now, back: m.back, html: m.html, goes: goesTo(held, now, m.back), yes: keepIn(held, now), run: (fail) => safeAnswer("yes", held, now, fail) };
   }
+  /** Does something that is on send nothing until the user chooses the account? */
+  const heldBack = () => !!(info && info.safety) && hubOn().length > 0 && !!accountChoice();
   /** The yes to a sign-in that waits: APAD works with it, and `parts`, those its text named, go on there */
   async function useAccount(login, parts, fail) { return await useSignIn(login, parts, fail) && (!parts.length || safeAnswer("yes", parts, login, fail)); }
   let goesBack = false; // Go back was pressed: the sign-in as that account comes first there
@@ -669,7 +672,8 @@
   /** the choice between two accounts as a note on the start page: topnote's arguments; `not`: the button that leaves it open */
   function choiceNote(not) { const c = accountChoice(); return c && [safeNote(`<p class="safe-moved">${c.html}</p>${c.goes ? ` <p>${c.goes}</p>` : ""}`), [{ label: c.yes, run: () => c.run() }, { ...backTo(c.back), quiet: true }, not], "warn"]; }
   // the one GitHub sign-in; without the GitHub tools: getting them (Windows), else the page with the other way
-  async function goGitHub() { if (!info.ghCli && !tasks.length) await loadTasks(); if (info.ghCli) confirmTask("gh-login"); else if (tasks.some((t) => t.id === "install-gh")) confirmTask("install-gh"); else openMenu("signin"); }
+  /** `as`: the account to sign in as, where it is to be a certain one */
+  async function goGitHub(as) { if (!info.ghCli && !tasks.length) await loadTasks(); if (info.ghCli) confirmTask("gh-login", typeof as === "string" ? as : ""); else if (tasks.some((t) => t.id === "install-gh")) confirmTask("install-gh"); else openMenu("signin"); }
   function renderCopy(c) {
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) { onlyHere = false; return; }
     const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
@@ -726,7 +730,7 @@
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
     ["notes", "Private notes", "Claude's working notes, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, the same on each computer where you turn this on.", "Claude's working notes of all your projects, the same on each computer where you turn this on."],
     ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", " (Artifacts): a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page (Artifact) Claude publishes in an APAD session, earlier ones too."],
-    ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished.", ""],
+    ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
   const SAFE_TITLE = { backup: "Turn on private copies of projects?", notes: "Turn on private notes?", pages: "Keep copies of published pages?" };
   const safeOn = (p) => { const x = info.safety.parts[p]; return x.on || !!x.wants; };
@@ -808,7 +812,7 @@
   /** the question on the start page: topnote's arguments */
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
-    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account)}</p>` : safeText(parts)}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
+    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
       { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
   /** what the start page says of the last yes: topnote's arguments, or null */
@@ -1625,11 +1629,16 @@
       const seen = async () => { try { await api("/api/remote-control/seen", { method: "POST" }); } catch {} info.rcNotice = false; setInfo(info); };
       topnote("New: sessions now start with <b>Remote Control</b>, so you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account. This page itself stays on this computer.",
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
+    } else if (safeAsk().some((p) => info.safety.parts[p].again !== undefined)) { // the account changed: nothing goes until this is answered, so it comes before how an earlier yes went
+      topnote(...safeQuestion(safeAsk()));
     } else if (safeResult()) { // D138: how the yes went, the first that is so
       const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
+    } else if (info.githubWaits && heldBack()) { // after "Not now": the question went away, what it was about did not
+      topnote("Nothing is sent to GitHub: APAD waits until you choose the GitHub account.", [{ label: "Choose…", quiet: true, run: () => openMenu("safety") }]);
     } else topnote("");
+    noticeDot();
   }
   /** Another account, a part switched on or off, or an answer: what is open and speaks of it is drawn again */
   let choiceWas = "null|null";
@@ -2714,7 +2723,7 @@
           st.querySelector("b").nextSibling.textContent = r.github_from ? `: signed in${r.github_from === "settings" ? ` with a token${r[k].last4 ? ` (…${r[k].last4})` : ""}` : ""}` : r.github_waits ? (r.github_waits.now ? `: signed in as ${r.github_waits.now}, not used` : ": not known whose the sign-in is") : ": not signed in";
           const c = accountChoice(), as = c && c.back ? `Sign in as ${c.back}` : c ? "Sign in with another account" : r.github_from ? "Sign in again…" : "Sign in to GitHub…"; // back to the first account: signed in as that one, everything goes on by itself
           if (c) {
-            const d = choiceEl(c, (why) => { yesBad = why; loadSecrets(); }), row = d.querySelector(".row"), yes = row.querySelector("button"), sign = btn("banner-act", esc(as), "Opens the sign-in to GitHub", goGitHub); (goesBack ? yes : sign).classList.add("quiet"); if (r.github_from) st.querySelector("b").nextSibling.textContent += ` as ${c.now}`;
+            const d = choiceEl(c, (why) => { yesBad = why; loadSecrets(); }), row = d.querySelector(".row"), yes = row.querySelector("button"), sign = btn("banner-act", esc(as), "Opens the sign-in to GitHub", () => goGitHub(c.back)); (goesBack ? yes : sign).classList.add("quiet"); if (r.github_from) st.querySelector("b").nextSibling.textContent += ` as ${c.now}`;
             row.replaceChildren(...(goesBack ? [sign, yes] : [yes, sign]), ...(r.github_from === "settings" ? [btn("banner-act quiet", USE_SIGN_IN, "Removes the saved token; APAD then uses your sign-in to GitHub", () => useSignIn())] : [])); d.classList.add("art-note"); l.append(st, d, other);
           }
           else l.append(st, r.github_from === "settings" ? btn("fix", USE_SIGN_IN, "Removes the saved token; APAD then uses your sign-in to GitHub", () => useSignIn()) : btn(r.github_from ? "fix" : "fix primary", as, "Opens the sign-in to GitHub", goGitHub), other);
@@ -2765,7 +2774,7 @@
     const list = r.artifacts, off = r.on === false, pick = off ? null : accountChoice(["pages"]), send = !off && !pick && r.github !== false;
     $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
       : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
-    $("art-nosend").hidden = send || off || !!pick; $("art-off").hidden = !off;
+    $("art-nosend").hidden = send || off || !!pick; $("art-off").hidden = !off || !!info.safe; if (info.safe) $("art-lead").textContent += " APAD runs in safe mode, because your settings have errors: until you put them right, nothing is sent to GitHub.";
     $("art-hold").hidden = !pick; $("art-hold").replaceChildren(...(pick ? [choiceEl(pick, (why) => { yesBad = why; loadArtifacts(); })] : []));
     $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
     ul.replaceChildren();
@@ -2868,7 +2877,7 @@
   const N_STOPPED = "stopped for now", nHalted = (n = notes) => !!n.trouble && n.trouble.kind !== "offline"; // a trouble that stops everything
   function nNavWord() {
     const n = notes || nLast, s = $("nav-notes"); if (!n || !n.available || nLost) return; const t = n.on && n.trouble;
-    [s.textContent, s.className] = !n.on ? nIdle(n) : !t ? ["on", ""] : t.kind === "offline" ? ["waiting for GitHub", "notes-warn"] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
+    [s.textContent, s.className] = info.safe && (n.on || n.want) ? ["paused in safe mode", "notes-warn"] : !n.on ? nIdle(n) : !t ? ["on", ""] : t.kind === "offline" ? ["waiting for GitHub", "notes-warn"] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
   }
   function nNav() { renderSafety(); // its switch says when they are stopped
     const s = $("nav-notes");
@@ -2887,6 +2896,7 @@
     const at = had && !focus && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
     const next = (nLost ? [] : !notes ? [nEl("p", "dim", "Loading…")] : !notes.available ? [nEl("p", "dim", "Private notes are not part of this APAD yet.")] : !notes.on ? nOff() : nMain()).filter(Boolean);
     if (nUi.err && nUi.err.k === "want" && !next.some((e) => e.matches(".notes-problem") || e.querySelector(".notes-problem"))) next.splice(1, 0, nErr("want")); // the button is gone, as the account was taken: why the yes was not is still said
+    if (info.safe && notes && notes.available) next.splice(1, 0, nEl("p", "art-note", "APAD runs in safe mode, because your settings have errors: until you put them right, no notes are sent or received, and projects may be missing here."));
     const i = next.indexOf(nEveryRow);
     // the "Sync by itself" row stays where it is: taken out and put back, its open list would close under the user's finger
     if (i >= 0 && nEveryRow.parentNode === box) { for (const c of [...box.childNodes]) if (c !== nEveryRow) c.remove(); nEveryRow.before(...next.slice(0, i)); nEveryRow.after(...next.slice(i + 1)); } else box.replaceChildren(...next);
@@ -2952,7 +2962,7 @@
     const again = (text, main) => nBtn(text, { k: "again", main, post: true, wait: "Checking…" }, () => nPost("sync", {}, "again", () => { nSay(notes.trouble ? notes.trouble.text : "Syncing goes on."); nDraw(notes.trouble ? "again" : "top"); }));
     if (t.kind === "signin" && nOther()) { const c = accountChoice(["notes"]); return nBox("", ...nChoice(c, "want", async () => { nUi.err = null; nUi.busy = "want"; nDraw(); await c.run((why, other) => { if (!other) nUi.err = { k: "want", text: why }; }); nUi.busy = null; nDraw("want"); })); }
     if (t.kind === "account") {
-      const to = t.account, c = { ...safeMoved(["notes"], notes.account || "", to), goes: goesTo(["notes"], to), yes: keepIn(["notes"], to) }, on = () => nTurnOn("on-other", to);
+      const to = t.account, c = { ...safeMoved(["notes"], notes.account || "", to), goes: goesTo(["notes"], to, notes.account || ""), yes: keepIn(["notes"], to) }, on = () => nTurnOn("on-other", to);
       // asked for the other account, and this computer's name is taken there: that question alone, until it is answered or left
       if (nUi.clash) return nBox("", nEl("p", "", nEl("b", "", `To keep private notes in ${to}, this computer needs another name.`)), ...nName("on-other", to).filter(Boolean), ...[nErr("on-other")].filter(Boolean), nRow(nBtn(c.yes, { k: "on-other", main: true, post: true, wait: "One moment…" }, on), nSame("on-other", to), nBtn("Cancel", { k: "clash-no" }, () => { nReset(); nDraw("on-other"); })));
       return nBox("", ...[nErr("again")].filter(Boolean), ...nChoice(c, "on-other", on, again("Check again")));
@@ -3479,11 +3489,11 @@
   }
   $("health-recheck").onclick = $("health-again-go").onclick = () => loadHealth();
   // a task (a fixed command run as a visible session): a focused modal says what it does; the command only under "Show details"
-  async function confirmTask(id) {
+  async function confirmTask(id, as = "") {
     if (!tasks.length) await loadTasks();
     const t = tasks.find((x) => x.id === id); if (!t) return;
     pendingTask = t;
-    $("task-title").textContent = t.title; $("task-desc").textContent = t.description; $("task-line").textContent = t.line; // exactly what will run
+    $("task-title").textContent = t.title; $("task-desc").textContent = t.description + (as ? ` Sign in there as ${as}.` : ""); $("task-line").textContent = t.line; // exactly what will run
     $("task-run").textContent = t.action || "Start"; $("task-run").className = /^remove-/.test(t.id) ? "primary danger" : "primary"; /* a deletion looks like every other deletion */ $("task-confirm").querySelector("details").open = false;
     if (!$("task-confirm").open) $("task-confirm").showModal();
     $("task-run").focus();
@@ -3865,7 +3875,7 @@
   function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
   // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
   function noticeDot() {
-    const due = rulesNeed(), on = warnShown || [...copies.values()].some((c) => c.needs) || lastProjects.projects.some((p) => p.git && p.git.fails) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
+    const due = rulesNeed(), on = warnShown || heldBack() || [...copies.values()].some((c) => c.needs) || lastProjects.projects.some((p) => p.git && p.git.fails) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
     $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? rulesDue(due) : "";
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");

@@ -231,7 +231,7 @@ export class Backups {
 
   /** The new commits of the branch the project is on; only onto what the copy has. */
   private async update(r: Ready, me: Me, id: number, repo: string): Promise<{ url: string; unsearched: number }> {
-    const [owner, name] = repo.split("/"); if (owner.toLowerCase() !== me.login.toLowerCase()) throw new Wait(`This project's private copy is in the GitHub account ${owner}, and APAD works with ${me.login} now, so nothing is sent.`, USER);
+    const [owner, name] = repo.split("/"); if (owner.toLowerCase() !== me.login.toLowerCase()) throw new Wait(`This project's private copy is in the GitHub account ${owner}, and APAD works with ${me.login} now, so nothing is sent. To keep it current again, sign in to GitHub as ${owner}.`, USER);
     await this.go(r, me.login); const g = await getRepo(me.a, owner, name); if (!g.ok) throw new Wait(g.status === 301 ? `${repo} has another name on GitHub now.` : g.why);
     if (!g.repo || g.repo.id !== id) throw new Wait(`GitHub no longer has ${repo}, or this sign-in cannot open it.`, USER);
     if (!g.repo.private) throw new Wait(notPrivate(repo), USER);

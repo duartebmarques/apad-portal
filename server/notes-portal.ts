@@ -133,7 +133,7 @@ export interface PortalOpts {
   apad: string; /** the personal folder's notes/ */ store: string; token: () => string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted (server/ghaccount.ts) */ state?: string;
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
   /** the queue of everything that works in the clone of `main` (Artifacts.exclusive) */ exclusive: <T>(f: () => Promise<T>) => Promise<T>;
-  /** the guard of what is sent */ may: () => Promise<May>; /** the page's own yes went through: it was for this account */ yes: (login: string) => void; /** GitHub said whose the sign-in is that a job worked with (`token`: the saved one, "" = the CLI's) */ heard?: (token: string, login: string) => void; /** safe mode */ safe?: boolean; /** the timer looked (tests) */ ticked?: () => void;
+  /** the guard of what is sent */ may: () => Promise<May>; /** the page's own yes went through: it was for this account */ yes: (login: string) => void; /** GitHub said whose the sign-in is that a job worked with (`token`: the saved one, "" = the CLI's) */ heard?: (token: string, login: string) => void; /** a round found no sign-in it may use: the plain one may have changed since it was read, so it is read and compared anew */ anew?: () => Promise<void>; /** safe mode */ safe?: boolean; /** the timer looked (tests) */ ticked?: () => void;
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
 type Reply = { status: number; body: unknown };
@@ -256,7 +256,7 @@ export class NotesPortal {
       const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false;
-      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
+      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind === "signin") await this.o.anew?.(); if (open.trouble.kind !== "offline") return; local = true; } // offline: still recorded here
       else this.trouble = null;
       for (const { p, id } of yes()) {
         if (!live()) return;

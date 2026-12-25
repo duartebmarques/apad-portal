@@ -161,6 +161,7 @@ export interface Ctx extends GitCtx {
   apad: string;                      // the APAD folder (its secrets are searched for by value)
   store: string;                     // the personal folder's notes/ (clones: main/, artifacts/)
   on: () => boolean;                 // may copies be sent? (the setting artifact_copies)
+  safe?: boolean;                    // safe mode: the answers could not be read
   may: () => Promise<May>;           // the guard (server/safety.ts): to which account may be sent now
   token: () => string;               // the settings' GitHub token (APAD menu → Sign-in & secrets), "" = none
   gh?: string[] | null;              // the GitHub CLI (tests: none or a stand-in); undefined = the real one
@@ -415,7 +416,7 @@ export class Artifacts {
       if (!r.ok) return r;
       const folder = r.folder!, entry = this.entry(r.commit!, folder);
       // the interim link names the copy's newest version, not this commit: sending may replay it as another commit
-      if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: sending copies to GitHub is off (APAD menu → Keep my work safe). Rendered copy in the APAD portal: ${this.portalLink(r.commit!, folder)} (opens in APAD on this computer).` };
+      if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: ${this.c.safe ? "APAD runs in safe mode, because its settings have errors, and sends nothing to GitHub until they are put right (APAD menu → Settings)" : "sending copies to GitHub is off (APAD menu → Keep my work safe)"}. Rendered copy in the APAD portal: ${this.portalLink(r.commit!, folder)} (opens in APAD on this computer).` };
       ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)}`);
       const s = await this.send();
       const commit = this.tip(), portal = this.portalLink(commit, folder);
