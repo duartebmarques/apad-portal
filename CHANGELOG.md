@@ -2,13 +2,11 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-One yes keeps your work safe, and on a phone the button for fresh usage numbers is back at the right.
+One yes keeps your work safe, a new page shows what Claude is working on in each project, and on a phone the button for fresh usage numbers is back at the right.
 
 ### Added
 - **"Keep my work safe?"** The start page asks once. Your yes switches on what you have not answered yet: private copies of projects that are only on this computer, private notes, private copies of the pages Claude publishes, and safety checks for all your projects. It says what goes to GitHub and into which account. Without a GitHub sign-in your yes is kept until you sign in.
 - **APAD menu → Keep my work safe** has a switch for each part. After *No thanks* nothing asks again; a later yes does the same as the first, and what was made meanwhile is included.
-
-### Added
 - **Work**: see for each project what is planned, what Claude is doing now and what waits for you. *Work* stands beside each project in the list on the left and in its dialog. Choose a task to see its way: a small rocket flies from station to station, with bigger clouds where a step took longer and red ones where a problem was sent back.
 
 ### Changed
@@ -20,6 +18,7 @@ One yes keeps your work safe, and on a phone the button for fresh usage numbers 
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
+- **A question could close by itself**, and an opened list fold up again, on a slow computer.
 - **"resume" stood on sessions that were already running** and read like a button. It is gone from the list.
 - **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
 
