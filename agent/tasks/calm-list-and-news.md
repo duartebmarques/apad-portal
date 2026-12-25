@@ -14,6 +14,7 @@ Log:
 - 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). The user chose the drawer with surfaces (E); the home screen (F) is kept as an idea.
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
 - 2026-12-25 the user approved the finished mockup of the drawer (three rounds, each judged by a fresh ux); it is built as drawn.
+- 2026-12-25 the build is designed, eight steps: 1 what a session asks, since when, why it stopped; 2 a project's colour, last session, to-do and done; 3 one door for the checks; 4 one ground of colours for the whole product; 5 new homes for what leaves the panel; 6 the drawer and the page bar; 7 a project's page; 8 clear out and prove it. No regular release between 4 and 8. Step 1 in work.
 
 ## Step 1: the side panel
 Step: as the approved mockup, in every state it shows; first settle what the server must give: Claude's question as text, since when a session asks or works, new result and error told apart, a kept colour for each project, the source of to-do and done
