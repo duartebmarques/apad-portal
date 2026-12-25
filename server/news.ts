@@ -8,16 +8,16 @@ import { repoOf } from "./copy";
 
 /** The most APAD reads and shows: a larger file is treated as none, a longer list or section is cut. */
 export const NEWS_LIMITS = { file: 1024 * 1024, sections: 100, section: 20_000 };
-/** At a glance a part of more than `most` entries shows its first `shown` and says how many more there are. */
+/** At a glance a part of more than `most` entries shows its first `shown`. */
 export const GLANCE = { most: 4, shown: 3 };
 /** A piece of a line: its text, and how it stands out: b(old), i(talic), c(ode). */
 export type Bit = [text: string, mark?: "b" | "i" | "c"];
-export interface Block { kind: "h" | "p" | "ul" | "ol"; /** the lines: one for h and p, each entry of a list */ lines: Bit[][]; /** APAD's own words, not the file's */ own?: true }
-export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; /** YYYY-MM-DD, "" = not known */ date: string; blocks: Block[]; /** the same at a glance: the first line, then the first sentences of each entry */ brief: Block[]; /** the brief leaves something out */ more: boolean }
+export interface Block { kind: "h" | "p" | "ul" | "ol"; /** the lines: one for h and p, each entry of a list */ lines: Bit[][] }
+export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; /** YYYY-MM-DD, "" = not known */ date: string; blocks: Block[]; /** the same at a glance: the first line, then the first sentences of each entry */ brief: Block[]; /** the brief leaves something out */ more: boolean; /** how many entries there are, when the brief leaves some out; else 0 */ all: number }
 
-// a closing mark never follows a space: "*.md and *.ts" keeps its stars
+// a closing mark never follows a space: "*.md and *.ts" keeps its stars; each opening one looks no further than the next (a hostile file)
 const SLANT = /(?<![\w*])\*(?=[^*\s])([^*]*[^*\s])\*(?![\w*])/g;
-const MARKS = new RegExp(`\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|${SLANT.source}|\`([^\`]+)\``, "g");
+const MARKS = new RegExp(`\\*\\*(?=\\S)((?:[^*]|\\*(?!\\*))+)(?<=\\S)\\*\\*|${SLANT.source}|\`([^\`]+)\``, "g");
 /** One line without Markdown's marks; a link keeps its words only. */
 export function bits(line: string): Bit[] {
   const t = line.replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g, "$1"), out: Bit[] = []; let at = 0;
@@ -42,17 +42,17 @@ export function lead(line: Bit[]): Bit[] {
 const matters = (all: Block[]) => { const idle = (b?: Block) => b?.kind === "p" && /^Nothing to do\.?$/.test(b.lines[0].map(([t]) => t).join("").trim());
   return all.filter((b, i) => !(idle(b) && all[i - 1]?.kind === "h" && all[i + 1]?.kind !== "ul") && !(b.kind === "h" && idle(all[i + 1]) && all[i + 2]?.kind !== "ul")); };
 /** A version's notes as the Update page shows them, of the program's own file or of a release on GitHub. */
-export function shownOf(body: string): Pick<News, "blocks" | "brief" | "more"> {
+export function shownOf(body: string): Pick<News, "blocks" | "brief" | "more" | "all"> {
   const all = matters(blocks(body.slice(0, NEWS_LIMITS.section)));
-  let part = ""; const short = all.flatMap((b, i): Block[] => {
+  let part = "", left = 0; const short = all.flatMap((b, i): Block[] => {
     if (b.kind === "h") { part = b.lines[0].map(([t]) => t).join(""); return [b]; }
     // a line that leads to a list stays whole: cut, the list would hang in the air
     if (!i || (b.kind === "p" && /^[uo]l$/.test(all[i + 1]?.kind ?? ""))) return [b];
     // what must be done after updating is never left out
-    const left = b.lines.length > GLANCE.most && part !== "After updating" ? b.lines.length - GLANCE.shown : 0;
-    return [{ kind: b.kind, lines: b.lines.slice(0, b.lines.length - left).map(lead) }, ...(left ? [{ kind: "p" as const, lines: [[[`and ${left} more`]]] as Bit[][], own: true as const }] : [])];
+    const lines = b.lines.length > GLANCE.most && part !== "After updating" ? b.lines.slice(0, GLANCE.shown) : b.lines; left += b.lines.length - lines.length;
+    return [{ kind: b.kind, lines: lines.map(lead) }];
   });
-  return { blocks: all, brief: short, more: JSON.stringify(short) !== JSON.stringify(all) };
+  return { blocks: all, brief: short, more: JSON.stringify(short) !== JSON.stringify(all), all: left && all.reduce((n, b) => n + (/^[uo]l$/.test(b.kind) ? b.lines.length : 0), 0) };
 }
 function blocks(body: string): Block[] {
   const out: { kind: Block["kind"]; lines: string[] }[] = []; let open = false; // open: the next plain line goes on with the last one

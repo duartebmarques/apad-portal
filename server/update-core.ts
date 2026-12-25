@@ -147,6 +147,8 @@ export function verify(dir = APAD_DIR): string | null {
 export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
 
 /** an update in mid-swap whose swapper has ended: only the next start puts the previous version back (recover) */
+/** What each start does first, for a restart from the portal: this server goes, and no swapper runs. */
+export const recover = (dir = APAD_DIR) => SW().recover(dir);
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;

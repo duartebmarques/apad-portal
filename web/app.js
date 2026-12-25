@@ -2920,7 +2920,6 @@
     if (!$("menu").open) $("menu").showModal();
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true; drawUpd();
     menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
-    api("/api/update/core").then((c) => { updVer = c.version || ""; drawVer(); }).catch(() => {});
     if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (page !== "notes") loadNotes(true); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
     await loadTasks();
   }
@@ -3963,7 +3962,7 @@
       : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to go back to the older version?`
       : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put its program files in again? That repairs them.`
       : `Restart APAD now to update to ${to || "the new version"}?`;
-    if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""} Your settings, sign-in and sessions stay as they are.`, undo ? "Undo and restart" : goLabel(s)))) return;
+    if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, undo ? "Undo and restart" : goLabel(s)))) return;
     await sendUpdate(what, undo ? c.last && c.last.at : s ? s.id : undefined, to);
   }
   function stagedText({ staged: s, version }) {
@@ -3973,41 +3972,53 @@
     if (s.relation === "older") return `Version ${s.version} is older than this APAD (version ${version}). Choose Put the older version in to go back to it (${files}).`;
     return `Version ${s.version} is ready (${files}). Restart to update.`;
   }
-  let updCore = null, updVer = null; // what this copy last said about its updates; its version ("" = it has none)
-  function drawVer(failed) {
-    if (updVer === null) return; const ago = Date.now() - updCheckedAt;
-    $("upd-ver").textContent = `${updVer ? `This APAD is version ${updVer}.` : "This APAD has no version number (a development copy)."}${!updCheckedAt || (failed && ago < 60000) ? "" : ago < 60000 ? " Checked just now." : ` Last checked ${dur(ago)} ago.`}`;
+  let updCore = null, updAsked = null, updTrouble = null, updAsks = false; // what this copy says about its updates; GitHub's last answer ({at, newest}); why the last check or download came to nothing ({load, text}); a check runs
+  /** The states of the Update page, the first that holds: what the top line says (`time`: with the time of the check), the menu's
+   *  line, why (a trouble), what else to know (`also` counts for the decision), and `lead`: the one filled button. `check`: Check for updates is there, `ask`:
+   *  and leads, since nothing is known. `still`: nothing else is offered now, neither the way back nor a newer version. */
+  function updState() {
+    const c = updCore || {}, s = c.staged, l = c.last || {}, v = updNext && updNext.version, from = verName(l.fromVersion) || "the previous version";
+    const go = !!s && !nothingToDo(s) && (!v || s.version === v), rolled = l.state === "rolledback", retry = rolled && go && s.id === (l.stagedId || undefined); // an older copy that is ready is offered under Advanced only
+    const why = updTrouble ? updTrouble.text : rolled ? `The last update did not go in. ${updWhy(l.error, false)}` : "", apply = () => updateCoreGo("apply"), also = updNext ? updNext.also : "", menu = rolled && "the last update did not go in";
+    if (c.interrupted) { const back = l.kind === "undo";
+      return { key: "interrupted", say: back ? `Going back to ${verName(l.version) || "the previous version"} did not finish` : "The last update did not finish", menu: "the last update did not finish", still: true, lead: ["Restart APAD", restartApad],
+        why: l.error || back ? String(c.interrupted).replace(/^Going back to .+? did not finish\. /, "").replace(/([Qq])uit APAD and start it again/, (_, q) => `${q === "Q" ? "C" : "c"}hoose Restart APAD`) : `The restart puts ${from} back.` }; }
+    if (releaseRuns) return { key: "downloading", say: v ? `${v} is out` : "A new version is out", menu: "downloading…", still: true, news: true, rests: true, also, lead: [`Downloading${updNext && updNext.size ? ` ${(updNext.size / 1e6).toFixed(1)} MB` : ""}…`] };
+    if (c.busy) return { key: "busy", say: "The last update is being finished", menu: "being finished", still: true, note: "This takes a moment." };
+    if (retry) return { key: "rolledback", say: "The last update did not go in", menu, why: updTrouble ? why : updWhy(l.error, true), check: true, lead: ["Retry", apply] };
+    if (go) return { key: "ready", say: s.relation === "same" ? "Some program files need a repair" : `${s.version || "Another version"} is ready`, menu: menu || (s.relation === "same" ? "program files need a repair" : "ready to restart"), why, check: true, lead: [goLabel(s), apply], also, note: "Your settings and sign-in stay as they are." };
+    if (v) return { key: updTrouble && updTrouble.load ? "failed" : "out", say: updTrouble && updTrouble.load ? "The download did not work" : `${v} is out`, time: !updTrouble, menu: menu || `${v} is out`, why, check: true, lead: [`Download ${v}`, () => releaseNote()], also, note: updTrouble ? "" : "Downloading changes nothing yet." };
+    if (rolled) return { key: "rolledback", say: "The last update did not go in", menu, why: updTrouble ? why : updWhy(l.error, false), check: true, ask: true };
+    if (updTrouble) return { key: "offline", say: updTrouble.text ? "Could not check for updates" : "Could not check: offline", time: true, why, check: true, ask: true };
+    const own = !updCore && !info.devFolder ? "" : c.version ? `This APAD is version ${c.version}` : info.devFolder ? "This is a development copy" : "This APAD has no version number";
+    if (updAsked && updAsked.newest) return { key: "newest", say: `You have the newest version${c.version ? `, ${c.version}` : ""}`, time: true, menu: "up to date", check: true };
+    return { key: info.devFolder ? "development" : "unknown", say: own, time: true, check: true, ask: !updAsked };
   }
-  // the one step that leads on, whoever started it and whenever GitHub answers: Download, then Restart to update; below it, what a press does
+  /** Whatever changed a state calls this: a check, GitHub's answer on an open page, a download from here or from the note at the top. */
   function drawUpd() {
-    const c = updCore || {}, s = c.staged, v = updNext && updNext.version, go = !!s && !nothingToDo(s), rel = $("upd-release"), app = $("upd-apply"), had = document.activeElement === rel;
-    rel.hidden = !v || (!releaseRuns && (!!c.interrupted || (go && s.version === v)));
-    rel.textContent = releaseRuns ? `Downloading ${v}…` : `Download ${v}`; rel.setAttribute("aria-disabled", String(releaseRuns)); // not `disabled`: the keyboard keeps its place
-    app.hidden = !go || releaseRuns || !$("upd-retry").hidden; if (go) app.textContent = rel.hidden ? goLabel(s) : `${goLabel(s)} (${s.version})`; app.classList.toggle("primary", rel.hidden); $("upd-check").classList.toggle("primary", !c.interrupted); // no press here helps before the restart
-    const stay = "Your settings, sign-in and sessions stay as they are.", hint = $("upd-hint");
-    hint.textContent = releaseRuns ? "APAD downloads and checks the new version. Nothing changes until you restart." : !rel.hidden ? `Nothing changes until you choose Restart to update. ${stay}`
-      : !app.hidden ? `${s.relation === "same" ? "" : `Version ${s.version} is ready. `}${stay}` : !$("upd-go").hidden || !$("upd-stash").hidden ? stay : "";
-    hint.hidden = !hint.textContent; if (had && rel.hidden && !app.hidden) app.focus();
+    const st = updState(), lead = $("upd-lead"), check = $("upd-check"), git = ["upd-go", "upd-stash", "upd-session"].some((i) => !$(i).hidden), ago = updAsked ? Date.now() - updAsked.at : 0;
+    const time = !st.time || !updAsked || (updTrouble && ago < 60000) ? "" : ago < 60000 ? "Checked just now" : `${updTrouble ? "Last checked" : "Checked"} ${dur(ago)} ago`;
+    $("update-sec").dataset.state = st.key; if ($("upd-say").textContent !== `${st.say} ${time}`) $("upd-say").replaceChildren(newsMk("b", st.say), " ", newsMk("span", time)); /* read out only when it changed */ $("nav-update").textContent = st.menu || "get the newest APAD";
+    $("upd-why").textContent = st.why || ""; $("upd-why").hidden = !st.why;
+    lead.hidden = !st.lead; if (st.lead) { lead.textContent = st.lead[0]; lead.onclick = st.rests ? null : st.lead[1]; lead.setAttribute("aria-disabled", String(!!st.rests)); } // not `disabled`: the keyboard keeps its place
+    check.hidden = !st.check; check.textContent = updAsks ? "Checking…" : "Check for updates"; check.setAttribute("aria-disabled", String(updAsks)); check.className = st.ask && !git ? "primary" : "upd-quiet";
+    $("upd-also").textContent = st.also || ""; $("upd-also").hidden = !st.also; $("upd-note").textContent = st.note || ""; $("upd-note").hidden = !st.note;
+    $("upd-undo").hidden = !!st.still || !updCore || !updCore.canUndo; updHides = !!st.still && !st.news; drawNews();
   }
-  // what a check or a download said that the page does not show by itself; only git's own lines (a development copy) stand in a box
-  function updSay(text, bad) { const e = $("upd-text"); e.textContent = text; e.hidden = !text; e.className = (info.devFolder ? "m-out" : "upd-said") + (bad ? " m-err" : ""); }
   let updBusy = 0, updWait = false;
-  const updAgain = () => { clearTimeout(updBusy); if (updWait && !$("updf-form").hidden) updBusy = setTimeout(loadUpdateCore, 2000); };
+  const updAgain = () => { clearTimeout(updBusy); if (updWait && $("menu").open && menuPage === "update") updBusy = setTimeout(loadUpdateCore, 2000); };
   async function loadUpdateCore() {
     try {
       const c = await api("/api/update/core");
       if (c.source && !$("updf-source").value) $("updf-source").value = c.source;
       $("updf-ready").hidden = !c.staged; if (c.staged) $("updf-ready-text").textContent = stagedText(c);
-      $("upd-undo").hidden = !c.canUndo; $("upd-undo").textContent = `Go back to ${(c.last && verName(c.last.fromVersion) && c.last.fromVersion) || "the previous version"}`;
-      // the last update did not go in: said here until one does, also after the note's OK (D60)
-      const failed = c.last && (c.last.state === "rolledback" || !!c.interrupted), again = failed && !c.interrupted && c.staged && c.staged.id === (c.last.stagedId || undefined);
-      $("upd-failed").hidden = !failed; $("upd-retry").hidden = !again; if (c.interrupted) { $("upd-failed-text").textContent = c.interrupted; $("nav-update").textContent = "the last update did not finish"; } else if (failed) { $("upd-failed-text").textContent = `The last update did not go in. ${updWhy(c.last.error, again)}`; $("nav-update").textContent = "the last update did not go in"; }
+      $("upd-undo").textContent = `Go back to ${(c.last && verName(c.last.fromVersion) && c.last.fromVersion) || "the previous version"}`;
       const go = c.staged && !nothingToDo(c.staged); $("updf-go").hidden = !go; if (go) $("updf-go").textContent = goLabel(c.staged);
       updCore = c; drawUpd();
       // nothing can be staged until a start puts the previous version back, or while a finished update still tidies up
       const FIN = "The last update is still being finished. Try again in a moment.", off = c.interrupted || (c.busy ? FIN : "");
       $("updf-check").disabled = !!off; if (off) $("updf-msg").textContent = off; else if ($("updf-msg").textContent === FIN) $("updf-msg").textContent = "";
-      // busy ends by itself: asked again until it has, while the form is open
+      // busy ends by itself: asked again until it has, while the page is open
       updWait = !!c.busy; updAgain();
     } catch (e) { if (e.message !== "unauthorized") updAgain(); } // one failed question is not the last
   }
@@ -4023,7 +4034,8 @@
   $("upd-undo").onclick = () => updateCoreGo("undo");
   // D122 g: what is new, from the program's own file, and in a version that waits, from its release: pieces of text, never HTML.
   // Each version at a glance first; the button at its end puts the whole text in the same place.
-  let news = null, newsDrawn = "", updNext = null; // updNext: the newer version GitHub offers, {version, date, news, notes, also}
+  let news = null, newsDrawn = "", updNext = null, updHides = false; // updHides: no newer version is shown now
+  // updNext: the newer version GitHub offers, {version, date, size, news, notes, also}
   async function loadNews(again) {
     if (!news || news.failed) try { news = await api("/api/update/news"); } catch (e) { if (e.message === "unauthorized") return; news = { sections: [], releases: "", failed: true }; } // asked again by Try again, and when the page is opened the next time
     if (again) newsDrawn = "";
@@ -4032,17 +4044,18 @@
   const newsMk = (tag, ...inside) => { const e = document.createElement(tag); e.append(...inside); return e; };
   const newsLine = (bits) => bits.map(([t, m]) => (m ? newsMk({ b: "b", i: "i", c: "code" }[m], t) : t));
   const newsAs = (cls, e) => { e.className = cls; return e; };
+  const newsDay = (d) => { const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day).toLocaleDateString(undefined, { dateStyle: "medium" }); };
   const newsButton = (label, run) => { const b = newsMk("button", label); b.type = "button"; b.onclick = run; return b; };
   function newsBody(blocks) {
-    return blocks.map((b) => (b.kind === "h" ? newsMk("h5", ...newsLine(b.lines[0])) : b.kind === "p" ? newsAs(b.own ? "news-more" : "", newsMk("p", ...newsLine(b.lines[0])))
+    return blocks.map((b) => (b.kind === "h" ? newsMk("h5", ...newsLine(b.lines[0])) : b.kind === "p" ? newsMk("p", ...newsLine(b.lines[0]))
       : newsAs("plain", newsMk(b.kind, ...b.lines.map((x) => newsMk("li", ...newsLine(x)))))));
   }
   const newsFirst = (s) => (s.blocks[0] && s.blocks[0].kind === "p" ? 1 : 0); // its one line that sums it up
-  // `short`: the first line alone; `row`: that line stands in the closed row already
-  function newsOf(s, name, { short, row } = {}) {
-    const first = newsFirst(s), brief = short ? s.brief.slice(0, first) : s.brief, rest = newsAs("news-rest", newsMk("div")), show = (all) => rest.replaceChildren(...newsBody((all ? s.blocks : brief).slice(first)));
-    const out = [...(row ? [] : newsBody(s.blocks.slice(0, first))), rest]; show(false); if (!(short ? s.blocks.length > first : s.more)) return out;
-    let all = false; const say = () => { b.textContent = all ? "Show less" : "Show details"; b.setAttribute("aria-label", `${b.textContent}: ${name}`); b.setAttribute("aria-expanded", String(all)); };
+  // `row`: that line stands in the closed row already
+  function newsOf(s, name, row) {
+    const first = newsFirst(s), rest = newsAs("news-rest", newsMk("div")), show = (all) => rest.replaceChildren(...newsBody((all ? s.blocks : s.brief).slice(first)));
+    const out = [...(row ? [] : newsBody(s.blocks.slice(0, first))), rest]; show(false); if (!s.more) return out;
+    let all = false; const say = () => { b.textContent = all ? "Show less" : s.all ? `Show all ${s.all}` : "Show more"; b.setAttribute("aria-label", `${b.textContent}: ${name}`); b.setAttribute("aria-expanded", String(all)); };
     const b = newsButton("", () => {
       // the button moves, the reader's place does not: the version starts where it stood, or, when that was above the screen, at its top
       const box = rest.parentElement, pages = box.closest(".m-pages"), y = box.getBoundingClientRect().top; all = !all; show(all); say();
@@ -4051,14 +4064,13 @@
     b.className = "news-all"; say(); return [...out, newsAs("news-row", newsMk("div", b))];
   }
   function drawNews() {
-    if (!news) return; const link = news.releases || (news.failed && info.releases) || "", key = JSON.stringify([link, updNext, news.failed, news.sections.length]); if (key === newsDrawn) return; newsDrawn = key; // what is open stays open
-    const [now, ...old] = news.sections, out = [], byDate = (v) => /^\d{4}-\d{2}-\d{2}/.test(v || "");
-    const date = (s) => (s.date && !byDate(s.version) ? [newsAs("news-date", newsMk("span", s.date))] : []); // a version named by its date says it already
+    if (!news) return; const next = updHides ? null : updNext, link = news.releases || (news.failed && info.releases) || "", key = JSON.stringify([link, next, news.failed, news.sections.length]); if (key === newsDrawn) return; newsDrawn = key; // what is open stays open
+    const [now, ...rest] = news.sections, old = next && now ? news.sections : rest, out = [], byDate = (v) => /^\d{4}-\d{2}-\d{2}/.test(v || "");
+    const date = (s) => (s.date && !byDate(s.version) ? [newsAs("news-date", newsMk("span", newsDay(s.date)))] : []); // a version named by its date says it already
     const part = (title, dated, ...inside) => { const e = newsMk("section", newsAs("news-head", newsMk("div", newsMk("h4", title), ...dated)), ...inside); out.push(e); return e; };
-    const fold = (s) => newsMk("details", newsMk("summary", newsMk("span", s.version || "this version"), ...date(s), ...(newsFirst(s) ? [newsAs("news-sum", newsMk("span", ...newsLine(s.blocks[0].lines[0])))] : [])), ...newsOf(s, s.version, { row: true }));
-    if (updNext) part(`New in ${updNext.version}, not installed yet`, date(updNext), ...(updNext.also ? [newsAs("news-also", newsMk("p", updNext.also))] : []),
-      ...(updNext.news && updNext.news.blocks.length ? newsOf(updNext.news, updNext.version) : [newsAs("news-notes", newsMk("div", updNext.notes || "This release has no notes on what changed."))])).className = "news-next";
-    if (now) part(updNext ? `In your version${now.version ? `, ${now.version}` : ""}` : `What is new in ${now.version || "this version"}`, date(now), ...newsOf(now, now.version || "this version", { short: !!updNext }));
+    const fold = (s) => newsMk("details", newsMk("summary", newsMk("b", s.version || "This version"), ...(s === now && s.version ? [", yours"] : []), ...date(s), ...(newsFirst(s) ? [newsAs("news-sum", newsMk("span", ...newsLine(s.blocks[0].lines[0])))] : [])), ...newsOf(s, s.version || "this version", true));
+    if (next) part(`New in ${next.version}`, date(next), ...(next.news && next.news.blocks.length ? newsOf(next.news, next.version) : [newsAs("news-notes", newsMk("div", next.notes || "This release has no notes on what changed."))])).className = "news-next";
+    else if (now) part(`What is new in ${now.version || "this version"}`, date(now), ...newsOf(now, now.version || "this version"));
     if (old.length) {
       const dated = old.findIndex((s) => byDate(s.version)), cut = dated < 0 ? old.length : dated, list = old.slice(0, cut).map(fold);
       if (cut < old.length) list.push(newsAs("news-dated", newsMk("details", newsMk("summary", "Before 1.0.0, named by date"), ...old.slice(cut).map(fold))));
@@ -4067,46 +4079,47 @@
     if (news.failed) part("What is new", [], newsMk("p", "APAD could not read what is new just now."), newsAs("news-row", newsMk("div", newsButton("Try again", async (e) => {
       const b = e.currentTarget, had = document.activeElement === b; if (b.getAttribute("aria-disabled") === "true") return; b.setAttribute("aria-disabled", "true"); b.textContent = "Trying again…";
       await loadNews(true); if (!had) return; const to = document.querySelector(news.failed ? "#upd-news button" : "#upd-news h4"); if (!news.failed) to.tabIndex = -1; to.focus({ preventScroll: true }); // its place in the page is kept
-    })))); else if (!out.length) part("What is new", [], newsMk("p", "This APAD holds no list of what changed."));
+    })))); else if (!out.length) part("What is new", [], newsMk("p", "The list of changes is missing from this copy."));
     if (link) { const a = newsMk("a", "All versions on GitHub"); a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer"; a.className = "notes-a"; out.push(a); }
     $("upd-news").replaceChildren(...out);
   }
-  // D68: an install asks GitHub for its latest release; a newer one's notes stand on top of the news, its button above them
+  // D68: an install asks GitHub for its latest release; a newer one's notes stand on top of the news
   function setNext(r) {
     const n = r.release && r.release.state === "available" ? r.release : null, said = n ? `Version ${n.version} is available.` : ""; if (r.core) updCore = r.core;
-    updNext = n && { version: n.version, date: n.date, news: n.news, notes: n.notes, also: String(r.text || "").startsWith(said) ? String(r.text).slice(said.length).trim() : "" }; drawNews(); drawUpd(); // also: a pre-release, a reported problem it fixes
+    if (r.ok) { updTrouble = null; updAsked = { at: r.at || Date.now(), newest: !n && !!r.release }; updNext = n && { version: n.version, date: n.date, size: n.size, news: n.news, notes: n.notes, also: String(r.text || "").startsWith(said) ? String(r.text).slice(said.length).trim() : "" }; } // also: a pre-release, a reported problem it fixes
+    else if (!r.skipped) updTrouble = { text: r.offline ? updNext ? "Could not check again: offline." : "" : String(r.text) };
+    drawUpd();
   }
   $("upd-check").onclick = async () => {
-    updSay("Checking for updates…");
-    try { const r = await api("/api/update"), text = String(r.text).replace(/^Checking for updates…\s*/, ""); if (r.ok) updCheckedAt = Date.now(); drawVer(!r.ok);
-      $("upd-go").hidden = !r.incoming || r.localChanges || r.diverged; $("upd-stash").hidden = !r.localChanges || r.diverged; $("upd-session").hidden = !r.diverged; if (r.ok) setNext(r); else drawUpd();
-      updSay(!r.ok ? text : updNext ? "" : r.release && r.release.state === "current" ? "You have the newest version." : text, !r.ok); }
-    catch (e) { drawVer(true); updSay(e.message, true); }
+    if (updAsks) return; updAsks = true; $("upd-text").hidden = true; drawUpd();
+    try { const r = await api("/api/update"), text = String(r.text).replace(/^Checking for updates…\s*/, "");
+      $("upd-go").hidden = !r.incoming || r.localChanges || r.diverged; $("upd-stash").hidden = !r.localChanges || r.diverged; $("upd-session").hidden = !r.diverged;
+      if (r.checkout && r.ok) { $("upd-text").textContent = text; $("upd-text").hidden = false; } setNext({ ...r, text, skipped: false }); } // git's own lines stand in a box
+    catch (e) { updTrouble = { text: e.message }; }
+    updAsks = false; drawUpd();
   };
-  let updCheckedAt = 0;
   // offered on the page, and what a page opened meanwhile shows
   let releaseRuns = false;
   async function releaseNote(end) {
-    if (releaseRuns) return; releaseRuns = true; updSay(""); drawUpd(); actionTopnote("Downloading and checking the new version…", []); // kept over a new state of the page
-    try { const x = await (end || api("/api/update/release", { method: "POST" })); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); }
-    catch (e) { if (e.message !== "unauthorized") { actionTopnote(esc(e.message), []); updSay(e.message, true); } }
+    if (releaseRuns) return; releaseRuns = true; updTrouble = null; drawUpd(); actionTopnote("Downloading and checking the new version…", []); // kept over a new state of the page
+    try { const x = await (end || api("/api/update/release", { method: "POST" })); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]);
+      // a newer one was published since the check: its news, or none, never the button of the older one
+      if (x.staged && updNext && x.staged.version !== updNext.version) { updNext = null; try { setNext(await api("/api/update")); } catch {} } }
+    catch (e) { if (e.message !== "unauthorized") { actionTopnote(esc(e.message), []); updTrouble = { load: true, text: e.message }; } }
     await loadUpdateCore(); releaseRuns = false; drawUpd();
   }
   // work that was started before this page was opened (or by another one): shown until it ends, then its result
   const JOBS = { release: releaseNote, copy: copyGo, combine: combinePlaybook,
     suggest: (end) => { pbSay("Sending your suggestion…"); end.then((r) => pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."), (e) => pbSay((e.body && (e.body.why || e.body.error)) || e.message)); } };
   function followJobs(list) { for (const j of list || []) if (!jobsSeen.has(j.id) && JOBS[j.kind]) JOBS[j.kind](jobEnd(j.id)); }
-  $("upd-release").onclick = () => releaseNote();
-  $("upd-apply").onclick = $("upd-retry").onclick = () => updateCoreGo("apply");
   // D118: the portal opening asks (the server asks GitHub afresh after each start, then keeps the answer an hour) and the
   // page asks again every hour while open; a newer release is offered on the page, each version once per page
   let releaseOffered = "";
   async function releaseAuto() {
     try {
-      const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : ""; if (r.ok) setNext(r);
-      if (!v || v === releaseOffered || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
+      const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : ""; setNext(r);
+      if (!v || (r.core && r.core.interrupted) || v === releaseOffered || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
       releaseOffered = v;
-      $("nav-update").textContent = `version ${v} is available`;
       const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
       if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
       actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: `Download ${v}`, run: () => releaseNote() }, { label: "What is new", quiet: true, run: () => { setInfo(info); openMenu("update"); } }]);

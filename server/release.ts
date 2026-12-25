@@ -141,7 +141,7 @@ const ghCache = new Map<string, { at: number; auth: Auth | null }>();
 
 // ---------------- talking to GitHub ----------------
 type Got = { ok: true; status: number; headers: Headers; body: Uint8Array } | { ok: false; error: string };
-const OFFLINE = "APAD could not reach GitHub (no internet connection?). Nothing was changed.";
+export const OFFLINE = "APAD could not reach GitHub (no internet connection?). Nothing was changed.";
 /** One GET, redirects followed by hand: the token only to the API's own origin, the body read up to `max` bytes. */
 async function get(url: string, a: Auth | null, accept: string, max: number, ms: number, what = "The update package"): Promise<Got> {
   // QK-01: a test run (APAD_NO_FETCH) never reaches the real GitHub — only a stand-in named by APAD_TEST_GITHUB_API
@@ -347,7 +347,7 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
 /** D90: said wherever a pre-release is offered. */
 export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
-export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; /** when it was published, as GitHub says it */ published?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
+export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; /** when it was published, as GitHub says it */ published?: string; /** the package's size in bytes, 0 = not known */ size?: number; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
 const authOf = (o: Opts) => auth(o.token ?? "", o.gh === undefined ? (Bun.which("gh") ? [Bun.which("gh")!] : null) : o.gh);
 
@@ -360,7 +360,7 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
   const r = l.release, c = compare(i, r);
   const text = c === "current" ? `APAD is up to date (version ${i.version ?? r.version}).`
     : c === "older" ? `This APAD (version ${i.version}) is newer than the latest release (${r.version}).` : `Version ${r.version} is available.${r.pre ? PRE_NOTE : ""}`;
-  return { state: c, text, version: r.version, notes: r.notes, md: r.md, published: r.published, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
+  return { state: c, text, version: r.version, notes: r.notes, md: r.md, published: r.published, size: r.pkg?.size, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
 }
 
 /** The portal opening (D118): a kept answer is reused only when it was taken after this server started (`since`) and
@@ -375,10 +375,10 @@ export function isPrerelease(dir = APAD_DIR): boolean {
   const i = installed(dir); if (numbered(i.version ?? "")) return i.version!.includes("-pre.");
   return last?.commit === installed(dir).commit && last?.result?.state === "current" && last?.result?.pre === true;
 }
-export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
+export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean; /** when GitHub was asked */ at?: number }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
-  if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
-  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, published: c.published, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
+  if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true, at };
+  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, published: c.published, size: c.size, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
   if (c.state === "error") { rmSync(f, { force: true }); return result; }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;

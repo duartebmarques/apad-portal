@@ -205,7 +205,7 @@ body.keys-on #keys { display: flex; }
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--sel); border: 1px solid var(--field);
   border-radius: 6px; padding: 6px 10px; font-size: 12px; }
 #updnote[hidden], #topnote[hidden] { display: none; }
-#updnote span, #topnote span, #upd-failed-text { white-space: pre-line; overflow-wrap: anywhere; } /* a quoted reason stands on a line of its own (D130) */
+#updnote span, #topnote span { white-space: pre-line; overflow-wrap: anywhere; } /* a quoted reason stands on a line of its own (D130) */
 #updnote.n-bad, #topnote.n-bad { border-color: var(--bad); } #topnote.n-warn { border-color: var(--warn); } /* D3a: lime only for brand, selection, running and OK */
 /* D60: the result of an update looks like no other note: a heading, its state's colour, readable size */
 #updnote { width: min(560px, calc(100% - 24px)); box-sizing: border-box; font-size: 14px; padding: 10px 14px; border-width: 1px 1px 1px 6px; background: var(--panel); overflow-wrap: anywhere; }
@@ -219,7 +219,6 @@ body.keys-on #keys { display: flex; }
 #updnote .banner-act { min-height: 34px; padding: 6px 12px; border: 1px solid var(--accent); } #updnote .banner-act.quiet { border-color: var(--field); }
 @media (max-width: 720px), (pointer: coarse) { #updnote .banner-act { min-height: 44px; } }
 #placeholder { top: var(--notes-h, 0px); } /* the home page starts under the notes */
-#upd-failed { border-left: 6px solid var(--bad); padding: 2px 12px 8px; margin: 10px 0; overflow-wrap: anywhere; } #upd-failed[hidden] { display: none; }
 #updf-msg { min-height: 1.4em; font-size: 14px; text-align: right; } #updf-msg.n-warn { color: var(--warn); }
 .banner-act.quiet { background: none; color: var(--fg); border: 1px solid var(--field); font-weight: 400; }
 #new-project { font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--dim); }
@@ -496,21 +495,20 @@ dialog#menu[open] { display: flex; flex-direction: column; }
 #menu label.m-switch input { margin: 3px 0 0; width: 16px; height: 16px; flex: none; }
 #menu label.m-switch small { font-size: 12px; }
 #menu pre.m-out { max-height: 16em; font-size: 12px; }
-/* the Update page: the installed version with the way back beside it, the one step that leads on, then the news */
-#upd-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; } #menu #upd-ver { margin: 0; flex: 1 1 12em; } #upd-hint { flex: 1 0 100%; order: 1; font-size: 12px; text-wrap: balance; }
-#menu pre.upd-said { background: none; border: 0; padding: 0; margin: 8px 0 0; font: inherit; font-size: 13px; max-height: none; } #menu pre.upd-said.m-err { border-left: 4px solid var(--bad); border-radius: 0; padding: 2px 0 2px 12px; }
+/* the Update page: where the person stands, the one step that leads on, then the news; the way back at the end */
+#menu #upd-say { min-height: 1.4em; margin: 0 0 10px; line-height: 1.4; } #upd-say b { font-size: 15px; font-weight: 600; margin-right: 6px; } #upd-say span { color: var(--dim); font-size: 13px; }
+#upd-why { white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; border-left: 4px solid var(--bad); padding: 2px 0 2px 12px; margin: 0 0 10px; }
+#upd-notes { flex: 1 0 100%; order: 1; font-size: 13px; line-height: 1.45; } #upd-notes > :not([hidden]) { display: block; } #upd-notes:not(:has(> :not([hidden]))) { display: none; }
+#menu .upd-quiet { background: none; border-color: transparent; border-inline-width: 0; padding-inline: 0; text-decoration: underline; text-underline-offset: 3px; } #upd-row > :not([hidden]) ~ .upd-quiet { margin-left: 8px; }
 #upd-news { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; } .news-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; } #menu #upd-news h4 { font-size: 15px; margin: 0; text-wrap: balance; } #upd-news h5 { font-size: 13px; margin: 12px 0 2px; } #upd-news p { margin: 4px 0; max-width: 60em; } .news-date { flex: none; color: var(--dim); }
 #upd-news > section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); } #upd-news > .news-next { border-top: 0; border-left: 4px solid var(--accent); padding: 2px 0 2px 12px; }
 #menu #upd-news .plain { margin: 0 0 6px; padding: 0; } #menu #upd-news .plain li { font-size: 13px; padding: 3px 0; margin-left: 18px; } #menu #upd-news ol.plain li { display: list-item; border: 0; list-style: decimal; } #upd-news .plain b { font-weight: 600; }
-#upd-news h4:focus { outline: none; } .news-notes { white-space: pre-line; } .news-row { margin-top: 10px; } #upd-news .news-more { color: var(--dim); margin: -2px 0 6px 18px; } #upd-news > .notes-a { margin-top: 8px; } #upd-news .news-also { color: var(--dim); }
+#upd-news h4:focus { outline: none; } .news-notes { white-space: pre-line; } .news-row { margin-top: 10px; } #upd-news > .notes-a { margin-top: 8px; }
 /* earlier versions: closed rows with a line between them, each with its number, its date and what it brought */
-#menu #upd-news summary { padding: 9px 0; line-height: 18px; color: var(--fg); } #news-old details + details { border-top: 1px solid var(--line); } #news-old details > :not(summary) { margin-left: 14px; } #news-old .news-date { float: right; } .news-sum { display: block; padding-left: 14px; color: var(--dim); }
+#menu #upd-news summary { margin: 0 -6px; padding: 9px 6px; border-radius: 4px; line-height: 18px; color: var(--fg); } #upd-news summary:focus-visible { outline-offset: -2px; } #upd-news summary b { font-weight: 600; } #news-old details + details { border-top: 1px solid var(--line); } #news-old details > :not(summary) { margin-left: 14px; } #news-old .news-date { float: right; } .news-sum { display: block; padding-left: 14px; color: var(--dim); }
 #news-old details[open]:not(.news-dated) { padding-bottom: 12px; } #news-old .news-rest { padding-top: 4px; } #menu #news-old .news-rest > :first-child { margin-top: 0; } #menu #upd-news #news-old .news-rest > :last-child { margin-bottom: 0; }
-/* one button leads: with a version to take, asking for one steps back */
-#menu #upd-row:has(> #upd-release:not([hidden]), > #upd-apply:not([hidden])) > #upd-check { background: none; color: var(--fg); border-color: transparent; border-inline-width: 0; padding-inline: 0; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 720px), (pointer: coarse) { #menu #upd-news summary, #menu #upd-adv > summary { padding: 13px 0; } #menu #upd-news button { min-height: 44px; } }
-@media (max-width: 720px) { #upd-row > #upd-release, #upd-row > #upd-apply { flex: 1 0 100%; } #upd-hint { order: 0; } }
-@media (min-width: 721px) { #upd-row > #upd-release:not([hidden]) ~ #upd-check, #upd-row > #upd-apply:not([hidden]) ~ #upd-check { margin-left: 8px; } }
+@media (max-width: 720px), (pointer: coarse) { #menu #upd-news summary { padding-block: 13px; } #menu #upd-adv > summary { padding: 13px 0; } #menu #upd-news button { min-height: 44px; } }
+@media (max-width: 720px) { #upd-row > .primary { flex: 1 0 100%; } #upd-notes { order: 0; } #menu #upd-row > .upd-quiet { margin-left: 0; } }
 #copy-msg:not(:empty) { color: var(--fg); font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 #daily-box { margin-top: 10px; }
 #settings-form { margin-top: 10px; }

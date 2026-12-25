@@ -1552,7 +1552,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, ok: c.state !== "error", core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "", tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", at: (c as { at?: number }).at ?? Date.now(), offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
@@ -1910,6 +1910,7 @@ async function shutdown(sig: string, restart = false) {
     // portal "restart" (D24): a fresh background server with the same arguments (minus --safe); it writes
     // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
     // D60: the moved folder's state folder by the same rule as at start (where.fresh: PERSONAL/state, or an old root state/)
+    if (!movedTo && updateCore.status().interrupted) { const r = updateCore.recover(); if (r.say) console.error(`apad: ${r.say}`); } // an update cut off half-way: put back before the new server starts, as the launcher does (D60)
     const stateNow = () => (movedTo && movedTo !== "?" && !opt("--state") ? where.fresh(movedTo).state : STATE);
     const log = join(stateNow(), "server.log");
     try { writeFileSync(log, "", { flag: "a", mode: 0o600 }); chmodSync(log, 0o600); } catch {}

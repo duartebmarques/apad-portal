@@ -208,10 +208,11 @@ async function swapCases() {
     const G = newer("release G", num, (d) => writeFileSync(join(d, "web", "index.html"), read(join(d, "web", "index.html")) + GMARK + "\n"));
     const commit = "abcdef1".padEnd(40, "0");
     const { pkg } = R.pack(R.folderFiles(G, programFiles(G, "install")), { version: tag, commit, committed: "2099-01-01T00:00:00Z", repo: "test-owner/APAD" });
-    gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }]);
+    gh.publish(tag, "Shown as plain text: <b>not bold</b>.", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }], { published: "2099-01-02T03:04:05Z" });
     const said: unknown[] = [];
     const a1 = await api("/api/update?auto=1"); said.push(a1.j);
     check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === num, JSON.stringify(a1.j));
+    { const kept = await api("/api/update?auto=1"), told = [a1, kept].map((x) => [x.j.release?.date, x.j.release?.size, x.j.at]); check("github: the page is told the day of the newer release, the size of its package and when GitHub was asked, also from the answer that is kept", told.every((x) => x[0] === "2099-01-02" && x[1] === pkg.length && Math.abs(Date.now() - x[2]) < 3600e3) && Math.abs(told[0][2] - told[1][2]) < 60e3, JSON.stringify(told)); }
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === `Version ${num} is available.` && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
@@ -330,6 +331,11 @@ async function swapCases() {
   }
   const st2 = cli("start", "-d"); pids.add(pidNow());
   check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state, ok6 ? null : lastApply]));
+  { // the same from the portal: Restart APAD on the Update page (a restart starts the server without the launcher)
+    const p0 = pidNow(), cut2 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut2.error; SW.saveJournal(A, cut2); SW.place(A, cut2); cut2.state = "swapping"; SW.saveJournal(A, cut2);
+    const half = diff(T0, tree(A)).length, told = (await api("/api/update/core")).j.interrupted, r = await api("/api/restart", "POST"), up = await until(() => { const p = pidNow(); return !!p && p !== p0 && alive(p); }, WIN ? 200000 : 60000); pids.add(pidNow());
+    const c = (await api("/api/update/core")).j; check("an update cut off half-way is put back by Restart APAD in the portal too, before the new server runs", half > 0 && !!told && r.status === 200 && up && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback" && c.interrupted === null && c.last?.state === "rolledback", JSON.stringify([half, told, r.status, up, diff(T0, tree(A)).slice(0, 5), journal()?.state, c.interrupted]));
+  }
 
   // ---- no old manifest → nothing is deleted ----
   rmSync(join(A, "program-manifest.json"));

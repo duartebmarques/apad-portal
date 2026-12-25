@@ -226,11 +226,12 @@
     </details>
   </section>
   <section class="m-page" data-page="update" id="update-sec" hidden><h3>Update APAD</h3>
-    <div id="upd-now"><p id="upd-ver" class="m-state"></p> <button type="button" id="upd-undo" hidden>Go back to the previous version</button></div>
-    <div id="upd-failed" hidden><p id="upd-failed-text"></p><button type="button" id="upd-retry" class="primary">Retry</button></div>
-    <div class="row" id="upd-row"><button type="button" id="upd-release" class="primary" hidden>Download</button> <button type="button" id="upd-apply" class="primary" hidden>Restart to update</button> <span id="upd-hint" class="dim" role="status" hidden></span> <button type="button" id="upd-check" class="primary">Check for updates</button> <button type="button" data-task="update" id="upd-go" hidden data-cov-except="only in a development copy (a git checkout of APAD) with incoming changes">Update now</button> <button type="button" data-task="update-stash" id="upd-stash" hidden data-cov-except="only in a development copy (a git checkout of APAD) with local changes">Keep my changes aside and update</button> <button type="button" id="upd-session" hidden data-cov-except="only in a development copy (a git checkout of APAD) whose update needs a session">Open a session in the APAD folder</button></div>
+    <p id="upd-say" class="m-state" role="status"></p>
+    <p id="upd-why" role="status" hidden></p>
+    <div class="row" id="upd-row"><button type="button" id="upd-lead" class="primary" hidden>Download</button> <span id="upd-notes"><span id="upd-also" hidden></span><span id="upd-note" class="dim" hidden></span></span> <button type="button" data-task="update" id="upd-go" class="primary" hidden data-cov-except="only in a development copy (a git checkout of APAD) with incoming changes">Update now</button> <button type="button" data-task="update-stash" id="upd-stash" class="primary" hidden data-cov-except="only in a development copy (a git checkout of APAD) with local changes">Keep my changes aside and update</button> <button type="button" id="upd-session" class="primary" hidden data-cov-except="only in a development copy (a git checkout of APAD) whose update needs a session">Open a session in the APAD folder</button> <button type="button" id="upd-check">Check for updates</button></div>
     <pre id="upd-text" class="m-out" role="status" hidden></pre>
     <div id="upd-news"></div>
+    <button type="button" id="upd-undo" class="upd-quiet" hidden>Go back to the previous version</button>
     <details class="adv" id="upd-adv"><summary>Advanced</summary>
       <div class="row"><button type="button" id="upd-folder">Update from another APAD folder…</button></div>
       <div id="updf-form" hidden><p class="dim">Takes the program from a newer APAD folder (for example a copy on a USB stick). Only the program is replaced; you can go back afterwards.</p>
