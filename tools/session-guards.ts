@@ -3,7 +3,7 @@
 // Claude Code runs it, for every tool. A checkout without one, or whose own entry does not work (the folder was renamed, or
 // came from the other system), gets one in its git-ignored .claude/settings.local.json; the rest of that file stays, and so
 // does an entry in a form this program does not write. The same command also stands on SubagentStop, where it records the end
-// of a helper: added beside a working one, and replaced with a stale one (there a script that is gone keeps a helper from ending).
+// of a helper: added beside a working one, and replaced with a stale one (there a script that is gone records nothing).
 // Else "guards: OFF", the cause and what to do. An installed APAD's settings are never changed.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
