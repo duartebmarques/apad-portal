@@ -25,6 +25,17 @@ One yes keeps your work safe, a new page shows what Claude is working on in each
 ### After updating
 Nothing to do. If some of these parts were never offered to you, the start page asks about them once.
 
+## APAD 1.1.1 (2026-12-25)
+If you use one GitHub account with APAD, there is nothing to do; if you saved the token of a second one, private copies may have gone there without your yes, and now APAD asks first.
+
+### Fixed
+- **Private copies of your projects, and of the pages Claude publishes, went to a second GitHub account** as soon as you saved its token in *Sign-in & secrets*. The notes of 1.1.0 said APAD would ask first; for a saved token it did not. Now the copies wait, and APAD names both accounts and asks. If you say yes to the second one, new project copies go there, and so do all copies of published pages kept on this computer, the earlier ones too. If you sign in with the first account again, the copies go on there by themselves.
+
+### After updating
+**Only if you had saved the token of a second GitHub account in APAD:** look in that account on GitHub for copies you do not want there: your projects, and the repository *apad-private-notes*, which holds the published pages. Delete those on GitHub, but keep *apad-private-notes* if you keep private notes in that account: they are in it too. Your projects on this computer stay as they are. Please look yourself: APAD cannot tell whether pages went to the wrong account, so it will not ask about them, and new pages go on going there while you stay signed in with that account.
+
+**Everybody else:** nothing to do. APAD may ask once which account your project copies belong to. It does so when it cannot tell: no copy was made yet, copies are in more than one account, or another account is signed in now.
+
 ## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 
