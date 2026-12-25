@@ -26,7 +26,7 @@ const LOG = "Log:\n- 2026-01-02 begun\n- 2026-01-03 14:30 built\n";
 const FAKE = ["sk", "live", "A1b2C3d4E5f6G7h8I9j0"].join("_"), SAVED = ["my", "own", "saved", "value"].join("."), GH = `gh${"p_"}${"A1b2C3d4E5".repeat(4)}`;
 const engine = () => new Work(() => [SAVED]);
 const say = (l: Card[]) => l.map((c) => `${c.kind}:${c.id ?? c.title}:${c.state}`).join(" ");
-const cards = (b: Board) => [...b.waiting, ...b.progress, ...b.planned, ...b.done];
+const cards = (b: Board) => [...b.planned, ...b.progress, ...b.done]; // what waits is in one of them too
 /** One part's error ends that part alone. */
 const part = async (name: string, f: () => Promise<void> | void) => { try { await f(); } catch (e) { check(`${name}: ran to the end`, false, String((e as Error).stack ?? e)); } };
 let srv: Awaited<ReturnType<typeof startTestServer>> | null = null;
@@ -63,9 +63,9 @@ try {
   await part("many", async () => {
     const d = project("many", true); for (let i = 0; i < 40; i++) put(d, `agent/tasks/t${i}.md`, task(`${i} ${"a long title ".repeat(40)}`, i < 10 ? "done" : "open", i % 4 === 3 ? "Needs you: choose a colour\n" : i % 4 === 2 ? LOG : "")); commit(d, "docs: forty tasks");
     const e = engine(), b = await e.board(d), n = gits.length;
-    check("40 tasks: each in its column, titles bounded, the first line counts them", b.done.length === 11 && b.waiting.length === 8 && b.progress.length === 8 && b.planned.length === 14 && b.line === "8 tasks under way, 8 wait for you." && cards(b).every((c) => c.title.length <= 300) && b.waiting[0].text === "Choose a colour", [b.line, say(cards(b))]);
+    check("40 tasks: each in its column, titles bounded, the first line counts them", b.done.length === 11 && b.waiting.length === 8 && b.progress.length === 8 && b.planned.length === 22 && b.waiting.every((c) => c.state === "waiting" && b.planned.filter((x) => J(x) === J(c)).length === 1) && b.line === "8 tasks under way, 8 wait for you." && cards(b).every((c) => c.title.length <= 300) && b.waiting[0].text === "Choose a colour", [b.line, say(cards(b))]);
     const again = await e.board(d); check("nothing changed: the second answer is the same and starts no git", n > 0 && gits.length === n && J(again) === J(b), gits.slice(n));
-    put(d, "agent/tasks/t39.md", task("t39", "done, all of it")); const c = await e.board(d); check("a changed file is read again, still without git", c.waiting.length === 7 && c.done.length === 12 && gits.length === n, [c.line, gits.slice(n)]);
+    put(d, "agent/tasks/t39.md", task("t39", "done, all of it")); const c = await e.board(d); check("a changed file is read again, still without git", c.waiting.length === 7 && c.planned.length === 21 && c.done.length === 12 && gits.length === n, [c.line, gits.slice(n)]);
     commit(d, "one more"); const f = await e.board(d); check("a new commit is seen", gits.length > n && f.done.some((x) => x.title === "One more"), f.done);
     const o = project("over"); for (let i = 0; i < 205; i++) put(o, `agent/tasks/t${i}.md`, task(`${i}`)); put(o, "agent/ideas/BACKLOG.md", "- [todo] x\n".repeat(203)); const ob = await engine().board(o);
     check("more than 200 tasks or plans: 200 of each, and a line for the rest", ob.planned.length === 400 && J(ob.notes.map((x) => x.text)) === J(["5 older tasks are not shown.", "3 more plans are not shown."]), [ob.planned.length, ob.notes]);
@@ -93,18 +93,18 @@ try {
     const l = project("linked"); mkdirSync(join(l, "agent")); symlinkSync(join(out, "tasks"), join(l, "agent", "tasks"), "junction"); const lb = await engine().board(l); check("a folder of tasks that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && /^The folder with/.test(lb.notes[0].text) && !/folder outside/i.test(J(lb)) && !lb.empty, lb);
   });
   await part("server", async () => {
-    const d = project("served", true), cfg = join(base, "c.md"), state = join(base, "state"), prog = join(base, "prog.ts"); commit(d, "feat: begun"); put(d, "agent/tasks/a.md", task("a", "open", "Needs you: say which\n"));
+    const d = project("served", true), cfg = join(base, "c.md"), state = join(base, "state"), prog = join(base, "prog.ts"); commit(d, "feat: begun"); put(d, "agent/tasks/a.md", task("a", "open", "Needs you: say which\n" + LOG));
     writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${join(base, "home")}\n`);
     srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST: "1", APAD_TEST_TURNS: "on", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const url = `/api/work?path=${encodeURIComponent(d)}`, ask = async () => (await api(url)).j.work as Board;
     const no = [await api("/api/work"), await api(`/api/work?path=${encodeURIComponent(base)}`), await api(`/api/work?path=${encodeURIComponent(join(d, "agent"))}`)], bare = await fetch(`${srv.base}${url}`);
     check("only a listed project, only with the page's token", no.every((r) => r.status === 403 && /not one of the projects/.test(r.j.error)) && bare.status === 401, [no, bare.status]);
-    const a = await ask(); check("the server answers with the board", a.line === "1 waits for you." && say(a.waiting) === "task:a:waiting" && a.waiting[0].text === "Say which" && a.done[0]?.title === "Begun" && !a.progress.length, a);
+    const a = await ask(); check("the server answers with the board", a.line === "1 waits for you." && say(a.waiting) === "task:a:waiting" && a.waiting[0].text === "Say which" && a.done[0]?.title === "Begun" && J(a.progress) === J(a.waiting) && !a.planned.length, a);
     let at = 1_760_000_000_000; const id = (await api("/api/sessions", "POST", { path: d })).j.session.id as string, turn = (s: string, what?: string) => writeFileSync(turnFile(join(state, "usage"), id), J({ s, at: ++at, what }));
-    let b = await ask(); check("a session that has said nothing yet is open, not working", b.progress[0]?.session === id && b.progress[0].state === "open" && b.line === "1 waits for you.", b);
+    let b = await ask(); check("a session that has said nothing yet is open, not working", b.progress[0]?.session === id && b.progress[0].state === "open" && say(b.waiting) === "task:a:waiting" && b.line === "1 waits for you.", b);
     const seen = async (s: string) => { await until(async () => { b = await ask(); return cards(b).find((c) => c.session === id)?.state === s; }); return cards(b).find((c) => c.session === id); };
     turn("work"); const w = await seen("working"); check("it works: in progress, since when", w?.at === at && w.text === "Claude is working." && b.line === "Claude is working in 1 session, 1 waits for you.", b);
-    turn("ask", "permission"); const q = await seen("waiting"); check("it asks: waiting for the user, before the task, with the session to open", !!q && b.waiting[0].session === id && b.waiting[0].text === "Claude needs your permission to go on." && b.line === "2 wait for you.", b);
+    turn("ask", "permission"); const q = await seen("waiting"); check("it asks: waiting for the user, before the task, with the session to open, and in progress too, marked as waiting", !!q && J(b.progress) === J(b.waiting) && b.waiting.length === 2 && b.waiting[0].session === id && b.waiting[0].text === "Claude needs your permission to go on." && b.line === "2 wait for you.", b);
     turn("done"); const f = await seen("open"); check("its turn is over: open, never working", f?.text === "Claude has finished its answer.", b);
     await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => { b = await ask(); return !cards(b).some((c) => c.kind === "session"); }); check("ended: gone from the board", !cards(b).some((c) => c.kind === "session"), b);
   });

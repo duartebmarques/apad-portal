@@ -40,7 +40,10 @@ export interface Board {
   line: string;
   /** nothing at all to show: only `line` */
   empty: boolean;
-  waiting: Card[]; progress: Card[]; planned: Card[]; done: Card[];
+  /** what waits for the user: no stage of the work, so each card here is also in its own group below, there too with the state "waiting" */
+  waiting: Card[];
+  /** the groups, in the order of the work */
+  planned: Card[]; progress: Card[]; done: Card[];
   /** what could not be read or is left out, a plain line each */
   notes: { title: string | null; text: string }[];
 }
@@ -109,12 +112,13 @@ export class Work {
     const kept = this.kept.get(key(dir)) ?? { files: new Map(), git: null }; this.kept.set(key(dir), kept);
     const values = this.secrets(), text = (t: string, max = 300) => shown(t, max, values), notes: Board["notes"] = [], live = new Set<string>();
     const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(kept, dir, rel, parse); };
-    const b: Board = { line: "", empty: false, waiting: [], progress: [], planned: [], done: [], notes };
+    const b: Board = { line: "", empty: false, waiting: [], planned: [], progress: [], done: [], notes };
+    const waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
 
     for (const s of open) {
       const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: text(s.title) || "Session", at: t?.at ?? s.startedAt };
-      if (t?.s === "ask") b.waiting.push({ ...c, state: "waiting", text: { permission: "Claude needs your permission to go on.", plan: "Claude has a plan for you to approve.", question: "Claude has a question for you.", error: "Claude has a question for you." }[t.what ?? "question"] });
+      if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: { permission: "Claude needs your permission to go on.", plan: "Claude has a plan for you to approve.", question: "Claude has a question for you.", error: "Claude has a question for you." }[t.what ?? "question"] });
       else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "Claude is working." });
       else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "Claude stopped because of an error." : t.s === "done" ? "Claude has finished its answer." : "Open; Claude is not working." });
     }
@@ -127,7 +131,7 @@ export class Work {
       known.add(name); const r = file(`${TASKS}/${name}.md`, parseTask); if (!r) continue; // gone since the folder was listed
       const c = card(name, r.got); if (!r.got) { notes.push({ title: c.title, text: `This task ${r.why}` }); continue; }
       titles.add(r.got.title); const state = stateOf(r.got);
-      if (state === "waiting") b.waiting.push({ ...c, state, text: sentence(text(r.got.needs)) });
+      if (state === "waiting") waits(stateOf({ ...r.got, needs: "" }) === "planned" ? b.planned : b.progress, { ...c, state, text: sentence(text(r.got.needs)) });
       else if (state === "progress") b.progress.push({ ...c, state, text: "In progress, steps not recorded." });
       else if (state === "planned") b.planned.push({ ...c, state, text: "Planned, not started." });
       else b.done.push({ ...c, state, text: state === "done" ? "Done." : "Taken off the list." });
@@ -219,7 +223,7 @@ async function readGit(dir: string, main: string): Promise<Git> {
 
 /** The page's first line: what is under way and what waits, else what there is instead. */
 function firstLine(b: Board): { line: string; empty: boolean } {
-  const n = (l: Card[], f: (c: Card) => boolean) => l.filter(f).length, tasks = n(b.progress, (c) => c.kind === "task"), works = n(b.progress, (c) => c.state === "working"), idle = n(b.progress, (c) => c.state === "open"), waits = b.waiting.length;
+  const n = (l: Card[], f: (c: Card) => boolean) => l.filter(f).length, tasks = n(b.progress, (c) => c.state === "progress"), works = n(b.progress, (c) => c.state === "working"), idle = n(b.progress, (c) => c.state === "open"), waits = b.waiting.length;
   const now = [tasks && `${count(tasks, "task")} under way`, works && `Claude is working in ${count(works, "session")}`, waits && `${waits} ${waits === 1 ? "waits" : "wait"} for you`].filter(Boolean).join(", ");
   if (now) return { line: `${now}.`, empty: false };
   const rest = [idle && `${count(idle, "session")} open`, b.planned.length && `${b.planned.length} planned`].filter(Boolean).join(", ");
