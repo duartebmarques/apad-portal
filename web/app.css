@@ -899,8 +899,8 @@ dialog#rules::backdrop { background: #0008; }
 }
 
 /* ---- D139 (e) the Work page: a sentence, what waits, the columns in the order of the work (a phone: one list) ---- */
-#rail li.proj > .act.work-go { flex: none; padding: 5px 4px; font-size: 11.5px; line-height: inherit; text-align: center; }
-#launch-work { display: block; width: 100%; margin-top: 8px; padding: 6px 10px; text-align: left; border: 1px solid var(--field); border-radius: 4px; } #launch-work:hover { background: var(--hover); }
+#rail li.proj > .act.work-go { flex: none; align-self: center; margin: 2px 0; padding: 2px 7px; border: 1px solid var(--field); border-radius: 4px; color: var(--fg); font-size: 11.5px; line-height: 1.4; text-align: center; }
+#launch-work { display: block; width: 100%; margin: 8px 0; padding: 6px 10px; text-align: left; border: 1px solid var(--field); border-radius: 4px; } #launch-work:hover { background: var(--hover); }
 #launch-work small { margin-left: 4px; font-size: 12px; }
 dialog#work { background: var(--bg); color: var(--fg); border: 0; border-radius: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; overflow: hidden; }
 dialog#work[open] { display: flex; flex-direction: column; } dialog#work [hidden] { display: none !important; }
@@ -916,13 +916,18 @@ dialog#work[open] { display: flex; flex-direction: column; } dialog#work [hidden
 .work-rows { display: grid; gap: 8px; } .work-wait .work-rows { grid-template-columns: repeat(3, minmax(0, 390px)); gap: 8px 16px; } /* on the board's own edges */ .work-at { white-space: nowrap; }
 .work-card { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 10px 12px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 14px; line-height: 1.35; }
 .work-wait .work-card { border-color: var(--warn2); } .work-t { flex: 1; min-width: 0; } .work-card b { display: block; font-weight: 600; }
-.work-open { flex: none; padding: 4px 12px; border: 1px solid var(--field); border-radius: 5px; font-size: 13px; } .work-open.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.work-open { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px 12px; border: 1px solid var(--field); border-radius: 5px; font-size: 13px; } .work-open.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.work-card:hover { background: var(--hover); } button.work-card:hover .work-open.primary { box-shadow: 0 0 0 3px var(--glow); }
 .work-all { justify-self: start; min-height: 34px; padding: 6px 12px; border: 1px solid var(--field); border-radius: 5px; } .work-wait .work-all { grid-column: 1 / -1; } .work-all:hover { background: var(--hover); }
 #work ul { list-style: none; margin: 0; padding: 0; } .work-plans { max-width: 70ch; } .work-plans li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; } .work-plans b { font-weight: 600; }
+/* a question's button stands under it, for a long label and a long question */ #work .work-ask { flex-direction: column; align-items: stretch; gap: 0; } .work-ask > .work-open { align-self: flex-start; min-height: 34px; margin: 0 12px 12px; } button.work-open:hover { background: var(--hover); } button.work-open.primary:hover { background: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+.work-cols > div > section + section { margin-top: 28px; }
+.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open, .work-lost .work-open { min-height: 34px; }
+#work .work-lost { margin: 12px 0 4px; max-width: 80ch; font-size: 14px; line-height: 1.45; } #work .work-lost ul { margin: 6px 0; } .work-lost p { margin: 0 0 10px; }
+body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: default; background: var(--panel); box-shadow: none; } body.offline #work :is(.work-open, [data-live]:hover .work-open) { background: none; border-color: var(--line); color: var(--dim); font-weight: 400; box-shadow: none; }
 #work .work-notes { margin-top: 24px; color: var(--dim); font-size: 13px; } .work-notes li { padding: 2px 0; }
 @media (max-width: 720px) { #work-page { padding: 12px 16px 28px; } .work-cols, .work-wait .work-rows { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 720px), (pointer: coarse) { .work-all, #work-retry { min-height: 44px; } #rail li.proj > .act.work-go { min-width: 44px; } }
+@media (max-width: 720px), (pointer: coarse) { .work-all, .work-open, #work-err button { min-height: 44px !important; min-width: 44px; } #rail li.proj > .act.work-go { min-width: 44px; } }
 /* one task's page: its way as an orbit (web/orbit.js) */
 .work-task { padding: 0; } #work .work-in, #work .work-plan { border: 0; } .work-in { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 10px 12px; text-align: left; border-radius: 6px; line-height: 1.35; } .work-in:hover { background: var(--hover); }
 .work-in::after { content: "\203a" / ""; flex: none; color: var(--dim); font-size: 18px; line-height: 1; } .work-task > .work-open { margin-right: 12px; }

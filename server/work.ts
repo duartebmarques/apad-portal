@@ -44,8 +44,8 @@ export interface Board {
   waiting: Card[];
   /** the groups, in the order of the work */
   planned: Card[]; progress: Card[]; done: Card[];
-  /** what could not be read or is left out, a plain line each */
-  notes: { title: string | null; text: string }[];
+  /** what could not be read, a plain line each; `left`: nothing is wrong with it, there is only too much to show */
+  notes: { title: string | null; text: string; left?: true }[];
 }
 /** A session of this project that is open now; `id` null = not started in this APAD. */
 export interface Open { id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null }
@@ -120,11 +120,11 @@ export class Work {
       const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: text(s.title) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: { permission: "Claude needs your permission to go on.", plan: "Claude has a plan for you to approve.", question: "Claude has a question for you.", error: "Claude has a question for you." }[t.what ?? "question"] });
       else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "Claude is working." });
-      else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "Claude stopped because of an error." : t.s === "done" ? "Claude has finished its answer." : "Open; Claude is not working." });
+      else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "Claude stopped because of an error." : t.s === "done" ? "Claude has finished its answer." : "Idle." });
     }
 
     const { names, note, over } = taskNames(dir); if (note) notes.push({ title: null, text: note });
-    if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.` });
+    if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.`, left: true });
     const known = new Set<string>(), titles = new Set<string>(), nameOf = (n: string) => (holdsKey(n) ? HIDDEN : redact(plainText(n), values));
     const card = (name: string, t: Task | null): Omit<Card, "state" | "text"> => ({ ...blank, kind: "task", id: nameOf(name), title: sentence(text(t?.title ?? "") || text(name.replace(/[-_]+/g, " "))), more: sentence(text(t?.goal ?? "")) || null, at: t?.at ?? null, day: t?.day ?? false });
     for (const name of names) {
@@ -147,7 +147,7 @@ export class Work {
     const ideas = file(IDEAS, parseBacklog); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     const all = (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), sorted = [...all.filter((i) => i.by === "user"), ...all.filter((i) => i.by === "claude")];
     for (const i of sorted.slice(0, IDEAS_MAX)) b.planned.push({ ...blank, kind: "idea", title: sentence(text(i.text)), more: sentence(text(i.more)) || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by });
-    if (sorted.length > IDEAS_MAX) notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.` });
+    if (sorted.length > IDEAS_MAX) notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
 
     for (const f of kept.files.keys()) if (!live.has(f)) kept.files.delete(f);
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
@@ -159,7 +159,7 @@ export class Work {
   private file<T>(kept: Kept, dir: string, rel: string, parse: (t: string) => T): Read<T> | null {
     const at = join(dir, ...rel.split("/")); let st; try { st = lstatSync(at); } catch { return null; }
     const mark = `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`, was = kept.files.get(rel) as Read<T> | undefined; if (was?.mark === mark) return was;
-    const no = (why: string): Read<T> => ({ mark, got: null, why }), LINK = "is a link to another place, so it is not shown.";
+    const no = (why: string): Read<T> => ({ mark, got: null, why }), LINK = "is only a pointer to a file kept somewhere else, so it is not shown.";
     const read = (): Read<T> => {
       if (st.isSymbolicLink() || !own(dir, rel)) return no(LINK);
       const r = readSmallFile(at, FILE_MAX, st); if ("not" in r) return no(r.not === "big" ? "is too large to show." : "could not be read.");
@@ -190,7 +190,7 @@ const own = (dir: string, rel: string) => { const at = join(dir, ...rel.split("/
 /** The task files, newest first; `over`: how many more there are. */
 function taskNames(dir: string): { names: string[]; note: string; over: number } {
   const at = join(dir, ...TASKS.split("/")); let all: string[]; try { lstatSync(at); } catch { return { names: [], note: "", over: 0 }; }
-  if (!own(dir, TASKS)) return { names: [], note: "The folder with this project's tasks is a link to another place, so they are not shown.", over: 0 };
+  if (!own(dir, TASKS)) return { names: [], note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else, so they are not shown.", over: 0 };
   try { all = readdirSync(at).filter((n) => /^[^.].*\.md$/i.test(n) && !/^readme\.md$/i.test(n) && n.endsWith(".md")); } catch { return { names: [], note: "The folder with this project's tasks could not be read.", over: 0 }; }
   const seen = all.sort().slice(0, NAMES_MAX).map((n) => { let t = 0; try { t = lstatSync(join(at, n)).mtimeMs; } catch {} return { n: n.slice(0, -3), t }; }).sort((x, y) => y.t - x.t);
   return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), note: "", over: Math.max(0, all.length - TASKS_MAX) };
@@ -221,13 +221,11 @@ async function readGit(dir: string, main: string): Promise<Git> {
   return { commits, removed: gone.map((g) => ({ name: g.name, at: g.at, task: texts.has(g.blob) ? parseTask(texts.get(g.blob)!) : null })), failed: false };
 }
 
-/** The page's first line: what is under way and what waits, else what there is instead. */
+/** The page's first line: what waits for the user, then as many as the column In progress shows, else what there is instead. */
 function firstLine(b: Board): { line: string; empty: boolean } {
-  const n = (l: Card[], f: (c: Card) => boolean) => l.filter(f).length, tasks = n(b.progress, (c) => c.state === "progress"), works = n(b.progress, (c) => c.state === "working"), idle = n(b.progress, (c) => c.state === "open"), waits = b.waiting.length;
-  const now = [tasks && `${count(tasks, "task")} under way`, works && `Claude is working in ${count(works, "session")}`, waits && `${waits} ${waits === 1 ? "waits" : "wait"} for you`].filter(Boolean).join(", ");
-  if (now) return { line: `${now}.`, empty: false };
-  const rest = [idle && `${count(idle, "session")} open`, b.planned.length && `${b.planned.length} planned`].filter(Boolean).join(", ");
-  if (rest) return { line: `Nothing is under way; ${rest}.`, empty: false };
-  if (b.done.length) return { line: "Nothing is under way. This was finished lately.", empty: false };
+  const waits = b.waiting.length, going = b.progress.filter((c) => c.state !== "waiting").length;
+  if (waits || going) return { line: [waits && `${count(waits, "thing waits", "things wait")} for you.`, going && `${going} in progress.`].filter(Boolean).join(" "), empty: false };
+  if (b.planned.length) return { line: `Nothing is in progress; ${b.planned.length} planned.`, empty: false };
+  if (b.done.length) return { line: "Nothing is in progress. This was finished lately.", empty: false };
   return b.notes.length ? { line: "Nothing can be shown here now.", empty: false } : { line: "Nothing here yet: what Claude plans, does and finishes in this project shows here.", empty: true };
 }

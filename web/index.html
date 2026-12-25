@@ -75,6 +75,7 @@
 </footer>
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title"></h2>
+  <button id="launch-work" type="button"><b>Work</b> <small>what is planned, in progress and done here</small></button>
   <p id="launch-path" class="dim"></p>
   <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
   <p id="launch-gitstate" class="dim" hidden></p>
@@ -87,7 +88,6 @@
     <button id="launch-new" type="button" class="primary">New session</button>
     <button id="launch-continue" type="button" title="Continue the most recent conversation in this project">Continue the last conversation</button>
   </div>
-  <button id="launch-work" type="button"><b>Work</b> <small>what is planned, under way and done here</small></button>
   <h3>Resume a past conversation</h3>
   <ul id="launch-convs"></ul>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.</p>
@@ -361,7 +361,7 @@
   <div class="av-top"><button type="button" id="work-back" class="av-back">&#8249; Back</button><h2 id="work-title"></h2></div>
   <div id="work-scroll"><div id="work-page">
     <p id="work-offline" class="art-note" role="status" hidden></p>
-    <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button></div></div>
+    <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button><button type="button" id="work-settings" hidden>Open Settings</button></div></div>
     <p id="work-loading" class="dim" role="status">Loading…</p>
     <div id="work-body"></div>
   </div></div>
