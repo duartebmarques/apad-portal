@@ -14,13 +14,13 @@
 !/Start APAD (Windows).vbs
 !/APAD.config.example.md
 !/README.md
+!/CHANGELOG.md
 !/PROGRAM.files
 !/agent/
 !/.github/
 !/CLAUDE.md
 !/CONTRIBUTING.md
 !/SECURITY.md
-!/CHANGELOG.md
 !/.gitignore
 !/.gitattributes
 !/.gitmodules

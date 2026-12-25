@@ -494,6 +494,23 @@ try {
       const named = N.hintHeadings(), missing = N.missingHeadings(read(join(APAD_DIR, "README.md")));
       check("the download hint names only headings the front page has", named.length > 0 && !missing.length, `named ${JSON.stringify(named)}; not in README ${JSON.stringify(missing)}`);
     }
+    { // (h) the same file in the installed program: what the Update page shows of it
+      const W = await import("../server/news"), D = join(base, "news"), log = join(D, "CHANGELOG.md"); mkdirSync(D);
+      const own = W.news(APAD_DIR), flat = own.sections.flatMap((s) => s.blocks.flatMap((b) => b.lines.flat())), heads = read(join(APAD_DIR, "CHANGELOG.md")).match(/^## /gm)!.length;
+      check("What is new (D122 g): every section of the program's own CHANGELOG.md is read, with its number and date, and no mark of Markdown is left in the text", own.sections.length === Math.min(heads, W.NEWS_LIMITS.sections) && own.sections.every((s) => s.blocks.length > 1) && own.sections.some((s) => /^\d+\.\d+\.\d+$/.test(s.version ?? "") && /^\d{4}-/.test(s.date))
+        && !flat.some(([t]) => /\*\*|`|\]\(|^#/.test(t)), JSON.stringify([own.sections.map((s) => [s.version, s.date, s.blocks.length]), flat.filter(([t]) => /\*\*|`|\]\(|^#/.test(t))]));
+      const text = "# Changelog\nhead\n\n## APAD next\nOne\nsentence.\n\n### Added\n- **Bold *and* more** and *slanted* and `x`.\n  goes on\n- See [the page](javascript:alert(1)) 2 * 3 * 4\n\n1. first\n2. second\n\n## APAD 1.0.0 (2026-01-02)\nOld <img src=x onerror=alert(1)>.\n";
+      const want = [{ version: "1.1.0", date: "", blocks: [{ kind: "p", lines: [[["One sentence."]]] }, { kind: "h", lines: [[["Added"]]] }, { kind: "ul", lines: [[["Bold and more", "b"], [" and "], ["slanted", "i"], [" and "], ["x", "c"], [". goes on"]], [["See the page 2 * 3 * 4"]]] }, { kind: "ol", lines: [[["first"]], [["second"]]] }] },
+        { version: "1.0.0", date: "2026-01-02", blocks: [{ kind: "p", lines: [[["Old <img src=x onerror=alert(1)>."]]] }] }];
+      check("What is new (D122 g): \"APAD next\" is the running version; headings, lists, bold, italics and code come as pieces, a link as its words, HTML as text; Windows line ends read the same", [text, text.replace(/\n/g, "\r\n")].every((t) => JSON.stringify(W.sections(t, "1.1.0")) === JSON.stringify(want)) && W.sections(text, null)[0].version === null, JSON.stringify(W.sections(text, "1.1.0")));
+      const got: unknown[] = [], ask = () => { const n = W.news(D); got.push([n.sections.length, n.releases]); return n; };
+      writeFileSync(join(D, "program-manifest.json"), JSON.stringify({ version: "v1.1.0", repo: rp, files: {} }));
+      const link = `https://github.com/${rp}/releases`, none = ask(); mkdirSync(log); const folder = ask(); rmSync(log, { recursive: true });
+      writeFileSync(log, "no section here\n"); const odd = ask(); writeFileSync(log, `## APAD next\n${"x".repeat(W.NEWS_LIMITS.file)}\n`); const huge = ask();
+      writeFileSync(log, `## a\n${"**[`*".repeat(60)}\n`.repeat(4000).slice(0, W.NEWS_LIMITS.file)); const many = ask(); writeFileSync(log, text); const good = ask();
+      check("What is new (D122 g): a missing file, a folder in its place, a file without sections and one over the size limit give the Releases page only; of thousands of sections the newest are kept", [none, folder, odd, huge].every((n) => !n.sections.length && n.releases === link) && many.sections.length === W.NEWS_LIMITS.sections && good.sections[0].version === "1.1.0" && good.releases === link, JSON.stringify(got));
+      check("What is new (D122 g): CHANGELOG.md is part of what a copy, an install and a release's package carry", (await import("../server/layout")).programFiles(APAD_DIR, "install").includes("CHANGELOG.md"));
+    }
     const p1 = R.plain(body, rp), p2 = R.plain("APAD 2026-04-04 1234abc", rp), p3 = R.plain("APAD 2026-04-05 5678def — pre-release: checked on Linux only, not yet on Windows", rp);
     gh.publish("v2026.03.03-bbbbbbb", body.replace(/\n/g, "\r\n"), []); const c9 = keep(await R.check(A, o));
     check("What is new (D122): the notes without the download hint or marker, headings and emphasis as plain words; a release whose notes only name it says it has no notes and points to its Releases page",

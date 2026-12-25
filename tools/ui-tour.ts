@@ -166,7 +166,7 @@ const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
   await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await still(pg);
   await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); // the health list is done (it stays for a minute between openings)
   await pg.ev(COPY_RESET); // each shot starts from the copy form's defaults (choices otherwise stay between openings)
-  await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=${J(page)}]').click();for(const d of document.querySelectorAll('#menu details'))d.open=false;${adv ? `for(const d of document.querySelectorAll('#menu .m-page:not([hidden]) details'))d.open=true;` : ""}${extra};return 1})()`);
+  await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=${J(page)}]').click();for(const d of document.querySelectorAll('#menu details'))d.open=false;${adv ? `for(const d of document.querySelectorAll('#menu .m-page:not([hidden]) details:not(#upd-news *)'))d.open=true;` : ""}${extra};return 1})()`);
   await Bun.sleep(700);
 };
 const PAGES = "#menu .m-pages";
@@ -353,6 +353,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await reportsTour(p);
   await notesTour(p);
   await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
+  await shoot(p, "menu-update-news", "APAD menu → Update: what is new in this version, and an earlier version opened", async (pg) => { await menuAt("update")(pg); await pg.waitFor(`document.querySelector('#upd-news details')`, 10000); await pg.ev(`document.querySelector('#upd-news details').open=true; 1`); }, PAGES);
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;

@@ -155,7 +155,7 @@ async function swapCases() {
 
   // ---- stage + verify ----
   const s1 = await api("/api/update/stage", "POST", { source: B });
-  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 1 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
+  check("stage: the new version is copied and checked; the portal says it is ready", s1.status === 200 && s1.j.text === "Version test-B is ready. Restart to update." && s1.j.staged.added === 2 && s1.j.staged.removed === 1 && s1.j.staged.changed >= 1, `${s1.status} ${JSON.stringify(s1.j)}`);
   { // the page shows one staged copy; another one is staged before its Restart to update arrives
     const shown = s1.j.staged.id, again = await api("/api/update/stage", "POST", { source: B }), none = journal(), p0 = pidNow();
     const other = await api("/api/update/apply", "POST", { id: shown }), bare = await api("/api/update/apply", "POST");
@@ -178,6 +178,7 @@ async function swapCases() {
   check("swap: the new version runs after Restart to update", ok1 && await pageHas(MARK), read(join(U, "swap.log")).slice(-500) + " | " + JSON.stringify(journal())?.slice(0, 300));
   check("swap: a file the old manifest lists and the new one not is removed (kept for Undo); a new file is added", !existsSync(join(A, "README.md")) && existsSync(join(U, "previous", "README.md")) && existsSync(join(A, "docs", "added-by-b.txt")));
   check("swap: the program files equal the new version exactly; the manifest names it", diff(T1, tree(B)).length === 0 && version() === "test-B", diff(T1, tree(B)).join(", ") + " " + version());
+  { const n = await api("/api/update/news"); check("swap: an install from before the program carried its CHANGELOG.md has it after the update, and the Update page's news come from it (D122 g)", !T0["CHANGELOG.md"] && !!T1["CHANGELOG.md"] && n.status === 200 && n.j.sections.length > 1, `${n.status} ${JSON.stringify([n.j.releases, n.j.sections?.length, !!T0["CHANGELOG.md"], !!T1["CHANGELOG.md"]])}`); }
   check("swap: everything in PERSONAL is byte-identical", diff(P0, personalTree()).length === 0, diff(P0, personalTree()).join(", "));
   { // I3: once done, the version just installed is never offered as staged, while the staged copy may still be deleted
     await until(async () => (await api("/api/update/core")).j.busy === false, WIN ? 60000 : 20000); // busy while the finished swapper still deletes the leftover
@@ -195,6 +196,7 @@ async function swapCases() {
   { const j0 = journal(), p0 = pidNow(), other = await api("/api/update/undo", "POST", { id: "2020-01-01T00:00:00.000Z" }), bare = await api("/api/update/undo", "POST");
     check("Undo asked about another update than the last one (or about none) is refused in plain words, and nothing is started", other.status === 409 && /^Another update went in since this page asked, so nothing was undone\./.test(other.j.error) && bare.status === 409 && /Reload the page/.test(bare.j.error) && JSON.stringify(journal()) === JSON.stringify(j0) && pidNow() === p0, `${said(other)} | ${said(bare)}`); }
   const ok2 = await restartVia("/api/update/undo", "undone");
+  { const n = await api("/api/update/news"); check("undo to a version without CHANGELOG.md: the file is gone again, and the Update page is left with the Releases page (D122 g)", !existsSync(join(A, "CHANGELOG.md")) && n.status === 200 && n.j.sections.length === 0 && !!n.j.releases, `${n.status} ${JSON.stringify(n.j).slice(0, 200)}`); }
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
   { const c = await api("/api/update/core"); check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && c.j.canUndo === false, `${diff(P0, personalTree()).join(", ")} | core ${c.status} canUndo ${c.j.canUndo} ${JSON.stringify(c.j.error ?? null)}`); }
 
@@ -474,6 +476,9 @@ try {
   // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
   const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
   { const f = join(A, "program-manifest.json"), m = JSON.parse(read(f)); m.repo = "test-owner/APAD"; m.committed ||= "2026-01-01T00:00:00Z"; writeFileSync(f, JSON.stringify(m, null, 1) + "\n"); } // D68: where its releases are
+  { // D122 g: an install from before the program carried its CHANGELOG.md
+    const list = join(A, "PROGRAM.files"), mf = join(A, "program-manifest.json"), m = JSON.parse(read(mf)); writeFileSync(list, read(list).replace(/^CHANGELOG\.md$/m, "dev CHANGELOG.md")); rmSync(join(A, "CHANGELOG.md"));
+    delete m.files["CHANGELOG.md"]; m.files["PROGRAM.files"] = { ...m.files["PROGRAM.files"], sha256: sha(list), size: statSync(list).size }; writeFileSync(mf, JSON.stringify(m, null, 1) + "\n"); }
   mkdirSync(join(A, "PERSONAL", "claude"), { recursive: true }); mkdirSync(projects, { recursive: true }); mkdirSync(home, { recursive: true });
   const fake = join(base, "fake-claude.ts");
   writeFileSync(fake, `const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nconsole.log("FAKE READY"); for await (const _ of console) {}\n`);

@@ -496,6 +496,8 @@ dialog#menu[open] { display: flex; flex-direction: column; }
 #menu label.m-switch input { margin: 3px 0 0; width: 16px; height: 16px; flex: none; }
 #menu label.m-switch small { font-size: 12px; }
 #menu pre.m-out { max-height: 16em; font-size: 12px; }
+#upd-news { font-size: 13px; line-height: 1.45; max-width: 60em; overflow-wrap: anywhere; } #upd-news h5 { font-size: 13px; margin: 12px 0 2px; } #upd-news p { margin: 6px 0; } #upd-news .notes-a { margin-top: 10px; }
+#menu #upd-news .plain { margin: 0 0 6px; padding: 0; } #menu #upd-news .plain li { font-size: 13px; padding: 3px 0; margin-left: 18px; } #menu #upd-news ol.plain li { display: list-item; border: 0; list-style: decimal; }
 #copy-msg:not(:empty) { color: var(--fg); font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 #daily-box { margin-top: 10px; }
 #settings-form { margin-top: 10px; }

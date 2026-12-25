@@ -1585,6 +1585,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   // D60 update core: Update from a folder… → stage + verify; apply / undo swap after this server stops
   if (p === "/api/update/core" && req.method === "GET") return json(updateStatus());
+  if (p === "/api/update/news" && req.method === "GET") return json((await import("./news")).news()); // D122 g: from the program's own CHANGELOG.md, no connection
   if (p === "/api/update/stage" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.source !== "string" || !b.source.trim()) return json({ error: "Choose the newer APAD folder to take the program from." }, 400);
