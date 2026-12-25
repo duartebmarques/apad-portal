@@ -7,17 +7,20 @@
 //
 // Browser: $APAD_BROWSER (a command, e.g. "chromium"), else a Chromium-family browser on PATH, else (Windows) Edge or
 // Chrome where they install, else a Chromium-family Flatpak (FLATPAK_IDS). The profile is a fresh dir under the given
-// scratch dir (a Flatpak gets --filesystem for it: its /tmp is private). Everything started here is killed on close().
+// scratch dir (a Flatpak gets --filesystem for it: its /tmp is private). Everything started here is killed on close(), and
+// without a close() when this process ends in any way (tools/test-guard.ts).
+import "./help";
 import { until } from "./wait";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { killChild, quietNetSelf } from "../server/os";
+import { endNaming, tie } from "./test-guard";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const which = (c: string) => Bun.which(c) ?? "";
 const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"];
 
-function browserCmd(profile: string, port: number, read: string[] = []): string[] {
+export function browserCmd(profile: string, port: number, read: string[] = []): string[] {
   const flags = ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "about:blank"];
   if (process.env.APAD_BROWSER) return [...process.env.APAD_BROWSER.split(/\s+/).filter(Boolean), ...flags];
@@ -55,6 +58,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
   mkdirSync(scratch, { recursive: true });
   const profile = mkdtempSync(join(resolve(scratch), "ui-shot-profile-"));
   const port = await freePort();
+  tie("browser", profile);
   // setsid: own process group, so close() can take the whole browser tree down by pgid
   // Windows: no process groups — close() ends the tree with taskkill /T
   const proc = Bun.spawn(process.platform === "win32" ? browserCmd(profile, port, o.read) : ["setsid", ...browserCmd(profile, port, o.read)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
@@ -103,7 +107,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
       }
       await Bun.sleep(300);
       if (process.platform === "win32") killChild(proc);
-      else try { process.kill(-proc.pid, "SIGKILL"); } catch {}
+      else { try { process.kill(-proc.pid, "SIGKILL"); } catch {} await endNaming([{ kind: "browser", path: profile }]); } // a Flatpak's pages run outside that group
       for (let i = 0; i < 10; i++) { try { rmSync(profile, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } } // Windows: files stay locked briefly
     },
     pid: proc.pid, profile,

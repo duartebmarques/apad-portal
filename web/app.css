@@ -95,7 +95,7 @@ code { background: var(--panel); padding: 0 3px; border-radius: 3px; }
 .u-upd { color: var(--dim); padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
 .u-upd:hover { color: var(--fg); background: var(--hover); }
 .u-upd.stale, .u-upd .u-why { color: var(--warn); }
-.u-msg { color: var(--dim); } .u-msg.warn { color: var(--warn); }
+.u-note, .u-ph { display: none; } .u-msg { color: var(--dim); } .u-msg.warn { color: var(--warn); }
 .u-item b { color: var(--dim); font-weight: 400; margin-right: 3px; }
 .u-model { font-weight: 600; }
 .u-item.warn { color: var(--warn); } .u-item.bad { color: var(--bad); }
@@ -343,6 +343,8 @@ dialog#menu::backdrop { background: #0008; }
 #getstarted .fix { border: 1px solid var(--field); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
 #getstarted li:first-child .fix:first-of-type { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; } /* the one next step */
 #getstarted > .act { position: absolute; top: 4px; right: 6px; }
+#getstarted li:only-child { border-bottom: 0; }
+@media (max-width: 720px), (pointer: coarse) { #getstarted .fix, #getstarted > .act { min-height: 44px; } #getstarted > .act { min-width: 44px; top: 0; right: 0; } #getstarted > b { display: block; padding-right: 40px; } #getstarted ol { margin-top: 14px; } } /* a finger hits both, and neither lies on the other */
 #integ-list li.integ { margin: 8px 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); list-style: none; }
 p.warn { color: var(--warn); }
 
@@ -610,12 +612,7 @@ dialog button:disabled, #menu button:disabled { opacity: 1; color: var(--dim); b
 #usage-help .banner-act { padding: 5px 12px; }
 /* a phone: the refresh button sits beside the meters (no row of its own), the limit line is the short one */
 @media (max-width: 720px) {
-  #u-account { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; width: 100%; }
-  #u-account > .u-limit, #u-account > .u-asof, #u-account > .u-msg, #u-account > .u-help { grid-column: 1 / -1; }
-  #u-account > .meters { grid-column: 1; flex-direction: column; align-items: flex-start; }
-  #u-account > .u-upd[data-refresh] { grid-column: 2; align-self: center; max-width: 9.5em; text-align: center; }
-  #u-account:has(> .u-msg) { display: flex; } /* no numbers yet: the message, then its two buttons side by side */
-  #u-account > .u-msg + .u-upd[data-refresh] { max-width: none; }
+  #u-account > .meters { flex-direction: column; align-items: flex-start; }
   .u-xl { display: none; }
   #usage-help { left: 8px !important; right: 8px; width: auto; }
 }
@@ -636,13 +633,6 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--fg); }
 .browse-btn { border: 1px solid var(--field); border-radius: 4px; padding: 4px 10px; white-space: nowrap; }
 .browse-btn:hover { background: var(--hover); }
 @media (max-width: 720px), (pointer: coarse) { .b-row, .browse-btn { min-height: 44px; } }
-/* phone usage bar: a long status (offline, old numbers, a failed refresh) gets its own row; the short one is one line */
-@media (max-width: 720px) {
-  #u-account > .u-upd.u-long[data-refresh] { grid-column: 1 / -1; grid-row: auto; max-width: none; justify-self: start; text-align: left; }
-  #u-account { grid-template-columns: minmax(0, 1fr) auto; }
-  #u-account > .u-upd[data-refresh]:not(.u-long) { max-width: 5.2em; white-space: normal; text-align: center; padding: 2px 6px; }
-  #u-account > .u-upd[data-refresh]:not(.u-long) .u-ul { display: none; }
-}
 /* the lists above the sidebar's Tools scroll: a soft edge says there is more */
 #rail-scroll { background: linear-gradient(var(--panel) 30%, transparent) center top / 100% 28px no-repeat local, linear-gradient(transparent, var(--panel) 70%) center bottom / 100% 28px no-repeat local,
   linear-gradient(#0008, transparent) center top / 100% 10px no-repeat scroll, linear-gradient(transparent, #000a) center bottom / 100% 12px no-repeat scroll; }
@@ -885,12 +875,29 @@ dialog#rules::backdrop { background: #0008; }
   body.chips-open #chips { display: flex; flex-direction: column; gap: 8px; position: absolute; top: calc(var(--strip-h) + 4px); right: 8px; z-index: 7; padding: 8px; background: var(--sel); border: 1px solid var(--field); border-radius: 6px; box-shadow: 0 6px 20px #000a; }
   #chips > button { min-height: 44px; padding: 4px 14px; font-size: 14px; text-align: left; }
   #usage { min-width: 0; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; min-height: 44px; padding: 0 0 0 8px; }
-  #u-more { display: block; flex: none; width: 44px; min-height: 44px; color: var(--dim); } body.usage-open #u-more { transform: rotate(180deg); }
-  body.usage-open #usage { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; } body.usage-open #u-account { flex: 1 1 0; width: auto; } body.usage-open #u-session { order: 3; flex-basis: 100%; }
-  body.usage-open #u-account > .u-upd[data-refresh] { grid-column: 1 / -1 !important; grid-row: auto; max-width: none !important; justify-self: start; } /* a line of its own: beside the limits it covered their times */
-  body:not(.usage-open) #u-account { display: flex; flex-wrap: nowrap; align-items: center; flex: 1; min-width: 0; min-height: 44px; overflow: hidden; white-space: nowrap; }
-  body:not(.usage-open) :is(#u-session, #u-account .meter:not(.u-tight), #u-account > .u-limit, #u-account > .u-upd) { display: none; }
-  body:not(.usage-open) #u-account .u-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; } body:not(.usage-open) #u-account .m-bar { width: 56px; }
+  #u-more { display: block; position: relative; flex: none; align-self: center; width: 44px; height: 22px; padding: 0; color: var(--dim); } body.usage-open #u-more { transform: rotate(180deg); }
+  /* the arrow and the button for fresh numbers stand at the right, in room of a fixed width that the texts never get. The data alone sets the strip's height: the button is out of the flow, the arrow's box is low, and ::after gives both a finger's 44 px */
+  #u-account .u-ul { display: none; } #u-account .u-ph { display: inline; } .u-sign { line-height: 0; } .u-sign svg { width: .9em; height: .9em; vertical-align: -.125em; }
+  #usage #u-account > .u-upd[data-refresh] { position: absolute; right: 0; top: 50%; transform: translateY(-50%); box-sizing: border-box; min-height: 0; padding: 1px .4em; text-align: center; line-height: 1.25; }
+  #u-account > .u-upd[data-refresh]::after, #u-more::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+  #u-account { position: relative; }
+  body.usage-open #usage { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 4px 0; align-items: center; align-content: center; padding: 6px 0 6px 8px; } body.usage-open #u-session { grid-area: 2 / 1 / auto / -1; padding-right: 8px; } body.usage-open #u-session:empty { display: none; }
+  body.usage-open #u-more { grid-area: 1 / 2; } body.usage-open #u-account { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; } body.usage-open #u-account:has(> [data-refresh]) { padding-right: 6.2em; }
+  body.usage-open #u-account > .u-upd[data-refresh] { width: 5.7em; } /* em: a larger font makes the column wider, not the text three lines */
+  body.usage-open #u-account > .u-note { display: block; color: var(--warn); } body.usage-open #u-account > .u-asof { display: none; } /* the button says that age */
+  body.usage-open .meter { flex-wrap: wrap; column-gap: 6px; row-gap: 0; } /* a name of any length wraps before the button's room */
+  body.usage-open #u-account > * { max-width: 100%; overflow-wrap: anywhere; } body.usage-open .meter { max-width: 100%; white-space: normal; } body.usage-open .meter > :is(.m-name, small) { min-width: 0; } body.usage-open .m-pct { white-space: nowrap; }
+  .u-ln { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; } /* the whole name stands in its limit's line */ #u-account .m-into + .m-reset::before { content: none; }
+  /* folded: one line; the button is its sign alone, which turns while Claude Code is asked */
+  body:not(.usage-open) #u-account { display: flex; flex-wrap: nowrap; gap: 0 5px; align-items: center; flex: 1; min-width: 0; height: 44px; white-space: nowrap; } body:not(.usage-open) #u-account:has(> [data-refresh]) { padding-right: calc(2.5em + 8px); }
+  body:not(.usage-open) :is(#u-session, .u-lbl, .m-wk, .m-lw, .m-into, #u-account .meter:not(.u-tight), #u-account > .u-limit, #u-account > .u-help, .u-old .m-reset) { display: none; }
+  body:not(.usage-open) #u-account > .u-upd[data-refresh] { width: 2.5em; padding: 1px 0; line-height: calc(1em + 6px); } body:not(.usage-open) .u-busy .u-sign svg { animation: spin 1.5s linear infinite; }
+  body:not(.usage-open) #u-account > .u-asof { order: 1; flex: 0 1 auto; }
+  /* the percentage is always whole: a long name gives way first, then the reset time; a short name the other way round */
+  body:not(.usage-open) #u-account .meter { width: 100%; } body:not(.usage-open) .meter > * { flex: none; } body:not(.usage-open) #u-account .m-bar { width: 24px; }
+  body:not(.usage-open) .meter > .m-name { flex: 0 1 auto; min-width: 1.2em; } body:not(.usage-open) .meter > .m-reset, body:not(.usage-open) .meter > .m-name.m-long { flex: 0 9999 auto; } body:not(.usage-open) .meter > .m-long ~ .m-reset { flex-shrink: 1; } body:not(.usage-open) .meter > .m-name.m-long { min-width: 2em; } body:not(.usage-open) #u-account .m-long ~ .m-bar { flex: 0 1 24px; min-width: 8px; }
+  body:not(.usage-open) #u-account :is(.meters, .u-msg, .u-asof, .m-reset) { min-width: 0; } body:not(.usage-open) #u-account.u-old > .meters { flex: none; max-width: 100%; } body:not(.usage-open) #u-account.u-old > .meters:has(> .u-tight > .m-long) { flex: 0 9999 auto; min-width: calc(6em + 24px); } body:not(.usage-open) #u-account :is(.meters, .u-msg, .u-asof, .m-reset, .m-name) { overflow: hidden; text-overflow: ellipsis; }
+  @media (prefers-reduced-motion: reduce) { body:not(.usage-open) .u-busy .u-sign svg { animation: none; } }
 }
 /* D138: one yes for all that keeps the user's work safe: its card on the start page and as a dialog */
 .safe-why { color: var(--bad); } .safe-moved { color: var(--warn); } .safe-h { display: block; font-size: 14px; }

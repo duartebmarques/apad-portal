@@ -1,6 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
+import "../tools/help";
 import { alive, CAP_MS, HANG_MS, never, OwnPids, until } from "../tools/wait";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -14,7 +15,7 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 // files never count. Set before this process starts: Bun.spawn without an env does not pass on later process.env changes.
 const OUTPUT_NAME = "selftest-output.log"; // every check of the run, in its temp folder: kept when the run fails (D126)
 if (!process.env.APAD_SELFTEST_TMP) {
-  const runTmp = mkdtempSync(join(tmpdir(), "apad-t-"));
+  const runTmp = mkdtempSync(join(tmpdir(), "apad-t-")); void import("../tools/test-guard").then((g) => g.sweep()).catch(() => {}); // what a test that is gone left running
   const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => p.kill(sig));
   const code = await p.exited;
@@ -27,7 +28,7 @@ if (!process.env.APAD_SELFTEST_TMP) {
   } else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);
 }
-const RUN_TMP = process.env.APAD_SELFTEST_TMP;
+const RUN_TMP = process.env.APAD_SELFTEST_TMP, OWN_ENV = process.env;
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_TEST_LIMIT_X ??= "20"; // no healthy program runs into a time limit of APAD, however loaded the computer (server/testswitch.ts)
 process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or updates Claude HUD by itself
@@ -46,10 +47,10 @@ const suiteEnv = (): Record<string, string | undefined> => { const { APAD_PLAYBO
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-starts", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-starts", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "orphans", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 /** How long a phase takes, roughly: the longest start first. `--shard k/n` (hosted checks: n computers at once): every phase
  *  is in exactly one shard. The heaviest first, each to the lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. integrate, python and sweep run after the others (Windows), so they weigh more than their time. */
-const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-starts": 100, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, safety: 300, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
+const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, orphans: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-starts": 100, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, safety: 300, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
 function shardOf(ids: string[], k: number, n: number): string[] {
   const w = (x: string) => WEIGHT[x] ?? 40, bins = Array.from({ length: n }, () => ({ sum: 0, ids: [] as string[] }));
   for (const id of [...ids].sort((x, y) => w(y) - w(x) || (x < y ? -1 : 1))) { const b = bins.reduce((p, q) => (q.sum < p.sum ? q : p)); b.sum += w(id); b.ids.push(id); }
@@ -158,7 +159,7 @@ const fakeBuilt = (() => {
         writeFileSync(src, `import { readFileSync } from "node:fs";
   const k = JSON.parse(readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));
   const a = process.argv.slice(2);
-  if (k.hang) await Bun.sleep(600_000);
+  if (k.hang || (k.hangHelp && a[0] === "--help")) await Bun.sleep(600_000);
   if (k.eatFlags && ["--settings", "--session-id", "--append-system-prompt-file", "--allowedTools"].includes(a[0])) { console.error("error: unknown option " + a[0]); process.exit(2); }
   if (k.eatLaunch && a.some((x: string) => x === "--continue" || x === "--resume")) { console.error("error: unknown option"); process.exit(2); }
   if (k.eatRc && a.includes("--remote-control")) { console.error("error: unknown option '--remote-control'"); process.exit(1); }
@@ -472,7 +473,7 @@ async function run() {
       ...parts("update", "update", "update-states-test.ts", ["table-1", "table-2"]), ["update states", () => suitePhase("update", "update-states-test.ts", "rest")],
       ...parts("notes", "notes", undefined, ["sync", "guards", "both", "ended"]),
       ["notes portal", () => suitePhase("notes-portal", undefined, "answers")], ...parts("notes", "notes-portal", undefined, ["stops", "itself", "work", "ends", "starts"]),
-      ...["release", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "faults", "reports-dev", "suggest", "ci-tools", "port-filter", "agents", "hud"].map((x) => suite(x)),
+      ...["release", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "faults", "reports-dev", "suggest", "ci-tools", "orphans", "port-filter", "agents", "hud"].map((x) => suite(x)),
       suite("reports", "report-test.ts"), suite("sending", "reports-send-test.ts"), suite("receive", "report-receive-test.ts"), suite("workflows", "workflow-test.ts"),
       ...(existsSync(join(APAD_DIR, "agent")) ? [suite("rules"), suite("gate"), suite("guards"), ["project update", projectUpdatePhase] as Row] : []),
       ...(WINS ? [] : [suite("python"), suite("integrate")]),
@@ -484,6 +485,7 @@ async function run() {
     if (WINS) await timed("python (after the others: its compiled stand-in and servers slow a loaded Windows down)", () => suitePhase("python"));
     await timed("sweep (after the others: several hundred requests)", sweepPhase);
     const never = PHASE_IDS.filter((x) => !begun.has(x) && !(["rules", "gate", "guards", "project-update"].includes(x) && !existsSync(join(APAD_DIR, "agent"))));
+    check("selftest: no phase put a copy in the place of process.env, which every phase shares (on Windows a copy has no PATH, only Path)", process.env === OWN_ENV);
     check("selftest: every phase of the --only list is started by the run", !never.length, never.join(", ")); }
 }
 
@@ -1415,14 +1417,15 @@ async function m6() {
   // QC-04: dry run predicts the no-identity skip; QC-16: bump without identity; QC-09: not a git repository
   const pI = join(r6, "pI"); mkdirSync(pI, { recursive: true }); w(join(pI, "CLAUDE.md"), `Playbook: ${gone}\n`);
   g(pI, "init", "-q"); g(pI, "add", "-A"); g(pI, "commit", "-qm", "i");
-  const saved = { ...process.env };
-  for (const k of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[k];
+  // put back name by name: a plain copy in the place of process.env has no PATH on Windows (its key is Path there), and every phase beside this one shares it
+  const saved = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_GLOBAL"].map((k) => [k, process.env[k]] as const);
+  for (const [k] of saved) delete process.env[k];
   process.env.GIT_CONFIG_GLOBAL = join(base, "empty.gitconfig");
   const dI = (await PB.repoint(cfg, true)).files.find((f: any) => f.project === "pI");
   w(join(subPb, "n2.md"), "n\n"); g(subPb, "add", "-A"); g(subPb, "commit", "-qm", "lesson: n2");
   Bun.spawnSync(["git", "-C", sup, "config", "--unset", "user.name"]);
   const bI = await PB.bump(subPb);
-  process.env = saved;
+  for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   check("dry run predicts the no-git-identity skip (QC-04)", dI?.status === "skipped" && /no git name\/e-mail/.test(dI?.reason ?? ""), JSON.stringify(dI));
   check("playbook bump without identity: plain message, nothing staged (QC-16)", !bI.ok && /no git name\/e-mail/.test(bI.msg) && g(sup, "diff", "--cached", "--name-only") === "x.txt", `${bI.msg} [${g(sup, "diff", "--cached", "--name-only")}]`);
   const plain = join(base, "plainpb", "agentic-pipeline-playbook"); w(join(plain, "README.md"), "x\n");
@@ -2512,7 +2515,8 @@ ${o.eatLaunch ? 'for a in "$@"; do case "$a" in --continue|--resume) echo "error
 ${o.eatRc ? 'for a in "$@"; do [ "$a" = --remote-control ] && { echo "error: unknown option \'--remote-control\'" >&2; exit 1; }; done' : ''}
 for a in "$@"; do [ "$a" = --version ] && { echo "${o.version ?? "2.1.325"} (Claude Code)"; exit 0; }; done
 case "$1" in
-  --help) printf '${help}\\n'; exit 0;;
+  --help) ${(o as any).hangHelp ? "exec sleep 600" : ""}
+    printf '${help}\\n'; exit 0;;
   auth) ${(o as any).authHangOnce ? `[ -e '${join(base, name + ".once")}' ] || { touch '${join(base, name + ".once")}'; exec sleep 600; }` : ''}
     echo '${o.auth ?? '{"loggedIn":true,"authMethod":"claude.ai"}'}'; exit 0;;
 esac
@@ -2589,11 +2593,12 @@ console.log("stand-in installer: claude placed");`);
     check("no Claude Code on this computer: APAD installs it by itself (installer task), finds it in the user's .local/bin and it is usable in the same run — no click (D63a)", okI && ranTask && existsSync(join(binI, exe)), JSON.stringify({ state: last?.state, usable: last?.usable, path: last?.path, ranTask }));
   }
   if (!WINS) { // a sign-in check that does not answer once (a slow start of Claude Code) is asked again before it counts as unknown
-    const once = await P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)), 10_000); // its other answers come long before
+    const [once, noHelp] = await Promise.all([P(cfgWith(fake("auth-hang-once", { authHangOnce: true } as any)), 10_000), P(cfgWith(fake("help-hangs", { hangHelp: true } as any)), 10_000)]); // their other answers come long before
+    check("probe: a Claude Code whose list of options does not come in time is slow, not one without those options (nothing to install or update)", noHelp.state === "hangs" && noHelp.reduced.length === 0 && noHelp.missingCaps.length === 0 && noHelp.rejected.length === 0, JSON.stringify([noHelp.state, noHelp.reduced, noHelp.rejected]));
     check("probe: a sign-in check that does not answer in time is asked once more, so one slow start does not make the sign-in unknown", once.state === "ok" && once.signIn.state === "machine", JSON.stringify(once.signIn));
   }
   check("probe: missing / not runnable / hangs / ok — plain details, no model request (R12)", missing.state === "missing" && /not installed/.test(missing.detail)
-    && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /did not answer within/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
+    && notexec.state === "not-runnable" && (WINS ? /cannot run|wrong kind|permission/ : /permission/).test(notexec.detail) && hangs.state === "hangs" && /is slow to answer/.test(hangs.detail) && good.state === "ok" && good.usable && good.missingCaps.length === 0,
     JSON.stringify([missing.state, notexec.state, hangs.state, `${hangs.detail}, path ${hangs.path}`, good.state, good.usable, good.signIn, good.configDirIssue]));
   // too old: each capability missing in turn → named effect
   const lacking: string[] = [];
@@ -2622,6 +2627,13 @@ console.log("stand-in installer: claude placed");`);
   check("config_dir that is a file is a Health issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
   const homeBin = join(env.HOME, ".local", "bin"), CN = WINS ? "claude.exe" : "claude"; mkdirSync(homeBin, { recursive: true }); fs.copyFileSync(fake("x"), join(homeBin, CN)); fs.chmodSync(join(homeBin, CN), 0o755); if (WINS) fs.copyFileSync(join(base, "x.json"), join(homeBin, "claude.json")); // the compiled fake's knobs
   const off = await CL.probeClaude(cfgWith("claude"), { ...env, PATH: WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin" });
+  { // slow is only the program the configured command reaches: one at a usual place that never answers leaves it missing, and is not offered
+    const hS = join(base, "home-slow"), at = join(hS, ".local", "bin", CN); mkdirSync(join(hS, ".local", "bin"), { recursive: true }); fs.copyFileSync(fake("slow-there", { hang: true }), at); fs.chmodSync(at, 0o755); if (WINS) fs.copyFileSync(join(base, "slow-there.json"), join(hS, ".local", "bin", "claude.json"));
+    const there = await CL.probeClaude(cfgWith(join(base, "nope", "claude")), { ...env, HOME: hS, USERPROFILE: hS }, { timeoutMs: 1500 }), named = await CL.probeClaude(cfgWith(at), { ...env, HOME: hS, USERPROFILE: hS }, { timeoutMs: 1500 });
+    // (a computer may have a working one of its own outside any home folder: that one is offered)
+    check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
+      && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
+  }
   check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that

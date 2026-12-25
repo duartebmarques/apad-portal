@@ -40,6 +40,9 @@ export const CAP_EFFECT: Record<Cap, string> = {
   agentsJson: "seeing Claude Code sessions on this computer that APAD did not start",
 };
 
+/** state "hangs": the program the configured command names is there and did not answer within the limit (a busy computer, or it is stuck) */
+const NO_ANSWER = "Claude Code is slow to answer. It is installed; nothing to install";
+
 export interface Probe {
   configured: string; path: string | null; candidates: string[];
   state: "ok" | "missing" | "not-runnable" | "hangs" | "error" | "rejects-flags";
@@ -128,18 +131,21 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   r.path = explicit ? (existsSync(resolvePath(configured)) ? resolvePath(configured) : null) : Bun.which(configured, { PATH: env.PATH ?? env.Path ?? Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? process.env.PATH ?? "" }); // Windows: the key is often Path (E2E-11)
   if (!r.path) {
     // QG-13: only offer a candidate that answers like Claude Code
-    const found = knownLocations(env.HOME || env.USERPROFILE).filter(runnable), good: string[] = [];
-    for (const c of found) { const v = await run([c, "--version"], env, Math.min(T, limit(4000))); if (v.code === 0 && /\d+\.\d+.*Claude Code/i.test(v.out)) good.push(c); }
+    const found = knownLocations(env.HOME || env.USERPROFILE).filter(runnable), good: string[] = []; let late = "";
+    for (const c of found) { const v = await run([c, "--version"], env, Math.min(T, limit(4000))); if (v.hung) late ||= c; if (v.code === 0 && /\d+\.\d+.*Claude Code/i.test(v.out)) good.push(c); }
     r.candidates = good;
-    r.detail = r.candidates.length ? `Claude Code was found at ${r.candidates[0]}, but APAD's command (\`${configured}\`) does not reach it` : "Claude Code is not installed on this computer";
+    r.detail = r.candidates.length ? `Claude Code was found at ${r.candidates[0]}, but APAD's command (\`${configured}\`) does not reach it`
+      : late ? `APAD is set to use \`${configured}\`, which was not found. There is a Claude Code at ${late}, but it did not answer` // not offered: whether it works is not known
+      : "Claude Code is not installed on this computer";
   } else {
     const v = await run([r.path, ...cfg.command.slice(1), "--version"], env, T);
     if (v.spawnError) { r.state = "not-runnable"; r.detail = (() => { try { return statSync(r.path!).isDirectory(); } catch { return false; } })() ? `the Claude command points at a folder, not a program (${r.path}) — choose the claude program itself in APAD menu → Settings` /* QG-12 */ : v.spawnError === "EACCES" ? "Claude Code is there but may not run (no permission to run it)" : `Claude Code cannot run here (${v.spawnError === "ENOEXEC" ? "wrong kind of program for this computer" : v.spawnError})`; }
-    else if (v.hung) { r.state = "hangs"; r.detail = `Claude Code did not answer within ${Math.round(T / 1000)} seconds`; }
+    else if (v.hung) { r.state = "hangs"; r.detail = NO_ANSWER; }
     else if (v.code !== 0 || !/\d+\.\d+/.test(v.out)) { r.state = "error"; r.detail = `Claude Code does not work properly (${(v.err || v.out).trim().split("\n")[0] || `exit ${v.code}`})`; }
     else {
       r.version = v.out.trim().split(/\s+/)[0];
-      const h = await run([r.path, ...cfg.command.slice(1), "--help"], env);
+      const h = await run([r.path, ...cfg.command.slice(1), "--help"], env, T);
+      let late = h.hung; // no answer to one of these questions says nothing about what this Claude Code can do
       const help = h.out + "\n" + h.err;
       for (const k of Object.keys(CAP_FLAGS) as Cap[]) caps[k] = CAP_FLAGS[k].test(help);
       r.takes = optionWords(help);
@@ -149,15 +155,17 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       // conversation (QH-05: --continue / --resume too); one call when all pass, one per option otherwise
       const Z = "00000000-0000-4000-8000-000000000000";
       const tries = ([["settings", ["--settings", "{}"]], ["continue", ["--continue"]], ["resume", ["--resume", Z]]] as [Cap, string[]][]).filter(([c]) => caps[c]);
-      const takes = async (a: string[]) => { const w = await run([r.path!, ...cfg.command.slice(1), ...a, "--version"], env); return w.code === 0 && w.out.includes(r.version!); };
-      const bad = !tries.length || await takes(tries.flatMap(([, a]) => a)) ? [] : (await Promise.all(tries.map(async ([c, a]) => (await takes(a) ? null : c)))).filter((c): c is Cap => !!c);
+      const takes = async (a: string[]) => { const w = await run([r.path!, ...cfg.command.slice(1), ...a, "--version"], env, T); late ||= w.hung; return w.code === 0 && w.out.includes(r.version!); };
+      const bad = late || !tries.length || await takes(tries.flatMap(([, a]) => a)) || late ? [] : (await Promise.all(tries.map(async ([c, a]) => (await takes(a) ? null : c)))).filter((c): c is Cap => !!c);
       for (const c of bad) if (c !== "settings") caps[c] = false;
       r.missingCaps = (Object.keys(caps) as Cap[]).filter((k) => !caps[k]);
       r.rejected = bad.map((c) => ({ settings: "--settings", continue: "--continue", resume: "--resume" } as Record<string, string>)[c]);
-      if (bad.includes("settings")) { r.state = "rejects-flags"; r.detail = `the Claude command (\`${cfg.command.join(" ")}\`) does not accept APAD's options (${r.rejected.join(", ")}) — sessions start without them`; }
+      if (late) { r.state = "hangs"; r.detail = NO_ANSWER; r.missingCaps = []; r.rejected = []; }
+      else if (bad.includes("settings")) { r.state = "rejects-flags"; r.detail = `the Claude command (\`${cfg.command.join(" ")}\`) does not accept APAD's options (${r.rejected.join(", ")}) — sessions start without them`; }
       else { r.state = "ok"; r.detail = `Claude Code ${r.version}`; }
       // sign-in (no model request): config credentials first, then `claude auth status`
-      if (cfg.apiKey) r.signIn = { state: "api_key", note: "an API key from APAD's settings (pay per token); whether it is accepted is only known after a first request" };
+      if (late) {} // the sign-in stays unknown: asking on would only take longer
+      else if (cfg.apiKey) r.signIn = { state: "api_key", note: "an API key from APAD's settings (pay per token); whether it is accepted is only known after a first request" };
       else if (cfg.oauthToken) r.signIn = { state: "token", note: "a portable sign-in token from APAD's settings; whether it is still valid is only known after a first request" };
       else if (caps.authStatus) {
         let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], env, T);
@@ -170,7 +178,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
         else if (st.loggedIn) r.signIn = { state: "machine", method: st.authMethod, expiresAt: st.loginExpiresAt ?? null };
         else r.signIn = { state: "none" };
       } else r.signIn = { state: "unknown", note: "this Claude Code cannot report its sign-in without starting a session" };
-      if (!cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
+      if (!late && !cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
         const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env;
         let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
         if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own, Math.max(T, limit(6000)) + 2000);

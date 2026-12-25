@@ -1029,6 +1029,7 @@
     if (h >= 1) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
     return `${Math.max(1, m)}m`;
   }
+  const durShort = (ms) => dur(ms).split(" ")[0]; // its largest unit alone: "29d"
   // compact (QB-07): <$0.01 · $0.42 · $12.30 · $123 · $1.2k · $12k
   const money = (n) => (n == null || !isFinite(n) || n < 0 ? "–" : n > 0 && n < 0.01 ? "<$0.01" : n < 100 ? `$${n.toFixed(2)}` : n < 1000 ? `$${Math.round(n)}` : n < 10000 ? `$${(n / 1000).toFixed(1)}k` : `$${Math.round(n / 1000)}k`);
 
@@ -1044,7 +1045,7 @@
   let topMeter = null; // the tightest limit: all a phone shows until the bar is tapped
   function meter(label, x, span, full) { return meterHtml(label, x, span, full).replace('class="meter', `class="meter${x === topMeter ? " u-tight" : ""}`); }
   function meterHtml(label, x, span, full) {
-    const name = `<b class="m-name">${label}</b>`;
+    const name = `<b class="m-name${label.replace(/<.*/, "").length > 8 ? " m-long" : ""}">${label}</b>`; // m-long: folded on a phone, a long name is cut before the reset time
     if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
     const left = x.resetsAt ? x.resetsAt - now() : null;
     if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
@@ -1053,7 +1054,7 @@
     // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
     const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
     const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
-    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim">limit · back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
+    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim"><span class="m-lw">limit · </span>back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
   }
   // D74d: the strip is rendered often (usage pushes); its DOM is replaced only when the markup changed, so the
   // element under the mouse and its tooltip stay put
@@ -1064,7 +1065,9 @@
     const api = usage && usage.billing === "api";
     const busy = nat.state === "running";
     const tipOf = () => noplan ? `${nat.why || ""}. Numbers come from Claude Code sessions on this computer when there are any. Click to ask again.` : why ? `${why}: ${nat.why || "no reason given"}. Click to ask Claude Code again (no model request, free).` : "Ask Claude Code for fresh numbers (no model request, free)";
-    const refresh = (label, cls = "") => `<button type="button" class="u-upd${cls}${/ · |Try again|not answering|updating/.test(label) || / stale/.test(cls) ? " u-long" : ""}" data-refresh title="${esc(tipOf())}"><span aria-hidden="true">&#8635;</span> ${label}</button>`;
+    // on a phone the sign is drawn: as a letter its size is that of whichever font the system has it in, and it ran into the text (Windows)
+    const SIGN = `<svg class="u-ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6l2.5 2.5M20.5 3.5v5h-5"/></svg>`;
+    const refresh = (label, cls, spoken) => `<button type="button" class="u-upd${cls}" data-refresh aria-label="${esc(spoken)}" title="${esc(tipOf())}"><span class="u-sign" aria-hidden="true"><span class="u-ul">&#8635;</span>${SIGN}</span><span class="u-lbl"> ${label}</span></button>`;
     const help = `<button type="button" class="u-upd u-help" data-help title="What to do when it keeps failing">Still failing?</button>`;
     const noplan = nat.state === "noplan"; // D74b: this sign-in has no plan view — said plainly, not an error to retry
     const why = noplan ? "this sign-in doesn't report plan usage" : nat.state === "unavailable" ? "couldn't read Claude Code's answer" : nat.state === "failed" ? (/did not answer/.test(nat.why || "") ? "Claude Code did not answer" : "couldn't ask Claude Code") : "";
@@ -1076,23 +1079,29 @@
     } else if (!a) {
       acc.innerHTML = busy || nat.state === "idle" || !nat.state ? `<span class="u-msg">Plan usage: asking Claude Code…</span>`
         : noplan ? `<span class="u-msg" title="${esc(tipOf())}">Plan usage: ${esc(why)} — shown here once a Claude Code session on this computer reports it<span class="u-ok">. Sessions work as usual.</span></span>`
-        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn")}${help}`;
+        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn", `Try again for fresh numbers${why ? `, ${why}` : ""}`)}${help}`;
     } else {
       const age = now() - a.at, old = age > 3600e3; oldData = old;
       acc.classList.toggle("u-old", old); // D70: numbers older than an hour are history, not now
       topMeter = [a.fiveHour, a.sevenDay, ...(a.models || [])].filter((x) => x && !(x.resetsAt && x.resetsAt <= now())).sort((x, y) => y.pct - x.pct)[0] || a.fiveHour;
       const models = (a.models || []).map((m) => meter(`${esc(m.name)}<span class="m-wk"> week</span>`, m, SPAN.week, `${m.name}, this week`)).join("");
-      const ageTxt = document.body.classList.contains("offline") ? `APAD is not answering · numbers from ${dur(Math.max(age, 60000))} ago` : busy ? "updating…" : old ? "Try again" : why && a.from !== "native" ? `<span class="u-ul">from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, </span>${age < 60000 ? "just now" : dur(age) + " ago"}` : `<span class="u-ul">updated </span>${age < 60000 ? "just now" : dur(age) + " ago"}`; // old: the age is already said first. D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
+      const offline = document.body.classList.contains("offline"), ago = (ms, f) => (ms < 60000 ? "just now" : `${f(ms)} ago`), shown = offline ? Math.max(age, 60000) : age;
+      // the button's text: whole (.u-ul) where there is room, on a phone (.u-ph) the age in its largest unit, which its fixed width holds
+      const from = why && a.from !== "native" ? `from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, ` : "updated "; // D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
+      const whole = offline ? `APAD is not answering · numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
+      const brief = busy && !offline ? "asking…" : ago(shown, durShort), ageTxt = `<span class="u-ul">${whole}</span><span class="u-ph">${brief}</span>`;
+      const note = offline ? "APAD is not answering" : why && !busy ? why : "";
       const until = (x) => `${new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
       const hit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now();
       const near = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
       const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
         hit(a.sevenDay) && `Weekly limit reached — Claude Code can't answer until ${until(a.sevenDay)}`,
-        ...(a.models || []).filter(hit).map((m) => `${esc(m.name)} week limit reached — no ${esc(m.name)} until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
+        ...(a.models || []).filter(hit).map((m) => `<span class="u-ln">${esc(m.name)}</span> week limit reached — <span class="u-xl">no ${esc(m.name)} </span>until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
         near(a.sevenDay) && `<i class="u-near">Week ${Math.round(a.sevenDay.pct)}% — every model stops at 100%; resets ${until(a.sevenDay)}</i>`,
         near(a.fiveHour) && `<i class="u-near">5h ${Math.round(a.fiveHour.pct)}% — Claude Code stops at 100%; resets ${until(a.fiveHour)}</i>`].filter(Boolean);
-      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof">as of ${dur(age)} ago</span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
-        + refresh(`${ageTxt}${why && !busy ? ` · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : "") + (why && !busy && old && !noplan ? help : "");
+      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof"><span class="u-ul">as of ${dur(age)} ago</span><span class="u-ph">${durShort(age)} ago</span></span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
+        + (note ? `<span class="u-note">${esc(note)}</span>` : "") // a phone's button has a fixed width and shows only the age (.u-ul is hidden there, .u-ph shown): this is said under the limits
+        + refresh(`${ageTxt}${why && !busy ? `<span class="u-ul"> · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span></span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : busy ? " u-busy" : "", `Fresh numbers, ${brief}${note ? `, ${note}` : ""}`) + (why && !busy && old && !noplan ? help : "");
       oldData = false;
     }
     const su = current && usage && usage.sessions[current.id];
@@ -1202,7 +1211,7 @@
     };
     return st;
   })();
-  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
+  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setUsage = setUsage; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
   $("tell-me").onclick = async () => {
     const ok = await tell.set(true); renderSessions();
     topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
@@ -1230,7 +1239,7 @@
       const l = li((isCurrent(s) ? "active " : "") + "sess");
       l.dataset.sid = s.id;
       const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const how = { new: "", pick: "resume picker" }[s.mode] ?? s.mode, tip = `${fullTitle(s)}\n${s.path}${how ? `\n${how}` : ""}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
       const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
       const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
       sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
@@ -1256,7 +1265,7 @@
       ul.append(l);
     }
   }
-  /** a row's other two lines: the state alone, then time · context · cost · how it was started */
+  /** a row's other two lines: the state alone, then time · context · cost */
   function rowLine(s) {
     const e = new Date((s.state === "ended" && s.endedAt) || s.startedAt), today = e.toDateString() === new Date().toDateString();
     const turn = turnOf(s), su = usage && usage.sessions[s.id];
@@ -1264,7 +1273,6 @@
     const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
     const bits = [today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
     if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
-    if (s.mode && s.mode !== "new") bits.push(s.mode === "pick" ? "resume picker" : esc(s.mode));
     return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
   }
   /** new numbers change the rows in place: a row made anew would lose the focus and a press under way */
@@ -1526,6 +1534,7 @@
     else if (installed) {}
     else if (c.state === "missing" && (c.candidates || []).length) step("Install Claude Code", `${c.detail}.`, [[`Use ${c.candidates[0]}`, async () => { try { await api("/api/claude/use", { method: "POST", body: JSON.stringify({ path: c.candidates[0] }) }); } catch (e) { alert(e.message); } }], install]);
     else if (c.installing) step("Installing Claude Code", "Installing Claude Code (Anthropic's official installer)…", [["Watch", () => { const s = lastSessions.find((x) => x.taskId === "install-claude" && x.running); if (s) attach(s); }]]); // E2E-09
+    else if (c.state === "hangs") step("Claude Code is slow to answer.", "It is installed. Wait a moment, then choose Check again.", [["Check again", () => { api("/api/claude?fresh=1").catch((e) => alert(e.message)); }]]); // there, so nothing to install; the answer comes with the live updates
     else step(c.state === "missing" ? "Install Claude Code" : "Claude Code does not start", c.state === "missing" ? "Claude Code is not installed yet." : `${c.detail}.`, [c.state === "missing" ? install : ["Reinstall Claude Code…", install[1]]]);
     const si = c.signIn || {};
     // QG-01: a sign-in state that cannot be read must not trap the user: "I am signed in — continue" (remembered here
@@ -1533,7 +1542,7 @@
     let assumed = false; try { assumed = si.state === "unknown" && localStorage.getItem("apad-assume-signed-in") === "1"; if (si.state !== "unknown") localStorage.removeItem("apad-assume-signed-in"); } catch {}
     const signedIn = ["machine", "token", "api_key"].includes(si.state) || assumed;
     const signIn = [["Sign in…", () => confirmTask("claude-login")], ["Other ways…", () => openKeys()]];
-    if (!signedIn) step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
+    if (!signedIn && c.state !== "hangs") step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
       !installed ? [] : si.state === "unknown" ? [...signIn, ["I am signed in", () => { try { localStorage.setItem("apad-assume-signed-in", "1"); } catch {} renderGetStarted(); }]] : signIn);
     if (c.onboardingPending && ["token", "api_key"].includes(si.state)) step("Skip Claude's first questions", "Claude Code would ask for a theme and a sign-in in every session, although you are signed in.", [["Skip them", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return;
         try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Done.${r.backup ? " A backup was kept." : " (The file did not exist before.)"} Undo it now?`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
@@ -3422,18 +3431,18 @@
   async function loadHealth() {
     const gen = ++healthGen; // a second check started meanwhile (Check again, a reopening) owns the list
     const ul = $("health"), okUl = $("health-ok"); ul.replaceChildren(); okUl.replaceChildren(); const l0 = li("empty"); l0.textContent = "checking…"; ul.append(l0);
-    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = true;
+    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = $("health-again").hidden = true;
     try {
       const r = await api("/api/health");
       if (gen !== healthGen) return;
       ul.replaceChildren(); okUl.replaceChildren();
-      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0;
+      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0, slow = 0;
       for (const x of r.results) {
         const l = li("h-" + (x.ok === true ? "ok" : x.optional ? "opt" : x.ok === "warn" ? "warn" : "fail")); l.dataset.check = x.name;
         const gone = /^folder:(.+)/.exec(x.fix || "");
         const t = document.createElement("span"); const name = gone ? missingText(gone[1]) : HEALTH_NAME[x.name] || x.name;
         const det = gone ? "Its projects are not in the list." : plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " (is )?", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
-        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone ? "." : ":"}</b> <span class="h-d">${esc(det)}</span>`; t.title = x.detail; l.append(t);
+        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone ? "." : ":"}${x.slow ? " slow to answer." : ""}</b> <span class="h-d">${esc(x.slow ? det.replace(/^slow to answer\. /, "") : det)}</span>`; t.title = x.detail; l.append(t);
         if (x.fix && x.ok !== true) {
           const ix = x.fix.indexOf(":"), kind = ix < 0 ? x.fix : x.fix.slice(0, ix), rest = ix < 0 ? "" : x.fix.slice(ix + 1), [a, b] = rest.split(":");
           if (kind === "folder") l.append(btn("fix", FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(rest)));
@@ -3447,19 +3456,22 @@
           else if (kind === "form" && a === "update") l.append(btn("fix", "Go to Update", "Open Update", () => menuGo("update")));
           else if (kind === "form" && a === "secrets") l.append(btn("fix", "Go to Sign-in & secrets", "Open Sign-in & secrets", () => openKeys()));
         }
-        if (x.ok === true) { ok++; okUl.append(l); } else if (x.optional) optUl.append(l); else { if (x.ok === false) bad++; else warn++; ul.append(l); }
+        if (x.slow) { slow++; l.dataset.slow = "1"; }
+        if (x.ok === true) { ok++; okUl.append(l); } else if (x.optional) optUl.append(l); else { if (x.slow) {} else if (x.ok === false) bad++; else warn++; ul.append(l); }
       }
       runtimeLine(r.runtime);
-      const n = bad + warn, tone = bad ? "h-sum-bad" : warn ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
-      $("health-sum").textContent = !n ? "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.querySelector(".fix")) ? (n === 1 ? " Its fix is next to it." : " Each has its fix next to it.") : "");
+      const n = bad + warn, tone = bad ? "h-sum-bad" : warn || slow ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
+      const late = !slow ? "" : `${slow === 1 ? "1 program is" : `${slow} programs are`} slow to answer. Nothing to install: choose Check again in a moment.`; // every slow row counts here, an optional one too, and none as "does not work"
+      $("health-again").hidden = !slow;
+      $("health-sum").textContent = !n ? late || "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " Its fix is next to it." : " Each has its fix next to it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
-      $("nav-health").textContent = !n ? "everything works" : `${n} need${n > 1 ? "" : "s"} a look`;
+      $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "everything works";
       $("nav-health").className = tone; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
     finally { if (gen === healthGen) $("health-recheck").disabled = false; } // D100: no second run while one runs
   }
-  $("health-recheck").onclick = () => loadHealth();
+  $("health-recheck").onclick = $("health-again-go").onclick = () => loadHealth();
   // a task (a fixed command run as a visible session): a focused modal says what it does; the command only under "Show details"
   async function confirmTask(id) {
     if (!tasks.length) await loadTasks();

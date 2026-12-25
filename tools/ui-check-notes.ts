@@ -10,6 +10,7 @@
 //  steps:   turn on with the card of "Keep my work safe" (D138), also signed in as another account than the one it named, and a
 //           yes that waits; turn on for another account with the name clash, stop and sync again, devices, how
 //           often, each trouble's buttons; the focus after each; what is folded open stays open; names that hold HTML stay text.
+import "./help";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";

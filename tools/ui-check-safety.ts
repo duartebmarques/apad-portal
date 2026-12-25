@@ -5,6 +5,7 @@
 //  back:    the quiet lines that stay, in a project's dialog and on the page Artifacts, open the same card for their part alone
 //  choice:  on for one account, and another one signs in: each page has the same words, and one press is the yes
 //  dialog:  there too a changed account is said and the card drawn again; nothing is written before a yes to what was read
+import "./help";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";

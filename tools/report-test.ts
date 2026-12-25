@@ -13,6 +13,7 @@
 //    generated body;
 //  - the validator refuses a body with anything added or changed; a journal entry and its report share one signature.
 // One line per check; selftest phase `reports` reads them.
+import "./help";
 import { checker, testGit } from "./suite";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

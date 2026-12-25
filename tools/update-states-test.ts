@@ -4,6 +4,7 @@
 // the staging lock: whose it is, many takers at once over many rounds, a folder it cannot be written in; the server
 // never blocked by a slow command-line query. On a tiny stand-in APAD folder; the real thing end to end is
 // tools/update-test.ts. The product is asked through its exports only. Exit 1 on any failure; leaves nothing behind.
+import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

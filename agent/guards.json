@@ -56,5 +56,13 @@
       "why": "The output of the failure is lost when nobody saved it first",
       "instead": "`./apad ci-ledger --rerun <run id>` (Windows: `apad.cmd ci-ledger --rerun <run id>`): it saves the failed jobs' output, names the file, then reruns them; read that file"
     }
+  ],
+  "permissions": [
+    {
+      "id": "CO6",
+      "scope": "lease-own-topic",
+      "remotes": ["github.com/duartebmarques/apad-portal"],
+      "recorded": "agent/RULES.md"
+    }
   ]
 }

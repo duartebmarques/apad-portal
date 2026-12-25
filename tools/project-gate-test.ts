@@ -4,6 +4,7 @@
 // state and without ever being started by APAD; the one yes for the projects that were there before; hooks of a
 // project's own; then a real server (the answer, a session that opens, the switch).
 // One line per check; selftest phase `project-gate` reads them.
+import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

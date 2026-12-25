@@ -7,6 +7,7 @@
 //  stop:   Stop and Start again, one press each
 //  find:   a history with a key waits, naming the file; "only examples" sends it with one press
 //  switch: No in Settings is kept, the line then says when the last copy was; Yes without a GitHub sign-in says so
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

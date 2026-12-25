@@ -11,6 +11,7 @@
 // test. A third short pass plants a write with the same bytes on every start
 // (program part, home, playbook) and must see each one — the proof that the proof can see. Headless: dialogs and the browser are recorded, the
 // machine-integration commands are stand-ins, nothing touches the real home folder.
+import "./help";
 import { checkLine, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

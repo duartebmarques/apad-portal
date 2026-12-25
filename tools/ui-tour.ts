@@ -5,6 +5,7 @@
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
+import "./help";
 import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -405,9 +406,10 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     { ok: "warn", name: "git id", detail: "no name and e-mail for saving playbook lessons yet: lessons, and the updates of projects' rules files, cannot be saved", fix: "form:git-identity:playbook" },
     { ok: "warn", name: "settings", detail: "a setting is not understood — change or remove it in APAD menu → Settings", fix: "form:settings" },
     { ok: "warn", name: "sign-in", detail: "API key from APAD's settings — pay per token, billed to that key (not your subscription)", fix: "form:secrets" },
-    { ok: "warn", name: "features", detail: "Claude Code refuses an option APAD passes", fix: "helper-settings" }];
+    { ok: "warn", name: "features", detail: "Claude Code refuses an option APAD passes", fix: "helper-settings" },
+    { ok: "warn", slow: true, name: "python", detail: "slow to answer. It is installed; nothing to install." }];
   const healthFake = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!String(u).includes('/api/health'))return r;const j=await r.clone().json();const add=${J(fixRows)};j.results=(j.results||[]).filter((x)=>!add.some((a)=>a.name===x.name)).concat(add);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
-  await shoot(p, "menu-health-fixes", "APAD menu → Health with one sample row for each kind of fix it can offer (Claude Code found elsewhere, first-run screens, no name for commits, a setting, an API key, a refused option)", async (pg) => {
+  await shoot(p, "menu-health-fixes", "APAD menu → Health with one sample row for each kind of fix it can offer (Claude Code found elsewhere, first-run screens, no name for commits, a setting, an API key, a refused option), and a slow program", async (pg) => {
     await pg.ev(healthFake); await menuAt("health")(pg); await pg.ev(`document.getElementById('health-recheck').click(); 1`); await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); }, PAGES);
   await shoot(p, "gitid-dialog", "Health → Set name and e-mail… (the name and e-mail saved with lessons)", async (pg) => { await pg.ev(`(()=>{const b=[...document.querySelectorAll('#health button.fix')].find((x)=>/Set name/.test(x.textContent));if(b)b.click();return !!b})()`); await still(pg); await pg.ev(`document.getElementById('gitid').scrollIntoView({block:'end'}); 1`); await still(pg); });
   await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('health-recheck').click();return 1})()`); await still(p);

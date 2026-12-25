@@ -7,6 +7,7 @@
 // Waits end on events (D128). Invented names only. The parts are phases of their own in the selftest; none = all, one after
 // the other. Each has its own servers, folders and stand-in, and every part but the first and `starts` begins with
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
+import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";

@@ -1,15 +1,18 @@
-// bun tools/guards-test.ts [-v] [--time [N]] — SPEC D126 (e), both systems, headless, no network, ~6 s: APAD's own guard rows
+// bun tools/guards-test.ts [-v] [--time [N]] — SPEC D126 (e), both systems, headless, no network, ~20 s: APAD's own guard rows
 // (agent/guards.json) through the playbook's real bin/route-gate, each refused and a near miss let through, in the path forms
 // of both systems; the breach counter; the development folder's command hook (`apad __guard`) for Bash and PowerShell; the
 // session-start line (`apad __session`); hooks that fail. The counter and the hook's state go to a temp folder.
 // `--time [N]` only measures: the middle time of N (20) calls of both hooks beside a program that does nothing.
 // One line per check; selftest phase `guards` reads them.
+import "./help";
 import { checker } from "./suite";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pythonArgv, quietNetSelf, WIN } from "../server/os";
 import { apadPython, apadPythonDir } from "../server/python";
+import * as SG from "./session-guards";
+const { BUDGET_MS, CALL_MS } = SG;
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, ".."), CLI = join(APAD_DIR, "server", "cli.ts");
@@ -38,7 +41,7 @@ try {
   if (!py) console.log("ok   guards: skip: no Python 3 runs here, so the playbook's route-gate cannot be tested");
   else {
     const rows = run([...gateOf(PB), "--rows", APAD_DIR], "");
-    check("the rows of this project are read without a fault and only restrict", rows.code === 0 && /^RU1 .*deny \(agent\/guards\.json\)/m.test(rows.out) && !/relaxed/.test(rows.out) && Object.keys(JSON.parse(readFileSync(join(APAD_DIR, "agent", "guards.json"), "utf8"))).join() === "rows", rows.out + rows.err);
+    check("the rows of this project are read without a fault and only restrict; the one permission is the user's, for a push over an own topic branch of this repository", rows.code === 0 && /^RU1 .*deny \(agent\/guards\.json\)/m.test(rows.out) && !/not relaxed(?!: lease-own-topic is not on the integration branch)/.test(rows.out) && Object.keys(JSON.parse(readFileSync(join(APAD_DIR, "agent", "guards.json"), "utf8"))).join() === "rows,permissions" && JSON.stringify(JSON.parse(readFileSync(join(APAD_DIR, "agent", "guards.json"), "utf8")).permissions) === JSON.stringify([{ id: "CO6", scope: "lease-own-topic", remotes: ["github.com/duartebmarques/apad-portal"], recorded: "agent/RULES.md" }]), rows.out + rows.err);
     // [rule, refused calls, near misses that pass]; "P " = the PowerShell tool, "F " = a file an editor tool writes
     const T: [string, string, string[], string[]][] = [
       ["RU1", "the private test network stays on",
@@ -73,11 +76,61 @@ try {
     if (PB === REAL) {
       for (const d of ["bin", "patterns", "templates"]) cpSync(join(PB, d), join(pb, d), { recursive: true }); cpSync(join(PB, "CORE.md"), join(pb, "CORE.md"));
       const refused = () => run(gateOf(pb), call("Bash", "gh run rerun 5", { cwd: copy }), { CLAUDE_PROJECT_DIR: copy }, copy);
-      const noHook = session(); run([...gateOf(pb), "--install", copy], ""); const on = session();
+      const local = join(copy, ".claude", "settings.local.json"), text = () => existsSync(local) ? readFileSync(local, "utf8") : "", put = (t: string | object) => writeFileSync(local, typeof t === "string" ? t : JSON.stringify(t));
+      cpSync(join(APAD_DIR, "PROGRAM.files"), join(copy, "PROGRAM.files"));
+      const oneLine = (r: { code: number | null; out: string }) => r.code === 0 && r.out.trim().split("\n").length === 1 && r.out.trim().length <= 300;
+      const commands = () => (JSON.parse(text() || "{}").hooks?.PreToolUse ?? []).flatMap((e: any) => e.hooks.map((h: any) => h.command)) as string[];
+      renameSync(join(copy, "agent"), join(base, "agent")); const installed = session(), untouched = !existsSync(join(copy, ".claude")); renameSync(join(base, "agent"), join(copy, "agent"));
+      check("an installed APAD (PROGRAM.files, no agent/, no .git) gets no settings from a session start, and the line does not say on", untouched && oneLine(installed) && /^guards: OFF/.test(installed.out), JSON.stringify([untouched, installed]));
+      mkdirSync(join(copy, ".git")); // what tells a checkout from an installed copy (server/layout.ts)
+      const fresh = session(), set = text(), again = session();
+      check("the session start of a fresh development checkout switches the routing hook on and says so; the next one changes nothing",
+        oneLine(fresh) && /^guards: on \(\d+ rows\), switched on just now/.test(fresh.out) && commands().length === 1 && /route-gate/.test(commands()[0]) && again.out.startsWith("guards: on") && !/just now/.test(again.out) && text() === set, JSON.stringify([fresh, set, again]));
+      const other = { matcher: "Bash", hooks: [{ type: "command", command: "true" }] }, own = { permissions: { allow: ["Bash(ls:*)"] }, hooks: { PreToolUse: [other], Stop: [] } };
+      put(own); if (!WIN) chmodSync(local, 0o640); const kept = session(), now = JSON.parse(text()), added = now.hooks.PreToolUse.pop(), mode = statSync(local).mode & 0o777;
+      check("switching it on keeps what the local settings hold, and who may read them", /^guards: on .*just now/.test(kept.out) && /route-gate/.test(JSON.stringify(added)) && JSON.stringify(now) === JSON.stringify(own) && (WIN || mode === 0o640), kept.out + kept.err + text() + mode.toString(8));
+      const wrong = ["[1]", "{ not json", '{"hooks":[]}', '{"hooks":{"PreToolUse":{}}}'].map((t) => { put(t); const r = session(); return { r, same: text() === t }; });
+      check("local settings that are not a JSON object, or whose hooks have another shape, are left alone, and the line, at most 300 characters, says what to fix and to switch the guards on before other work",
+        wrong.every(({ r, same }) => same && oneLine(r) && /^guards: OFF: \.claude\/settings\.local\.json .*: fix it first; .*Switch them on before other work: .*__session`$/.test(r.out.trim())), JSON.stringify(wrong));
+      // ---- an entry that is there and does not work here: the name route-gate in the settings proves nothing ----
+      const G = (d: string) => join(d, "bin", "route-gate").split("\\").join("/"), P = py!.map((a) => a.startsWith("-") ? a : `"${a.split("\\").join("/")}"`).join(" "), entry = (command: string, more: object[] = []) => ({ ...own, hooks: { PreToolUse: [other, { matcher: "*", hooks: [...more, { type: "command", command }] }], Stop: [] } });
+      const mended = (r: ReturnType<typeof session>, old: string) => oneLine(r) && /^guards: on \(\d+ rows\), repaired just now/.test(r.out) && !commands().includes(old) && commands().filter((c) => c.includes("route-gate")).length === 1 && commands().some((c) => c.includes(G(pb))) && commands()[0] === "true" && JSON.parse(text()).permissions.allow[0] === "Bash(ls:*)" && !/just now/.test(session().out);
+      const elsewhere = join(base, "renamed apad"); put(set); renameSync(copy, elsewhere);
+      const moved = run([process.execPath, join(elsewhere, "server", "cli.ts"), "__session"], '{"session_id":"s1"}', { CLAUDE_PROJECT_DIR: elsewhere }, elsewhere), after = readFileSync(join(elsewhere, ".claude", "settings.local.json"), "utf8"); renameSync(elsewhere, copy);
+      check("a renamed checkout: the entry with the old path is replaced by one for the new place, and the line says so", oneLine(moved) && /^guards: on \(\d+ rows\), repaired just now/.test(moved.out) && after.includes("/renamed apad/") && !after.includes("/copy apad/"), JSON.stringify([moved, after]));
+      const bad: [string, string, object[]][] = [["an interpreter that is not here (the folder came from the other system)", `"/no such place/python3" "${G(pb)}"`, []], ["a script that is not here, beside another hook of the same entry", `${P} "/no such place/bin/route-gate"`, [{ type: "command", command: "echo mine" }]]];
+      const twin = join(base, "other pb"); cpSync(pb, twin, { recursive: true }); bad.push(["the working route-gate of another folder (a copied checkout)", `${P} "${G(twin)}"`, []]);
+      for (const [name, command, more] of bad) { put(entry(command, more)); const r = session(), ok = mended(r, command); check(`an entry with ${name} is replaced, the rest of the file stays, and the line says so`, ok && (!more.length || commands().includes("echo mine")), JSON.stringify([r, text()])); }
+      const hand = [`${P} "$CLAUDE_PROJECT_DIR/agentic-pipeline-playbook/bin/route-gate"`, `cd "$CLAUDE_PROJECT_DIR" && ${P} agentic-pipeline-playbook/bin/route-gate`].map((c) => { put(entry(c)); const was = text(), r = session(); return { r, same: text() === was }; });
+      put({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: py![0], args: [...py!.slice(1), "${CLAUDE_PROJECT_DIR}/agentic-pipeline-playbook/bin/route-gate"] }] }] } }); { const was = text(), r = session(); hand.push({ r, same: text() === was }); }
+      check("a working entry somebody wrote in another form stays as it is, and the line says on", hand.every(({ r, same }) => same && /^guards: on \(\d+ rows\)/.test(r.out) && !/just now/.test(r.out)), JSON.stringify(hand));
+      // Python names itself by its whole path before the reason, and that path can be long
+      const far = join(base, "a Python that lies in a folder with a long name, as on a hosted Windows computer"), farPy = join(far, "python3"); mkdirSync(far, { recursive: true }); if (!WIN) writeFileSync(farPy, `#!/bin/sh\necho "${farPy}: can't open file '/no such place/bin/route-gate': [Errno 2] No such file or directory" >&2\nexit 2\n`, { mode: 0o755 });
+      const written = [["a script that is gone, its failure hidden", `${WIN ? P : `"${farPy}"`} "/no such place/bin/route-gate" || true`, /correct or remove .*ask the user.*does not work here \(.*can't open file/], ["a gate whose refusals are swallowed", `${P} "${G(pb)}" || true`, /does not work here \(it ends with 0, so a refusal stops nothing\)/]] as [string, string, RegExp][];
+      for (const [name, command, why] of written) { put(entry(command)); const r = session(), again = session(); check(`a hand-written entry with ${name} stays, and the line names it and does not say on`, [r, again].every((x) => oneLine(x) && /^guards: OFF: correct or remove the route-gate command in \.claude\/settings\.local\.json/.test(x.out) && why.test(x.out)) && commands().includes(command), JSON.stringify([r, again, text()])); }
+      const part = [{ matcher: "WebFetch", hooks: [{ type: "command", command: `${P} "${G(pb)}"` }] }, { matcher: "*", hooks: [{ type: "command", command: `${P} "${G(pb)}"`, if: "Bash(git *)" }] }].map((e) => { put({ hooks: { PreToolUse: [e] } }); const r = session(), pre = JSON.parse(text()).hooks.PreToolUse; return { r, pre, ok: /^guards: on .*switched on just now/.test(r.out) && pre.length === 2 && JSON.stringify(pre[0]) === JSON.stringify(e) && pre[1].matcher === "*" && !pre[1].hooks[0].if }; });
+      check("a working gate that covers only some calls does not count as on: it stays, and one for every tool is added beside it", part.every((x) => x.ok), JSON.stringify(part));
+      const notes = "echo mine-route-gate-notes; exit 1", named = `${P} "/no such place/mine-route-gate-notes"`; put({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: notes }, { type: "command", command: named }] }] } }); const beside = session();
+      check("a user's own hook that only has route-gate in its text is no gate: it stays, and the gate is added beside it", /^guards: on .*switched on just now/.test(beside.out) && commands().length === 3 && commands()[0] === notes && commands()[1] === named, JSON.stringify([beside, text()]));
+      // another start writes the entry between this one's two looks at the file: here the old entry's own interpreter does it
+      const mid = join(base, "mid"), py3 = join(mid, "python3"); mkdirSync(mid); writeFileSync(join(mid, "set.json"), set); writeFileSync(py3, `#!/bin/sh\ncp "${join(mid, "set.json").split("\\").join("/")}" "${local.split("\\").join("/")}"\nexit 1\n`, { mode: 0o755 });
+      put(entry(`"${py3.split("\\").join("/")}" "${G(pb)}"`)); const second = session();
+      check("an entry that another session start wrote in the meantime is not written a second time", /^guards: on /.test(second.out) && text() === set, JSON.stringify([second, text()]));
+      const rounds: any[] = []; for (let i = 0; i < 3; i++) {
+        rmSync(local); const all = await Promise.all([1, 2, 3].map(async () => { const p = Bun.spawn([process.execPath, join(copy, "server", "cli.ts"), "__session"], { cwd: copy, stdin: new TextEncoder().encode("{}"), stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); return new Response(p.stdout as any).text(); }));
+        rounds.push({ all, n: commands().length });
+      }
+      check("three session starts at the same time leave one entry, and each says on", rounds.every((x) => x.n === 1 && x.all.every((o: string) => /^guards: on /.test(o))), JSON.stringify(rounds));
+      const users = join(home, ".claude", "settings.json"); mkdirSync(dirname(users), { recursive: true }); const blocked = JSON.stringify(entry(`${P} "/no such place/bin/route-gate"`)); writeFileSync(users, blocked); put(set); const theirs = session();
+      check("a route-gate entry in the user's own settings that does not work is named and never changed", oneLine(theirs) && /^guards: OFF: correct or remove the route-gate command in ~\/\.claude\/settings\.json.*does not work here/.test(theirs.out) && readFileSync(users, "utf8") === blocked, JSON.stringify(theirs)); rmSync(users);
+      const never = JSON.stringify(entry(`"${process.execPath.split("\\").join("/")}" -e "setInterval(() => {}, 1000)" "${G(pb)}"`)); put(never); const hung = run([process.execPath, join(copy, "server", "cli.ts"), "__session"], "{}", { APAD_TEST: "1", APAD_TEST_LIMIT_X: "1" }, copy);
+      const limitS = JSON.parse(readFileSync(join(APAD_DIR, ".claude", "settings.json"), "utf8")).hooks.SessionStart[0].hooks[0].timeout;
+      check("an entry that never answers is ended and left as it is, the line says so; all programs of a session start together get less time than Claude Code gives the hook", oneLine(hung) && /^guards: OFF: the routing hook in the settings did not answer in time/.test(hung.out) && text() === never && CALL_MS <= BUDGET_MS && BUDGET_MS + 5000 <= limitS * 1000, JSON.stringify([hung, limitS]));
+      put(set); const on = session();
       for (let i = 0; i < 2; i++) run([...py, join(pb, "bin", "breaches"), "add", "CO12", "--project", copy], ""); refused();
-      const counted = session(), all = [noHook, on, counted];
-      check("the session-start line, at most 300 characters: OFF while no hook is set; then on with the number of rows, the rules broken most and those that need a mechanism",
-        all.every((r) => r.code === 0 && r.out.trim().split("\n").length === 1 && r.out.trim().length <= 300) && /^guards: OFF/.test(noHook.out) && /^guards: on \(\d+ rows\)/.test(on.out) && /most broken: CO12 2, RU4 1; needs a mechanism: CO12 2/.test(counted.out), JSON.stringify(all.map((r) => r.out + r.err)));
+      const counted = session(), all = [on, counted];
+      check("the session-start line, at most 300 characters: on, with the number of rows, the rules broken most and those that need a mechanism",
+        all.every((r) => r.code === 0 && r.out.trim().split("\n").length === 1 && r.out.trim().length <= 300) && /^guards: on \(\d+ rows\)/.test(on.out) && /most broken: CO12 2, RU4 1; needs a mechanism: CO12 2/.test(counted.out), JSON.stringify(all.map((r) => r.out + r.err)));
       const gate = join(pb, "bin", "route-gate"), good = readFileSync(gate, "utf8"), reads = "    call = json.loads(";
       writeFileSync(gate, good.replace(reads, `    raise RuntimeError("planted")\n${reads}`)); const broken = session(), through = refused();
       writeFileSync(gate, "def broken(:\n"); const syntax = session(); writeFileSync(gate, good);
@@ -85,6 +138,11 @@ try {
       check("a routing hook that crashes lets the call through, and the session-start line says the guards are off; a faulty agent/guards.json is named", good.includes(reads) && broken.code === 0 && /^guards: OFF: the playbook's route-gate failed/.test(broken.out) && through.code === 0 && /could not decide/.test(through.err) && /^guards: OFF: /.test(syntax.out) && /guards\.json broken/.test(badRows.out), JSON.stringify([broken, through, syntax, badRows]));
     }
   }
+  // Git Bash as Claude Code finds it on Windows: in the usual folders, else beside the git on PATH, never one of the project
+  const D = join(base, "D"), exe = (...p: string[]) => { const f = join(D, ...p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, "", { mode: 0o755 }); return f; }, gits = [["Git", "cmd"], ["Git2", "mingw64", "bin"], ["proj", "Git", "cmd"]].map((p) => dirname(exe(...p, WIN ? "git.exe" : "git")));
+  const bashes = ["Git", "Git2", "proj/Git", "pf/Git"].map((d) => exe(...d.split("/"), "bin", "bash.exe")), find = (PATH: string, pf = "none") => (SG as any).gitBash?.({ PATH, ProgramFiles: join(D, pf), "ProgramFiles(x86)": join(D, "none"), LOCALAPPDATA: join(D, "none") }, join(D, "proj"));
+  const found = [find(gits[0]), find(gits[1]), find(gits[2]), find(gits[0], "pf"), find("")];
+  check("on Windows Git Bash is found beside the git on PATH too, after the usual folders, and never inside the project", JSON.stringify(found) === JSON.stringify([bashes[0], bashes[1], undefined, bashes[3], undefined]), JSON.stringify(found));
   // ---- the development folder's command hook ----
   const guard = (tool: string, command: string) => run([process.execPath, CLI, "__guard"], call(tool, command)).code;
   const ps = { blocked: ["Get-Content PERSONAL\\state\\token", "gc .\\personal\\x", "type state\\url", "Get-Content 'C:\\a\\PERSONAL\\x'"], passed: [".\\apad.cmd selftest", "Get-Content server\\state.ts", "Get-ChildItem tools\\"] };

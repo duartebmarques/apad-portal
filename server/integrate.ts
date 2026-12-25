@@ -287,7 +287,8 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
       say("Downloaded.\n");
     }
   } else if (!existsSync(r.dir) || !statSync(r.dir).isDirectory()) return fail(`The folder ${r.dir} is not there any more.`);
-  if ((WIN || process.platform === "linux") && !process.env.APAD_TEST_NO_PYTHON && !process.env.APAD_NO_FETCH && !pythonArgv() && existsSync(join(pb, "bin", "adoption-check"))) { // E2E-14
+  let late = false; // a Python that is there but did not answer in time is not missing: nothing is installed beside it
+  if ((WIN || process.platform === "linux") && !process.env.APAD_TEST_NO_PYTHON && !process.env.APAD_NO_FETCH && !pythonArgv(() => { late = true; }) && !late && existsSync(join(pb, "bin", "adoption-check"))) { // E2E-14
     say("The playbook's tools need Python 3, which this computer does not have. Installing it for your user (checksum verified)…\n");
     try { await installPython(say); } catch (e) { say(`${(e as Error).message}\n`); }
   }

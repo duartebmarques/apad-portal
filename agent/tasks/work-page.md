@@ -1,0 +1,75 @@
+# Task: a work page: backlog, board, and one task's path through the pipeline
+Goal: a person who is no developer opens a project in the portal and sees without asking what is planned, what is being worked on, where each task stands in the pipeline and how it got there.
+Owner: coordinator
+State: open
+User outcome: when Claude has been working without me, I want to see at a glance what is done, what is under way and what waits for me, so I can trust it to go on, or step in where needed, without asking. (Whole text: section below.)
+Done-when:
+- 1 first use: a small project with saved changes and no record: Work shows what was finished lately and any running session, no empty board or diagram, nothing to set up; a project with nothing at all says so in one line
+- 2 tasks planned, in progress and waiting for the user, on a phone: the waiting one on top with what is needed in one sentence; one tap opens the session concerned, if there is one
+- 3 a task sent back twice: its path shows both returns, each with its reason in plain words, and marks the place where it is; when the next stage starts the page follows without a reload
+- 4 a task whose session ended in the middle of a stage: "stopped during <step>" and since when, never "working"; an unreadable record gives one plain line and the rest of the page works
+- 5 a task split into smaller ones: they appear inside its Build step with their own state, each opens its own path, and there is a way back
+- the record writes itself: the tools of the pipeline note a stage's start and end; no added prompt, no model call made only to record; a planted key appears neither in the record nor on the page; a stage nobody recorded reads "not recorded", never "passed"
+- 40 tasks with long titles at phone width: no sideways scrolling; desktop and phone, Linux and Windows
+Decided:
+- one project at a time, opened from that project; read only (the coordinator's defaults: the user was asked and left it open; both can be widened later)
+- the page is called Work, an entry of each project; its first line is a sentence ("2 tasks under way, 1 waits for you"). Views: above the board a strip with what waits for the user, not there when nothing does; a board with three columns in the order of the work (Planned, In progress, Done; on a phone one list in that order); Planned opens the whole backlog, the user's own requests first, then "Suggested by Claude"; a task opens to one sentence on where it is and why, then its path, which draws itself when opened, "Every step so far" folded; the general pipeline as a recursive diagram behind "How a task moves"
+- a task's path is a flowchart in the form of an orbit: one station for each pipeline role on a ring, the coordinator in the middle, every no over the coordinator to whoever fixes it, the shorter ways too; the task is a small rocket that flies along it and leaves smoke: bigger puffs where a step took longer, red on the way to a fix; the same in words, and still for who switched motion off (D139 e, the mockup shows it)
+- words on screen: Added to the project (land), Tried out (qa), Automatic checks (selftest, uicheck), Done, Planned, "third try" for the third time through, "found a problem, fixing it" (a step back); no test counts, no progress bar per card, no filter chips, no statistics
+- a first mockup exists and shows the drawing: path across the stages, one line per round, red where it went back; on a phone upright
+- sources that exist: agent/ideas/BACKLOG.md, agent/tasks/*.md, git, the playbook's bin/stages, bin/brief, bin/run-checks; what is missing is the record of stage events
+Risks to guard: "working" while nothing runs (every now has its since); a step back read as failure; private text or keys in the record; recording that slows work.
+Later, not now: starting or moving tasks from the page, all projects on one page, filters.
+Design: docs/spec/D139.md
+Constraints: no npm packages on the server; no terminal for the user; Windows equal to Linux; no added permission prompts; no model call made to record
+Order: 1 and 2 first, in parallel; 3 after 2; 4 after 1; 5 after 1 and 2; 6 after 3 and 5; 7 after 6; 8 after 4; 9 last
+Risks and their checks: the page says working while nothing runs, or ties a stage to the wrong task (steps 1 and 5); a key or private text in the record (steps 1 and 2); the hook gets slow or blocks work (step 1: under 10 ms more at the median of 200 calls, and a full disk, a held lock or a broken record lets the call through)
+Log:
+- 2026-12-25 the user asked for it, on a diagram of the pipeline, and for a breakdown into focused tasks. First mockup made with one night's real tasks.
+- 2026-12-25 product stage: pass, 5 acceptance checks (now the Done-when). Kept against its proposal: columns on a computer (the user asked for a board) and the path that draws itself.
+- 2026-12-25 architect: pass, D139, 9 steps.
+
+## Step 1: the record writes itself for helpers
+Step: playbook, backend. New `bin/record` (write, read, `show <task>` as text) and a small call in `bin/route-gate`; no settings change, so it works where the hook is on. It alone lets the coordinator see each task's path, and history starts to collect. Keep the logic in `bin/record`: other branches change `bin/route-gate` too.
+Start from: bin/route-gate (`main`, `untold`), bin/breaches (`Turn`), bin/gate (KEY), tests/gate-samples.json, bin/selftest
+Done-when: `bin/selftest` proves with recorded hook inputs: start, hand-back pass and fail, a continued helper, a stopped one, two helpers of one role at once, a missing call id, a gap (clock given), 20 writers at once without a lost line, a worktree writing to the common folder, planted keys absent; a failing record never blocks a call; the median added time over 200 calls is under 10 ms; after one real helper run `record show` prints its start and end
+
+## Step 2: the server tells what a project's work is, without a record
+Step: APAD, backend. `server/work.ts` and `GET /api/work`: task files, backlog, commits, sessions; what waits for the user, and the three columns.
+Start from: server/projects.ts, server/gitsafe.ts, server/parallel.ts, server/turnmark.ts, server/redact.ts, server/main.ts (`/api/penpot` as pattern)
+Done-when: selftest phase `work`: no git, git only, 40 tasks, a removed task, a 10 MB file, a link out of the project, broken UTF-8 and a planted key each give the right answer; an unchanged second request starts no git
+
+## Step 3: the Work page: board and backlog
+Step: APAD, frontend. An entry in each project's dialog and row; the first line as a sentence; the strip of what waits; three columns, one list on a phone; the whole backlog; one tap to the session.
+Start from: web/app.js (`openLaunch`, `renderHome`, `openEvents`), web/index.html, web/app.css, the mockup
+Done-when: uicheck shows points 1 and 2 of the task and 40 long titles at 360 px without sideways scrolling; the tour covers each control
+
+## Step 4: checks and due stages enter the record
+Step: playbook, backend. `run-checks` writes start, sign and end; `stages` writes `due`; `place` ties a checkout's branch to its task; `brief` prints task and step in one fixed line. A checkout tied to no task goes to `none`.
+Start from: bin/run-checks, bin/stages, bin/brief, bin/record
+Done-when: selftest: a passed, a failed and a killed run each read right; a run in a worktree lands on the right task; output and exit codes of the three tools are otherwise unchanged
+
+## Step 5: the server reads the record
+Step: APAD, backend. Tries, times, running or stopped, smaller tasks, `&task=`, the push.
+Start from: server/work.ts, the playbook's tests/record-samples.jsonl, server/parallel.ts
+Done-when: selftest: two returns with reasons; a session ended in the middle of a stage reads "stopped during" with its last sign, and the dead time is not counted; a new line reaches an open page without a reload; a broken record harms only its task; 40 tasks with full records: a repeated answer reads no record file
+
+## Step 6: one task's path, with the rocket
+Step: APAD, frontend. The drawing of D139 (e), upright on a phone; "Every step so far" folded.
+Start from: the mockup (path and rocket), web/app.js, web/app.css
+Done-when: uicheck: points 3 and 4 of the task; each shape names its role, the one of the record where a task was there; engine on, off and landed; the size of the puffs for 1 minute, 30 minutes and 5 hours as computed; every return goes over the coordinator to the role that fixed it; times and number of visits in words; with motion switched off the final picture and no animation; nothing overlaps a label at 360 px; a flight with 14 returns stays smooth on a phone (one frame under 16 ms on this computer at a sixth of its speed)
+
+## Step 7: smaller tasks, and How a task moves
+Step: APAD, frontend. Smaller tasks inside the Build stop with their state, their own path and a way back; the general pipeline as a diagram that opens inwards, each smaller step with who does it.
+Start from: web/app.js (step 6), the mockup (`PIPE`, `flow`)
+Done-when: uicheck: point 5 of the task, by keyboard and by touch; the browser's back returns to the parent task
+
+## Step 8: helpers without a hand-back, and the rule texts
+Step: playbook, backend then docs; after `fix/strays-and-long-checks` landed. `route-gate --install` and `update-project` add `SubagentStop`, also where the hook is on already. Texts: the verdict's reason in plain words, `Needs you:`, `Part of:`, `(task: <name>)`.
+Start from: bin/route-gate (`install`), bin/update-project (HOOK), agents/README.md, patterns/state-files.md
+Done-when: selftest: a plain-text verdict ends its run; a hand-back followed by `SubagentStop` gives one end; a second install changes nothing; playbook-lint OK
+
+## Step 9: into APAD, on both systems
+Step: APAD, backend. The playbook's version raised, the fixture copied, `hookAdded` accepts the new entry, spec and changelog; the whole journey on Windows.
+Start from: server/projectupdate.ts (`hookAdded`), server/devrecord.ts (BINS), docs/SPEC.md
+Done-when: selftest and uicheck green on Linux and Windows; on Windows a real helper run appears on the page; a folder moved from Linux to Windows shows the same paths; no added permission prompt in the run

@@ -659,7 +659,9 @@ function claudeAuto() {
  *  attempt; APAD_NO_FETCH / APAD_HUD_AUTO=off (tests) and safe mode never try, unless a test names a stand-in server. */
 function pythonAuto() {
   const stand = testSwitch(WIN ? "APAD_TEST_PY_API" : "APAD_TEST_PY_BASE");
-  if (SAFE || !(HUD_AUTO || stand) || !(WIN || process.platform === "linux") || existsSync(pythonAutoMarker(STATE)) || pythonArgv()) return;
+  if (SAFE || !(HUD_AUTO || stand) || !(WIN || process.platform === "linux") || existsSync(pythonAutoMarker(STATE))) return;
+  let late = false; if (pythonArgv(() => { late = true; })) return;
+  if (late) { console.log("python: one is there but did not answer in time; none is installed beside it"); return; } // the next start looks again
   const t = TASKS.find((x) => x.id === "install-python"); if (!t) return;
   try {
     writeFileSync(pythonAutoMarker(STATE), JSON.stringify({ at: new Date().toISOString() }) + "\n", { mode: 0o600 });

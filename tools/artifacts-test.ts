@@ -6,6 +6,7 @@
 // sent; 401/403 → the portal place, no command; no sign-in → recorded here; APAD_NO_FETCH → the branch link; two
 // devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
 // Authorization header and git's environment. One line per check.
+import "./help";
 import { checker, testGit } from "./suite";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";

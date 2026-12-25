@@ -2,6 +2,7 @@
 // combining them with newer GitHub versions (no model: rebase, a kept copy, a clash changes nothing), dropping what GitHub
 // already has, and sending them as one suggestion when this computer may not push (a stand-in GitHub API + local bare
 // repositories for the git side). Temp folders only; no network, no model tokens.
+import "./help";
 import { checker, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

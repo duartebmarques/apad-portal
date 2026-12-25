@@ -4,6 +4,7 @@
 // everything off and on again, a reset of the settings, another account, a No and the yes after it, and a computer that sent
 // copies of published pages before there was a switch; then that a yes is for one account and no other, safe mode, a sign-in GitHub does
 // not name, and an off while something is being made. Waits end on events (D128): "nothing went" is judged once both timers have looked. Invented names only.
+import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";

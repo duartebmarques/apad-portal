@@ -12,6 +12,7 @@
 // The parts `both` and `ended` make each world (a GitHub folder, two devices, their stores) once per set of first notes and
 // give every check a full copy of it (copyWorld); a prepared world that a check wrote into fails the part (treeHash).
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
+import "./help";
 import { checker, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";

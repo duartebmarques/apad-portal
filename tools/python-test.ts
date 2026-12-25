@@ -3,6 +3,7 @@
 // Windows, the python-build-standalone release layout on Linux) and stand-in Pythons; temp home, nothing real is
 // downloaded or installed. In the selftest as phase `python`; both systems. One line per check; exit 1 on a failure.
 process.env.APAD_TEST = "1";
+import "./help";
 import { checker } from "./suite";
 import { chmodSync, existsSync, linkSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,18 +22,19 @@ const servers: { proc: ReturnType<typeof Bun.spawn> }[] = [];
 
 // ---- stand-in Pythons: a script on Linux, one compiled program (its answer in <name>.json beside it) on Windows ----
 let exeBuilt = "";
-async function standInPython(dir: string, line: string, name = WIN ? "python.exe" : "python3") {
+/** `gate`: it answers only once that file is there */
+async function standInPython(dir: string, line: string, name = WIN ? "python.exe" : "python3", gate = "") {
   mkdirSync(dir, { recursive: true });
   const f = join(dir, name);
-  if (!WIN) { writeFileSync(f, `#!/bin/sh\n[ "$1" = --version ] && { echo "${line}" ${/Python 2/.test(line) ? ">&2" : ""}; exit 0; }\necho "stand-in python $*"\n`); chmodSync(f, 0o755); return f; }
+  if (!WIN) { writeFileSync(f, `#!/bin/sh\n${gate ? `while [ ! -e "${gate}" ]; do /bin/sleep 0.1; done\necho "${line}"; exit 0\n` : ""}[ "$1" = --version ] && { echo "${line}" ${/Python 2/.test(line) ? ">&2" : ""}; exit 0; }\necho "stand-in python $*"\n`); chmodSync(f, 0o755); return f; }
   if (!exeBuilt) {
     const src = join(base, "py-src.ts"); exeBuilt = join(base, "py-base.exe");
-    writeFileSync(src, `const k = JSON.parse(require("node:fs").readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));\nif (process.argv[2] === "--version") { (k.err ? console.error : console.log)(k.line); process.exit(0); }\nconsole.log("stand-in python");\n`);
+    writeFileSync(src, `const k = JSON.parse(require("node:fs").readFileSync(process.execPath.replace(/\\.exe$/i, ".json"), "utf8"));\nif (k.gate) { while (!require("node:fs").existsSync(k.gate)) Bun.sleepSync(100); console.log(k.line); process.exit(0); }\nif (process.argv[2] === "--version") { (k.err ? console.error : console.log)(k.line); process.exit(0); }\nconsole.log("stand-in python");\n`);
     const b = Bun.spawnSync([process.execPath, "build", "--compile", src, "--outfile", exeBuilt], { stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error("could not build the stand-in python: " + b.stderr.toString());
   }
   try { linkSync(exeBuilt, f); } catch { copyFileSync(exeBuilt, f); }
-  writeFileSync(f.replace(/\.exe$/i, ".json"), JSON.stringify({ line, err: /Python 2/.test(line) }));
+  writeFileSync(f.replace(/\.exe$/i, ".json"), JSON.stringify({ line, err: /Python 2/.test(line), gate }));
   return f;
 }
 
@@ -234,6 +236,34 @@ try {
     const s = await startServer(h, join(base, "st-off"), envFor(h, null, NONE)); await Bun.sleep(3000);
     const t = await s.tasks(), line = await s.health(); await s.stop();
     check("downloads switched off: no attempt; Health: not installed, what needs it, Install Python (never \"optional\")", t.length === 0 && line?.ok === "warn" && line.fix === "task:install-python" && new RegExp(`Python ${PY.PY_MIN_TEXT.replace(".", "\\.")} or newer`).test(line.detail) && !/optional/i.test(line.detail), JSON.stringify({ t, line }));
+  }
+  { // a program that is there and does not answer in time is slow, not missing: the same stand-ins never answer, then answer, then are gone
+    const h = join(base, "home-slow"), bin = join(base, "slow-bin"), gate = join(base, "may-answer"), x = WIN ? ".exe" : ""; mkdirSync(h, { recursive: true });
+    for (const [n, says] of [["git", "git version 9.9.9"], ["gh", "Logged in"], ["claude", "2.1.325 (Claude Code)"], [WIN ? "python" : "python3", "Python 3.11.4"]]) await standInPython(bin, says, n + x, gate);
+    const cfg = join(base, "cfg-slow.md"); writeFileSync(cfg, `## Projects\n- root: ${base}\n## Claude\n- command: claude\n`);
+    const names = ["claude", "git", "gh", "python"];
+    const doctor = async (dir: string, limitX: string, ...how: string[]) => {
+      const e = envFor(h, null, dir); for (const k of Object.keys(e)) if (/^path$/i.test(k)) delete e[k];
+      e.PATH = WIN ? `${dir};${join(process.env.SystemRoot ?? "C:\\Windows", "System32")}` : dir; e.APAD_TEST_LIMIT_X = limitX;
+      const p = Bun.spawn([process.execPath, join(APAD_DIR, "server", "doctor.ts"), "doctor", ...how, "--config", cfg, "--state", join(base, "st-slow")], { env: e, stdout: "pipe", stderr: "pipe" }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      return { out, err, code: await p.exited };
+    };
+    const health = async (dir: string, limitX: string) => { const r = await doctor(dir, limitX, "--json"); try { return JSON.parse(r.out).results as any[]; } catch { return [{ name: "no answer", detail: r.out + r.err }]; } };
+    const rows = (r: any[]) => names.map((n) => r.find((l) => l.name === n)), show = (r: any[]) => JSON.stringify(r.map((l) => [l.name, l.ok, l.fix, l.detail]));
+    const slow = await health(bin, "0.2");
+    check("Health: git, gh, Python and Claude Code that are there but do not answer in time are a warning that says so, without a button; nothing else is concluded from it",
+      rows(slow).every((l) => l?.ok === "warn" && l.slow === true && !l.fix && /^slow to answer\. It is installed\b/.test(l.detail)) && !slow.some((l) => /install-|gh-login|git-identity/.test(l.fix ?? "") || /not installed|not signed in/.test(l.detail)), show(slow));
+    { const s = await startServer(h, join(base, "st-slow-auto"), { ...envFor(h, mirror.url, bin), APAD_TEST_LIMIT_X: "0.1" }); mirror.st.mode = "good"; mirror.st.requests.length = 0;
+      const said = await until(async () => /python: (one is there|none that runs)/.test(s.log())), t = await s.tasks(); await s.stop();
+      check("a Python that does not answer in time: APAD installs none beside it at its start, and the next start may look again", said && t.length === 0 && mirror.st.requests.length === 0 && !existsSync(pyDirOf(h)) && !existsSync(PY.pythonAutoMarker(join(base, "st-slow-auto"))), JSON.stringify(t) + s.log()); }
+    { const r = await doctor(bin, "0.2"), last = r.out.trim().split("\n").pop() ?? "";
+      check("the full report: a Claude Code that does not answer in time is a problem (exit code 1), named in the verdict, never \"ready\"", r.code === 1 && /^doctor: \d+ problem\(s\) — Claude Code is slow to answer/.test(last) && /FAIL lines/.test(last) === /^FAIL /m.test(r.out), `${r.code} ${last}`); }
+    writeFileSync(gate, "");
+    const up = await health(bin, "20");
+    check("Health: the same programs once they answer: each one passes", rows(up).every((l) => l?.ok === true && !l.fix && !l.slow) && /9\.9\.9/.test(rows(up)[1].detail) && /3\.11\.4/.test(rows(up)[3].detail), show(up));
+    const none = join(base, "nothing"), gone = await health(none, "20"), [c, g, hub, py] = rows(gone);
+    check("Health: programs that are not there are missing, each with its Install button where APAD can install it", py?.fix === "task:install-python" && /^not installed/.test(py.detail) && /^not installed/.test(g?.detail) && /^not installed/.test(hub?.detail)
+      && g.fix === (WIN ? "task:install-git" : undefined) && hub.fix === (WIN ? "task:install-gh" : undefined) && /^(task:install-claude$|claude-use:)/.test(c?.fix ?? ""), show(gone)); // claude-use: this computer has one outside any home folder
   }
   mirror.stop();
 } catch (e) {

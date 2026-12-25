@@ -322,7 +322,7 @@ const testSub = async (file: string, a: string[], internet = false, bun = BUN) =
  *  one is fetched first and the run goes on it; when that cannot be had the run goes on as it is and says what to do. */
 async function cmdSelftest(a: string[]): Promise<number> {
   const R = await import("./runtimes"); let bun = BUN;
-  if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.includes("--list")) {
+  if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.some((x) => ["--list", "--help", "-h"].includes(x))) {
     const r = await R.fetchPinned();
     if ("why" in r) say(`apad: Bun ${R.pinned()} could not be fetched (${r.why}); ${R.pinHint()}`);
     else { bun = r.bin; say(`apad: the selftest runs on Bun ${R.pinned()}, ${r.fetched ? `fetched into ${runtimeName(r.bin)} (checksum verified)` : `from ${runtimeName(r.bin)}`}; this is ${Bun.version}`); }
@@ -377,21 +377,11 @@ async function hooksBeforeCommit(cmd: string, cwd: string): Promise<void> {
   for (const d of new Set([cwd, ...named.map((t) => resolve(cwd, WIN ? t.replace(/^\/([a-z])\//i, "$1:/") : t))])) { try { if (statSync(d).isDirectory()) ensureHooks(d); } catch {} }
 }
 /** D126, development checkout only: the SessionStart hook: one line (at most 300 characters) that Claude Code adds to the
- *  session's context: are the guard rows on, the rules broken most, the rules that need a mechanism (the playbook's
- *  `bin/breaches line`). "guards: OFF" also when Python is missing or the routing hook cannot decide: a hook that fails
- *  lets every command through, so nothing else would tell. */
+ *  session's context: are the guard rows on (switched on or repaired here when they are not), the rules broken most, the
+ *  rules that need a mechanism; or "guards: OFF", why, and what to do. All of it: tools/session-guards.ts. */
 async function cmdSession(): Promise<number> {
-  const off = (why: string) => { say(`guards: OFF: ${why.replace(/\s+/g, " ").trim()}`.slice(0, 300)); return 0; };
   let sid = "session"; try { sid = String(JSON.parse(await new Response(Bun.stdin.stream()).text())?.session_id || sid); } catch {}
-  const bin = join(process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook"), "bin"), gate = join(bin, "route-gate"), counter = join(bin, "breaches");
-  if (!existsSync(gate) || !existsSync(counter)) return off("the playbook folder has no bin/route-gate or bin/breaches (git submodule update --init)");
-  const py = (await import("./os")).pythonArgv(); if (!py) return off("no Python 3 runs here, which the playbook's route-gate needs");
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: APAD_DIR }, go = (argv: string[], input: string) => { const r = Bun.spawnSync([...py, ...argv], { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", env, timeout: limit(10000), windowsHide: true } as any); return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() }; };
-  const probe = go([gate], JSON.stringify({ tool_name: "Bash", tool_input: { command: "true" }, session_id: sid, cwd: APAD_DIR })); // a call no row refuses: the hook itself has to work
-  if (probe.code !== 0 && !/agent\/guards\.json/.test(probe.err) || /could not decide/.test(probe.err)) return off(`the playbook's route-gate failed (${probe.err.split("\n").pop() || `exit ${probe.code}`})`);
-  const line = go([counter, "line", "--project", APAD_DIR], "");
-  if (line.code !== 0 || !/^guards: /.test(line.out)) return off(`the playbook's bin/breaches failed (${(line.out || line.err).split("\n").pop() || `exit ${line.code}`})`);
-  say(line.out.split("\n")[0].slice(0, 300)); return 0;
+  say(await (await import("../tools/session-guards")).sessionLine(APAD_DIR, sid)); return 0;
 }
 async function cmdGuard(): Promise<number> {
   let cmd = "", cwd = "", ps = false;
