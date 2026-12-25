@@ -13,3 +13,4 @@ Step: `launchBrowser` (`tools/ui-shot.ts`) starts the browser with `setsid`, so 
 Start from: tools/ui-shot.ts (`launchBrowser`, `close`), tools/test-server.ts, server/penpotmake.ts, server/os.ts (`killTree`, `endTogether`), tools/ui-tour.ts, the selftest's own end-of-run cleanup in server/selftest.ts, the playbook's bin/strays (read only)
 Log:
 - 2026-12-25 found: 49 processes of two ended browser tests still ran, one set for almost four hours. The user: critical priority.
+- 2026-12-25 the product has it too: under load a whole selftest found APAD's own mockup browser still running 60 s after its work (Flatpak browser, Linux); inferred: `close()` in `server/penpotmake.ts` ends only the outer program after 8 s.
