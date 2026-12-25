@@ -87,6 +87,7 @@
     <button id="launch-new" type="button" class="primary">New session</button>
     <button id="launch-continue" type="button" title="Continue the most recent conversation in this project">Continue the last conversation</button>
   </div>
+  <button id="launch-work" type="button"><b>Work</b> <small>what is planned, under way and done here</small></button>
   <h3>Resume a past conversation</h3>
   <ul id="launch-convs"></ul>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.</p>
@@ -355,6 +356,15 @@
   <p id="artview-note" class="av-note" hidden></p>
   <div id="artview-msg" role="status" hidden><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button></div></div>
   <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
+</dialog>
+<dialog id="work" aria-labelledby="work-title">
+  <div class="av-top"><button type="button" id="work-back" class="av-back">&#8249; Back</button><h2 id="work-title"></h2></div>
+  <div id="work-scroll"><div id="work-page">
+    <p id="work-offline" class="art-note" role="status" hidden></p>
+    <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button></div></div>
+    <p id="work-loading" class="dim" role="status">Loading…</p>
+    <div id="work-body"></div>
+  </div></div>
 </dialog>
 <dialog id="task-confirm" aria-labelledby="task-title"><h2 id="task-title"></h2><p id="task-desc"></p><p class="dim">Its progress shows in APAD as a session; you do not need to type anything.</p>
   <details><summary>Show details</summary><p class="dim cmd-label">The exact command APAD runs, for someone helping you:</p><pre id="task-line"></pre></details>

@@ -11,6 +11,7 @@
 //  to do:   the list before the first session is called by what it is about
 //  phone:   a bar for fingers with one chip; the usage shows every limit and can be folded to one line
 //  words:   the locked page names a way that works from there; an APAD that stopped is "not answering"
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";

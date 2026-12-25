@@ -13,6 +13,7 @@
 // `--rerun <run id>` (D126): saves the output of the run's failed jobs as <cache>/<run id>-attempt-<n>.log, prints the
 // file, and only then reruns those jobs (`gh run rerun <id> --failed`); without that output it reruns nothing.
 // --json prints the whole ledger as JSON. Exit 0; 1 when gh fails; 2 on a wrong argument.
+import "./help";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

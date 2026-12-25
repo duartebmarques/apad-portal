@@ -1,6 +1,7 @@
 // D135 for ./apad uicheck, also alone (`bun tools/ui-check-penpot.ts [--shots DIR]`, ~15 s): the mockups in Penpot as their
 // user sees them, against a real server and a stand-in Penpot: the token entered once in Sign-in & secrets, which says what
 // it opens and where the mockups go; then the project's line by itself, its way to Penpot, and why one waits.
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

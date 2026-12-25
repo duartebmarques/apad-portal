@@ -16,6 +16,7 @@
 // most 5 s more, and counted as failed ("timed out"); no iteration starts after --deadline-min (default none): the run
 // then says how many ran. Prints one line per iteration and `repeat: <failed>/<N> failed`; writes out/summary.txt.
 // Exit 0 only when all N ran and passed; 1 otherwise; 2 on a wrong argument or when the selftest refuses the selection.
+import "./help";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

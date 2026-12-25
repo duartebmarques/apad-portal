@@ -973,7 +973,7 @@
     renderSessions();
     tell.check();
     if (changed("live", list.filter((s) => s.running).map((s) => [s.path, s.name]))) renderProjects(); else renderHome(); // the rows show only how many run
-    renderParallel();
+    renderParallel(); askWork();
   }
 
   async function resumeSession(s) {
@@ -1192,6 +1192,7 @@
         l.dataset.git = !p.git ? "none" : p.git.dirty ? "changes" : p.git.dirty === false ? "saved" : "checking";
         ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
         l.append(ib);
+        l.append(btn("act work-go", "Work", `Work in ${p.name}: what is planned, under way and done`, () => openWork(p)));
         l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
         if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
         if (p.git && p.git.fails) l.append(gateRow(p)); // D134
@@ -1219,6 +1220,94 @@
   }
   setInterval(() => lookAgain(false), 15000);
   for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => lookAgain());
+
+  // ---- D139 (e) the Work page of one project: a sentence, what waits for the user, the columns in the order of the work,
+  // and the whole list of plans. Every text comes from the project's files: shown as text, never as HTML. Asked again when
+  // a session changes (setSessions) and when the page is looked at again; `more`: the long lists shown whole ----
+  const wEl = (tag, cls, ...kids) => nEl(tag, cls, ...kids.filter(Boolean)); // what a card lacks is left out
+  const WORK_PLANS = 3, WORK_ROWS = 8;
+  let work = null; // { p, board, at, err, plans, more, busy, again, drawn, top }
+  function openWork(p) {
+    work = { p, board: null, at: 0, err: "", plans: false, more: new Set(), busy: false, again: false, drawn: "", top: 0 };
+    $("work-title").textContent = `Work in ${p.name}`; drawWork();
+    if (!$("work").open) $("work").showModal();
+    $("work-back").focus(); askWork();
+  }
+  async function askWork() {
+    const w = work; if (!w) return;
+    if (w.busy) { w.again = true; return; } // one question at a time; what changed meanwhile is asked for once more
+    w.busy = true;
+    try { w.board = (await api("/api/work?path=" + encodeURIComponent(w.p.path))).work; w.at = Date.now(); w.err = ""; }
+    catch (e) { if (e.message === "unauthorized") { if (work === w) $("work").close(); return; } w.err = e.message; }
+    w.busy = false; if (work !== w) return;
+    drawWork(); if (w.again) { w.again = false; askWork(); }
+  }
+  /** since when a card is as it is, in words; "" = not known */
+  function workWhen(c) {
+    if (c.at === null) return "";
+    const d = new Date(c.at), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(c.at).setHours(0, 0, 0, 0)) / 86400e3), noted = c.kind === "task" && c.state !== "done" && c.state !== "off" ? "noted " : "";
+    const date = d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+    if (days > 14 || days < 0) return noted + date;
+    if (c.day) return noted + (days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`);
+    const ago = agoText(c.at); return c.kind === "session" && ago !== "just now" ? `for ${ago.replace(/ ago$/, "")}` : noted + ago;
+  }
+  const workAges = () => { for (const e of $("work-body").querySelectorAll(".work-at")) { const t = workWhen(e._card); if (e.textContent !== t) e.textContent = t; } };
+  /** `say`: the card's sentence too; a heading that says the same already needs none */
+  function workCard(c, say, first) {
+    const name = c.kind === "session" && c.title === work.p.name ? "Session" : c.title, when = workWhen(c), at = when && wEl("span", "work-at", when); if (at) at._card = c;
+    const one = /^[^.!?]*\.$/.test(c.text) ? c.text.slice(0, -1) : c.text; // one sentence with a time after it needs no full stop
+    const small = (say || at) && wEl("small", "", say && wEl("span", c.state === "waiting" ? "work-need" : "", one), say && at && " · ", at), text = wEl("span", "work-t", wEl("b", "", name), small);
+    if (!c.session) return wEl("div", "work-card", text);
+    const b = btn("work-card", "", "", () => { const s = lastSessions.find((x) => x.id === c.session); if (!s) { askWork(); return; } $("work").close(); if ($("launch").open) $("launch").close(); attach(s); });
+    b.dataset.wk = `${first ? "wait" : "col"} ${c.session}`; b.append(text, wEl("span", `work-open${first ? " primary" : ""}`, "Open")); return b;
+  }
+  /** a long list starts with its newest ones; `max` null = all of it */
+  function workRows(id, list, max, say, first) {
+    const w = work, all = w.more.has(id), box = wEl("div", "work-rows", ...(all ? list : list.slice(0, max)).map((c) => workCard(c, say(c), first)));
+    if (list.length > max) { const b = btn("work-all", "", "", () => { if (all) w.more.delete(id); else w.more.add(id); drawWork(); }); b.dataset.wk = `more ${id}`; b.setAttribute("aria-expanded", String(all)); b.textContent = all ? "Show fewer" : `Show ${list.length - max} more`; box.append(b); }
+    return box;
+  }
+  function workPlans(on) {
+    const w = work, s = $("work-scroll"); if (on) w.top = s.scrollTop;
+    w.plans = on; drawWork(); s.scrollTop = on ? 0 : w.top;
+    ((!on && $("work-body").querySelector("[data-wk=plans]")) || $("work-back")).focus({ preventScroll: true });
+  }
+  function drawWork() {
+    const w = work, b = w.board, body = $("work-body");
+    $("work-loading").hidden = !!b || !!w.err; $("work-err").hidden = !w.err; $("work-err-text").textContent = w.err ? `The work of this project could not be read. ${w.err}` : ""; $("work-err").classList.toggle("over", !!b);
+    $("work-offline").hidden = !b; $("work-offline").textContent = b ? `APAD is not answering. This is how it stood at ${new Date(w.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
+    $("work-back").setAttribute("aria-label", w.plans ? "Back to the board" : "Back");
+    const sign = JSON.stringify([b, w.plans, [...w.more]]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
+    const had = body.contains(document.activeElement) && document.activeElement.dataset.wk, top = $("work-scroll").scrollTop; body.replaceChildren();
+    if (!b) return;
+    // the user's own wishes first, in the column and in the list
+    const mine = b.planned.filter((c) => c.by === "user"), tasks = b.planned.filter((c) => c.by === null), ideas = b.planned.filter((c) => c.by === "claude"), plans = [...mine, ...tasks, ...ideas], open = (l) => l.filter((c) => c.state !== "waiting"); // what waits stands in its strip
+    if (w.plans) {
+      body.append(wEl("h3", "work-line", "Planned"));
+      for (const [head, l] of [["You asked for", mine], ["Ready to start", tasks], ["Suggested by Claude", ideas]]) if (l.length) body.append(wEl("section", "work-plans", wEl("h4", "", head),
+        wEl("ul", "", ...l.map((c) => wEl("li", "", wEl("b", "", c.title), c.more && wEl("small", "", c.more), c.state === "waiting" && wEl("small", "work-need", "Waits for you"))))));
+      if (!plans.length) body.append(wEl("p", "dim", "Nothing is planned any more."));
+    } else {
+      body.append(wEl("h3", "work-line", b.line));
+      if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
+      const cols = [];
+      if (plans.length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
+        if (plans.length > l.length || plans.some((c) => c.more)) { const all = btn("work-all", "", "", () => workPlans(true)); all.dataset.wk = "plans"; all.textContent = plans.length === 1 ? "More about it" : `All ${plans.length} planned`; box.append(all); }
+        cols.push(["Planned", box]); }
+      if (open(b.progress).length) cols.push(["In progress", workRows("progress", open(b.progress), WORK_ROWS, () => true)]);
+      if (b.done.length) cols.push(["Done", workRows("done", b.done, WORK_ROWS, (c) => c.state === "off")]);
+      if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map(([head, box]) => wEl("section", "", wEl("h4", "", head), box))); grid.style.setProperty("--n", cols.length); body.append(grid); }
+      if (b.notes.length) body.append(wEl("ul", "work-notes", ...b.notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))));
+    }
+    $("work-scroll").scrollTop = top;
+    if (had) ([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
+  }
+  $("launch-work").onclick = () => openWork(launchProject);
+  $("work-back").onclick = () => { if (work && work.plans) workPlans(false); else $("work").close(); };
+  $("work-retry").onclick = () => { $("work-back").focus(); work.err = ""; drawWork(); askWork(); };
+  $("work").addEventListener("cancel", (e) => { if (work && work.plans) { e.preventDefault(); workPlans(false); } });
+  $("work").addEventListener("close", () => { if ($("work").open) return; work = null; $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
+  for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => { if (!document.hidden) askWork(); });
 
   // ---- launch options dialog ----
   let launchProject = null;
@@ -3683,6 +3772,6 @@
     const open = document.body.classList.toggle("rail-open");
     $("rail-toggle").setAttribute("aria-expanded", String(open));
   };
-  setInterval(() => { if (!document.hidden) renderUsage(); }, 30000); // countdowns + staleness age
+  setInterval(() => { if (!document.hidden) { renderUsage(); if (work) workAges(); } }, 30000); // countdowns + staleness age
   refresh();
 })();

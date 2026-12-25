@@ -11,6 +11,7 @@
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
 // The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import "./help";
 import { checker } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";

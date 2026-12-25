@@ -4,6 +4,7 @@
 // Covers: QA-01 (query replies once per query: reload replays, two tabs), QA-02 (server restart →
 // tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
+import "./help";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -1147,6 +1148,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-gate")).gatePageChecks({ b, tmp, check, shot }); // D134
   await (await import("./ui-check-plain")).plainPageChecks({ b, tmp, check, shot }); // what a person sees first
   await (await import("./ui-check-penpot")).penpotPageChecks({ b, tmp, check, shot }); // D135
+  await (await import("./ui-check-work")).workPageChecks({ b, tmp, check, shot }); // D139
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request

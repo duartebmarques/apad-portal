@@ -1,5 +1,6 @@
 // bun tools/agents-test.ts [-v] — SPEC D104: the playbook's role profiles as agent types (`server/agents.ts`) on a
 // fixture playbook made here. In the selftest as phase `agents`; both systems. One line per check; exit 1 on a failure.
+import "./help";
 import { checker, testGit } from "./suite";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

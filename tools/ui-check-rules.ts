@@ -14,6 +14,7 @@
 //  changed:    the plan changed after it was shown: 409, the plan shown again, nothing written
 //  switch:     "Update rules files by themselves" off on the Playbook page: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";

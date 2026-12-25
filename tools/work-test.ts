@@ -1,6 +1,7 @@
 // bun tools/work-test.ts [-v] — D139 (b) to (d): what a project's work is (server/work.ts), both systems, headless, ~10 s:
 // the task files and the backlog taken apart, projects of every kind with real git, hostile and broken files, how often git
 // is started, and a real server with a session that works and asks. One line per check; selftest phase `work` reads them.
+import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +51,7 @@ try {
     const b = await engine().board(project("nothing"));
     check("a project with nothing at all: one line, nothing else, no git", b.empty && !cards(b).length && !b.notes.length && /^Nothing here yet: [^\n]*\.$/.test(b.line) && !gits.length, [b, gits]);
     const d = project("no git"); put(d, "agent/tasks/a.md", task("the button is blue", "open", LOG)); put(d, "agent/tasks/README.md", "# Tasks\n"); put(d, "agent/ideas/BACKLOG.md", "- [todo] [idea] later\n- [todo] [asked] sooner — less waiting\n");
-    const n = await engine().board(d); check("no git: the tasks and the plans, the user's wishes first", !gits.length && n.line === "1 task under way." && !n.notes.length && say(n.progress) === "task:a:progress" && n.progress[0].title === "The button is blue" && n.progress[0].text === "In progress, steps not recorded." && n.progress[0].steps === null && n.planned.map((c) => `${c.title}/${c.by}/${c.more}`).join(" ") === "Sooner/user/less waiting Later/claude/null" && !n.done.length, n);
+    const n = await engine().board(d); check("no git: the tasks and the plans, the user's wishes first", !gits.length && n.line === "1 task under way." && !n.notes.length && say(n.progress) === "task:a:progress" && n.progress[0].title === "The button is blue" && n.progress[0].text === "In progress, steps not recorded." && n.progress[0].steps === null && n.planned.map((c) => `${c.title}/${c.by}/${c.more}`).join(" ") === "Sooner/user/Less waiting Later/claude/null" && !n.done.length, n);
     const u = await engine().board(project("unborn", true)); check("a repository without a commit is a project with nothing", u.empty && !u.notes.length, u);
   });
   await part("git only", async () => {

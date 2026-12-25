@@ -1,5 +1,6 @@
 // bun tools/workflow-test.ts [-v] — SPEC D103: tools/workflow-check.ts against sample workflows and a local stand-in
 // for GitHub's API (no network). In the selftest as phase `workflows`. One line per check; exit 1 on a failure.
+import "./help";
 import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

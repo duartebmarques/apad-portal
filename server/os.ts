@@ -194,6 +194,46 @@ export async function killTreeAsync(pid: number): Promise<void> {
   if (sameProcess(pid, mark)) try { process.kill(pid); } catch {}
 }
 
+export interface Program { pid: number; ppid: number; /** its command line, without quotes */ line: string; /** bornMark of the program that is meant; "" = not known, or its number is another's by now */ mark?: string }
+/** Every program of this computer that can be seen. Throws when the list cannot be had: that is never "nothing runs". */
+export async function programs(): Promise<Program[]> {
+  if (process.platform === "linux") return (require("node:fs").readdirSync("/proc") as string[]).filter((n) => /^\d+$/.test(n)).flatMap((n) => {
+    try { const s = readFileSync(`/proc/${n}/stat`, "utf8"), x = s.slice(s.lastIndexOf(")") + 2).split(" "); return [{ pid: Number(n), ppid: Number(x[1]), mark: x[19] ?? "", line: readFileSync(`/proc/${n}/cmdline`, "utf8").replace(/\0/g, " ") }]; } catch { return []; } // ended meanwhile
+  });
+  const q = WIN ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"] : ["ps", "-axo", "pid=,ppid=,command="];
+  let why = "";
+  for (let i = 0; i < 3; i++) {
+    if (i) await Bun.sleep(1000);
+    const p = Bun.spawn(q, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true } as any), asked = bornMark(p.pid);
+    const [out, err] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
+    // Windows gives a number out again at once: what started after the question is not certainly the program of the list
+    const mark = (pid: number) => { const m = bornMark(pid); return WIN && !(m && asked && BigInt(m) < BigInt(asked)) ? "" : m; };
+    const all = out.split(/\r?\n/).map((l) => l.trim().match(/^(\d+)\s+(\d+)\s(.*)$/)).filter((m) => !!m).map((m) => ({ pid: Number(m![1]), ppid: Number(m![2]), line: m![3].replace(/"/g, ""), ...(WIN ? { mark: mark(Number(m![1])) } : {}) }));
+    if (p.exitCode === 0 && all.some((x) => x.pid === process.pid)) return all;
+    why = err.trim().split("\n")[0].slice(0, 200) || (p.exitCode === 0 ? "it does not hold this program" : `exit ${p.exitCode}`);
+  }
+  throw new Error(`the list of running programs could not be had: ${why}`);
+}
+/** Ends every program whose command line `is` one meant, with all it started; looks again until there is none. For what
+ *  descent does not reach: a Flatpak browser's pages are children of Flatpak's own service, and one that does not end
+ *  keeps the browser's sandbox with it. So `is` must ask for something only the program meant has: a folder made for it.
+ *  A number that is another program's by now is left alone. */
+export async function endPrograms(is: (line: string) => boolean, list = programs): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    const found = (await list()).filter((p) => p.pid !== process.pid && is(p.line)); if (!found.length) return;
+    const all = new Map(found.map((p) => [p.pid, p.mark ?? bornMark(p.pid)])); for (const p of found) if (sameProcess(p.pid, all.get(p.pid)!)) for (const d of descendants(p.pid)) if (!all.has(d)) all.set(d, bornMark(d));
+    for (const [pid, mark] of all) if (!sameProcess(pid, mark)) continue; else if (WIN) await killTreeAsync(pid); else try { process.kill(pid, "SIGKILL"); } catch {}
+    await Bun.sleep(100);
+  }
+}
+/** Is this a browser, or one of its parts, whose profile is the folder `dir` or lies in it? */
+export function browserIn(line: string, dir: string): boolean {
+  const same = (x: string) => (WIN ? x.toLowerCase().replace(/\//g, "\\") : x), l = `${same(line).trimEnd()} `, at = same(`--user-data-dir=${dir}`);
+  return l.includes(`${at} `) || l.includes(at + (WIN ? "\\" : "/"));
+}
+/** Linux: ends every part of a browser whose profile is `dir` or lies in it. Windows: `endTogether` does it. */
+export const endBrowsers = async (dir: string): Promise<void> => { if (process.platform === "linux") await endPrograms((line) => browserIn(line, dir)); };
+
 /** A program and its step for the log ("git fetch", "bun doctor.ts"), never a path or another argument. */
 export function programName(argv: string[]): string {
   const base = (p: string) => p.split(/[\\/]/).pop()!, name = base(argv[0] ?? "").replace(/\.exe$/i, "");

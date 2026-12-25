@@ -4,6 +4,7 @@
 // a temp folder. Twice: with Claude Code's own sign-in, and with a portable sign-in token (oauth_token, a
 // stand-in value: Claude Code answers such a sign-in with its cost summary, D74b). Each must end with plan numbers
 // (state ok). Free: `/usage` makes no model request. Exit 0 = both ok; prints one line per case.
+import "./help";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
