@@ -3,6 +3,8 @@
 "use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
+  // The browser says "closed" of a dialog only with its next frame. One that is open again by then is a new question: the late word is not about it
+  document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && e.target.open) e.stopImmediatePropagation(); }, true);
   const enc = new TextEncoder();
 
   // ---- token: ?token= once, then localStorage — stored only once the server accepted it ----
@@ -3013,7 +3015,7 @@
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
   /** A folded part that a redraw leaves as the user has it. */
   function nFold(k, title, cls, open, keep, ...kids) {
-    const d = nEl("details", cls, nKey(nEl("summary", "", title), k), ...kids); d.open = open; d.ontoggle = () => { if (d.isConnected) keep(d.open); }; return d;
+    const d = nEl("details", cls, nKey(nEl("summary", "", title), k), ...kids); d.open = open; d.ontoggle = () => { if (d.isConnected) keep(d.open); }; d.firstChild.onclick = () => keep(!d.open); return d; // at the press: `toggle` comes later, and a redraw before it would fold it up again
   }
   const nMeta = (...parts) => { const m = nEl("span", "notes-meta"); parts.filter(Boolean).forEach((x, i) => m.append(...(i ? [" · "] : []), x)); return m; };
   function nProject(p) {
