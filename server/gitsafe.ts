@@ -42,9 +42,12 @@ export const PROTOCOLS = ["-c", "protocol.allow=never", "-c", "protocol.https.al
  *  command, never a credential prompt, no housekeeping by itself after a command (`gc.auto` for a git before 2.29), the
  *  transports of PROTOCOLS, and one way to read an index for every git: its entries in their order (`index.threads`: with
  *  more than one git takes them from offsets the file itself gives), no folder of them put together or taken apart by the
- *  tree the file names for it (`index.sparse`). So what git lists (links below) is what the next command works with. */
+ *  tree the file names for it (`index.sparse`). So what git lists (links below) is what the next command works with.
+ *  No order file and no list of other names for authors: git reads them whole, and the folder can name an endless device or
+ *  hold a pipe as its `.mailmap`. /dev/null is git's own word for none, on every system (an empty order file name is an error). */
 export const SAFE_BASE = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${NO_HOOKS}`, "-c", "submodule.recurse=false", "-c", "core.pager=cat",
-  "-c", "diff.external=", "-c", "core.askPass=", "-c", "credential.interactive=never", "-c", "core.alternateRefsCommand=", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "merge.autoStash=false", "-c", "index.threads=1", "-c", "index.sparse=false", ...PROTOCOLS];
+  "-c", "diff.external=", "-c", "core.askPass=", "-c", "credential.interactive=never", "-c", "core.alternateRefsCommand=", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "merge.autoStash=false", "-c", "index.threads=1", "-c", "index.sparse=false",
+  "-c", "diff.orderFile=/dev/null", "-c", "mailmap.file=/dev/null", "-c", "log.mailmap=false", ...PROTOCOLS];
 
 // A subsection's name (filter.<name>.clean) can hold anything but a line feed and NUL, or be empty: `.*` with the `s` flag, as
 // a plain `.` also stops at CR, U+2028 and U+2029. Its case counts for git; section and key names come from git in small letters.
@@ -250,8 +253,8 @@ const FORMS: Record<string, Form> = {
   "ls-files": { opts: /^(-[zstu]|--(stage|cached|others|deleted|exclude-standard|exclude-from=.*|error-unmatch))$/s }, "ls-remote": { opts: /^--heads$/ }, "read-tree": { opts: /^(-[mun]|--empty)$/ },
   status: { opts: /^(-z|--porcelain(=v[12])?|--untracked-files=(no|normal|all)|--ignore-submodules=(dirty|all))$/, needs: [/^--porcelain/, "--porcelain (the long text runs `git log` in a submodule where status.submoduleSummary is on)"] },
   diff: { opts: /^(-z|--(cached|quiet|name-only|no-renames|relative|diff-filter=[A-Z]+|ignore-submodules=(dirty|all)))$/, needs: [/^--(quiet|name-only)$/, "--quiet or --name-only (a patch can be asked of a submodule: diff.submodule)"] }, // `log` and `show` below: no patch either
-  "diff-tree": { opts: /^(-r|-z|--no-renames|--name-status|--raw)$/, needs: [/^--(name-status|raw)$/, "--name-status or --raw (a patch can be asked of a submodule: diff.submodule)"] },
-  log: { opts: /^(-\d+|-n|-z|--(format|since|date)=.*|--(no-merges|raw|no-renames|no-abbrev)|--diff-filter=[A-Z]+)$/s }, show: { opts: /^$/ }, branch: { opts: /^-[qD]$/ }, remote: { opts: /^--push$/ }, worktree: { opts: /^-b$/ },
+  "diff-tree": { opts: /^(-r|-z|--(stdin|no-renames|name-status|raw)|--diff-filter=[A-Z]+)$/, needs: [/^--(name-status|raw)$/, "--name-status or --raw (a patch can be asked of a submodule: diff.submodule)"] },
+  log: { opts: /^(-\d+|-n|--(format|since|date)=.*|--no-merges)$/s }, show: { opts: /^$/ }, branch: { opts: /^-[qD]$/ }, remote: { opts: /^--push$/ }, worktree: { opts: /^-b$/ },
   switch: { opts: /^(-[qc]|--(quiet|detach))$/, needs: QUIET }, checkout: { opts: /^(-q|--(quiet|detach))$/, needs: QUIET }, reset: { opts: /^(-q|--(quiet|keep|hard))$/, needs: QUIET }, merge: { opts: /^(-q|--(quiet|ff-only|no-edit))$/, needs: QUIET },
   fetch: { opts: /^(-q|--(quiet|progress|no-tags|no-recurse-submodules|no-write-fetch-head))$/ }, push: { opts: /^(-q|--(quiet|progress)|--force-with-lease=[^:\s]+:[0-9a-f]{40,64})$/ } /* forced only onto one named branch while it still is that very commit (D132) */,
   add: { opts: /^(-[Af]|--pathspec-(from-file=-|file-nul))$/, enters: true }, commit: { opts: /^(-q|-a|-m|-am|-qm|-qam|--(quiet|no-verify))$/, enters: true }, submodule: { opts: /^$/, enters: true }, stash: { opts: /^(-q|--quiet)$/, enters: true },

@@ -1330,7 +1330,7 @@
         if (plans.length > l.length || plans.some((c) => c.more)) { const all = btn("work-all", "", "", () => workPlans(true)); all.dataset.wk = "plans"; all.textContent = plans.length === 1 ? "More about it" : "See the whole list"; box.append(all); }
         cols.push([["Planned", open(plans).length, box]]); }
       if (open(b.progress).length) cols.push([["In progress", open(b.progress).length, workRows("progress", open(b.progress), WORK_ROWS, () => true)]]);
-      const off = b.done.filter((c) => c.state === "off"), done = b.done.filter((c) => c.state !== "off"), last = []; // what was dropped was not done
+      const off = b.done.filter((c) => c.state === "off"), done = open(b.done).filter((c) => c.state !== "off"), last = []; // what was dropped was not done
       if (done.length) last.push(["Done", done.length, workRows("done", done, WORK_ROWS, () => false)]); if (off.length) last.push(["Dropped, not done", off.length, workRows("off", off, WORK_PLANS, () => false)]); if (last.length) cols.push(last);
       if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map((col) => wEl("div", "", ...col.map(([head, n, box]) => wEl("section", "", wEl("h4", "", `${head} (${n})`), box))))); grid.style.setProperty("--n", cols.length); body.append(grid); }
       if (left.length) body.append(wEl("ul", "work-notes", ...noteList(left)));

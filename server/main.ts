@@ -12,11 +12,11 @@ import { GitChecker, type GitState } from "./gitcheck";
 import { Backups, copyOwners } from "./backup";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
-import { Work } from "./work";
+import { Work, type Who } from "./work";
 import { signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
-import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
+import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
 import { NotesPortal } from "./notes-portal";
@@ -275,6 +275,12 @@ gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
 const work = new Work(logSecrets);
+/** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
+function workWho(path: string): Who {
+  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
+  return { open: [...mine.filter((s) => samePath(s.path, path)), ...foreign.filter((f) => samePath(f.project, path)).map((f) => ({ sid: f.sessionId, id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))],
+    alive: living(mine, foreign, listed), sure: listed !== null };
+}
 const penpotAll = () => { for (const p of projects.names()) penpot.look(p.path, undefined, true); };
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
 const faults = new FaultJournal(STATE), runMark = new RunMark(STATE), RUN = runMark.run;
@@ -409,6 +415,7 @@ setInterval(async () => { // D96: the folders sessions work in, re-checked: chea
 setInterval(() => sessions.pollRemote(), Number(process.env.APAD_REMOTE_POLL_MS) || 5000); // D95: Remote Control connected → the chip links to it
 setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg), nativeWorks())) broadcast({ type: "usage", usage: usage.snapshot() }); }, 1000);
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
+setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on
 setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
@@ -1126,8 +1133,9 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    const own = sessions.list().filter((s) => s.running && s.mode !== "task" && samePath(s.path, proj.path)).map((s) => ({ id: s.id, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn }));
-    return json({ work: await work.board(proj.path, [...own, ...foreign.filter((f) => samePath(f.project, proj.path)).map((f) => ({ id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))]) });
+    const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
+    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who) });
+    const task = await work.path(proj.path, id, who); return task ? json({ task }) : json({ error: "This task is not in the project any more." }, 404);
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");
@@ -1759,7 +1767,11 @@ const serveOptions = {
       try { ws.close(1011, "could not attach"); } catch {}
     } },
     message(ws, msg) { try {
-      if (ws.data.kind === "events") return;
+      if (ws.data.kind === "events") { // D139 (d): `{type:"work", path}` = this page shows the work of that project, "" = of none any more
+        if (typeof msg !== "string" || msg.length > 10_000) return; let m: any; try { m = JSON.parse(msg); } catch { return; }
+        if (m?.type === "work" && typeof m.path === "string") { ws.data.work = projects.resolve(m.path)?.path; if (ws.data.work) work.shows(ws.data.work); }
+        return;
+      }
       const s = sessions.sessions.get(ws.data.sessionId);
       if (!s) return;
       if (typeof msg !== "string") { s.input(ws, msg); return; } // binary = raw keyboard bytes

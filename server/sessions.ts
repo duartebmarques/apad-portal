@@ -89,7 +89,7 @@ import { transcriptPath } from "./projects";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, type UsageStore } from "./usage";
 import { TURN_EVENTS, type Turn } from "./turnmark";
 
-export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean }
+export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
 
 const MAX_VIEWER_BUFFER = 8 * 1024 * 1024; // drop a viewer that stops reading
