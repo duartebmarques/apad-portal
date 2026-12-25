@@ -1,6 +1,18 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+The Work page is easier to skim, and it no longer misses a check that ran after a last small fix.
+
+### Changed
+- **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
+
+### Fixed
+- **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
+
+### After updating
+Nothing to do. The last fix reaches a project with its next rules update.
+
 ## APAD 1.2.0 (2026-12-25)
 See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.
 
