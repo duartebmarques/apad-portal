@@ -4006,7 +4006,7 @@
     $("upd-undo").hidden = !!st.still || !updCore || !updCore.canUndo; updHides = !!st.still && !st.news; drawNews();
   }
   let updBusy = 0, updWait = false;
-  const updAgain = () => { clearTimeout(updBusy); if (updWait && $("menu").open && menuPage === "update") updBusy = setTimeout(loadUpdateCore, 2000); };
+  const updAgain = () => { clearTimeout(updBusy); if (updWait && (!$("updf-form").hidden || ($("menu").open && menuPage === "update"))) updBusy = setTimeout(loadUpdateCore, 2000); };
   async function loadUpdateCore() {
     try {
       const c = await api("/api/update/core");
