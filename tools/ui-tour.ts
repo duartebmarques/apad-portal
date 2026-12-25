@@ -11,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { launchBrowser, type Page } from "./ui-shot";
+import { shownOf } from "../server/news";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
@@ -166,7 +167,7 @@ const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
   await pg.ev(closeAll); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await still(pg);
   await pg.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, WIN ? 60000 : 20000); // the health list is done (it stays for a minute between openings)
   await pg.ev(COPY_RESET); // each shot starts from the copy form's defaults (choices otherwise stay between openings)
-  await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=${J(page)}]').click();for(const d of document.querySelectorAll('#menu details'))d.open=false;${adv ? `for(const d of document.querySelectorAll('#menu .m-page:not([hidden]) details'))d.open=true;` : ""}${extra};return 1})()`);
+  await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=${J(page)}]').click();for(const d of document.querySelectorAll('#menu details'))d.open=false;${adv ? `for(const d of document.querySelectorAll('#menu .m-page:not([hidden]) details:not(#upd-old *)'))d.open=true;` : ""}${extra};return 1})()`);
   await Bun.sleep(700);
 };
 const PAGES = "#menu .m-pages";
@@ -352,14 +353,15 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await artifactTour(p, s);
   await reportsTour(p);
   await notesTour(p);
-  await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 20000); }, PAGES);
+  await shoot(p, "menu-update-checked", "APAD menu → Update after a click on Check for updates (this sample copy is offline on purpose)", async (pg) => { await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`document.getElementById('upd-check').textContent!=='Checking…'`, 20000); }, PAGES);
+  await shoot(p, "menu-update-news", "APAD menu → Update: what is new in this version, and an earlier version opened", async (pg) => { await menuAt("update")(pg); await pg.waitFor(`document.querySelector('#upd-old details')`, 10000); await pg.ev(`document.querySelector('#upd-old details').open=true; 1`); }, PAGES);
   // D99: the Update states a development copy never reaches by itself, staged from the answers an installed APAD gets
   const fake = (routes: Record<string, any>) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;const R=${J(routes)};window.fetch=(u,o)=>{const k=String(u).replace(/^https?:\\/\\/[^/]+/,'').split('?')[0];return k in R?Promise.resolve(new Response(JSON.stringify(R[k]),{status:200,headers:{'content-type':'application/json'}})):f(u,o)};return 1})()`;
   const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
-  const rel = { version: "2026-12-02 1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is" };
+  const rel = { version: "2026-12-02 1a2b3c4", notes: "- Folder chooser: Up and drives in every list\n- Session rows say what their amount is", news: shownOf("Find your folders faster.\n\n### Changed\n- **Every list of folders goes up and to other drives.** Choose *Up* at its top.\n- **Session rows** say what their amount is. It is what the session used so far.\n") };
   await shoot(p, "menu-update-found", "APAD menu → Update in an installed APAD after Check for updates found a newer version (it can also go back to the version before)", async (pg) => {
     await pg.ev(fake({ "/api/update": { checkout: false, ok: true, release: { state: "available", ...rel }, text: `Version ${rel.version} is available.` }, "/api/update/core": { version: "2026-01-20 0a1b2c3", canUndo: true } }));
-    await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`!/checking/.test(document.getElementById('upd-text').textContent)`, 10000); }, PAGES);
+    await menuAt("update")(pg); await pg.ev(`document.getElementById('upd-check').click(); 1`); await pg.waitFor(`document.getElementById('upd-check').textContent!=='Checking…'`, 10000); }, PAGES);
   await shoot(p, "menu-update-staged", "APAD menu → Update → Advanced → Update from another APAD folder, once a newer version from there is ready", async (pg) => {
     await pg.ev(fake({ "/api/update/core": { version: "2026-01-20 0a1b2c3", staged: { version: rel.version, changed: 12, added: 2, removed: 0 } } }));
     await menuAt("update", true, "document.getElementById('upd-folder').click()")(pg); await still(pg); }, PAGES);
@@ -393,7 +395,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await shoot(p, "update-done", "right after a finished update; another notice and the Get started list wait behind it", withResult({ kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true }, others));
     await shoot(p, "update-done-paused", "the same when the restart paused sessions", async (pg) => { const list = await s.api("/api/sessions"); list.sessions = list.sessions.map((x: any) => (x.running ? { ...x, running: false, state: "interrupted", canResume: true, endedAt: new Date(Date.now() + 60000).toISOString() } : x)); const at = { at: new Date().toISOString() };
       await pg.ev(closeAll); await pg.ev(fake({ "/api/sessions": list, "/api/info": { ...info, update: { ...at, kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true } } })); await pg.ev(`document.getElementById('refresh').click(); 1`); await pg.waitFor(`/paused/.test(document.getElementById('updnote').textContent)`, 5000); });
-    await shoot(p, "update-undone", "right after Undo last update", withResult({ kind: "undo", state: "undone", version: V, fromVersion: "2026-12-02 1a2b3c4" }));
+    await shoot(p, "update-undone", "right after going back to the previous version", withResult({ kind: "undo", state: "undone", version: V, fromVersion: "2026-12-02 1a2b3c4" }));
     await p.ev(unfake); await p.ev(closeNote);
     await shoot(p, "update-waiting", "between the question and the result: APAD restarts, the page waits and comes back by itself", answer("Promise.resolve(new Response('{\"ok\":true}',{status:200,headers:{'content-type':'application/json'}}))"));
   }

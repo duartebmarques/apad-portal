@@ -2,11 +2,12 @@
 // The notes are the newest section of the tracked CHANGELOG.md, written for users:
 //   ## APAD next                       (D136: not released yet; a released one: ## APAD <version> (<date>))
 //   <one summary sentence>
-//   ### Added / ### Changed / ### Fixed   (each optional, never empty)
+//   ### Added / ### Changed / ### Fixed   (each optional, never empty; a fix says its result, not the fault: "A failed copy can be made again at once")
 //   ### After updating                    (required; "Nothing to do." when so)
 // The checks (form and wording) give one plain sentence per problem, naming the file and the line.
 import { flags } from "./text-rules";
 import { NOTES_MAX, PAGE_ONLY } from "../server/release";
+import { sections } from "../server/news";
 import { newestVersion, numbered, versionOrder } from "../server/report-schema";
 
 export const CHANGELOG = "CHANGELOG.md";
@@ -79,8 +80,11 @@ export function notesProblems(body: string, file: string, first = 1): string[] {
 
 /** Problems of the newest section, heading included; `release`: about to be released, so it has no number yet. */
 export const sectionProblems = (sec: Section, release = false): string[] => [...(/^## APAD next\s*$/.test(sec.heading) || (!release && /^## APAD \d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}\)\s*$/.test(sec.heading)) ? [] : [`${CHANGELOG} line ${sec.line}: the section heading must be "## APAD next"${release ? "" : ' (once released "## APAD <version> (<YYYY-MM-DD>)")'}`]), ...notesProblems(sec.body, CHANGELOG, sec.bodyLine)];
+/** Marks that the Update page would show as they are, and versions it would show empty (D122 g). */
+export const shownProblems = (text: string): string[] => sections(text, null).flatMap((s, i) => { const name = s.version ?? "APAD next", raw = s.blocks.flatMap((b) => b.lines).map((l) => l.filter(([, m]) => m !== "c").map(([t]) => t).join("")).find((l) => /\*\*|`|\]\(|^#/.test(l));
+  return [...(i && !s.blocks.length ? [`${CHANGELOG}: the section ${name} is empty`] : []), ...(raw ? [`${CHANGELOG}: the section ${name} has a mark the Update page cannot draw, in "${raw.slice(0, 60)}"`] : [])]; });
 /** Problems of the changelog as a document: it has a section, and the newest one is fit to publish. */
-export function changelogProblems(text: string): string[] { const sec = newestSection(text); return sec ? sectionProblems(sec) : [`${CHANGELOG} has no section (a line starting with "## APAD ")`]; }
+export function changelogProblems(text: string): string[] { const sec = newestSection(text); return sec ? [...sectionProblems(sec), ...shownProblems(text)] : [`${CHANGELOG} has no section (a line starting with "## APAD ")`]; }
 
 /** D136: the number of the release about to be made, from every `tag` ever used (those of another form are left out) and its
  *  notes: "### Added" there → the next minor version, else the next patch; `major` on the maintainer's word; the first

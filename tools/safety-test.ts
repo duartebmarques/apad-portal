@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { notesFixture, type Dev } from "./notes-fixture";
 import { until } from "./wait";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, writeAtomic } from "../server/os";
 import { PARTS, resultOf, Safety, type Part, type PartState, type Progress, type Sign } from "../server/safety";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
@@ -76,8 +76,8 @@ try {
   const account = (who: string) => { const token = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`; gh.setToken(token, who); return token; }, save = async (d: Dev, value: string, who: string) => { await api(d, "/api/secrets", { key: "github_token", value }); if (!await until(async () => (await safe(d)).login === who)) throw new Error(`not signed in as ${who}`); };
   const setToken = (d: Dev, token: string) => writeFileSync(d.cfg, read(d.cfg).replace(/^- token:.*$/m, `- token: ${token}`)), portal = (d: Dev) => JSON.parse(read(join(d.store, "portal.json")) || "{}"), yesOf = (d: Dev) => JSON.parse(read(join(d.state, "safety.json")) || "{}");
   const settings = (d: Dev) => ["project_gate", "project_backup", "artifact_copies"].map((k) => new RegExp(`^- ${k}: ?(\\w*)$`, "m").exec(read(d.cfg))?.[1] ?? "").join();
-  let pub = 0; /** Claude publishes a page in a session: the hook's hand-off; the answer to the session */
-  const publish = async (d: Dev, text: string) => { const f = JSON.parse(readFileSync(join(FIX, "publish_version-create.json"), "utf8")); f.tool_input.content = `<p>${text}</p>`; const at = join(d.state, "usage", "s.artifacts"), id = `${Date.now()}-${++pub}`; mkdirSync(at, { recursive: true }); writeFileSync(join(at, `${id}.req.json`), J(f)); await until(() => existsSync(join(at, `${id}.ans.json`)), 20_000); return JSON.parse(read(join(at, `${id}.ans.json`)) || "{}").text ?? ""; };
+  let pub = 0; /** Claude publishes a page in a session: the hook's hand-off, whole or not there as the hook writes it (the server looks every 100 ms); the answer to the session */
+  const publish = async (d: Dev, text: string) => { const f = JSON.parse(readFileSync(join(FIX, "publish_version-create.json"), "utf8")); f.tool_input.content = `<p>${text}</p>`; const at = join(d.state, "usage", "s.artifacts"), id = `${Date.now()}-${++pub}`; mkdirSync(at, { recursive: true }); writeAtomic(join(at, `${id}.req.json`), J(f)); await until(() => existsSync(join(at, `${id}.ans.json`)), 20_000); return JSON.parse(read(join(at, `${id}.ans.json`)) || "{}").text ?? ""; };
   const page = (owner = "ann") => !existsSync(join(GB, owner, "apad-private-notes.git")) ? "" : G(join(GB, owner, "apad-private-notes.git"), "show", "artifacts:artifacts/apad-shape-test-a--00000000/index.html").out, copyOf = (name: string) => G(join(GB, "ann", `${name}.git`), "rev-parse", "--verify", "--quiet", "refs/heads/main").out, head = (p: string) => G(p, "rev-parse", "HEAD").out;
   const desk = device("Desk"), novel = project(desk.root, "novel", null); put(notesOf(novel), { "next.md": "first\n" }); writeFileSync(desk.cfg, read(desk.cfg).replace(TOKEN, ""));
   await desk.start(env); const n0 = gh.seen.length, v0 = await safe(desk), said0 = await publish(desk, "one"), k0 = settings(desk), w0 = await say(desk, "yes", PARTS, "bea");
@@ -119,6 +119,9 @@ try {
   // ---- published pages were sent before there was a switch ----
   await say(pocket, "yes", ["pages"], "ann"); await publish(pocket, "three"); await until(() => page() === "<p>three</p>", 60_000); await pocket.stop(); writeFileSync(pocket.cfg, read(pocket.cfg).replace(/^- artifact_copies:.*\n/m, "")); await pocket.start(env); const v7 = await safe(pocket), went = await publish(pocket, "four");
   check("a computer that already sends its published pages and was never asked goes on, and is not asked", v7.parts.pages.on && !v7.ask.includes("pages") && /private GitHub repository ann\/apad-private-notes/.test(went) && page() === "<p>four</p>", [v7, went]);
+  { const at = join(pocket.state, "usage", "s.artifacts"), old = join(at, `${Date.now() - 16 * 60_000}-1.req.json`), hook = async () => { const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "cutoffhook.ts"), "s", "UserPromptSubmit"], { stdin: new Blob(["{}"]), stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, APAD_USAGE_DIR: join(pocket.state, "usage") } as any }), t = await new Response(p.stdout).text(); await p.exited; return t; };
+    writeAtomic(old, readFileSync(join(FIX, "publish_version-create.json"), "utf8")); await until(() => !existsSync(old)); const words = [await hook(), await hook()];
+    check("a published page that got no copy in 15 minutes: the session is told with its next prompt, once", /APAD made no copy of the artifact published at/.test(words[0]) && words[1] === "" && page() === "<p>four</p>", words); }
   await pocket.stop(); writeFileSync(pocket.cfg, `${read(pocket.cfg)}\n## Portal\n- bind: nowhere\n`); const m0 = gh.seen.length; await pocket.start(env, ["--safe"]); const mode = (await api(pocket, "/api/info")).j, r8 = await say(pocket, "yes", ["pages"]), t8 = await publish(pocket, "five");
   check("safe mode, where the answers cannot be read: nothing is asked, nothing is sent, and an answer is refused with the reason", mode.safe === true && mode.safety === null && r8.status === 409 && /safe mode/.test(r8.j.error) && /on this computer only: APAD runs in safe mode/.test(t8) && !/Keep my work safe/.test(t8) && page() === "<p>four</p>" && gh.seen.length === m0, [mode.safe, r8, t8, gh.seen.length - m0]);
 

@@ -8,7 +8,8 @@ import { changelogProblems, missingHeadings } from "./release-notes";
 import { pictureTextProblems } from "./pictures";
 import { readmeForUsers, textProblems } from "./text-rules";
 
-/** A document: text people and agents read, which no program of APAD runs or parses. prompts/ and the config example
+/** A document: text people and agents read, which no program of APAD runs. CHANGELOG.md is also shown by the program, as
+ *  data (server/news.ts): its form is judged below, and no test may depend on its wording. prompts/ and the config example
  *  are Markdown the program uses, so they are code; so is agent/guards.json, which the command check reads. */
 export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && path !== "agent/guards.json") || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 /** The documents docProblems judges. */

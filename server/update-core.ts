@@ -147,6 +147,8 @@ export function verify(dir = APAD_DIR): string | null {
 export function clearMark(f: string) { if (WIN) try { unlinkSync(`${f}:Zone.Identifier`); } catch {} }
 
 /** an update in mid-swap whose swapper has ended: only the next start puts the previous version back (recover) */
+/** What each start does first, for a restart from the portal: this server goes, and no swapper runs. */
+export const recover = (dir = APAD_DIR) => SW().recover(dir);
 export const INTERRUPTED = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
 export function status(dir = APAD_DIR) {
   const U = upd(dir), j = readJournal(dir), staged = readJson(join(U, "staged.json")) as Staged | null;
@@ -200,8 +202,8 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string):
 export function undo(argv: string[], pid: number, dir = APAD_DIR, id?: string): string | null {
   const why = refusal(dir); if (why) return why;
   const j = readJournal(dir);
-  if (!j || !status(dir).canUndo) return "There is no update to undo.";
-  if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was undone. Choose Undo last update again to see which version comes back." : OLD_PAGE;
+  if (!j || !status(dir).canUndo) return "There is no version to go back to.";
+  if (j.at !== id) return id ? "Another update went in since this page asked, so nothing was changed. Choose Go back again to see which version comes back." : OLD_PAGE;
   launch(dir, { ...base(argv, pid, dir), state: "undoing", kind: "undo", steps: j.steps, version: shown(j.fromVersion), fromVersion: shown(j.version) }, join(dir, "tools", "swap.ts"));
   return null;
 }
