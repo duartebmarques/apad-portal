@@ -1234,8 +1234,10 @@
     work = { p, board: null, at: 0, err: "", plans: false, more: new Set(), busy: false, again: false, drawn: "", top: 0, path: [], view: null };
     $("work-title").textContent = `Work in ${p.name}`; drawWork();
     if (!$("work").open) $("work").showModal();
-    $("work-back").focus(); workTrail(); askWork();
+    $("work-back").focus(); workTrail(); workShown(); askWork();
   }
+  /** tells the server which project this page shows: it looks for changes there for as long (D139 d); a new connection knows nothing */
+  function workShown() { if (events && events.readyState === WebSocket.OPEN) events.send(JSON.stringify({ type: "work", path: work ? work.p.path : "" })); }
   async function askWork() {
     const w = work; if (!w || (w.path.length && w.path.at(-1).how)) return; // that page asks nothing
     if (w.busy) { w.again = true; return; } // one question at a time; what changed meanwhile is asked for once more
@@ -1485,7 +1487,7 @@
   $("work-settings").onclick = () => { workShut(); openMenu("settings"); };
   document.addEventListener("keydown", (e) => { const d = e.target.closest && e.target.closest("dialog"); if (e.key === "Escape" && $("work").open && (!d || d === $("work"))) { e.preventDefault(); workUp(); } }); // `closedby` none: Escape is taken here, a phone's Back goes to the browser's entries (popstate)
   $("work").addEventListener("cancel", (e) => { if (workIn()) { e.preventDefault(); workBack(); } }); // a browser that does not know `closedby`
-  $("work").addEventListener("close", () => { workTrail(); if ($("work").open || !work) return; leaveTask(); work = null; $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
+  $("work").addEventListener("close", () => { workTrail(); if ($("work").open || !work) return; leaveTask(); work = null; workShown(); $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
   for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => { if (!document.hidden) askWork(); });
 
   // ---- launch options dialog ----
@@ -3856,7 +3858,7 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "work") { if (work && pkey(work.p.path) === pkey(m.path)) askWork(); } // D139
