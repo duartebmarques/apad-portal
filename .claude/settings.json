@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/apad\" __session || echo \"guards: OFF: the development folder's session hook failed; nothing checks the rules before a command. Run ./apad __session to see why.\"",
+            "command": "\"$CLAUDE_PROJECT_DIR/apad\" __session || echo \"guards: OFF: the development folder's session hook failed; nothing checks the rules before a command. Switch them on before other work: run ./apad __session to see why, and fix that.\"",
             "timeout": 30
           }
         ]
