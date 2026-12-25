@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.2.0 (2026-12-25)
 See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.
 
 ### Added
