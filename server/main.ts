@@ -1548,11 +1548,11 @@ async function api(req: Request, url: URL): Promise<Response> {
       const R = await import("./release");
       // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
       if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, ok: false, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
-      if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
+      if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as the download
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, ok: c.state !== "error", core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "", tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
@@ -1594,7 +1594,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = await updateCore.stage(resolvePath(b.source.trim(), APAD_DIR));
     return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
   }
-  if (p === "/api/update/release" && req.method === "POST") { // D68 Download and check: the latest release → its checksum → unpacked → stage() as above
+  if (p === "/api/update/release" && req.method === "POST") { // D68 Download ‹version›: the latest release → its checksum → unpacked → stage() as above
     if (existsSync(join(APAD_DIR, ".git"))) return json({ error: "This is a development folder: it is updated with git (Check for updates)." }, 409);
     if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400);
     return startJob("release", async () => {

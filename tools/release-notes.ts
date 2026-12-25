@@ -2,7 +2,7 @@
 // The notes are the newest section of the tracked CHANGELOG.md, written for users:
 //   ## APAD next                       (D136: not released yet; a released one: ## APAD <version> (<date>))
 //   <one summary sentence>
-//   ### Added / ### Changed / ### Fixed   (each optional, never empty)
+//   ### Added / ### Changed / ### Fixed   (each optional, never empty; a fix says its result, not the fault: "A failed copy can be made again at once")
 //   ### After updating                    (required; "Nothing to do." when so)
 // The checks (form and wording) give one plain sentence per problem, naming the file and the line.
 import { flags } from "./text-rules";

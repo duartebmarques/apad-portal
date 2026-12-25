@@ -7,7 +7,7 @@
 // start → rolled back, the previous version runs again; a program file held by another program → rolled back,
 // named, Retry works once it is free; an update cut off half-way → the next double-click puts it back; no old manifest
 // → nothing deleted. D68: the latest GitHub release (a local stand-in for GitHub, the token from the settings) is
-// found by Check for updates, downloaded, checked and staged by "Download and check", put in place by Restart to
+// found by Check for updates, downloaded, checked and staged by "Download ‹version›", put in place by Restart to
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
 // The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
@@ -200,7 +200,7 @@ async function swapCases() {
   check("undo: the previous version is back, byte for byte (removed file back, added file gone, its manifest too)", ok2 && diff(T0, tree(A), true).length === 0 && !(await page()).includes(MARK), diff(T0, tree(A)).join(", "));
   { const c = await api("/api/update/core"); check("undo: PERSONAL still byte-identical; no second undo offered", diff(P0, personalTree()).length === 0 && c.j.canUndo === false, `${diff(P0, personalTree()).join(", ")} | core ${c.status} canUndo ${c.j.canUndo} ${JSON.stringify(c.j.error ?? null)}`); }
 
-  // ---- D68: the latest GitHub release → Check for updates → Download and check → Restart to update → Undo ----
+  // ---- D68: the latest GitHub release → Check for updates → Download → Restart to update → Undo ----
   {
     const R = await import("../server/release"), { programFiles } = await import("../server/layout");
     const GMARK = "<!-- update-test: a GitHub release -->";
@@ -215,7 +215,7 @@ async function swapCases() {
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === `Version ${num} is available.` && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);
-    check("github: Download and check → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === `Version ${num} is ready. Restart to update.` && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
+    check("github: Download → hash checked, staged by the update core; nothing of the install changed yet", d1.status === 200 && d1.j.text === `Version ${num} is ready. Restart to update.` && (await api("/api/update/core")).j.staged?.source === `GitHub release ${tag}` && diff(T0, tree(A)).length === 0, `${d1.status} ${JSON.stringify(d1.j)}`);
     const okG = await restartVia("/api/update/apply", "done");
     check("github: Restart to update puts the release in place; the portal serves it", okG && await pageHas(GMARK) && version() === tag && (await api("/api/update/core")).j.version === num && (await api("/api/info")).j.update?.version === num && diff(P0, personalTree()).length === 0, JSON.stringify(journal())?.slice(0, 300));
     const a2 = await api("/api/update?auto=1"); said.push(a2.j);

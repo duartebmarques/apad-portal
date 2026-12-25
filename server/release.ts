@@ -330,7 +330,8 @@ export function movedTo(repo: string, dir = APAD_DIR): string {
   }
   return cur;
 }
-const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+/** The day this install's version was made; "" = not known. */
+export const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
 /** Two version numbers: by the numbers (D136). With a date version on one side, or
  *  one number on two commits (a withdrawn build): by commit time and publication.
  *  current: the release is this version; older: this APAD is newer than the release; else available. */
@@ -346,7 +347,7 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
 /** D90: said wherever a pre-release is offered. */
 export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
-export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
+export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; /** when it was published, as GitHub says it */ published?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
 const authOf = (o: Opts) => auth(o.token ?? "", o.gh === undefined ? (Bun.which("gh") ? [Bun.which("gh")!] : null) : o.gh);
 
@@ -359,7 +360,7 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
   const r = l.release, c = compare(i, r);
   const text = c === "current" ? `APAD is up to date (version ${i.version ?? r.version}).`
     : c === "older" ? `This APAD (version ${i.version}) is newer than the latest release (${r.version}).` : `Version ${r.version} is available.${r.pre ? PRE_NOTE : ""}`;
-  return { state: c, text, version: r.version, notes: r.notes, md: r.md, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
+  return { state: c, text, version: r.version, notes: r.notes, md: r.md, published: r.published, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
 }
 
 /** The portal opening (D118): a kept answer is reused only when it was taken after this server started (`since`) and
@@ -377,13 +378,13 @@ export function isPrerelease(dir = APAD_DIR): boolean {
 export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
   if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
-  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
+  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, published: c.published, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
   if (c.state === "error") { rmSync(f, { force: true }); return result; }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;
 }
 
-/** "Download and check": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
+/** "Download ‹version›": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
 export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
   const lim = o.limits ?? LIMITS;
   const c = await checkFull(dir, o);

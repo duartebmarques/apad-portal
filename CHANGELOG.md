@@ -11,7 +11,7 @@ What is new in APAD can be read at any time, and the Work page is easier to skim
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 
 ### Fixed
-- **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
+- **A task's path shows its last checks too**, also when they ran on a branch of their own, and a station no longer stays red once all is well. This holds for new runs.
 
 ### After updating
 Nothing to do.
