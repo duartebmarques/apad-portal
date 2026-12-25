@@ -224,6 +224,8 @@ try {
   await pH.viewport(390, 844, 2, true); await Bun.sleep(500);
   const pL = await layout(pH);
   await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
+  const cut = await pH.ev(`JSON.stringify([...document.querySelectorAll('#home-sessions .nm, #home-sessions .own')].filter((e)=>e.scrollWidth>e.clientWidth).map((e)=>e.textContent+' '+e.clientWidth+' of '+e.scrollWidth+' px'))`);
+  check("start page: a short project name with a short session name stands in full, on the desktop", cut === "[]", String(cut));
   check("layout (D72): Projects header on one line, no horizontal overflow on desktop and phone, every meter on screen; home panel lists sessions and projects",
     dL.oneLine && dL.h < 26 && dL.docW <= dL.vw && dL.uOver <= 0 && !dL.meterOut && pL.docW <= pL.vw && pL.uOver <= 0 && !pL.meterOut && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
   // D81: the sidebar's Tools (Playbook, APAD menu) stay on screen however long the lists above them and however

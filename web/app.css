@@ -370,7 +370,7 @@ li.sess .item small { white-space: normal; overflow-wrap: anywhere; }
 .home-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 721px) { /* one line: only the session's own name gives way, the state always stands */
   .home-name { display: flex; align-items: center; gap: 6px; } .home-name .hn-t { display: flex; align-items: center; min-width: 0; } .home-name .dot, .home-name small { flex: none; }
-  .home-name .nm, .home-name .own { overflow: hidden; text-overflow: ellipsis; } .home-name .nm { flex: none; max-width: 100%; } .home-name .nm:not(:last-child) { max-width: calc(100% - 4em); } .home-name .own { min-width: 0; margin-left: 6px; }
+  .home-name .nm, .home-name .own { overflow: hidden; text-overflow: ellipsis; } .home-name .nm { flex: 0 1 auto; min-width: 0; } .home-name .own { flex: 1 0 4em; max-width: max-content; margin-left: 6px; } /* the project whole first; the session's name keeps 4em, or its own width if that is less */
 }
 .home-btn, .home-chip { border: 1px solid var(--field); border-radius: 5px; padding: 6px 12px; min-height: 34px; }
 .home-btn:hover, .home-chip:hover { background: var(--hover); }

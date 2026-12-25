@@ -11,6 +11,7 @@ The Work page is easier to skim, and it no longer misses a check that ran after 
 
 ### Fixed
 - **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
+- **The start page cut a short project name** when its session had a short name too. Both stand in full.
 
 ### After updating
 Nothing to do.
