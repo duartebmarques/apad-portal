@@ -9,6 +9,7 @@
 // to the API (never to the storage host, in argv, answers or files); `gh auth token` as the fallback sign-in; the
 // release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
+import "./help";
 import { checker, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";

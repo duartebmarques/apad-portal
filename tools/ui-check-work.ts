@@ -7,6 +7,7 @@
 //  long:    40 tasks with long titles: nothing wider than a phone of 360 px
 //  live:    a session that changes shows without a reload, the focus stays; no request while nothing happens
 //  gone:    loading, and an APAD that stopped answering: since when the page is old
+import "./help";
 import { NO_AGENTS, testGit } from "./suite";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

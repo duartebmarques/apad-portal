@@ -13,6 +13,7 @@
 // --bun FILE: a Bun step is not run; FILE is put on the search path instead (offline). --pressure N: N busy
 // processes run beside the steps (a runner has few cores). --job: default the job whose runner is this system.
 // One line per step, then `ci-local: PASS|FAIL — …`; exit 1 on a failed step. The workspace is removed unless --keep.
+import "./help";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";

@@ -2,6 +2,7 @@
 // on saved log excerpts (server/fixtures/ci-ledger/); the repeat loop (tools/repeat-run.ts) on a stand-in selftest; the
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
+import "./help";
 import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRun, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

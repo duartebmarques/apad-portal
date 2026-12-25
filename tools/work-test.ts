@@ -1,6 +1,7 @@
 // bun tools/work-test.ts [-v] — D139 (b) to (d): what a project's work is (server/work.ts), both systems, headless, ~10 s:
 // the task files and the backlog taken apart, projects of every kind with real git, hostile and broken files, how often git
 // is started, and a real server with a session that works and asks. One line per check; selftest phase `work` reads them.
+import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

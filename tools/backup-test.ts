@@ -3,6 +3,7 @@
 // engine (what goes, what waits and why, each kind of key, never by force), then a real server (the offer, the one yes, a
 // session's turn that ended), and where the token went.
 // One line per check; selftest phase `backup` reads them.
+import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
