@@ -628,8 +628,9 @@
   async function useSignIn(account = "", what = "") { // `account`: the one the yes is for; `what`: the copies it is about, "" = the whole sign-in
     try {
       await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: what ? "copies" : "use", account, what }) });
-      const all = "all copies of published pages kept on this computer";
-      actionTopnote(!what ? "Done: APAD now uses your sign-in to GitHub." : `Done: ${!ofPages(what) ? "new private copies" : ofProjects(what) ? `new project copies and ${all}` : all} now go to ${esc(account)}.`, []); if ($("menu").open) loadSecrets();
+      // the pages are on their way only: said so, and where to see it
+      const to = esc(account), copies = !ofProjects(what) ? "" : `Done: ${ofPages(what) ? "new project copies" : "new private copies"} now go to ${to}.`, pages = ofPages(what) ? `APAD now sends all copies of published pages kept on this computer to ${to}. Those that are not there yet are marked in the APAD menu under Artifacts.` : "";
+      actionTopnote(!what ? "Done: APAD now uses your sign-in to GitHub." : [copies, pages].filter(Boolean).join(" "), []); if ($("menu").open) { loadSecrets(); artAgain(); }
     }
     catch (e) {
       if (e.message === "unauthorized") return;
@@ -1408,7 +1409,7 @@
   { const r = new ResizeObserver(placeNotes); for (const id of ["updnote", "topnote", "getstarted"]) r.observe($(id)); }
   let getStartedDismissed = "";
   function setInfo(i) {
-    const backed = info && info.projectBackup, said = () => JSON.stringify([info.copiesWait || null, info.githubSays || null]), waited = said(); info = i || {}; if ($("menu").open && waited !== said()) loadSecrets();
+    const backed = info && info.projectBackup, said = () => JSON.stringify([info.copiesWait || null, info.githubSays || null]), waited = said(), asks = () => { const n = info.githubNote, a = [n && ["ask", "switch"].includes(n.kind) ? n : null, info.copiesNote || null]; return a.some(Boolean) ? JSON.stringify(a) : ""; }, asked = asks(); info = i || {}; if (asks() && asks() !== asked) actionNote = null; /* a new question comes before what was said earlier */ if ($("menu").open && waited !== said()) loadSecrets();
     if (info.os) knownOs = info.os; else info.os = knownOs; // a pushed update may carry no system name: keep the one we know (D76)
     $("dev-chip").hidden = !info.devFolder; $("daily-box").hidden = !info.devFolder; // D60
     if (info.os === "windows") { // R11: Windows words for Windows users
@@ -2589,6 +2590,7 @@
     const p = document.createElement("p"); p.innerHTML = accountHtml(accountSays()); el.append(p);
     if (w) { const row = document.createElement("div"); row.className = "row"; row.append(accountBtn("fix primary", w)); el.append(row); }
   }
+  const artAgain = () => { if ($("menu").open && !$("artifacts-sec").hidden) loadArtifacts(); };
   let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
     const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
@@ -3611,6 +3613,7 @@
       else if (m.type === "usage") setUsage(m.usage);
       else if (m.type === "done") { if (info.doneSound !== false) doneSound.play(); }
       else if (m.type === "config") setInfo(m.info);
+      else if (m.type === "artifacts") artAgain(); // the copies that waited were sent
       else if (m.type === "restarting") { restartUnderWay(m); sock.close(); } // closing it is the answer: this page knows
       else if (m.type === "playbook") setPlaybook(m.playbook);
       else if (m.type === "notes") nSet(m.notes);

@@ -83,6 +83,8 @@ export class CopyAccount {
   /** The same for the page's note, until it was answered. */
   note(): CopyWait | null { const w = this.waits(); return w && !this.seen.includes(w.now.toLowerCase()) ? w : null; }
   answered() { const w = this.waits(); if (w) this.keep(this.at, [w.now.toLowerCase()]); }
+  /** The account a part's yes was given for, where one is kept. */
+  of(p: Part): string | undefined { return this.at[p]; }
   /** Do all copies go to this account? */
   only(login: string) { const l = PARTS.map((p) => this.at[p]).filter(Boolean); return l.length > 0 && l.every((x) => same(x, login)); }
   /** The user said yes to this very account, by name, for these parts. */

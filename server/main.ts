@@ -228,7 +228,7 @@ const cliSign = () => (inTestRun() && !ghCli.gh ? null : ghCli.gh ? cliAuth(ghCl
 const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), copiesOf: (login) => copyAccount.only(login), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); if (!SAFE) void copyAccount.look(); } });
 /** The account the private copies and the published pages go to: what GitHub names for a sign-in is compared with it before each step. */
 const copyAccount = new CopyAccount({ state: STATE, sign: () => ghSign(), unused: () => !!account.waits(), on: () => !!(SAFE ? fileCfg : cfg).projectBackup, copies: () => copyOwners(projects.names().map((p) => p.path)), pages: () => artifacts.sentTo(), kept: () => artifacts.unsent(),
-  told: () => broadcast({ type: "config", info: configInfo() }), free: () => { backupSoon(); void artifacts.retry(); } });
+  told: () => broadcast({ type: "config", info: configInfo() }), free: () => { backupSoon(); void artifacts.retry().then(() => broadcast({ type: "artifacts" })); } });
 guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
 const unusedSignIn = () => account.says() ?? "";
 /** The saved GitHub token as it is to be used; "" = the plain sign-in counts. */
@@ -417,7 +417,8 @@ setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) br
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
-const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), may: (a) => copyAccount.may("pages", a),
+const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), may: (a) => copyAccount.may("pages", a), goes: () => copyAccount.of("pages"),
+  unused: async () => { await account.ready(); const w = account.waits(), why = account.says(); return w && why ? { why, choice: !!w.now } : null; },
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
 const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
@@ -1415,8 +1416,9 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
     const b = await body(req);
-    if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
-    if (b?.do === "copies-seen") { copyAccount.answered(); return json({ ok: true }); }
+    const tell = () => broadcast({ type: "config", info: configInfo() }); // the other open pages too
+    if (b?.do === "seen") { account.answered(); tell(); return json({ ok: true }); }
+    if (b?.do === "copies-seen") { copyAccount.answered(); tell(); return json({ ok: true }); }
     if (b?.do === "copies") { // the yes that these copies (`what`) go to the account in use from now on
       await account.ready(); const w = await copyAccount.use(typeof b.account === "string" ? b.account : "", typeof b.what === "string" ? b.what : "");
       return w.none ? json({ error: "Sign in to GitHub first.", none: true }, 409) : w.error ? json({ error: w.error }, 502) : w.ask ? json({ error: w.ask, confirm: w.ask, account: w.now, what: w.what }, 409) : json({ ok: true });
