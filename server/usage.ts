@@ -2,10 +2,10 @@
 // injected with `claude --settings`. The wrapper saves Claude Code's status JSON to
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
-import { readTurn, turnFile, type Turn } from "./turnmark";
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeTurn, closeTurns, readTurn, turnFile, type Turn } from "./turnmark";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { APAD_DIR, type Config } from "./config";
 import { writeAtomic } from "./os";
 import { checkWrite } from "./layout";
@@ -117,6 +117,17 @@ export interface ModelWindow extends Window { name: string }
  *  models: the per-model weekly windows, only `/usage` reports them; kept (with their own time) when a status line
  *  brings newer 5h/week numbers. */
 export interface AccountUsage { at: number; fiveHour: Window | null; sevenDay: Window | null; from: string; models?: ModelWindow[]; modelsAt?: number }
+
+/** D131: when the limit that ended a turn at `at` resets, null = not known. `plan` = the limit Claude Code named (turnmark.ts): that window counts
+ *  whatever its number says (it may be older than the refusal), as long as it had begun by then: later numbers are of the window after it. Beside
+ *  it, and alone where no limit was named, the windows at 100 %; one of a model for a session with that model only. The latest reset counts. */
+export function limitReset(a: AccountUsage | null, model: string | null, now: number, plan?: string, at = now): number | null {
+  const H = 3600e3, [named, span] = plan === "session" ? [a?.fiveHour, 5 * H] : plan === "weekly" ? [a?.sevenDay, 168 * H] : [plan ? a?.models?.find((w) => w.name.toLowerCase().includes(plan)) : null, 168 * H];
+  const its = named?.resetsAt && named.resetsAt > now && named.resetsAt - span <= at ? named.resetsAt : 0;
+  const own = (a?.models ?? []).filter((w) => model?.toLowerCase().includes(w.name.toLowerCase()));
+  const ahead = [a?.fiveHour, a?.sevenDay, ...own].map((w) => (w && w.pct >= 100 && w.resetsAt && w.resetsAt > now ? w.resetsAt : 0));
+  return Math.max(its, ...ahead) || null;
+}
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -238,8 +249,14 @@ export class UsageStore {
     return at;
   }
 
-  /** D131: what the session's hooks said last. */
+  /** D131: what the session's hooks said last, its words as they came. */
   turn(id: string): Turn | null { return readTurn(turnFile(this.dir, id)); }
+  /** The session ended; or every one did, at a server's start: what it asked is kept no longer. */
+  closeTurn(id: string) { closeTurn(turnFile(this.dir, id)); }
+  closeTurns() {
+    closeTurns(this.dir); const state = dirname(this.dir); // also in the state of another computer that used this folder (main.ts installCheck): it may never start here again
+    try { for (const n of readdirSync(state)) if (n.startsWith("foreign-")) closeTurns(join(state, n, "usage")); } catch {}
+  }
 
   snapshot() {
     return { billing: this.billingOf(), now: Date.now(), account: this.account, native: this.native,

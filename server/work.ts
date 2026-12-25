@@ -81,9 +81,9 @@ const HIDDEN = "(hidden: it looks like a password or key)";
 type Mask = (t: string) => string;
 const COLOUR = /\x1b\[[0-9;]{0,20}m/g; // as maskShown takes them out: after plainText their rest would stand inside a key
 /** The saved secrets, each also as plainText leaves it. */
-const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
+export const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
 /** One whole text of the project on one line, with what looks like a key hidden. */
-const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
+export const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
 /** A hidden text at the length the page takes. */
 const HEAD = 90, cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
 /** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
