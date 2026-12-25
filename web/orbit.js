@@ -7,13 +7,21 @@
 "use strict";
 window.apadOrbit = (() => {
   const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
-  // a station: its name, its role, where a task there is, what it stopped during
+  // a station: its name, its role, where a task there is, what it stopped during or waits for, a question's name as a plain word
   const STATION = {
     idea: ["Idea"], outcome: ["What you get", "Product", "Deciding what you get", "the plan of what you get"], design: ["Design", "Architect", "Being designed", "the design"],
-    mockup: ["Mockup", "Designer", "Getting a mockup", "the mockup"], backend: ["Inner works", "Backend", "Being built", "the building"], frontend: ["Screens", "Frontend", "Being built", "the building"],
-    docs: ["Write it down", "Docs", "Being written down", "the writing down"], checks: ["Checks OK?", "Scripts", "In the automatic checks", "the automatic checks"], review: ["Review OK?", "Reviewer", "In review", "the review"],
-    use: ["Works in use?", "QA", "Being tried out", "the trying out"], looks: ["Looks right?", "UX", "Its screens are being looked at", "the look at its screens"], words: ["Reads well?", "Product", "Its texts are being read", "the reading of its texts"],
-    systems: ["Runs on both?", "Scripts", "Being tried on Linux and Windows", "the checks on Linux and Windows"], release: ["Ship it", "Release", "Being shipped", "the shipping"], done: ["Done"], hub: ["Coordinator"], you: ["You"],
+    mockup: ["Mockup", "Designer", "Getting a mockup", "the mockup"], backend: ["Behind the screens", "Backend", "Being built", "the building"], frontend: ["Screens", "Frontend", "Being built", "the building"],
+    docs: ["Write it down", "Docs", "Being written down", "the writing down"], checks: ["Checks OK?", "Scripts", "In the automatic checks", "the automatic checks", "Checks"], review: ["Review OK?", "Reviewer", "In review", "the review", "Review"],
+    use: ["Works in use?", "QA", "Being tried out", "the trial", "Trial"], looks: ["Looks right?", "UX", "Its screens are being looked at", "the look at its screens", "Looks"], words: ["Reads well?", "Product", "Its texts are being read", "the reading of its texts", "Texts"],
+    systems: ["Runs everywhere?", "Scripts", "Being checked on every system", "the checks on every system", "Every system"], release: ["Ship it", "Release", "Being shipped", "the shipping"], done: ["Done"], hub: ["Coordinator"], you: ["You"],
+  };
+  // what who works there does, in one plain line
+  const DOES = {
+    outcome: "Product says what people should get, before anything is built.", design: "The architect decides how it will work and splits it into steps.", mockup: "The designer makes a picture of it that you can try.",
+    backend: "Backend builds what works behind the screens: what is kept, counted and sent.", frontend: "Frontend builds what you see and press.", docs: "Docs writes down what was decided and what is new.",
+    checks: "Scripts are programs: they check every part by themselves.", review: "The reviewer reads what changed and looks for mistakes.", use: "QA uses it as a person would, and tries to break it.",
+    looks: "UX looks at pictures of each screen, on a computer and on a phone.", words: "Product reads the texts as a newcomer would.", systems: "Scripts run it on every system it is made for.", release: "Release packs the new version and publishes it.",
+    hub: "The coordinator decides who does what, and sends each problem to whoever can fix it.", you: "Only what is yours to decide comes to you.",
   };
   // the smaller steps inside a station, each with who does it; one without a role is the task's own smaller tasks
   const INSIDE = {
@@ -22,7 +30,7 @@ window.apadOrbit = (() => {
     frontend: [["A test that fails first", "Frontend"], ["The change", "Frontend"], ["Smaller tasks, if it is big"], ["Pictures of each screen", "Frontend"]], docs: [["The decision", "Docs"], ["The release note", "Docs"]],
     checks: [["Checks without a screen", "Scripts"], ["Checks in a browser", "Scripts"], ["Pictures of every screen", "Scripts"]], review: [["Read what changed", "Reviewer"], ["Note what is wrong", "Reviewer"]],
     use: [["Take a copy", "QA"], ["Use it like a person", "QA"], ["Try to break it", "QA"]], looks: [["Pictures, computer and phone", "UX"], ["Note what is in the way", "UX"]], words: [["Read as a newcomer", "Product"], ["Name what is unclear", "Product"]],
-    systems: [["Make it one change", "Coordinator"], ["Run on Linux and Windows", "Scripts"], ["Add it", "Coordinator"]], release: [["Short check on Windows", "Scripts"], ["Pack and publish", "Release"], ["Check the download", "Release"]],
+    systems: [["Make it one change", "Coordinator"], ["Run on every system", "Scripts"], ["Add it", "Coordinator"]], release: [["A last short check", "Scripts"], ["Pack and publish", "Release"], ["Check the download", "Release"]],
     hub: [["Is it real?", "Coordinator"], ["Who can fix it?", "Coordinator"], ["Send it there", "Coordinator"]], you: [["Only what is yours to decide", "You"]],
   };
   const HUE = { Product: "#ffb38a", Architect: "#8fb8ff", Designer: "#ff9fce", Backend: "#ffc46b", Frontend: "#f7e36a", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#7fe0d0", UX: "#ff8fb1", Release: "#9ee37d" };
@@ -32,6 +40,7 @@ window.apadOrbit = (() => {
   const VISITED = Object.keys(STATION).filter((k) => !["idea", "done", "hub", "you"].includes(k));
 
   // ---- words ----
+  const nameOf = (k) => STATION[k][4] || STATION[k][0];
   const known = (m) => typeof m === "number" && isFinite(m) && m >= 0;
   /** minutes in words; short enough for a station */
   function spent(m) {
@@ -58,7 +67,7 @@ window.apadOrbit = (() => {
       if (k === "build") { n.backend = { ...u, x: u.x - (tall ? 0 : 6), y: u.y - (tall ? 32 : 44), w, h }; n.frontend = { ...u, x: u.x - (tall ? 0 : 22), y: u.y + (tall ? 46 : 50), w, h }; }
       else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 2 : 8) : w, h: end ? 18 : h };
     });
-    if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; } // clear of their neighbours
+    if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; n.backend.w = n.frontend.w = 62; n.backend.x += 4; n.frontend.x += 4; } // clear of their neighbours
     n.hub = { x: cx, y: cy + (tall ? 30 : 22), w: tall ? 52 : 72, h: tall ? 52 : 72, round: true }; n.you = { x: tall ? 140 : cx - 182, y: tall ? cy - 158 : cy - 34, w: 27, h: 27, round: true };
     /** a curve as its points 2 units apart, so that a frame of the flight only looks them up */
     const way = (q, a, b, c, d) => {
@@ -75,6 +84,7 @@ window.apadOrbit = (() => {
     const BOW = tall ? [0.5, 0.2, -0.16, 0.12, -0.12, 0.3] : [0.45, 0.44, 0.3, 0.5, 0.34, 0.34]; SHORT.forEach((q, i) => bow(q, BOW[i]));
     for (const k of ASK) bow(`${k}>hub`, tall ? -0.12 : -0.16);
     for (const [q, t, d] of [["hub>backend", -0.2, -0.3], ["hub>frontend", 0.16, 0.2], ["hub>docs", 0.24, 0.3], ["mockup>you", 0.1, -0.22], ["you>hub", 0.22, -0.3], ["hub>you", 0.22, -0.3]]) bow(q, tall ? t : d);
+    if (tall) for (const [k, b, c, dy] of [["backend", [184, 330], [180, 118], 18], ["frontend", [238, 400], [224, 196], 10], ["docs", [264, 440], [240, 312], 12]]) { const h = n.hub, s = n[k]; way(`hub>${k}`, [h.x, h.y], b, c, [s.x - s.w, s.y + dy]); } // free of the stations below: they end at the left edge
     const drawn = Object.keys(ways); // the others are there only for a task that went that way
     for (const k of VISITED) for (const q of [`${k}>hub`, `hub>${k}`]) if (!ways[q]) bow(q, tall ? 0.14 : 0.2);
 
@@ -87,7 +97,7 @@ window.apadOrbit = (() => {
     if (!tall) { label("no new screen", "hint", 84, along("design>frontend")); label("no screen changed", "hint", 108, along("use>systems")); label("only what is yours to decide", "hint", 172, [[n.you.x - 8, n.you.y + 47], [n.you.x - 40, n.you.y + 47]]); }
     const size = tall ? 1.3 : 1.6, spots = {}, parked = [];
     for (const k in n) {
-      if (k === "idea" || k === "hub" || k === "you") continue;
+      if (k === "idea" || k === "hub") continue;
       const s = n[k], up = k === "done", [l, r, t, b] = up ? [10.5, 10.5, 15, 11] : [23, 15, 10.5, 10.5], c = [];
       for (const dx of [0, s.w * 0.4, -s.w * 0.4]) c.push([s.x + dx + (l - r) / 2 * size, s.y - s.h - b * size - 3], [s.x + dx + (l - r) / 2 * size, s.y + s.h + t * size + 3]);
       for (const dy of [0, s.h * 0.6, -s.h * 0.6]) c.push([s.x - s.w - r * size - 3, s.y + dy], [s.x + s.w + l * size + 3, s.y + dy]);
@@ -106,7 +116,7 @@ window.apadOrbit = (() => {
     if (a === b || !(b in from)) return null;
     const out = []; for (let k = b; k !== a; k = from[k]) out.unshift(`${from[k]}>${k}`); return out;
   }
-  /** One leg for each visit: the ways flown to it, from what ended before it began. What ran beside it is not before it
+  /** One leg for each visit, and one without a visit to “You” or to “Done”, where the task went from there: the ways flown to it, from what ended before it began. What ran beside it is not before it
    *  (`beside`); a problem found goes over the coordinator to who fixes it (`fixes`: the visits that found one). */
   function legs(task) {
     const v = (Array.isArray(task.visits) ? task.visits : []).filter((x) => x && VISITED.includes(x.station)), out = [];
@@ -120,7 +130,8 @@ window.apadOrbit = (() => {
       if (leg.red) leg.ways = [...new Set(leg.fixes.map((i) => `${v[i].station}>hub`)), `hub>${to}`];
       else if (!before.some((i) => v[i].station === to)) { const on = [...new Set(before.flatMap((i) => forward(v[i].station, to) || []))]; leg.ways = on.length ? on : [`${v[last].station}>hub`, `hub>${to}`]; }
     });
-    const n = task.now; if (out.length && n && n.state === "done" && task.state !== "off") { const a = v[v.length - 1].station; out.push({ visit: null, to: "done", ways: forward(a, "done"), red: false, fixes: [], beside: [] }); }
+    const n = task.now, a = out.length && v[v.length - 1].station, on = (to, ways) => out.push({ visit: null, to, ways, red: false, fixes: [], beside: [] });
+    if (a && task.state === "waiting") on("you", a === "mockup" ? ["mockup>you"] : [`${a}>hub`, "hub>you"]); else if (a && n && n.state === "done" && task.state !== "off") on("done", forward(a, "done"));
     return out;
   }
 
@@ -156,8 +167,8 @@ window.apadOrbit = (() => {
   /** One drawing in `svg`. o: pick(station) = one was chosen, tick() = time went on, now() = the server's clock */
   function chart(svg, o) {
     const calm = matchMedia("(prefers-reduced-motion: reduce)"), off = new AbortController(), now = o.now || Date.now;
-    let task = null, came = 0, list = [], tall = null, L = null, at = 0, pos = 0, frame = 0, timer = 0, picked = "", put = null;
-    const live = () => !!task && !!task.now && task.now.state === "running" && !/\bno sign\b/i.test(String(task.text));
+    let task = null, came = 0, passed = new Set(), list = [], tall = null, L = null, at = 0, pos = 0, frame = 0, timer = 0, picked = "", put = null;
+    const live = () => !!task && !!task.now && task.now.state === "running" && !task.now.quiet;
     /** the minutes of a visit; one that runs goes on counting */
     function minutes(v) {
       if (!v) return null; if (v.result !== "running" || !live()) return known(v.minutes) ? v.minutes : null;
@@ -170,20 +181,20 @@ window.apadOrbit = (() => {
       L = form(tall); svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${L.W} ${L.H}`); svg.classList.toggle("tall", tall);
       const id = `${svg.id || "orbit"}-arrow`, wires = S("g"), smoke = S("g", { class: "smoke" }), arrows = S("g"), labels = S("g"), nodes = S("g"), rockets = S("g");
       svg.append(S("defs", {}, S("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" }, S("path", { class: "tip", d: "M0 0L10 5L0 10Z" }))), wires, smoke, arrows, labels, nodes, rockets);
-      put = { wires, smoke, arrows, rockets, id, ways: {}, nodes: {}, fleet: [] };
+      put = { wires, smoke, arrows, rockets, id, ways: {}, nodes: {}, fleet: [], wired: new Set() };
       for (const q of L.drawn) wire(q);
       for (const l of L.labels) labels.append(S("text", { class: `way ${l.kind}`, x: one(l.x), y: one(l.y) }, l.text));
       for (const k of ["idea", ...VISITED, "done", "hub", "you"]) {
-        const rows = [S("text", {}), S("text", { class: "who" }), S("text", { class: "sub" })], g = S("g", { class: "node", "data-n": k, tabindex: 0, role: "button" }, ...shape(k, L.n[k]), ...rows); nodes.append(g); put.nodes[k] = { g, rows };
+        const rows = [S("text", {}), S("text", { class: "who" }), S("text", { class: "sub" }), S("text", { class: "note" })], g = S("g", { class: "node", "data-n": k, tabindex: 0, role: "button" }, ...shape(k, L.n[k]), ...rows); nodes.append(g); put.nodes[k] = { g, rows };
       }
     }
-    function wire(q) {
-      const w = L.ways[q], u = w.pts[w.cut], v = w.pts[Math.max(0, w.cut - 3)], bad = q.endsWith(">hub") && q !== "you>hub";
-      put.wires.append(S("path", { class: `wire${FAINT.has(q) ? " faint" : ""}${bad ? " bad" : ""}`, d: w.d })); put.arrows.append(S("path", { class: "wire", d: `M${one(v[0])} ${one(v[1])}L${one(u[0])} ${one(u[1])}`, "marker-end": `url(#${put.id})` }));
+    function wire(q, faint) {
+      if (put.wired.has(q)) return; put.wired.add(q); const w = L.ways[q], u = w.pts[w.cut], v = w.pts[Math.max(0, w.cut - 3)], bad = !faint && q.endsWith(">hub") && q !== "you>hub";
+      put.wires.append(S("path", { class: `wire${faint || FAINT.has(q) ? " faint" : ""}${bad ? " bad" : ""}`, d: w.d, "data-wire": q })); put.arrows.append(S("path", { class: "wire", d: `M${one(v[0])} ${one(v[1])}L${one(u[0])} ${one(u[1])}`, "marker-end": `url(#${put.id})` }));
     }
     /** the smoke of one way: what lies there and what the rocket adds now */
     function trail(q) {
-      if (put.ways[q]) return put.ways[q]; if (!L.drawn.includes(q)) wire(q);
+      if (put.ways[q]) return put.ways[q]; wire(q);
       const set = () => ({ puffs: [0.5, 0.92, 0.72].map((a) => S("path", { "fill-opacity": a })), line: S("path", { class: "unknown" }), full: false }), lies = set(), adds = set(), g = S("g", { "data-way": q }, ...lies.puffs, lies.line, ...adds.puffs, adds.line); put.smoke.append(g);
       return put.ways[q] = { g, lies, adds, sum: 0, timed: false, flown: false, red: false, step: 0 };
     }
@@ -198,19 +209,20 @@ window.apadOrbit = (() => {
     function station(k, cls) {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
       const times = here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
-      const texts = [STATION[k][0], role || "", time], shown = texts.filter(Boolean).length; let i = 0;
-      rows.forEach((e, r) => { if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) return; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + 5 + (i++ - (shown - 1) / 2) * 18)); }); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
-      const state = cls || (k === "done" || !last ? "" : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
+      const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
+      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
+      for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + 4.5 + (i++ - (shown - 1) / 2) * high)); } rows[0].classList.toggle("tight", tall && texts[0].length > 15); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
-      const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : "time not recorded", { pass: "done", fail: "found a problem", running: "now", stopped: "stopped" }[last.result] || "result not recorded"] : [];
-      g.setAttribute("aria-label", [STATION[k][0].replace("?", ""), role, ...said, cls === "wait" ? "waiting" : ""].filter(Boolean).join(", "));
+      const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
+      g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", next: "next", past: "passed by" }[state] || ""].filter(Boolean).join(", "));
     }
     /** how a station stands once the rocket has arrived */
     function standing(k) {
       const n = task && task.now; if (!n || at < list.length || frame) return "";
       if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" ? "cur" : ""; // `now` waits between two steps too
       if (n.state === "running" && (k === n.station || list.some((l) => l.to === k && l.visit && l.visit.result === "running"))) return "cur";
-      return k === n.station ? { waiting: "wait", stopped: "halt" }[n.state] || "" : "";
+      if (n.state === "waiting") { if (task.state !== "waiting") return k === n.next ? "next" : ""; const l = list.findLast((x) => x.to === k && x.visit); return k === n.station && l && l.visit.result === "running" ? "wait" : ""; } // a step whose session asks waits too
+      return k === n.station && n.state === "stopped" ? "halt" : "";
     }
     const stations = () => { for (const k in put.nodes) station(k, standing(k)); };
 
@@ -227,20 +239,23 @@ window.apadOrbit = (() => {
     }
 
     // ---- the flight: `at` legs lie there, `pos` is where the rocket is ----
-    function commit(l) { const m = minutes(l.visit); if (l.visit) for (const q of l.ways) { const t = trail(q); t.flown = true; t.red ||= l.red; if (m !== null) { t.sum += m; t.timed = true; } } at++; if (l.visit) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); lie(q); } }
+    const blows = (l) => !!l.visit || l.to === "done", lasts = (l) => (l.visit ? minutes(l.visit) : 0); // the last stretch is no step: the smallest smoke; to “You” it only glides
+    function commit(l) {
+      for (const q of l.ways) for (const k of q.split(">")) if (k !== l.to && VISITED.includes(k) && !list.some((x) => x.visit && x.to === k)) passed.add(k);
+      const m = lasts(l), on = blows(l); for (const q of l.ways) if (on) { const t = trail(q), first = !t.flown; t.flown = true; t.red ||= l.red; if (m !== null && (l.visit || first)) { t.sum += m; t.timed = true; } } else wire(q, true); at++; if (on) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); lie(q); } }
     function draw() {
       const upto = Math.min(list.length, Math.floor(pos)); while (at < upto) { const l = list[at]; commit(l); station(l.to, ""); }
       if (at >= list.length) return;
-      const l = list[at], m = minutes(l.visit), all = l.ways.reduce((a, q) => a + L.ways[q].len, 0); const s = l.ways.length && L.ways[l.ways[0]].pts[0]; let need = all * (pos - at), r = s ? { x: s[0], y: s[1], deg: 0 } : { ...L.spots[l.to] }; // no way: the same step once more
+      const l = list[at], m = lasts(l), all = l.ways.reduce((a, q) => a + L.ways[q].len, 0); const s = l.ways.length && L.ways[l.ways[0]].pts[0]; let need = all * (pos - at), r = s ? { x: s[0], y: s[1], deg: 0 } : { ...L.spots[l.to] }; // no way: the same step once more
       for (const q of l.ways) {
         const w = L.ways[q], t = trail(q), d = Math.min(need, w.len); if (need <= 0) break; need -= w.len;
         const c = Math.min(w.pts.length - 1, Math.round(d / 2)), u = w.pts[c], v = w.pts[Math.max(0, c - 2)], x = w.pts[Math.min(w.pts.length - 1, c + 2)]; r = { x: u[0], y: u[1], deg: Math.atan2(x[1] - v[1], x[0] - v[0]) * 180 / Math.PI };
-        if (t.adds.full || !l.visit) continue; const sum = m === null ? (t.timed ? t.sum : null) : t.sum + m; blow(q, t.adds, d, sum, l.red || t.red, sum === null ? 0 : radius(sum), d < w.len); t.adds.on = true; t.adds.full = d >= w.len;
+        if (t.adds.full || !blows(l)) continue; const sum = m === null || (!l.visit && t.flown) ? (t.timed ? t.sum : null) : t.sum + m; blow(q, t.adds, d, sum, l.red || t.red, sum === null ? 0 : radius(sum), d < w.len); t.adds.on = true; t.adds.full = d >= w.len;
       }
-      fleet([{ ...r, on: !!l.visit }, ...l.beside.filter((i) => list[i].to !== l.to).map((i) => ({ ...L.spots[list[i].to], on: true, still: true }))]);
+      fleet([{ ...r, on: blows(l) }, ...l.beside.filter((i) => list[i].to !== l.to).map((i) => ({ ...L.spots[list[i].to], on: true, still: true }))]);
     }
     /** drawn anew up to `pos`, for new data or the other shape */
-    function redraw() { at = 0; for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; const to = Math.min(list.length, Math.floor(pos)); while (at < to) commit(list[at]); stations(); if (frame) draw(); else rest(); }
+    function redraw() { at = 0; passed = new Set(); for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; const to = Math.min(list.length, Math.floor(pos)); while (at < to) commit(list[at]); stations(); if (frame) draw(); else rest(); }
     function land() { cancelAnimationFrame(frame); frame = 0; svg.classList.remove("flying"); pos = list.length; if (at < list.length) while (at < list.length) commit(list[at]); stations(); rest(); }
     function fly(from = 0) {
       cancelAnimationFrame(frame); frame = 0; if (calm.matches || !list.length || from >= list.length) { pos = list.length; redraw(); return; }
@@ -264,13 +279,13 @@ window.apadOrbit = (() => {
     return {
       /** Shows a task, null = the pipeline alone; `flying`: from its start, else only what came since the last answer. */
       show(t, flying) {
-        const had = task && !flying ? list.length : 0, again = had && !frame; task = t; came = now(); list = t ? legs(t) : []; fit(svg.parentNode.clientWidth || innerWidth);
+        const was = task && !flying ? list : []; task = t; came = now(); list = t ? legs(t) : []; let had = 0; /* what it flew already */ while (had < was.length && had < list.length && was[had].to === list[had].to && (was[had].visit || {}).at === (list[had].visit || {}).at) had++; const again = had && !frame; fit(svg.parentNode.clientWidth || innerWidth);
         if (!had || (again && list.length > had)) fly(had); else if (frame) { pos = Math.min(pos, list.length); redraw(); } else { pos = list.length; redraw(); }
         if (seen) seen.observe(svg.parentNode);
       },
-      choose, fly: () => fly(), stop: () => { if (frame) land(); }, minutes, legs: () => list, unknown: () => list.some((l) => l.visit && minutes(l.visit) === null && l.ways.length > 0),
+      choose, fly: () => fly(), stop: () => { if (frame) land(); }, minutes, legs: () => list, passed: (k) => passed.has(k), unknown: () => list.some((l) => l.visit && minutes(l.visit) === null && l.ways.length > 0),
       end() { cancelAnimationFrame(frame); clearInterval(timer); seen.disconnect(); off.abort(); },
     };
   }
-  return { chart, legs, size, spent, roleOf, STATION, INSIDE, HUE };
+  return { chart, legs, size, spent, roleOf, nameOf, STATION, DOES, INSIDE, HUE };
 })();

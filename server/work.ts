@@ -14,7 +14,7 @@ import { commonDir, findGitDir, mainBranch } from "./projects";
 import { holdsKey, maskShown, redact } from "./redact";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
-import { ASKS, breath, current, FIXES, look, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Live, type Rec, type Station, type Visit } from "./workrecord";
+import { ASKS, breath, current, FIXES, look, nextOf, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Live, type Rec, type Station, type Visit } from "./workrecord";
 
 export interface Card {
   kind: "task" | "session" | "idea" | "commit";
@@ -55,7 +55,9 @@ export interface Path {
   part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string }[];
   visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
-  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done"; since: number | null } | null;
+  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done"; since: number | null; /** it runs, without a sign for 15 minutes */ quiet?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
+  /** the stations its last change needs; null = not recorded */
+  due: Station[] | null;
   tries: number; notes: Board["notes"];
 }
 /** Who works in a project: its open sessions, the Claude Code sessions that live on this computer, and whether these are all. */
@@ -223,11 +225,12 @@ export class Work {
     // the session of the step it is at; while that one asks, the step waits too
     const s = v?.r.sid ? who.open.find((o) => o.id !== null && o.sid === v.r.sid) ?? null : null, asks = v?.result === "running" && s?.turn?.s === "ask" ? s.turn : null, last = Math.max(0, ...all.map((x) => x.ended ?? 0)) || null;
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null) => ({ station: v?.r.station ?? null, state, since });
-    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? at("running", v.at) : where.state === "off" || v.result === "stopped" || v.result === null ? at("stopped", v.ended) : at("waiting", v.ended);
+    const due = it.rec?.due ?? null, next = nextOf(all, due);
+    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const }) } : where.state === "off" || v.result === "stopped" || v.result === null ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, state: p.state, text: p.text }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => ({ ...brief(x), state: x.where.state, text: x.where.text }))];
-    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: s?.id ?? null, part: step ? brief(it) : up ? brief(up) : null, parts, visits, now, tries: back.tries, notes };
+    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: s?.id ?? null, part: step ? brief(it) : up ? brief(up) : null, parts, visits, now, due, tries: back.tries, notes };
   }
 
   // ---- what changed, for the pages that are open ----
@@ -330,7 +333,7 @@ const said = new WeakMap<object, { hide: Mask; text: string }>();
 /** The one text of a run or a record, hidden; looked through once. */
 function shown(of: object, raw: string, hide: Mask): string { let s = said.get(of); if (s?.hide !== hide) said.set(of, s = { hide, text: raw && hide(raw) }); return s!.text; }
 const whyOf = (v: Visit, hide: Mask) => cut(shown(v.r, v.r.why, hide)); // why a step ended as it did
-const sayAt = (visits: Visit[], hide: Mask): string => { const v = current(visits)!; return sentenceOf(v, returns(visits).fixing.has(v), v.result === "fail" ? whyOf(v, hide) : ""); };
+const sayAt = (visits: Visit[], hide: Mask): string => { const v = current(visits)!; const found = returns(visits).fixing.get(v) ?? []; return sentenceOf(v, found, v.result === "fail" ? whyOf(v, hide) : found.length === 1 ? whyOf(found[0], hide) : ""); };
 
 /** Where a task is: what it needs from the user, a step that runs, its own State, then the last step of the record. */
 function whereIs(it: Item, hide: Mask, now: number): Where {
