@@ -2,28 +2,33 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-One yes keeps your work safe, and on a phone the button for fresh usage numbers is back at the right.
+See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.
 
 ### Added
-- **"Keep my work safe?"** The start page asks once. Your yes switches on what you have not answered yet: private copies of projects that are only on this computer, private notes, private copies of the pages Claude publishes, and safety checks for all your projects. It says what goes to GitHub and into which account. Without a GitHub sign-in your yes is kept until you sign in.
-- **APAD menu → Keep my work safe** has a switch for each part. After *No thanks* nothing asks again; a later yes does the same as the first, and what was made meanwhile is included.
+- **Work** shows what is planned, in progress and done in a project, with what waits for you on top and a button to answer it. Open it with *Work* beside the project in the list on the left, or in the project's dialog.
+- **Follow a task on its way.** Where Claude's steps were recorded, choose a task and a small rocket flies from step to step: bigger clouds mean a step took longer, red ones that a problem was sent back to be fixed. Steps from before this update were not recorded, so earlier tasks show less.
+- **"Keep my work safe?"** One question on the start page now covers private copies of projects that are only on this computer, private notes, copies of the pages Claude publishes, and safety checks that keep passwords and keys out of your projects' history. It lists only what you have not answered yet and says which GitHub account the copies go to; if you are not signed in to GitHub, your yes is kept until you are.
+- **APAD menu → Keep my work safe** has a switch for each part, so you can change your mind at any time. Switching a part off leaves the copies already on GitHub where they are.
 
 ### Changed
-- **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.
-- **Everything stays in the GitHub account your yes was for.** When another account is signed in, APAD sends nothing there, names both accounts and asks. A yes to the new account sends all published pages kept on this computer there, the earlier ones too.
-- **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
-- **The next rules update** adds what is missing to a project's own Claude Code settings: sessions there are told which rule file to read before a step, and the end of each helper they start is recorded in the project. Your own entries stay, and Undo takes the new ones out again.
-- **Private notes** are turned on with the same question. This computer gets a name by itself; change it on the page Private notes under *Your devices*.
-- The switches for private copies and for safety checks (until now "guardrails") moved there from Settings, and *Reset settings* keeps your answers.
+- **Pages Claude publishes** are copied to GitHub only after your yes. If APAD already sent such copies from this computer, it goes on.
+- **Each yes counts for one GitHub account**, now for private notes too. When another account is signed in, APAD sends nothing there until you agree; a yes for published pages sends all those kept on this computer, the earlier ones too.
+- **On a phone**, the button for fresh usage numbers is back at the right of your limits, so the usage takes less room. It is there too when the usage is folded to one line.
+- **Private notes** no longer ask you to name this computer first. It gets a name by itself, which you can change on the page *Private notes* under *Your devices*.
+- **The switches for private copies and safety checks** (until now "guardrails") moved from Settings to *Keep my work safe*. *Reset settings* keeps your answers.
+- **The next update of a project's rules files** also adds to that project's Claude Code settings, so that Claude is told which rules to read before a step and Work can show when a step ended. Your own entries stay, and *Undo* takes the new ones out again.
 
 ### Fixed
-- **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
-- **APAD could stop by itself**, rarely, when private notes were switched off or a project's notes were stopped just while APAD was handing them to be sent. Nothing was lost; APAD had to be started again.
-- **"resume" stood on sessions that were already running** and read like a button. It is gone from the list.
-- **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
+- **Health said "not installed" about a program you have**, for example on a busy computer. It now says that the program is slow to answer and offers *Check again*.
+- **A question could close by itself**, or an opened list fold up again, on a slow computer.
+- **APAD could stop by itself**, rarely, when you switched off private notes or stopped a project's notes while they were being sent. Nothing was lost, but APAD had to be started again.
+- **"resume" stood beside sessions that were already running** and looked like a button. It is gone.
+- **Hidden browser programs kept running** and used memory after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They now end with the drawing.
 
 ### After updating
-Nothing to do. If some of these parts were never offered to you, the start page asks about them once.
+There is nothing to set up. APAD may ask you up to two things on the start page:
+- **"Keep my work safe?"**, if you have not answered every part yet. *Yes, keep it safe* switches on the parts it lists; *No thanks* leaves them off, and you can switch them on later in the APAD menu.
+- **Which GitHub account your copies belong to**, if APAD cannot tell or another account is signed in now. Until you answer, the copies concerned wait.
 
 ## APAD 1.1.1 (2026-12-25)
 If you use one GitHub account with APAD, there is nothing to do; if you saved the token of a second one, private copies may have gone there without your yes, and now APAD asks first.

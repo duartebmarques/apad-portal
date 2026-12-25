@@ -4,7 +4,7 @@
 // Claude Code that answers `--version`, `--help`, `auth status` and `-p /usage` (D71) and shows a still screen as a
 // session, seeded projects and sessions. Writes <screen>-<state>-<size>.png (desktop 1280×800, phone 390×844 DPR 2)
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
-// are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
+// are written to .github/pictures (tools/pictures.ts); `--part work`: only the Work page (D139); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
 import "./help";
 import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -28,7 +28,8 @@ const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`)
 const match = arg("--shots") ? new RegExp(arg("--shots")!) : null; // only the shots whose name fits, for iterating: what they show is set up all the same, and the coverage is not judged
 const pictures = process.argv.includes("--pictures"), only = pictures ? undefined : arg("--only"); // both sizes for the pictures
 mkdirSync(out, { recursive: true });
-const WIN = process.platform === "win32";
+const WIN = process.platform === "win32", part = arg("--part");
+if (part && part !== "work") { console.error("ui-tour: --part knows: work"); process.exit(2); }
 
 // ---- fixture: projects, a missing root (a sidebar notice), the stand-in Claude Code ----
 const root = join(tmp, "Projects"), cfgDir = join(tmp, "claudecfg"), scen = join(tmp, "usage.txt");
@@ -900,15 +901,52 @@ async function fullTour() {
     await shoot(pF, "home-full", "ten sessions closed by the user: one line in the sidebar");
     await shoot(pF, "home-full-expanded", "the same after \"10 ended\" was pressed (a phone: in the opened sidebar)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)document.body.classList.add('rail-open');const b=document.querySelector('#sessions li.more button');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
+  await workTour();
+}
+/** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */
+async function workTour() {
+  const { STAND_IN, workProjects, workTasks } = await import("./ui-check-work"), at = join(tmp, "work"), wRoot = join(at, "Projects"), cfgW = join(at, "cfg.md"), st = join(at, "state"); mkdirSync(wRoot, { recursive: true }); workProjects(wRoot);
+  writeFileSync(cfgW, `## Portal\n- port: ${port}\n## Projects\n- root: ${wRoot}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${cfgDir}\n`); writeFileSync(scen, usageText(34, 41, 28));
+  const s = await startServer(st, { APAD_TEST_TURNS: "on" }, cfgW), min = 60e3;
+  for (const [name, label, m, ago] of [["garden-planner", "sign-up page", { s: "ask", what: "question" }, 5], ["garden-planner", "rain and watering", { s: "work" }, 12], ["garden-planner", "", { s: "idle" }, 120], ["recipes", "bigger pictures", { s: "work" }, 3]] as [string, string, object, number][]) {
+    const id = (await s.api("/api/sessions", { method: "POST", body: J({ path: join(wRoot, name), label }) })).session.id; mkdirSync(join(st, "usage"), { recursive: true }); writeFileSync(join(st, "usage", `${id}.turn`), J({ ...m, at: Date.now() - ago * min })); }
+  const p = await b.page(s.url); await p.waitFor(`document.querySelectorAll('#sessions .dot.turn-work').length===2&&document.querySelector('#sessions .turn-ask')`, 20000); await hideGetStarted(p);
+  const row = (n: string) => `[...document.querySelectorAll('#projects li.proj')].find((l)=>l.querySelector('.nm').textContent===${J(n)})`, body = "#work-scroll";
+  const open = (n: string, then = "") => async (q: Page) => { await q.ev(closeAll); await q.ev(`${row(n)}.querySelector('.work-go').click(); 1`); if (!await q.waitFor(`document.getElementById('work').open&&(document.querySelector('#work-body').childElementCount>0||!document.getElementById('work-err').hidden)`, 15000)) throw new Error(`the Work page of ${n} did not open`); if (then) { await q.ev(then); await still(q); } };
+  await shoot(p, "work-entry", "the sidebar with Work beside each project (a phone: opened from ☰)", async (q) => { await q.ev(closeAll); await q.ev(`document.body.classList.toggle('rail-open',innerWidth<720);${row("garden-planner")}.scrollIntoView({block:'center'}); 1`); });
+  await shoot(p, "work-dialog-entry", "a project's dialog with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${row("garden-planner")}.querySelector('.item').click(); 1`); });
+  await shoot(p, "work-full", "a project's Work page: a session and a task wait for the user on top, then Planned, In progress, Done, Dropped", open("garden-planner"), body);
+  await shoot(p, "work-smaller-waits", "a task whose smaller one waits: one card for the whole task, with the smaller one's question", open("balcony"), body);
+  await s.api("/api/sessions", { method: "POST", body: J({ path: join(wRoot, "balcony"), label: "How large the boxes are", task: "box-size" }) });
+  await shoot(p, "work-answered-in-session", "the same once a session was opened to answer it: that session has no card of its own", open("balcony"), body);
+  await shoot(p, "work-planned", "See the whole list: every plan, the user's own wishes first, then what is ready to start, then what Claude suggested", open("garden-planner", `document.querySelector('[data-wk=plans]').click(); 1`), body);
+  await shoot(p, "work-small", "a small project with saved changes and one session, and no tasks", open("recipes"), body);
+  await shoot(p, "work-empty", "a project with nothing yet", open("new-idea"), body);
+  await shoot(p, "work-partly-unreadable", "a project where one task and the list of plans cannot be read", open("photos"), body);
+  await shoot(p, "work-40-tasks", "40 tasks with long titles; the long columns start with 8", open("house-move"), body);
+  // one task's page; the server's answer for it is staged (D139 d), so that each state is there
+  await p.ev(`${STAND_IN}; 1`); const T = workTasks(), task = (t: object, then = "") => async (q: Page) => { await open("garden-planner")(q); await q.ev(`window.__task=${J(t)};document.querySelector('[data-wk="task watering-reminders"]').click(); 1`); if (!await q.waitFor(`document.querySelector('.work-where')&&!document.querySelector('#work-orbit.flying')`, 20000)) throw new Error("the task's page did not open"); if (then) { await q.ev(then); await still(q); } };
+  for (const [name, what, t, then] of [["running", "a task in review: its way so far, the rocket with its engine on", T.running, ""], ["waiting", "a task that waits for the user", T.waiting, ""], ["stopped", "a task whose session ended in the middle of the review", T.stopped, ""], ["done", "a finished task: the rocket has landed", T.done, ""],
+    ["sent-back-twice", "a task sent back twice, with its smaller tasks", T.twice, ""], ["station", "the same, the review chosen: what happened there", T.twice, `document.querySelector('[data-n=review]').dispatchEvent(new MouseEvent('click',{bubbles:true})); 1`], ["steps", "the same with every step so far opened", T.twice, `document.querySelector('.work-fold').open=true; 1`],
+    ["smaller-one", "a smaller task: what it is part of", T.part, ""], ["smaller-waits", "two smaller tasks wait: said under the head, and first in the list", { ...T.twice, below: [{ id: "bell", title: "The bell in the corner", text: "Left or right?", session: null }, { id: "sound", title: "The sound of the bell", text: "Choose a sound.", session: null }], parts: [{ id: "morning-list", title: "The list for the morning", state: "done", text: "Done." }, { id: "bell", title: "The bell in the corner", state: "waiting", text: "Left or right?" }, { id: "sound", title: "The sound of the bell", state: "waiting", text: "Choose a sound." }] }, ""], ["quiet", "a step without a sign: it may have stopped", T.quiet, ""], ["session", "a task whose session asks: one tap opens it", T.asks, ""], ["next", "between two steps: what comes next", T.between, ""], ["passed", "a finished task, a station chosen that the rocket only flew past", T.done, `document.querySelector('[data-n=release]').dispatchEvent(new MouseEvent('click',{bubbles:true})); 1`], ["not-recorded", "a task whose steps were never recorded", T.unrecorded, ""],
+    ["one-silent", "two steps side by side, one of them without a sign", T.oneSilent, ""], ["answer-worked-on", "Claude is at work on it in the session opened to answer it", T.working, ""]] as [string, string, object, string][]) await shoot(p, `work-task-${name}`, what, task(t, then), body);
+  const click = (e: string) => `document.querySelector('${e}').dispatchEvent(new MouseEvent('click',{bubbles:true}));`;
+  for (const [name, what, then] of [["task-smaller-at-station", "the task with Frontend chosen: one line leads to its smaller tasks", click("[data-n=frontend]")], ["moves", "How a task moves, opened from a task", click("[data-wk=how]")], ["moves-station", "How a task moves, Backend opened: the smaller steps inside it", click("[data-wk=how]") + click("[data-n=backend]")],
+    ["moves-deeper", "the same, a level deeper: a smaller task inside Backend, its checks opened", click("[data-wk=how]") + click("[data-n=backend]") + click("[data-wk=deeper]") + click("[data-n=checks]")]]) await shoot(p, `work-${name}`, what, task(T.twice, `${then} 1`), body);
+  await p.ev(`window.__task=null; 1`);
+  await shoot(p, "work-loading", "the page while APAD reads the project (its answer held back)", async (q) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith('/api/work')?new Promise(()=>{}):f(u,o);${row("garden-planner")}.querySelector('.work-go').click();window.fetch=f;return 1})()`); });
+  await shoot(p, "work-error", "a project whose folder is gone since the page was opened (the server's answer, staged)", async (q) => { await q.ev(`(()=>{const f=window.__f||window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).startsWith('/api/work')?Promise.resolve(new Response(JSON.stringify({error:'This folder is not one of the projects in your projects folders (APAD menu → Settings).'}),{status:403,headers:{'content-type':'application/json'}})):f(u,o);return 1})()`); await open("old-shop")(q); }, body); await p.ev(`window.fetch=window.__f; 1`); // staged until the pictures are taken: the page asks again as soon as something changes
+  await open("garden-planner")(p); s.proc.kill("SIGKILL"); await s.proc.exited; await p.waitFor(`document.body.classList.contains('offline')`, 8000);
+  await shoot(p, "work-server-gone", "the page after APAD stopped answering: since when it is old", undefined, body);
+  await p.close();
 }
 
 try {
-  await healthyTour();
-  if (!pictures) await fullTour();
+  if (part) await workTour(); else { await healthyTour(); if (!pictures) await fullTour(); }
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
-  else if (failed) {} else if (cov.missing.length && !only && !match && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
+  else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
   if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }

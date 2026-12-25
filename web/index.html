@@ -75,6 +75,7 @@
 </footer>
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title"></h2>
+  <button id="launch-work" type="button"><b>Work</b> <small>what is planned, in progress and done here</small></button>
   <p id="launch-path" class="dim"></p>
   <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
   <p id="launch-gitstate" class="dim" hidden></p>
@@ -363,6 +364,15 @@
   <div id="artview-msg" role="status" hidden><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button></div></div>
   <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
 </dialog>
+<dialog id="work" aria-labelledby="work-title" closedby="none">
+  <div class="av-top"><button type="button" id="work-back" class="av-back">&#8249; Back</button><h2 id="work-title"></h2></div>
+  <div id="work-scroll"><div id="work-page">
+    <p id="work-offline" class="art-note" role="status" hidden></p>
+    <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button><button type="button" id="work-settings" hidden>Open Settings</button><button type="button" id="work-leave" hidden>Back to your projects</button></div></div>
+    <p id="work-loading" class="dim" role="status">Loading…</p>
+    <div id="work-body"></div>
+  </div></div>
+</dialog>
 <dialog id="task-confirm" aria-labelledby="task-title"><h2 id="task-title"></h2><p id="task-desc"></p><p class="dim">Its progress shows in APAD as a session; you do not need to type anything.</p>
   <details><summary>Show details</summary><p class="dim cmd-label">The exact command APAD runs, for someone helping you:</p><pre id="task-line"></pre></details>
   <div class="row end"><button type="button" id="task-cancel">Cancel</button> <button type="button" id="task-run" class="primary">Start</button></div></dialog>
@@ -388,6 +398,7 @@
 <script src="vendor/addon-unicode11/addon-unicode11.js"></script>
 <script src="vendor/addon-web-links/addon-web-links.js"></script>
 <script src="vendor/addon-webgl/addon-webgl.js"></script>
+<script src="orbit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

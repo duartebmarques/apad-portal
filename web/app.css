@@ -912,3 +912,63 @@ dialog#rules::backdrop { background: #0008; }
 .acc-choice p { margin: 0 0 6px; } .acc-choice .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .acc-choice .banner-act, #launch .acc-choice .row .banner-act { min-height: 32px; padding: 4px 12px; border: 1px solid var(--accent); } .acc-choice .banner-act.quiet, #launch .acc-choice .row .banner-act.quiet { border-color: var(--field); }
 #menu .acc-choice .banner-act { font-size: 13px; } #menu .acc-choice .banner-act:not(.quiet) { border-color: var(--accent); } #secrets .acc-choice { grid-column: 1 / -1; flex-basis: 100%; }
 @media (max-width: 720px), (pointer: coarse) { .acc-choice .banner-act, #launch .acc-choice .row .banner-act { min-height: 44px; } }
+
+/* ---- D139 (e) the Work page: a sentence, what waits, the columns in the order of the work (a phone: one list) ---- */
+#rail li.proj > .act.work-go { flex: none; align-self: center; margin: 2px 0; padding: 2px 7px; border: 1px solid var(--field); border-radius: 4px; color: var(--fg); font-size: 11.5px; line-height: 1.4; text-align: center; }
+#launch-work { display: block; width: 100%; margin: 8px 0; padding: 6px 10px; text-align: left; border: 1px solid var(--field); border-radius: 4px; } #launch-work:hover { background: var(--hover); }
+#launch-work small { margin-left: 4px; font-size: 12px; }
+dialog#work { background: var(--bg); color: var(--fg); border: 0; border-radius: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; overflow: hidden; }
+dialog#work[open] { display: flex; flex-direction: column; } dialog#work [hidden] { display: none !important; }
+#work .av-top { background: var(--panel); flex-wrap: nowrap; }
+#work-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; } #work-page { max-width: 1240px; margin: 0 auto; padding: 16px 20px 32px; }
+#work-offline { display: none; } body.offline #work-offline:not([hidden]) { display: block; } body.offline #work-err.over { display: none; }
+#work-err button { border: 1px solid var(--field); border-radius: 4px; padding: 6px 12px; }
+.work-line { margin: 0; color: var(--fg); text-transform: none; letter-spacing: 0; font-size: 20px; line-height: 1.3; }
+#work h4 { margin: 20px 0 8px; font-size: 14px; } #work .work-wait h4 { color: var(--warn); }
+#work small { display: block; margin-top: 2px; font-size: 12.5px; } #work .work-need { color: var(--warn); }
+.work-cols { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 390px)); gap: 0 16px; align-items: start; }
+.work-cols h4 { padding-bottom: 6px; border-bottom: 1px solid var(--line3); }
+.work-rows { display: grid; gap: 8px; } .work-wait .work-rows { grid-template-columns: repeat(3, minmax(0, 390px)); gap: 8px 16px; } /* on the board's own edges */ .work-at { white-space: nowrap; }
+.work-card { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 10px 12px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 14px; line-height: 1.35; }
+.work-wait .work-card { border-color: var(--warn2); } .work-t { flex: 1; min-width: 0; } .work-card b { display: block; font-weight: 600; }
+.work-open { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px 12px; border: 1px solid var(--field); border-radius: 5px; font-size: 13px; } .work-open.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.work-card:hover { background: var(--hover); } button.work-card:hover .work-open.primary { box-shadow: 0 0 0 3px var(--glow); }
+.work-all { justify-self: start; min-height: 34px; padding: 6px 12px; border: 1px solid var(--field); border-radius: 5px; } .work-wait .work-all { grid-column: 1 / -1; } .work-all:hover { background: var(--hover); }
+#work ul { list-style: none; margin: 0; padding: 0; } .work-plans { max-width: 70ch; } .work-plans li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; } .work-plans b { font-weight: 600; }
+/* a question's button stands under it, for a long label and a long question */ #work .work-ask { flex-direction: column; align-items: stretch; gap: 0; } .work-ask > .work-open { align-self: flex-start; min-height: 34px; margin: 0 12px 12px; } button.work-open:hover { background: var(--hover); } button.work-open.primary:hover { background: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+.work-cols > div > section + section { margin-top: 28px; }
+.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open, .work-lost .work-open { min-height: 34px; }
+#work .work-lost { margin: 12px 0 4px; max-width: 80ch; font-size: 14px; line-height: 1.45; } #work .work-lost ul { margin: 6px 0; } .work-lost p { margin: 0 0 10px; }
+body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: default; background: var(--panel); box-shadow: none; } body.offline #work :is(.work-open, [data-live]:hover .work-open) { background: none; border-color: var(--line); color: var(--dim); font-weight: 400; box-shadow: none; }
+#work .work-notes { margin-top: 24px; color: var(--dim); font-size: 13px; } .work-notes li { padding: 2px 0; }
+@media (max-width: 720px) { #work-page { padding: 12px 16px 28px; } .work-cols, .work-wait .work-rows { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px), (pointer: coarse) { .work-all, .work-open, #work-err button { min-height: 44px !important; min-width: 44px; } #rail li.proj > .act.work-go { min-width: 44px; } }
+/* one task's page: its way as an orbit (web/orbit.js) */
+.work-task { padding: 0; } #work .work-in, #work .work-plan { border: 0; } .work-in { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 10px 12px; text-align: left; border-radius: 6px; line-height: 1.35; } .work-in:hover { background: var(--hover); }
+.work-in::after { content: "\203a" / ""; flex: none; color: var(--dim); font-size: 18px; line-height: 1; } .work-task > .work-open { margin-right: 12px; }
+.work-plan { padding: 0; font-weight: 600; text-align: left; text-decoration: underline; text-decoration-color: var(--field); text-underline-offset: 3px; }
+#work .ok { color: var(--ok); } #work .bad { color: var(--bad); } #work .now { color: var(--warn); }
+.work-where { margin: 6px 0 0; font-size: 15px; line-height: 1.5; } .work-now { display: flex; align-items: flex-start; gap: 12px; margin-top: 6px; } .work-now .work-where { flex: 1; min-width: 0; margin: 0; } .work-where .work-beside { display: block; } .work-again { flex: none; } .work-small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0; font-size: 15px; line-height: 1.45; } .work-small > span { min-width: 0; } .work-small .work-open { min-height: 34px; }.work-act { margin: 10px 0; } .work-act .work-open { min-height: 34px; } #work .work-key { margin: 12px 0 0; font-size: 13.5px; line-height: 1.45; } #work .work-does { color: var(--fg2); } #work .work-more { margin: 4px 0 0; max-width: 70ch; font-size: 14px; } .work-none { margin: 20px 0 0; }
+.work-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; } .work-kin .work-all { max-width: 100%; text-align: left; } 
+.work-map { margin-top: 12px; padding: 8px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+#work-orbit { display: block; width: 100%; height: auto; margin: 0 auto; } #work-orbit.tall { max-width: 460px; }
+#work-orbit text { fill: var(--fg); font-size: 14px; text-anchor: middle; pointer-events: none; } #work-orbit .who { font-size: 13px; font-weight: 600; } #work-orbit .sub { fill: var(--fg2); font-size: 13px; }
+#work-orbit .note { font-size: 13px; fill: var(--fg2); } #work-orbit .back .note { fill: var(--bad); } #work-orbit .tight { font-size: 12px; } #work-orbit .way { font-size: 13px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; } #work-orbit .way.no { fill: var(--bad); } #work-orbit .way.hint { fill: var(--fg2); font-size: 12.5px; }
+#work-orbit .node { cursor: pointer; outline: none; } #work-orbit .sh { fill: #182234; stroke: #40516b; stroke-width: 1.5; } #work-orbit .hit { fill: transparent; }
+#work-orbit .ok .sh { fill: #1b2b12; stroke: var(--ok); } #work-orbit .back .sh { fill: #351d20; stroke: #ff8a80; } #work-orbit .been .sh { stroke: var(--fg2); } #work-orbit .cur .sh { fill: #33270e; stroke: var(--warn); stroke-width: 2.5; } #work-orbit .wait .sh { stroke: var(--fg2); stroke-width: 2; } #work-orbit .next .sh { stroke: var(--fg2); stroke-width: 2; } #work-orbit .unsure .sh { stroke: var(--fg2); stroke-width: 2; stroke-dasharray: 7 5; } #work-orbit .past .sh { fill: #111927; stroke: #2c3a50; } #work-orbit .past text { opacity: .68; } #work-orbit :is(.halt, .mute) .sh { fill: #33270e; stroke: var(--warn); stroke-width: 2.5; stroke-dasharray: 7 5; }
+#work-orbit .node:hover .sh { stroke: var(--fg2); } #work-orbit .pick .sh, #work-orbit .node:focus-visible .sh { stroke: var(--fg); stroke-width: 3.5; stroke-dasharray: none; }
+#work-orbit .wire { fill: none; stroke: #40516b; stroke-width: 1.5; } #work-orbit .wire.faint { stroke-dasharray: 3 6; } #work-orbit .wire.bad { stroke: #6b4448; } #work-orbit .tip { fill: #6a7f9f; }
+#work-orbit .belt { fill: none; stroke: #5b6f8f; stroke-width: 5; opacity: .55; } #work-orbit .dusk { fill: none; stroke: #0a0f18; opacity: .45; }
+#work-orbit .unknown { fill: none; stroke: #b4c0d2; stroke-width: 2.5; stroke-dasharray: 8 6; } #work-orbit .unknown.bad { stroke: #d98d86; } #work-orbit .rocket, #work-orbit .smoke { pointer-events: none; }
+#work-orbit .fin { fill: #ff8a80; } #work-orbit .fire { display: none; } #work-orbit .on .fire { display: inline; } #work-orbit .pulse { fill: var(--warn); opacity: 0; } #work-orbit .on.still .pulse { opacity: .3; animation: orbit-pulse 1.6s ease-in-out infinite alternate; }
+#work-orbit .flame { fill: #f5b942; transform-origin: -9px 0; animation: orbit-flame .16s linear infinite alternate; } #work-orbit .flame.hot { fill: #fff3c4; } @keyframes orbit-flame { to { transform: scaleX(.72); } } @keyframes orbit-pulse { from { opacity: .12; } to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { #work-orbit .flame, #work-orbit .on.still .pulse { animation: none; } }
+.work-say { margin-top: 8px; font-size: 14px; line-height: 1.5; } .work-say.chosen { position: sticky; bottom: 0; z-index: 1; padding: 8px 14px 10px; max-height: 40vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--field); border-radius: 8px; } /* what a station tells stays in sight beside a drawing taller than the screen */
+.work-sayhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; } #work .work-sayhead h4 { flex: 1; min-width: 0; margin: 0; } .work-sayhead .work-all { flex: none; white-space: nowrap; } .work-told > div + div { margin-top: 4px; }
+#work .work-inside { display: flex; flex-wrap: wrap; gap: 10px 0; list-style: none; margin: 8px 0 2px; padding: 0; } .work-inside li { display: flex; align-items: center; } .work-inside li + li::before { content: "\2192" / ""; padding: 0 8px; color: var(--dim); }
+.work-inside li > span { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; } .work-inside li > button { min-height: 44px; border-color: var(--accent); border-radius: 8px; }
+@media (max-width: 720px) { #work .work-inside { flex-direction: column; gap: 6px; } .work-inside li + li::before { content: none; } .work-inside li > * { flex: 1; } .work-inside li > span { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } #work .work-inside small { flex: none; margin: 0; } }
+.work-fold { margin-top: 16px; } .work-fold summary { padding: 10px 0; cursor: pointer; color: var(--fg2); font-size: 14px; }
+.work-steps { margin: 0; padding: 0 0 0 28px; columns: 2 340px; column-gap: 32px; font-size: 14px; line-height: 1.4; } .work-steps li { break-inside: avoid; padding: 6px 0; } .work-steps li::marker { color: var(--dim); }
+@media (max-width: 720px) { #work-body { margin: 0 -16px; padding: 0 16px; } .work-map { margin-left: -16px; margin-right: -16px; border-left: 0; border-right: 0; border-radius: 0; } }
+@media (max-width: 720px), (pointer: coarse) { .work-plan, .work-act .work-open, .work-small .work-open, .work-task > .work-open, .work-fold summary { min-height: 44px; } .work-task > .work-open { min-width: 44px; } }

@@ -99,6 +99,8 @@ export function bornMark(pid: number): string {
 /** Does the process `pid` with this mark still run? Numbers are handed out again, on Windows at once. Without a mark
  *  (written by an older version), or where none can be read now: any process with that number. */
 export const stillRuns = (pid: number, mark?: string): boolean => alive(pid) && (!mark || (bornMark(pid) || mark) === mark);
+/** The process namespace this program is in: a number of a process says nothing in another one (a container). "" where there are none. */
+export const pidSpace = (): string => { try { return WIN ? "" : readlinkSync("/proc/self/ns/pid"); } catch { return ""; } };
 /** For ending one: is it certainly that very process? Without a mark to compare, no: a stranger is never ended. */
 export const sameProcess = (pid: number, mark: string): boolean => !!mark && alive(pid) && bornMark(pid) === mark;
 
@@ -275,7 +277,7 @@ export function writeAtomic(file: string, data: string | Uint8Array, mode?: numb
  *  (POSIX: O_NOFOLLOW | O_NONBLOCK; Windows has neither, and fstat refuses what is not a regular file), reads at most
  *  `max` + 1 bytes. "big" = larger than `max`; "other" = not a regular file (left where it is); "gone" = cannot open;
  *  "changed" = not the file `seen` (an lstat taken before) described. */
-export function readSmallFile(path: string, max: number, seen?: { dev: number; ino: number; size: number; mtimeMs: number }): { text: string } | { not: "big" | "other" | "gone" | "changed" } {
+export function readSmallFile(path: string, max: number, seen?: { dev: number; ino: number; size: number; mtimeMs: number }): { text: string; bytes: Uint8Array } | { not: "big" | "other" | "gone" | "changed" } {
   let fd: number;
   try { fd = openSync(path, WIN ? "r" : fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); }
   catch (e) { return { not: (e as any)?.code === "ELOOP" ? "other" : "gone" }; }
@@ -288,7 +290,7 @@ export function readSmallFile(path: string, max: number, seen?: { dev: number; i
     if (st.size > max) return { not: "big" };
     const buf = Buffer.alloc(max + 1); let n = 0, r = 0;
     while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r;
-    return n > max ? { not: "big" } : { text: buf.subarray(0, n).toString("utf8") };
+    return n > max ? { not: "big" } : { text: buf.subarray(0, n).toString("utf8"), bytes: buf.subarray(0, n) };
   } catch { return { not: "gone" }; }
   finally { try { closeSync(fd); } catch {} }
 }
