@@ -3,7 +3,7 @@ Goal: a person opens a session on any of their devices, says "resume", and it go
 Owner: coordinator
 State: open
 Done-when:
-- with private notes on, a project's backlog, plan, tasks, state, hand-over and the record of stages (today in the git folder of one computer) have one place, in its private notes; each device has them within a minute of a change, and a session has them before it reads its first file
+- with private notes on, a project's backlog, plan, tasks, state, hand-over and the record of stages (today in the git folder of one computer) have one place, in its private notes; a device in use has them within a minute of a change, and a session APAD starts has them before its first prompt goes out (waiting at most 5 s, then it is told how old they are)
 - the Work page shows the same on each device: the board, and each task's path with the steps that ran on the others
 - there is one hand-over for the project, not one for each device
 - two devices that write at the same time lose nothing: lines of a record and of a log are joined; a task changed on both is shown, never overwritten in silence
@@ -12,9 +12,16 @@ Done-when:
 - without private notes all stays in the project as today; the playbook's rules and tools find either place by one look-up
 - on Linux and Windows; a device without a connection works on and catches up
 
+Step: 1 of 9, the record of stages travels: APAD copies each device's record into the project's private notes, one writer for each file, and the Work page reads all of them as one
+Base: main
+Constraints: Linux and Windows alike; no npm packages; no terminal step for the user; nothing leaves the computer without the yes already given for private notes (D101, D138); secrets never reach the notes; a project without private notes stays as today; the playbook's tools must work outside APAD too; one design with agent/tasks/memory-in-private-notes.md, delivered in steps that each stand alone, the record first
+Start from: docs/spec/D101.md, D138.md, D139.md; server/notes.ts, notes-job.ts, notes-both.ts, workrecord.ts, work.ts, tasks.ts, sessions.ts; the playbook's bin/record, bin/brief, bin/stages, patterns/state-files.md
+
 Log:
 - 2026-12-25 the user's decision: backlog, plan and tasks are centralized online in the private notes repository, for a switch between devices without friction. Seen the same day: several copies of one task file in worktrees; pushes of state files that cancelled hosted runs; a record that only one computer has.
 - 2026-12-25 the user's decision: all of it becomes private, no public list stays. What was public until then stays in the project's history; that is not rewritten.
+
+- 2026-12-25 designed: the state lies in one folder of the private notes with the names of agent/, a marker decides the one look-up, joining goes by kind of file. Steps: 1 the record travels; 2 a quick sync while a device is in use; 3 a session's start waits for its state; 4 lists and added lines are joined; 5 the look-up; 6 one hand-over; 7 the memory; 8 the move and its way back; 9 this project. The record is still written where it is and copied, never kept only in the notes.
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project

@@ -22,6 +22,11 @@ On stderr, before the verdict and without changing it or the exit code:
 when changed files that count as work match no pattern: the map may not fit the project, so they make no stage
 due. Work is every path except text files (.md .txt .rst), licence files (LICENSE COPYING NOTICE), agent/,
 dot-files or dot-folders at the project root and submodules. A file that needs no review is mapped to `gate`.
+  stages: WARN — the task <name> holds <n> `Disagree:` and <m> `Answer:` ...
+when a role disagreed (a line `Disagree: <what> — better: <way>` in its hand-back, which bin/record counts, or in the
+task file) more often than the task file answers (`Answer: changed, …` or `Answer: kept, because …`).
+  stages: WARN — no task known, disagreements not checked ...
+when the project has task files, no --task was given and the range does not tell which task it belongs to.
 The due stages also go into the record of stages (bin/record) under that task; a record that cannot
 be written changes nothing here.
 Standard library only; Linux and Windows.
@@ -143,10 +148,38 @@ def record():
     return mod
 
 
+def end_of(rng):
+    return re.sub(r"^.*?\.{2,3}", "", rng) or "HEAD" if ".." in rng else "HEAD"
+
+
+def warn(text):
+    sys.stdout.flush()
+    print(f"stages: WARN — {text}", file=sys.stderr)
+    sys.stderr.flush()
+
+
+def warn_unanswered(project, rng, task):
+    """Say when a role's `Disagree:` has no answer; a fault of the record is no fault of the answer."""
+    try:
+        tool = record()
+        task = task or tool.tied(tool.folder(str(project)), str(project), end_of(rng))
+        if not task:
+            if any((Path(project) / "agent" / "tasks").glob("*.md")):
+                warn("no task known, disagreements not checked; name the task with --task <name>")
+            return
+        said, answered = tool.exchange(str(project), task)
+    except Exception as e:
+        fault_record(e)
+        return
+    if said > answered:
+        warn(f"the task {task} holds {said} `Disagree:` and {answered} `Answer:`; log an answer to each in its file, "
+             "`Answer: changed, …` or `Answer: kept, because …`, and send it to the role (CD8)")
+
+
 def record_due(project, rng, stages, task=""):
     """The due stages into the record of the task; a fault of the record is no fault of the answer."""
     try:
-        record().due(str(project), stages, re.sub(r"^.*?\.{2,3}", "", rng) or "HEAD" if ".." in rng else "HEAD", task=task)
+        record().due(str(project), stages, end_of(rng), task=task)
     except Exception as e:
         fault_record(e)
 
@@ -190,11 +223,9 @@ def main(argv):
     miss = unmatched(project, rules, paths)
     if miss:
         where = "agent/PIPELINE.md" if path == own else "the default map (the project has no agent/PIPELINE.md)"
-        sys.stdout.flush()
-        print(f"stages: WARN — {len(miss)} changed files match no pattern of {where}, so they make no stage due "
-              f"(first: {miss[0]}); map their folders in agent/PIPELINE.md (`-> gate` when they need no review)",
-              file=sys.stderr)
-        sys.stderr.flush()
+        warn(f"{len(miss)} changed files match no pattern of {where}, so they make no stage due "
+             f"(first: {miss[0]}); map their folders in agent/PIPELINE.md (`-> gate` when they need no review)")
+    warn_unanswered(project, rng, task)
     note = "" if path == own else ", default map"
     print(f"stages: OK — {len(stages)} due for {len(paths)} changed files{note}")
     sys.stdout.flush()   # the record can wait for its lock or for git, the answer does not
