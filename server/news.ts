@@ -11,7 +11,7 @@ export const NEWS_LIMITS = { file: 1024 * 1024, sections: 100, section: 20_000 }
 /** A piece of a line: its text, and how it stands out: b(old), i(talic), c(ode). */
 export type Bit = [text: string, mark?: "b" | "i" | "c"];
 export interface Block { kind: "h" | "p" | "ul" | "ol"; /** the lines: one for h and p, each entry of a list */ lines: Bit[][] }
-export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; date: string; blocks: Block[] }
+export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; date: string; blocks: Block[]; /** the same at a glance: the first line, then what each entry is about */ brief: Block[]; /** the brief leaves something out */ more: boolean }
 
 const MARKS = /\*\*(?=\S)(.+?)\*\*|(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])|`([^`]+)`/g;
 /** One line without Markdown's marks; a link keeps its words only. */
@@ -24,6 +24,26 @@ export function bits(line: string): Bit[] {
   }
   if (at < t.length) out.push([t.slice(at)]);
   return out;
+}
+/** An entry at a glance: its bold lead when that says it by itself ("**It is quieter.** …", "**News**: …"), else its
+ *  first sentence ("**On a phone**, the button …" alone would tell nothing). Never cut inside a sentence. */
+export function lead(line: Bit[]): Bit[] {
+  const text = line.map(([t]) => t).join(""), bold = line[0]?.[1] === "b" ? line[0][0] : "", after = text.slice(bold.length);
+  let end = text.length;
+  if (bold && (/[.!]["”)]?$/.test(bold) || /^:/.test(after) || !after.trim())) end = bold.length;
+  else { const m = /[.!?]["”)]?(?=\s+["“(]?[\p{Lu}\d])/u.exec(after); if (m) end = bold.length + m.index + m[0].length; }
+  const out: Bit[] = []; let at = 0;
+  for (const [t, m] of line) { if (at >= end) break; const s = t.slice(0, end - at); out.push(m ? [s, m] : [s]); at += t.length; }
+  return out;
+}
+/** Without a part that only says "Nothing to do.": it tells the reader nothing. */
+const matters = (all: Block[]) => { const idle = (b?: Block) => b?.kind === "p" && /^Nothing to do\.?$/.test(b.lines[0].map(([t]) => t).join("").trim());
+  return all.filter((b, i) => !(idle(b) && all[i - 1]?.kind === "h" && all[i + 1]?.kind !== "ul") && !(b.kind === "h" && idle(all[i + 1]) && all[i + 2]?.kind !== "ul")); };
+/** A version's notes as the Update page shows them, of the program's own file or of a release on GitHub. */
+export function shownOf(body: string): Pick<News, "blocks" | "brief" | "more"> {
+  const all = matters(blocks(body.slice(0, NEWS_LIMITS.section)));
+  const short = all.map((b, i) => (b.kind === "h" || !i ? b : { kind: b.kind, lines: b.lines.map(lead) }));
+  return { blocks: all, brief: short, more: JSON.stringify(short) !== JSON.stringify(all) };
 }
 function blocks(body: string): Block[] {
   const out: { kind: Block["kind"]; lines: string[] }[] = []; let open = false; // open: the next plain line goes on with the last one
@@ -43,12 +63,14 @@ export function sections(changelog: string, running: string | null): News[] {
   const text = changelog.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   return text.split(/^## /m, NEWS_LIMITS.sections + 1).slice(1).map((s, i) => {
     const end = s.indexOf("\n"), head = (end < 0 ? s : s.slice(0, end)).trim().replace(/^APAD\s+/, ""), m = head.match(/^(.*\S)\s+\((\d{4}-\d{2}-\d{2})\)$/);
-    return { version: !i && head === "next" ? running : (m?.[1] ?? head).slice(0, 80), date: m?.[2] ?? "", blocks: end < 0 ? [] : blocks(s.slice(end + 1, end + 1 + NEWS_LIMITS.section)) };
+    return { version: !i && head === "next" ? running : (m?.[1] ?? head).slice(0, 80), date: m?.[2] ?? "", ...shownOf(end < 0 ? "" : s.slice(end + 1)) };
   });
 }
 /** What the Update page shows; no file, or one that holds no news (an odd one): no sections, only the Releases page ("" = not known). */
 export function news(dir = APAD_DIR): { sections: News[]; releases: string } {
-  const i = installed(dir), repo = i.repo || repoOf(dir); let text = "";
+  const i = installed(dir); let text = "";
   try { const f = join(dir, "CHANGELOG.md"), s = statSync(f); if (s.isFile() && s.size <= NEWS_LIMITS.file) text = readFileSync(f, "utf8"); } catch {}
-  return { sections: sections(text, i.version), releases: repo ? `https://github.com/${repo}/releases` : "" };
+  return { sections: sections(text, i.version), releases: releasesPage(dir) };
 }
+/** The repository's Releases page; "" = not known. */
+export function releasesPage(dir = APAD_DIR): string { const repo = installed(dir).repo || repoOf(dir); return repo ? `https://github.com/${repo}/releases` : ""; }

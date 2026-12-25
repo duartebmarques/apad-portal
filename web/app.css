@@ -496,8 +496,15 @@ dialog#menu[open] { display: flex; flex-direction: column; }
 #menu label.m-switch input { margin: 3px 0 0; width: 16px; height: 16px; flex: none; }
 #menu label.m-switch small { font-size: 12px; }
 #menu pre.m-out { max-height: 16em; font-size: 12px; }
-#upd-news { font-size: 13px; line-height: 1.45; max-width: 60em; overflow-wrap: anywhere; } #upd-news h5 { font-size: 13px; margin: 12px 0 2px; } #upd-news p { margin: 6px 0; } #upd-news .notes-a { margin-top: 10px; }
-#menu #upd-news .plain { margin: 0 0 6px; padding: 0; } #menu #upd-news .plain li { font-size: 13px; padding: 3px 0; margin-left: 18px; } #menu #upd-news ol.plain li { display: list-item; border: 0; list-style: decimal; }
+#upd-news { position: relative; font-size: 13px; line-height: 1.45; max-width: 60em; overflow-wrap: anywhere; } #menu #upd-news h4 { font-size: 15px; margin: 0 0 4px; } #upd-news h5 { font-size: 13px; margin: 12px 0 2px; } #upd-news p { margin: 4px 0; }
+#upd-news > section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); } #upd-news > .news-next { border-top: 0; border-left: 4px solid var(--accent); padding: 2px 0 2px 12px; }
+#menu #upd-news .plain { margin: 0 0 6px; padding: 0; } #menu #upd-news .plain li { font-size: 13px; padding: 3px 0; margin-left: 18px; } #menu #upd-news ol.plain li { display: list-item; border: 0; list-style: decimal; } #upd-news .plain b { font-weight: 600; }
+.news-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; } #news-old h4:focus { outline: none; }
+/* earlier versions: rows of one height with a line between them */
+#menu #upd-news summary { padding: 9px 0; line-height: 18px; color: var(--fg); } #news-old details { border-top: 1px solid var(--line); } #news-old > details:last-child { border-bottom: 1px solid var(--line); } #news-old details > :not(summary, details) { margin-left: 14px; } #news-old details details { margin-left: 14px; } #news-old .news-date { float: right; color: var(--dim); }
+/* one button leads: with a version to take, asking for one steps back */
+#menu .row:has(> #upd-release:not([hidden]), > #upd-apply:not([hidden])) > #upd-check { background: none; color: var(--fg); border-color: var(--field); font-weight: 400; }
+@media (max-width: 720px), (pointer: coarse) { #menu #upd-news summary { padding: 13px 0; } #menu #upd-news button { min-height: 44px; } }
 #copy-msg:not(:empty) { color: var(--fg); font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 #daily-box { margin-top: 10px; }
 #settings-form { margin-top: 10px; }
