@@ -15,5 +15,4 @@
 - [todo] [idea] Health: a missing git or GitHub tools on Linux gets an Install button or one line on how to get it — today only an explanation, and none for the GitHub tools.
 - [todo] [idea] Health: program paths in brackets move to Advanced — noise for a newcomer.
 - [todo] [idea] Private notes page: the held, left-out and rights states lead with one short line and show the technical detail on opening; "starting" gets a progress sign — long amber paragraphs today.
-- [todo] [idea] Work page, a planned card shows the idea's first words (to the first colon, semicolon or 90 characters) and the rest on opening — with this project's own list a card holds eight bold lines.
 - [todo] [idea] The record knows the task of a checkout that no builder's report names (a small fix by the coordinator on a branch of its own): `run-checks --task <name>`, or the task whose commits the branch builds on — today such a green run is missing, and the page keeps "Runs everywhere?" red.
