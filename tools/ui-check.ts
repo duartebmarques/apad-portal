@@ -180,6 +180,8 @@ try {
     { // whether the check for updates worked is what the server says, never a word in the notes of the version it found
       const say = (a: object) => pi.ev(`(()=>{const f=window.__f0??=window.fetch;window.fetch=(u,o)=>String(u)==='/api/update'?Promise.resolve(new Response(${JSON.stringify(JSON.stringify(a))},{status:200,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('upd-text').textContent='';document.getElementById('upd-check').click();return 1})()`);
       const red = async (word: string) => { await pi.waitFor(`document.getElementById('upd-text').textContent.includes(${JSON.stringify(word)})`, 5000); return pi.ev(`document.getElementById('upd-text').className`); };
+      // the Update page as a person opens it: only then its news is there for the notes to stand on
+      await pi.ev(`document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`); await pi.waitFor(`!!document.querySelector('#upd-news h4')`, 15000);
       await say({ checkout: false, ok: true, release: { state: "available", version: "9", notes: "Fixed: a copy could not be made and failed offline" }, text: "Version 9 is available." }); const good = await red("9 is available"), told = await pi.ev(`/failed offline/.test(document.querySelector('#upd-news .news-next')?.textContent??'')`);
       await say({ checkout: false, ok: false, release: { state: "error" }, text: "GitHub gave no answer." }); const bad = await red("no answer");
       check("Check for updates: a version whose notes speak of failures is good news, a check that got no answer is not", told === true && good === "m-out" && bad === "m-out m-err", JSON.stringify([told, good, bad]));
