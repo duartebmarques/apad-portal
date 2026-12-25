@@ -114,14 +114,15 @@ export class GitHubAccount {
     this.o.told();
   }
   /** Use the plain sign-in from now on. The same account: done. Another one, or not known whose it was: only with the user's yes to
-   *  that very account (`yes`), else what to ask. */
-  async use(yes = ""): Promise<{ done?: true; ask?: string; now?: string; none?: boolean; error?: string }> {
+   *  that very account (`yes`), else what to ask. `goes`: what then goes to it, for the question. `taken`: told of that yes right before
+   *  the sign-in counts, so that nothing is sent with it before it is known for what the yes was. */
+  async use(yes = "", o: { goes?: () => string; taken?: (login: string) => void } = {}): Promise<{ done?: true; ask?: string; now?: string; none?: boolean; error?: string }> {
     const t = this.o.saved(), cli = this.o.cli(); if (!cli) return { none: true };
     const now = await whoami(cli); if (!now.ok) return { error: now.why };
     const k = read(this.o.state); let was = t ? this.mine(t)?.login ?? "" : k.login ?? this.o.before?.().find((x) => !same(x, now.login)) ?? now.login;
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
-    if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
-      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? Private copies of projects that have none yet, private notes and all published pages kept on this computer then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
-    this.take(now.login, cli); this.shown = null; return { done: true };
+    const goes = o.goes?.() ?? ""; if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
+      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? ${goes ? `${goes} then go to ${now.login}; what` : "What"} ${was || "the other account"} has stays there and is no longer kept current.` };
+    if (same(yes, now.login)) o.taken?.(now.login); this.take(now.login, cli); this.shown = null; return { done: true };
   }
 }

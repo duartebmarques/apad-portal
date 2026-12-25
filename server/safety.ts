@@ -51,13 +51,14 @@ export function resultOf(pending: Part[], parts: Record<Part, PartState>, sign: 
   return { kind: "done", ...count, on };
 }
 
-type Accounts = Partial<Record<Part, string>>;
+/** null: that yes named no account, and the user then chose one for other parts: it is asked again */
+type Accounts = Partial<Record<Part, string | null>>;
 export class Safety {
   private pending: Part[]; private accounts: Accounts = {}; private searched = new Set<Part>(); private read = new Set<string>(); // what was said and read, until the next start or the next yes
   constructor(private d: SafetyDeps) {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch {}
     this.pending = Array.isArray(j?.pending) ? PARTS.filter((p) => j.pending.includes(p)) : [];
-    for (const p of PARTS) if (github(p) && typeof j?.accounts?.[p] === "string") this.accounts[p] = j.accounts[p];
+    for (const p of PARTS) if (github(p) && (typeof j?.accounts?.[p] === "string" || j?.accounts?.[p] === null)) this.accounts[p] = j.accounts[p];
   }
   private get file() { return join(this.d.state, "safety.json"); }
   private keep(pending: Part[], accounts = this.accounts) { this.pending = pending; this.accounts = accounts; try { writeAtomic(this.file, JSON.stringify({ pending, accounts }) + "\n"); } catch (e) { console.error(`apad: could not note a yes that is under way: ${(e as Error).message}`); } }
@@ -77,7 +78,17 @@ export class Safety {
     if (JSON.stringify(at) !== JSON.stringify(this.accounts)) this.keep(this.pending, at);
   }
   /** Is there a yes to anything that sends? */
-  sends(): boolean { const parts = this.d.parts(); return PARTS.some((p) => github(p) && (parts[p].on || !!parts[p].wants)); }
+  sends(): boolean { return this.sending().length > 0; }
+  /** The parts that send, or will once they can. */
+  sending(): Part[] { const parts = this.d.parts(); return PARTS.filter((p) => github(p) && (parts[p].on || !!parts[p].wants)); }
+  /** The user chose the sign-in that waited, for `named`: the parts the text beside the button listed. One that was switched on since,
+   *  with a yes for "the account you choose", was not listed: it is asked about. Notes that are on for another account are turned on
+   *  anew for this one, by an answer of their own. */
+  chosen(login: string, named: Part[]) {
+    const at: Accounts = { ...this.accounts }, notesOn = this.d.parts().notes.on;
+    for (const p of this.sending()) if (!named.includes(p)) { if (at[p] === "") at[p] = null; } else if (p !== "notes" || !notesOn) at[p] = login;
+    this.keep(this.pending, at);
+  }
   /** The user said yes to this very account in another place, for these parts. */
   yesFor(login: string, parts: Part[]) { if (parts.length) this.keep(this.pending, { ...this.accounts, ...Object.fromEntries(parts.map((p) => [p, login])) }); }
   /** The guard: asked right before anything is sent to the user's GitHub account, made in it or read from it. */
@@ -88,13 +99,13 @@ export class Safety {
     const part = this.d.parts()[p], s = this.d.sign(), yes = this.accounts[p];
     if (!part.on && !part.wants) return { why: "This is switched off" };
     if (s.state !== "ok" || !s.login) return { why: this.d.unused().replace(/\.$/, "") || (s.state === "none" ? "APAD needs your GitHub sign-in for this" : UNNAMED) };
-    if (yes !== undefined && same(yes, s.login)) return { login: s.login };
+    if (yes && same(yes, s.login)) return { login: s.login };
     return { why: `APAD is signed in to GitHub as ${s.login} now, and ${yes ? `your yes was for ${yes}` : "for which account your yes was is not known"}, so nothing is sent until you answer again on APAD's start page`, now: s.login };
   }
   /** The parts as they are, and which of them hold because the account is not the one of their yes. */
   private parts(s: Sign): Record<Part, PartState> {
     const parts = { ...this.d.parts() };
-    for (const p of PARTS) { const x = parts[p], yes = this.accounts[p]; if (github(p) && (x.on || x.wants) && (yes === undefined || (yes && s.login && !same(yes, s.login)))) parts[p] = { ...x, again: yes ?? "" }; }
+    for (const p of PARTS) { const x = parts[p], yes = this.accounts[p]; if (github(p) && (x.on || x.wants) && (yes === undefined || yes === null || (yes && s.login && !same(yes, s.login)))) parts[p] = { ...x, again: yes ?? "" }; }
     return parts;
   }
   /** Must it be known whose the sign-in is? For the question, and for each yes, which is for one account. */

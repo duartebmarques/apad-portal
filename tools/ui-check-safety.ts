@@ -4,6 +4,7 @@
 //  no:      after "No thanks" nothing asks again, also after a reload: no card, no tag, no dot
 //  back:    the quiet lines that stay, in a project's dialog and on the page Artifacts, open the same card for their part alone
 //  choice:  on for one account, and another one signs in: each page has the same words, and one press is the yes
+//  parts:   the yes to a sign-in that waits is for the parts its text named; why it was not taken is said on the page where it was pressed
 //  dialog:  there too a changed account is said and the card drawn again; nothing is written before a yes to what was read
 import "./help";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -19,7 +20,7 @@ const J = JSON.stringify;
 export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
   const { b, check, shot } = o, base = join(o.tmp, "safety"); mkdirSync(base, { recursive: true });
   const F = notesFixture(base), real = join(import.meta.dir, "..", "agentic-pipeline-playbook"), PB = existsSync(join(real, "bin", "gate")) ? real : join(import.meta.dir, "..", "server", "fixtures", "playbook"), BEA = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`; F.gh.setToken(BEA, "bea");
-  let p: Page | null = null;
+  let p: Page | null = null, p2: Page | null = null;
   try {
     const d = F.device("Desk"); F.project(d.root, "novel", null); writeFileSync(join(d.state, "remote-control-notice-seen"), "uicheck\n"); // its one-time note would stand in the card's place
     // a Claude Code that is signed in: the card comes only where the page is ready to work
@@ -66,8 +67,29 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const wanted = says.every((x) => String(x).startsWith(WHAT) && /without your yes, and what is in ann stays there\./.test(String(x))) && J(says.map((x) => String(x).split("|").slice(1, 3))) === J([["Keep published pages in bea", "Go back to ann"], ["Keep private notes in bea", "Go back to ann"], ["Keep copies in bea", "Go back to ann"], ["Keep copies in bea", "Go back to ann"]]);
     await menu("artifacts"); await pg.waitFor(`${hold}.checkVisibility()`, 10000); const n0 = F.gh.repos.has("bea/apad-private-notes"); await press(hold, "Keep published pages in bea"); const went = await pg.waitFor(`!${hold}.checkVisibility()`, 15000), asked = await pg.ev(`[...document.querySelectorAll('dialog[open]')].map((d)=>d.id).join()`), bound = JSON.parse(F.read(join(d.state, "safety.json"))).accounts;
     check("keep my work safe: another account signs in: Artifacts, Private notes, the menu page and a project's dialog say the same and name what their button does; Go back shows where to sign in as the first one; one press is the yes, for that page's part, with no further question", held && word === "on hold|notes-warn" && wanted && way && !n0 && went && asked === "menu" && bound.backup === "ann" && bound.pages === "bea" && bound.notes === "ann", J({ held, word, says, way, n0, went, asked, bound }));
+
+    // ---- a sign-in that waits: staged in a page of its own that hears nothing more from the server; the sign-in is taken, the answer after it is not ----
+    const WHY = "APAD could not save that in your settings.", q = p2 = await b.page(`${d.s.base}/?token=${encodeURIComponent(d.s.token)}`, `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events'))window.__events=this}}})();`);
+    await q.waitFor(`document.querySelectorAll('#projects .item').length>0&&window.__events&&window.__events.readyState===1`, 20000);
+    await q.ev(`(()=>{window.__events.onmessage=null;const f=window.fetch,answer=(status,x)=>new Response(JSON.stringify(x),{status,headers:{'content-type':'application/json'}});window.__sent=[];
+      window.fetch=async(u,o)=>{const at=String(u).split('?')[0],post=o&&o.method==='POST';if(at==='/api/backup'&&!post)return answer(200,{copy:window.__copy});if(!post||!['/api/github/sign-in','/api/safety'].includes(at))return f(u,o);
+        window.__sent.push([at,JSON.parse(o.body)]);if(at==='/api/safety')return answer(500,{error:${J(WHY)}});if(window.__down)return answer(502,{error:'GitHub could not be reached.'});window.apad.withInfo({githubWaits:null,safety:{...window.__safe,sign:'ok',login:'mia'}});return answer(200,{ok:true})};return 1})()`);
+    const stage = (on: string[]) => q.ev(`(()=>{const part=(p)=>({on:${J(on)}.includes(p),answered:true});window.__sent=[];window.__safe={ask:[],parts:Object.fromEntries(['gate','backup','pages','notes'].map((p)=>[p,part(p)])),login:'',sign:'waits',now:'mia',result:null};window.apad.withInfo({githubNote:null,githubSaved:false,githubWaits:{was:'ann',now:'mia'},safety:window.__safe});return 1})()`);
+    const go = (page: string) => q.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=${page}]').click();return 1})()`), secret = `document.querySelector('#secrets li[data-key=github_token]')`, sentNow = () => q.ev(`JSON.stringify(window.__sent)`).then((x) => JSON.parse(String(x)));
+    await stage(["backup"]); await go("signin"); const before = await q.waitFor(`/With your yes, this goes to mia: private copies of projects that have none yet\\.$/.test(${secret}.querySelector('.acc-choice p:nth-of-type(2)')?.textContent??'')`, 10000); await q.ev(`window.__yes=${secret}.querySelector('.acc-choice button');1`);
+    await stage(["backup", "pages"]); const redrawn = await q.waitFor(`/all published pages/.test(${secret}.querySelector('.acc-choice')?.textContent??'')`, 10000); await q.ev(`window.__yes.click();1`); await q.waitFor(`window.__sent.length===2`, 10000); const stale = await sentNow();
+    check("keep my work safe: a part switched on while the choice of a sign-in is open: the choice is drawn again and names it; a yes to the text from before is for the parts that text named", before && redrawn && J(stale) === J([["/api/github/sign-in", { do: "use", account: "mia", parts: ["backup"] }], ["/api/safety", { answer: "yes", parts: ["backup"], account: "mia" }]]), J({ before, redrawn, stale }));
+    const told: Record<string, boolean> = {}, shows = (el: string, why = WHY) => q.waitFor(`(()=>{const e=${el};return !!e&&e.checkVisibility()&&e.textContent.split(${J(why)}).length===2})()`, 10000);
+    const at: [string, string, string][] = [["signin", secret, `${secret}.querySelector('.acc-choice')`], ["artifacts", `document.getElementById('art-msg')`, hold], ["safety", `document.getElementById('safety-rows')`, `document.querySelector('#safety-rows .acc-choice')`]];
+    for (const [page, where, box] of at) for (const down of [false, true]) {
+      await stage(["backup", "pages"]); await q.ev(`window.__down=${down};1`); await go(page); await q.waitFor(`!!${box}&&/Keep copies in mia/.test(${box}.textContent)`, 10000); await q.ev(`${box}.querySelector('button').click();1`); const why = down ? "GitHub could not be reached." : WHY, once = await shows(where, why);
+      await q.ev(`(()=>{const s=window.__safe;window.apad.withInfo({safety:{...s,parts:{...s.parts,notes:{on:true,answered:true}}}});return 1})()`); told[`${page}${down ? ", not taken" : ""}`] = once && await shows(where, why); /* drawn again */ if (!down) await shot(q, `safety-why-${page}`);
+      await q.ev(`for(const x of ['health','${page}'])document.querySelector('.m-go[data-page='+x+']').click();1`); await q.waitFor(`!(${where}?.textContent??'').includes(${J(why)})`, 10000).then((ok) => { if (!ok) told[`${page}, left`] = false; });
+    }
+    await stage(["backup"]); await q.ev(`(()=>{window.__down=false;for(const d of document.querySelectorAll('dialog[open]'))d.close();const e=[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('novel'));window.__copy={path:${J(join(d.root, "novel"))},state:'waits',needs:true,why:'x'};e.click();return 1})()`); await q.waitFor(`!!${line}.querySelector('.acc-choice')`, 10000); await q.ev(`${line}.querySelector('.acc-choice button').click();1`); told.launch = await shows(`document.getElementById('launch-err')`); await shot(q, "safety-why-launch");
+    check("keep my work safe: a yes that is not taken, before or after the sign-in was, says why once on the page where it was pressed, also when that page is drawn again, and no longer when it was left", Object.values(told).every(Boolean) && Object.keys(told).length === 7, J(told));
   } catch (e) { check("keep my work safe: the page checks ran to the end", false, String((e as Error).stack ?? e)); }
-  finally { await p?.close?.(); await F.close(); }
+  finally { await p?.close?.(); await p2?.close?.(); await F.close(); }
 }
 
 if (import.meta.main) {

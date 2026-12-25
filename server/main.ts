@@ -1441,13 +1441,16 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
     if (b?.do !== "use") return json({ error: "do must be use or seen" }, 400);
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);
-    const w = await account.use(typeof b.account === "string" ? b.account : "");
+    const HUB = ["backup", "notes", "pages"] as const, GOES = { backup: "private copies of projects that have none yet", notes: "private notes", pages: "all published pages kept on this computer" };
+    if (b.parts !== undefined && (!Array.isArray(b.parts) || !b.parts.every((x: any) => HUB.includes(x)))) return json({ error: `parts must name some of ${HUB.join(", ")}` }, 400);
+    let on: Part[] = []; // what the question names, and so what a yes to it is for
+    const goes = () => { on = HUB.filter((x) => safety.sending().includes(x)); const l = on.map((x) => GOES[x as (typeof HUB)[number]]), t = l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`; return t && t[0].toUpperCase() + t.slice(1); };
+    // the user read whose account it is and what goes there from now on: that is the yes to it, for the parts that text named and no other
+    const w = await account.use(typeof b.account === "string" ? b.account : "", { goes, taken: (login) => safety.chosen(login, b.parts ?? []) });
     if (w.none) return json({ error: "Sign in to GitHub first.", none: true }, 409);
     if (w.error) return json({ error: w.error }, 502);
-    if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now }, 409); // the yes names the account it is for
+    if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now, parts: on }, 409); // the yes names the account and the parts it is for
     if (savedGithub()) { setConfigValues(CONFIG_PATH, "token", null, "GitHub"); configState.mtime = -1; }
-    // the user read whose account it is and what goes there from now on: that is the yes to it. Notes that are on for another account ask on their own page
-    if (typeof b.account === "string" && b.account && b.account.toLowerCase() === account.login().toLowerCase()) { const s = safety.view().parts; safety.yesFor(account.login(), (["backup", "pages", "notes"] as const).filter((x) => (x === "notes" ? s[x].wants && !s[x].on : s[x].on))); }
     broadcast({ type: "config", info: configInfo() }); signInCounts();
     return json({ ok: true });
   }
