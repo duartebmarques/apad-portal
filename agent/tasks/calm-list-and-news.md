@@ -10,6 +10,7 @@ Done-when:
 
 Log:
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
+- 2026-12-25 step 2 built (D122 g): `server/news.ts`, `GET /api/update/news`, the Update page. The news stand below Advanced, so that a long text does not push the page's own controls away. Left: `CHANGELOG.md` has no section "APAD next" yet.
 
 ## Step 1: the list
 Step: web/app.js `renderProjects`, `rulesRowParts`; web/app.css; branch `fix/project-list`.

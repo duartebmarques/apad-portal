@@ -2908,6 +2908,7 @@
     if (menuPage === "playbook") renderPbPage();
     if (menuPage !== "signin") goesBack = false;
     if (menuPage === "artifacts") loadArtifacts();
+    if (menuPage === "update") loadNews();
     if (menuPage === "safety") { safeDrawn = ""; renderSafety(); }
     if (menuPage === "notes") { nReset(); loadNotes(); }
     if (menuPage === "reports") { repCardOff = false; repPv = null; repNote = null; loadReports(); }
@@ -4001,6 +4002,20 @@
   };
   $("updf-go").onclick = () => updateCoreGo("apply");
   $("upd-undo").onclick = () => updateCoreGo("undo");
+  // D122 g: what is new in the installed version and in earlier ones, from the program's own file: pieces of text, never HTML
+  async function loadNews() {
+    const box = $("upd-news"); if (box.childElementCount) return; // it changes with the program only, and then the page is loaded again
+    let n; try { n = await api("/api/update/news"); } catch { return; } // asked again when the page is opened the next time
+    const mk = (tag, ...inside) => { const e = document.createElement(tag); e.append(...inside); return e; };
+    const line = (bits) => bits.map(([t, m]) => (m ? mk({ b: "b", i: "i", c: "code" }[m], t) : t));
+    const body = (s) => s.blocks.map((b) => { if (b.kind === "h") return mk("h5", ...line(b.lines[0])); if (b.kind === "p") return mk("p", ...line(b.lines[0]));
+      const l = mk(b.kind, ...b.lines.map((x) => mk("li", ...line(x)))); l.className = "plain"; return l; });
+    const [now, ...old] = n.sections, out = [mk("h4", now ? `What is new in ${now.version || "this version"}` : "What is new"), ...(now ? body(now) : [])];
+    if (old.length) out.push(mk("h4", "Earlier versions"), ...old.map((s) => mk("details", mk("summary", s.version + (s.date ? ` (${s.date})` : "")), ...body(s))));
+    if (n.releases) { const a = mk("a", "All versions on GitHub"); a.href = n.releases; a.target = "_blank"; a.rel = "noopener noreferrer"; a.className = "notes-a"; out.push(a); }
+    else if (!now) out.push(mk("p", "This APAD holds no list of what changed."));
+    box.replaceChildren(...out);
+  }
   // D68: an install asks GitHub for its latest release; the notes are shown as plain text (textContent)
   const releaseText = (r) => r.text + (r.release && r.release.state === "available" && r.release.notes ? `\n\nWhat is new:\n${r.release.notes}` : "");
   $("upd-check").onclick = async () => {
