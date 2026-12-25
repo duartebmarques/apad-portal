@@ -1165,9 +1165,7 @@
   }
 
   // ---- D131 what each session is doing: Claude Code's own hooks say it (server/turnmark.ts), pushed with the sessions ----
-  // A finished turn counts until its session was on screen here; what this browser has seen is kept by the browser.
-  const SEEN = "apad.turnseen";
-  const turnSeen = (() => { try { return JSON.parse(localStorage.getItem(SEEN)) || {}; } catch { return {}; } })();
+  // A finished turn counts until its session was on screen, on any page: the server keeps what was seen (`seenAt`).
   const looking = () => !document.hidden && document.hasFocus();
   const TURN_ASK = { permission: "needs your permission", question: "has a question for you", plan: "has a plan to approve" };
   /** null, or { kind: "work" | "ask" | "done", text }: what a session's row says */
@@ -1175,7 +1173,7 @@
     const t = s.running && s.turn; if (!t) return null;
     if (t.s === "work") return { kind: "work", text: "working" };
     if (t.s === "ask") return { kind: "ask", text: TURN_ASK[t.what] || TURN_ASK.question };
-    if (t.s === "done" && (turnSeen[s.id] || 0) < t.at) return { kind: "done", text: t.what === "error" ? "stopped by an error" : "finished" };
+    if (t.s === "done" && (s.seenAt || 0) < t.at) return { kind: "done", text: t.what === "error" ? "stopped by an error" : "finished" };
     return null;
   }
   // where a session stands in both lists: Claude is stuck without an answer, then what finished, what works, the rest
@@ -1184,14 +1182,13 @@
   const waits = (s) => { const t = turnOf(s); return !!t && t.kind !== "work"; };
   function seeTurn() {
     const s = current && looking() && lastSessions.find((x) => x.id === current.id);
-    if (!s || !s.turn || s.turn.s !== "done" || (turnSeen[s.id] || 0) >= s.turn.at) return false;
-    for (const id of Object.keys(turnSeen)) if (!lastSessions.some((x) => x.id === id)) delete turnSeen[id];
-    turnSeen[s.id] = s.turn.at; try { localStorage.setItem(SEEN, JSON.stringify(turnSeen)); } catch {}
+    if (!s || !s.turn || s.turn.s !== "done" || (s.seenAt || 0) >= s.turn.at) return false;
+    s.seenAt = s.turn.at; // here at once; the other pages hear it from the server. Lost on the way: the next push says "not seen", and it is sent again
+    api(`/api/sessions/${s.id}/seen`, { method: "POST", body: JSON.stringify({ at: s.seenAt }) }).catch(() => {});
     return true;
   }
   const seeNow = () => { if (seeTurn()) { renderSessions(); renderHome(); } };
   addEventListener("focus", seeNow); document.addEventListener("visibilitychange", seeNow);
-  addEventListener("storage", (e) => { if (e.key !== SEEN) return; try { Object.assign(turnSeen, JSON.parse(e.newValue) || {}); } catch {} renderSessions(); renderHome(); }); // seen in another tab
   // Notifications: this browser's own permission and its own switch. A phone's browser has no such call for a page.
   const tell = (() => {
     const N = () => window.Notification, KEY = "apad.tellme", told = new Map(); let first = true;

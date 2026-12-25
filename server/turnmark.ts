@@ -1,15 +1,29 @@
 // D131 What a session is doing: working, waiting for an answer, or finished. Claude Code's own hooks say it, never the
 // terminal's text: each writes one small mark, <usage dir>/<id>.turn, and the server reads it (server/sessions.ts).
 // Written by cutoffhook.ts (a prompt sent, a tool done), donehook.ts (the turn ended) and turnhook.ts (the rest).
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// The mark also holds the words of what is asked. They are private: this file (only the owner may read it) and the signed-in
+// pages of this APAD, nowhere else; no message of a hook or the server may carry them, and an ended session's mark has none.
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { writeAtomic } from "./atomic";
 
 /** work = Claude works · ask = it waits for an answer (what: a permission, a question, a plan) · done = its turn ended by
  *  itself (what: "error" = an error of the service ended it) · idle = the user stopped it, so nobody has to be told */
 export type TurnState = "work" | "ask" | "done" | "idle";
 export type TurnWhat = "permission" | "question" | "plan" | "error";
-export interface Turn { s: TurnState; at: number; what?: TurnWhat; /** the tool asked about, and the agent that asks ("" = the session itself) */ tool?: string; agent?: string }
+/** Why the service ended a turn, in Claude Code's own words (`StopFailure`, field `error`). */
+export const TURN_ERRORS = ["rate_limit", "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "invalid_request", "model_not_found", "server_error", "max_output_tokens", "cloud_credential_error", "unknown"] as const;
+export type TurnError = (typeof TURN_ERRORS)[number];
+export interface Turn {
+  s: TurnState; /** when the hook said it last */ at: number; what?: TurnWhat;
+  /** the tool asked about, and the agent that asks ("" = the session itself) */ tool?: string; agent?: string;
+  /** when it began to ask; when the turn began: its prompt, else the first that was heard of it */ since?: number; from?: number;
+  /** what is asked, one text for each question; a finished turn: the question it ended with */ text?: string[];
+  /** the answers to pick, for each question */ choices?: string[][]; /** `text` is not all of it */ cut?: true;
+  error?: TurnError;
+  /** the limit of the plan that Claude Code's own words name: "session", "weekly" or a model; "none" = they say that it is not one */ plan?: string;
+  /** the session ended: no hook that comes late writes any more */ closed?: true;
+}
 const STATES = ["work", "ask", "done", "idle"], WHATS = ["permission", "question", "plan", "error"];
 
 /** Claude Code shows a warning that holds the session's start when its settings name a hook event it does not know, so the
@@ -24,30 +38,112 @@ export const TURN_EVENTS: [string, string?][] = [["PermissionRequest", "*"], ["N
 
 const WHAT: Record<string, TurnWhat> = { AskUserQuestion: "question", ExitPlanMode: "plan" };
 const str = (x: unknown) => (typeof x === "string" ? x.slice(0, 200) : "");
+
+// ---- the words ----
+const QUESTION_MAX = 2000, QUESTIONS_MAX = 4, CHOICE_MAX = 200, CHOICES_MAX = 4, WORDS_MAX = 300;
+/** At most `max` signs, cut between two words where there is one near: half a key is not recognised as one (server/redact.ts). */
+function cut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let i = max - 1; const least = i - Math.min(200, max / 2); while (i > least && !/\s/.test(s[i])) i--;
+  return `${s.slice(0, i > least ? i : max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…`;
+}
+const words = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+const firstLine = (x: unknown) => cut(words(x).split(/[\r\n]/, 1)[0].trim(), WORDS_MAX);
+/** A file as the user knows it: from the session's folder on, whole when it lies elsewhere. */
+function fileName(file: unknown, cwd: unknown): string {
+  const f = words(file), a = f.replace(/\\/g, "/"), d = words(cwd).replace(/\\/g, "/").replace(/\/+$/, "");
+  return firstLine(d && a.startsWith(`${d}/`) ? a.slice(d.length + 1) : f);
+}
+type Asked = Pick<Turn, "text" | "choices" | "cut">;
+/** What a dialog asks, by its tool's input; {} = that input has another shape than Claude Code documents. */
+function askedBy(tool: string, input: Record<string, unknown>): Asked {
+  const i = (input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {}) as Record<string, unknown>;
+  if (tool === "AskUserQuestion") {
+    const qs = Array.isArray(i.questions) ? i.questions : [], all = qs.slice(0, QUESTIONS_MAX).map((q) => words(q?.question));
+    if (!all.length || all.some((q) => !q)) return {};
+    const choices = qs.slice(0, QUESTIONS_MAX).map((q) => (Array.isArray(q.options) ? q.options : []).slice(0, CHOICES_MAX).map((o: any) => cut(words(o?.label), CHOICE_MAX)).filter(Boolean));
+    return { text: all.map((q) => cut(q, QUESTION_MAX)), choices, ...(qs.length > QUESTIONS_MAX || all.some((q) => q.length > QUESTION_MAX) ? { cut: true } : {}) };
+  }
+  if (tool === "ExitPlanMode") { const h = firstLine(/^[ \t]{0,3}#{1,6}[ \t]+(.*)$/m.exec(words(i.plan))?.[1]).replace(/[ \t]*#*$/, "").replace(/[.:]$/, ""); return { text: [h ? `Claude has a plan: ${h}. May it start?` : "Claude has a plan. May it start?"] }; }
+  const command = firstLine(i.description) || firstLine(i.command), file = fileName(i.file_path ?? i.notebook_path, input.cwd), url = firstLine(i.url);
+  if (/^(Bash|PowerShell|Monitor)$/.test(tool) && command) return { text: [`May Claude run a command? ${command}`] };
+  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) && file) return { text: [`May Claude change ${file}?`] };
+  if (tool === "WebFetch" && url) return { text: [`May Claude open ${url}?`] };
+  return tool ? { text: [`May Claude use ${tool}?`] } : {};
+}
+/** The last paragraph of an answer when it ends in a question mark. Whether the user has to answer it, nobody can tell. */
+function lastQuestion(message: unknown): Asked {
+  const m = words(message), p = m.slice(m.length - 20_000 < 0 ? 0 : m.length - 20_000).split(/\n[ \t\r]*\n/).pop()!.trim();
+  return /[?？؟][\s*_`"'”’»)\]]{0,20}$/.test(p.slice(-40)) ? { text: [cut(p, QUESTION_MAX)], ...(p.length > QUESTION_MAX ? { cut: true } : {}) } : {};
+}
+/** Helpers that work on after the turn's end wake Claude when they are done; a program that runs beside it (a test server) does not count. */
+const helpersWork = (tasks: unknown) => Array.isArray(tasks) && tasks.some((t) => t?.status === "running" && ["subagent", "workflow", "teammate"].includes(t.type));
+
+/** Which limit an error's message tells of. Documented (code.claude.com/docs/en/errors): "You've hit your session limit · resets 3:45pm", the same
+ *  with weekly, Opus, Sonnet; "Server is temporarily limiting requests (not your usage limit)". Only that one word is kept, never the message. */
+function planOf(message: unknown): Pick<Turn, "plan"> {
+  const m = words(message).slice(0, 2000), hit = /\byou['’]ve hit your ([a-z]{1,20}) limit\b/i.exec(m) ?? /\byour ([a-z]{1,20}) limit resets\b/i.exec(m);
+  return hit ? { plan: hit[1].toLowerCase() } : /\bnot your usage limit\b/i.test(m) ? { plan: "none" } : {};
+}
+
+const ASKED: Record<string, string> = { permission: "Claude needs your permission to go on.", question: "Claude has a question for you. Open the session to read it.", form: "A connected tool asks you something." };
+const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "Claude stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
+const WHY: Record<TurnError, string> = { server_error: FAILED.away, unknown: FAILED.away, rate_limit: FAILED.away, authentication_failed: FAILED.sign, oauth_org_not_allowed: FAILED.sign, cloud_credential_error: FAILED.sign,
+  billing_error: FAILED.account, account_on_hold: FAILED.account, max_output_tokens: FAILED.other, invalid_request: FAILED.other, model_not_found: FAILED.other };
+/** What a page shows below the session's title; null = nothing to say. */
+export function turnText(t: Turn, limit: Limit | null = null): string[] | null {
+  if (t.s === "ask") return t.text ?? [t.what === "permission" ? ASKED.permission : ASKED.question];
+  if (t.what === "error") return limit?.reset ? ["The limit has reset. Open the session and tell Claude to go on."] : limit ? null : [t.plan && t.plan !== "none" ? FAILED.plan : WHY[t.error ?? "unknown"]];
+  return t.s === "done" ? t.text ?? null : null;
+}
+
+/** A turn that ended because a limit of the plan is reached: `until` = when that resets; `reset` = when it had reset and Claude still gave no sign. */
+export interface Limit { until: number; reset: number | null }
+const NO_SIGN = 5 * 60e3;
+/** Can a turn have ended at a limit of the plan? Claude Code's own words tell; without them `rate_limit` may be that or a short refusal by the service. */
+export const mayBeLimit = (t: Turn | null): boolean => t?.what === "error" && t.plan !== "none" && (!!t.plan || t.error === "rate_limit");
+/** `full` = the reset of the plan's limit that is reached, null = none is known (usage.ts). After the reset the numbers say nothing of it any more, so what was known (`before`) stays. */
+export function limitOf(before: Limit | null, t: Turn, full: number | null, now: number): Limit | null {
+  if (!mayBeLimit(t) || (full === null && !before)) return null;
+  const until = Math.max(full ?? 0, before?.until ?? 0);
+  return { until, reset: now >= until + NO_SIGN ? until + NO_SIGN : null };
+}
+
 /** The mark after a hook event, null = the one that is there stays. */
 export function nextTurn(cur: Turn | null, event: string, input: Record<string, unknown>, now: number): Turn | null {
-  const agent = str(input.agent_id), tool = str(input.tool_name), asks = cur?.s === "ask";
+  if (cur?.closed) return null;
+  const agent = str(input.agent_id), tool = str(input.tool_name), asks = cur?.s === "ask", from = asks || cur?.s === "work" ? cur!.from : now;
   switch (event) {
-    case "UserPromptSubmit": return { s: "work", at: now };
+    case "UserPromptSubmit": return { s: "work", at: now, from: now };
     // a tool that ended answers the question it asked; another one running beside it does not, and an agent in the
     // background says nothing about the session's own turn
-    case "PostToolUse": case "PostToolUseFailure": return asks ? (cur!.agent ?? "") === agent && cur!.tool === tool ? { s: "work", at: now } : null : agent || cur?.s === "work" ? null : { s: "work", at: now };
-    case "PermissionRequest": return { s: "ask", at: now, what: WHAT[tool] ?? "permission", tool, agent };
-    // comes seconds after the dialog: says again what is asked (the answer to an earlier one may have cleared it)
-    case "Notification": return asks ? { ...cur!, at: now } : { s: "ask", at: now, what: str(input.notification_type).startsWith("elicitation") ? "question" : "permission", tool: "", agent: "" };
-    case "Stop": return { s: "done", at: now };
-    case "StopFailure": return { s: "done", at: now, what: "error" };
+    case "PostToolUse": case "PostToolUseFailure": return asks ? (cur!.agent ?? "") === agent && cur!.tool === tool ? { s: "work", at: now, from } : null : agent || cur?.s === "work" ? null : { s: "work", at: now, from };
+    case "PermissionRequest": return { s: "ask", at: now, what: WHAT[tool] ?? "permission", tool, agent, since: now, from, ...askedBy(tool, input) };
+    // comes seconds after the dialog: says again what is asked (the answer to an earlier one may have cleared it), or tells of
+    // one that has no event of its own: a connected tool's form, a sandboxed command's way to the network
+    case "Notification": {
+      const form = str(input.notification_type).startsWith("elicitation"), wasForm = cur?.what === "question" && !cur.tool; if (asks && form === wasForm) return { ...cur!, at: now };
+      return { s: "ask", at: now, what: form ? "question" : "permission", tool: "", agent: "", since: now, from, text: [form ? cut(words(input.message), WORDS_MAX) || ASKED.form : ASKED.permission] };
+    }
+    case "Stop": return helpersWork(input.background_tasks) ? (asks && cur!.agent ? null /* one of them still asks */ : { s: "work", at: now, from }) : { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message) };
+    case "StopFailure": return { s: "done", at: now, what: "error", from, error: TURN_ERRORS.find((e) => e === input.error) ?? "unknown", ...planOf(input.last_assistant_message) };
     case "Interrupt": return { s: "idle", at: now };
   }
   return null;
 }
 
 export const turnFile = (dir: string, id: string) => join(dir, `${id}.turn`);
+const time = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+const texts = (x: unknown, max: number): string[] | undefined => (Array.isArray(x) && x.length <= max && x.every((v) => typeof v === "string") ? x.map((v) => cut(v, QUESTION_MAX)) : undefined);
+/** A mark as it lies there; what is not known in it is left out. The words are as the hook had them: keys in them are hidden by who shows them. */
 export function readTurn(file: string): Turn | null {
   try {
     const j = JSON.parse(readFileSync(file, "utf8"));
     if (!STATES.includes(j?.s) || !Number.isFinite(j.at)) return null;
-    return { s: j.s, at: j.at, ...(WHATS.includes(j.what) ? { what: j.what } : {}), tool: str(j.tool), agent: str(j.agent) };
+    const text = texts(j.text, QUESTIONS_MAX), rows = Array.isArray(j.choices) && j.choices.length <= QUESTIONS_MAX ? j.choices.map((c: unknown) => texts(c, CHOICES_MAX)) : [undefined], t: Turn = { s: j.s, at: j.at, tool: str(j.tool), agent: str(j.agent) };
+    if (WHATS.includes(j.what)) t.what = j.what; if (time(j.since) !== undefined) t.since = j.since; if (time(j.from) !== undefined) t.from = j.from; if (TURN_ERRORS.includes(j.error)) t.error = j.error; if (typeof j.plan === "string" && /^[a-z]{1,20}$/.test(j.plan)) t.plan = j.plan;
+    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.closed === true) t.closed = true;
+    return t;
   } catch { return null; }
 }
 /** A hook's whole part in it; a disk that is full or cannot be written is this computer's matter, never Claude Code's. */
@@ -55,4 +151,17 @@ export function markTurn(dir: string, id: string, event: string, stdin: string):
   let input: Record<string, unknown> = {}; try { const j = JSON.parse(stdin); if (j && typeof j === "object") input = j; } catch {}
   const f = turnFile(dir, id), next = nextTurn(readTurn(f), event, input, Date.now()); if (!next) return;
   try { writeAtomic(f, JSON.stringify(next)); } catch {}
+}
+/** The session ended, or did before this start: its mark stays (it says that a message reached Claude), the words in it go, also those of a hook
+ *  that was stopped while it wrote. */
+export function closeTurn(file: string): void {
+  const t = readTurn(file), away = () => { try { rmSync(file, { force: true }); } catch {} };
+  if (!t) away(); // nothing that can be read says anything
+  else if (!t.closed) try { writeAtomic(file, JSON.stringify({ s: t.s, at: t.at, ...(t.what ? { what: t.what } : {}), closed: true })); } catch { away(); } // a full disk: no mark rather than the words
+  try { for (const n of readdirSync(dirname(file))) if (n.startsWith(`${basename(file)}.`)) rmSync(join(dirname(file), n), { force: true }); } catch {}
+}
+/** The same for every mark in the folder. */
+export function closeTurns(dir: string): void {
+  let names: string[] = []; try { names = readdirSync(dir); } catch {}
+  for (const n of new Set(names.map((x) => /^([A-Za-z0-9-]{1,64}\.turn)(\..*)?$/.exec(x)?.[1]))) if (n) closeTurn(join(dir, n));
 }

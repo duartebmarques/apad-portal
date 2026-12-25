@@ -15,7 +15,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
-import { inside, key, permPath, real, samePath } from "./paths";
+import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
 // The helper never sees the raw config (it may hold secrets): it reads a redacted view and changes non-secret
@@ -86,8 +86,8 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
 }
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { transcriptPath } from "./projects";
-import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, type UsageStore } from "./usage";
-import { TURN_EVENTS, type Turn } from "./turnmark";
+import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, type UsageStore } from "./usage";
+import { limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -186,6 +186,8 @@ export interface Meta {
   say?: string;
   /** D139: the task of the Work page it was opened for, by its id there */
   workTask?: string;
+  /** D131: the newest result or error the user has seen of it, by its own time (epoch ms) */
+  seenAt?: number;
 }
 
 const takesValue = (a: string) => a === "--session-id";
@@ -259,6 +261,8 @@ export class Session {
   typed = false;
   /** D131: what it is doing, by its hooks; null = not known (an older Claude Code, a task, nothing asked yet) */
   turn: Turn | null = null;
+  /** its last turn ended because the plan's limit is reached, as far as the numbers tell */
+  limit: Limit | null = null;
   turns = false; // its hooks tell it
   /** APAD ended it (closed by the user, dismissed, server stop): its end is never a fault (D123 G6; ConPTY reports a kill as exit 1) */
   private killed = false;
@@ -382,6 +386,7 @@ export class Session {
     this.meta.exitCode = code;
     this.meta.exitSignal = signal;
     this.meta.state = this.mgr.stopping ? "interrupted" : "ended";
+    this.turn = this.limit = null; this.mgr.usage.closeTurn(this.id);
     // R12: Claude Code stopped right away (not closed by the user) → the portal explains and offers a reduced retry
     if (!this.mgr.stopping && !this.meta.closedByUser && this.meta.mode !== "task" && Date.now() - Date.parse(this.meta.startedAt) < quickMs()) this.meta.quickExit = true;
     // D123 G6: an end neither the user nor APAD caused, judged by who ended it (never by the exit code alone: ConPTY
@@ -462,7 +467,7 @@ export class Session {
     this.write(this.spare.typed(data));
     // D131: an answered permission says nothing until its tool ends, which can take minutes, so the key that answers it does (Esc has its hook).
     // Questions may have several steps: they end with their tool.
-    if (this.turn?.s === "ask" && this.turn.what !== "question" && /^[\r1-9]$/.test(typeof data === "string" ? data : Buffer.from(data).toString("latin1"))) { this.turn = { s: "work", at: Date.now() }; this.mgr.told(); }
+    if (this.turn?.s === "ask" && this.turn.what !== "question" && /^[\r1-9]$/.test(typeof data === "string" ? data : Buffer.from(data).toString("latin1"))) { this.turn = { s: "work", at: Date.now(), from: this.turn.from }; this.mgr.told(); }
   }
 
   /** every size change of the terminal goes through here */
@@ -555,12 +560,24 @@ export class Session {
     return files.some((f) => saidSince(f, start));
   }
 
+  /** Ended by itself with an error: not by the user, not by APAD; a task's end is its own result. */
+  failed(): boolean { const m = this.meta; return m.state === "ended" && !m.closedByUser && m.mode !== "task" && (m.exitCode !== 0 || !!m.exitSignal); }
+  /** The time of the newest thing of it that a user can have seen: a result, an error, a limit that has reset, its end. */
+  newest(): number { return this.running ? Math.max(this.turn?.at ?? 0, this.limit?.reset ?? 0) : Date.parse(this.meta.endedAt ?? "") || 0; }
+
+  /** What the page gets of the state (D131); null = not known. */
+  private turnInfo() {
+    const t = this.running ? this.turn : null; if (!t) return null;
+    return { s: t.s, at: t.at, what: t.what ?? null, since: t.since ?? null, from: t.from ?? null, text: turnText(t, this.limit), choices: t.choices ?? null, cut: !!t.cut,
+      error: t.error ?? null, until: this.limit?.until ?? null, reset: this.limit?.reset ?? null };
+  }
+
   info() {
     const m = this.meta;
     return { id: m.id, name: this.name, path: m.path, label: m.label, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
-      turn: this.running && this.turn ? { s: this.turn.s, at: this.turn.at, what: this.turn.what ?? null } : null,
+      turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
       canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
@@ -619,6 +636,7 @@ export class SessionManager {
       this.sessions.set(m.id, s);
       this.usage.poll(m.id);
     }
+    this.usage.closeTurns(); // no session outlives the server, so no question does
     // screens without a session entry (dismissed while unwritable, crashes) are removed
     try { for (const n of readdirSync(this.screens)) { const id = n.match(/^([0-9a-f-]{36})\.bin$/)?.[1]; if (id && !this.sessions.has(id)) rmSync(join(this.screens, n), { force: true }); } } catch {}
     this.save();
@@ -1077,15 +1095,31 @@ export class SessionManager {
     return out;
   }
 
-  /** D131: takes over what the sessions' hooks said last; the pages are told only when a state changed. */
+  /** D131: one text of a session for a page: one line, what looks like a key hidden (set by the server, which knows the saved secrets). */
+  hide: (t: string) => string = plainText;
+  /** D131: takes over what the sessions' hooks said last; the pages are told only when something in it changed. */
   pollTurns() {
-    let any = false;
+    let any = false; const now = Date.now(), all = (x?: string[]) => x?.map((v) => this.hide(v));
     for (const s of this.sessions.values()) {
       if (!s.running || !s.turns) continue;
-      const t = this.usage.turn(s.id); if (!t || t.at <= (s.turn?.at ?? 0)) continue;
-      any ||= t.s !== s.turn?.s || t.what !== s.turn?.what || t.s === "done"; s.turn = t;
+      const t = this.usage.turn(s.id), old = s.turn;
+      if (t && t.at > (old?.at ?? 0)) {
+        s.turn = { ...t, text: all(t.text), choices: t.choices?.map((c) => all(c)!) }; s.limit = null;
+        const said = ({ at, tool, agent, ...x }: Turn) => JSON.stringify(x); any ||= !old || t.s === "done" || said(s.turn) !== said(old);
+      }
+      if (!s.turn || !mayBeLimit(s.turn)) continue;
+      const was = s.limit; s.limit = limitOf(was, s.turn, limitReset(this.usage.account, this.usage.sessions.get(s.id)?.model ?? null, now, s.turn.plan, s.turn.at), now);
+      any ||= was?.until !== s.limit?.until || was?.reset !== s.limit?.reset;
     }
     if (any) this.told();
+  }
+
+  /** D131: the user has seen what this session showed at `at` (one of the times it gave), on whichever page. false = no such session. */
+  seen(id: string, at: number): boolean {
+    const s = this.sessions.get(id); if (!s) return false;
+    if (!(at > 0) || at > s.newest()) throw Object.assign(new Error("at must be the time of a result this session has shown"), { status: 400 });
+    if (at > (s.meta.seenAt ?? 0)) { s.meta.seenAt = at; this.changed(); }
+    return true;
   }
 
   /** Learn Claude's session id / transcript from the status-line capture. */
