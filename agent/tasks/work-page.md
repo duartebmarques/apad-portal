@@ -57,10 +57,10 @@ Done-when: selftest: two returns with reasons; a session ended in the middle of 
 ## Step 6: one task's path, with the rocket
 Step: APAD, frontend. The drawing of D139 (e), upright on a phone; "Every step so far" folded.
 Start from: the mockup (path and rocket), web/app.js, web/app.css
-Done-when: uicheck: points 3 and 4 of the task; engine on, off and landed; the size of the puffs for 1 minute, 30 minutes and 5 hours as computed; every return goes through "Fix the problem"; times and number of visits in words; with motion switched off the final picture and no animation; nothing overlaps a label at 360 px; a flight with 14 returns stays smooth on a phone (one frame under 16 ms on this computer at a sixth of its speed)
+Done-when: uicheck: points 3 and 4 of the task; each shape names its role, the one of the record where a task was there; engine on, off and landed; the size of the puffs for 1 minute, 30 minutes and 5 hours as computed; every return goes through "Fix the problem"; times and number of visits in words; with motion switched off the final picture and no animation; nothing overlaps a label at 360 px; a flight with 14 returns stays smooth on a phone (one frame under 16 ms on this computer at a sixth of its speed)
 
 ## Step 7: smaller tasks, and How a task moves
-Step: APAD, frontend. Smaller tasks inside the Build stop with their state, their own path and a way back; the general pipeline as a diagram that opens inwards.
+Step: APAD, frontend. Smaller tasks inside the Build stop with their state, their own path and a way back; the general pipeline as a diagram that opens inwards, each smaller step with who does it.
 Start from: web/app.js (step 6), the mockup (`PIPE`, `flow`)
 Done-when: uicheck: point 5 of the task, by keyboard and by touch; the browser's back returns to the parent task
 
