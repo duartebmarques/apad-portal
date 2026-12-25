@@ -12,11 +12,13 @@ One yes keeps your work safe, and on a phone the button for fresh usage numbers 
 - **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.
 - **Everything stays in the GitHub account your yes was for.** When another account is signed in, APAD sends nothing there, names both accounts and asks. A yes to the new account sends all published pages kept on this computer there, the earlier ones too.
 - **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
+- **The next rules update** adds what is missing to a project's own Claude Code settings: sessions there are told which rule file to read before a step, and the end of each helper they start is recorded in the project. Your own entries stay, and Undo takes the new ones out again.
 - **Private notes** are turned on with the same question. This computer gets a name by itself; change it on the page Private notes under *Your devices*.
 - The switches for private copies and for safety checks (until now "guardrails") moved there from Settings, and *Reset settings* keeps your answers.
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
+- **APAD could stop by itself**, rarely, when private notes were switched off or a project's notes were stopped just while APAD was handing them to be sent. Nothing was lost; APAD had to be started again.
 - **"resume" stood on sessions that were already running** and read like a button. It is gone from the list.
 - **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
 

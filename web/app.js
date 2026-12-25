@@ -634,9 +634,10 @@
   const HUB = ["backup", "notes", "pages"], hubOn = () => (info.safety ? HUB.filter(safeOn) : []);
   /** What pressing the button does */
   const keepIn = (parts, login) => { const l = parts.filter((p) => p !== "gate"); return !l.length ? `Switch APAD to ${login}` : `Keep ${l.length > 1 || l[0] === "backup" ? "copies" : l[0] === "notes" ? "private notes" : "published pages"} in ${login}`; };
-  /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too */
-  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: "private copies of projects that have none yet", notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
-  const leftIn = (was) => `What ${was ? `is in ${esc(was)}` : "was sent before"} is then no longer updated.`;
+  /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too. `was` "" = the first
+   *  account is not known (copies in several): those the chosen one has already go on as well, and only what is in another one stands still */
+  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
+  const leftIn = (was) => `What is in ${was ? esc(was) : "another account"} is then no longer updated.`;
   /** The choice as it is now, or null. `only`: the parts a page is about; a sign-in that waits is chosen for all of them */
   function accountChoice(only = HUB) {
     const w = info.githubWaits, s = info.safety;
@@ -665,7 +666,8 @@
   /** what the page says of a saved token and the sign-in beside it; null = nothing */
   function githubNote() {
     const n = info.githubNote; if (!n) return null;
-    const seen = async () => { try { await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "seen" }) }); } catch {} info.githubNote = null; setInfo(info); }, use = (label) => ({ label, run: () => useSignIn() });
+    // the answer names the question it is for; where another one waits by now, that one is not answered by it and is shown
+    const seen = async () => { let now; try { now = (await api("/api/github/sign-in", { method: "POST", body: JSON.stringify({ do: "seen", kind: n.kind, was: n.was, account: n.now }) })).info; } catch {} if (!now && info.githubNote === n) info.githubNote = null; setInfo(now || info); }, use = (label) => ({ label, run: () => useSignIn() });
     if (n.kind === "over") return [`GitHub no longer accepts the saved token, so APAD now uses your sign-in to GitHub (${esc(n.now)}).`, [use("Remove it"), { label: "OK", quiet: true, run: seen }]];
     if (n.kind === "unsure") return [`The sign-in to GitHub changed, and APAD could not ask GitHub whose it is. Until it knows, nothing is sent; it tries again by itself.`, [{ label: "OK", quiet: true, run: seen }]];
     if (n.kind === "ask" || n.kind === "switch") return choiceNote({ label: "Not now", quiet: true, run: seen });
@@ -814,8 +816,8 @@
   /** the question on the start page: topnote's arguments */
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
-    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
-      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
+    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
+      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
@@ -2001,7 +2003,8 @@
   // the tool's reason in plain words: no command options, tool names or file paths of the playbook
   const REASON_WORDS = [[/a retired stamp line, exactly as a playbook version wrote it \(the block holds what it said\): removed: .*$/, "an old line the playbook no longer writes is removed (the new lines say the same)"],
     [/an untouched copy an older playbook wrote: the new template replaces it/, "your copy is exactly as an older playbook wrote it: the current version replaces it"],
-    [/^the routing hook is off.*$/, "an entry is added so that sessions are told which rule file to read before a step"],
+    [/^the routing hook is off.*$/, "two entries are added, so that sessions are told which rule file to read before a step and the end of each helper they start is recorded"],
+    [/^the routing hook does not see a helper end.*$/, "an entry is added so that the end of each helper a session starts is recorded"],
     [/^\S+ does not point to the playbook.*$/, "a line is added that makes sessions load the playbook's core rules"], [/^the `([^`]+?):?` line is missing from \S+$/, "the “$1” line is added"],
     [/(?:, so bin\/route-gate does not change it)? and the routing hook stays off: fix the file, then run again$/, ", so sessions here are not told which rule file to read before a step"],
     [/so the routing hook is not switched on here/, "so sessions here are not told which rule file to read before a step"], [/the routing hook stays off/, "sessions here are not told which rule file to read before a step"],
@@ -2073,7 +2076,8 @@
     if (adds) parts.push(`${plural(adds, "notes file")} for agents ${adds === 1 ? "is" : "are"} added`);
     if (repl) parts.push(`${plural(repl, "untouched older file")} ${repl === 1 ? "is" : "are"} replaced by the current version`);
     for (const p of linePaths) { const n = lines.filter((i) => i.path === p).length; parts.push(`${plural(n, "line")} that APAD keeps in ${p} change${n === 1 ? "s" : ""}`); }
-    if (items.some((i) => i.kind === "hook")) parts.push("sessions here are told which rule file to read before a step");
+    const hook = items.find((i) => i.kind === "hook");
+    if (hook) parts.push(/helper end/.test(hook.reason || "") ? "the end of each helper a session starts is recorded" : "sessions here are told which rule file to read before a step, and the end of each helper they start is recorded");
     if (lines.some((i) => /core rules/.test(i.reason || ""))) parts.push("sessions start loading the playbook's core rules");
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ". Nothing you wrote is changed." : "";
   }
@@ -2219,7 +2223,7 @@
     const parts = add ? [`${filesN(add)} added`] : [];
     for (const f of l.files) if (f.action !== "add") {
       const n = (f.changes || 0) - (f.taken || 0); // the lines that were APAD's own before; one the user gave up is said apart
-      if (!isInstr(f.path)) parts.push(f.path === ".claude/settings.local.json" ? `one entry added to ${f.path}` : `${f.path} replaced by the current version`);
+      if (!isInstr(f.path)) parts.push(f.path === ".claude/settings.local.json" ? `the playbook's entries added to ${f.path}` : `${f.path} replaced by the current version`);
       else if (!f.changes) parts.push(`${f.path} changed`); else if (n > 0) parts.push(`${plural(n, "line")} that APAD keeps in ${f.path} changed`);
     }
     const inst = l.files.filter((f) => f.taken).map((f) => f.path).join(", ");

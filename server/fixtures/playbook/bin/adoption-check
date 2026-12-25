@@ -135,8 +135,8 @@ def claude_skips_agents(root):
     return found[0] if found else None
 
 
-def hook_state(text):
-    """True when route-gate is a pre-tool hook command in this settings text, False when not, None when the text is
+def hook_state(text, event="PreToolUse"):
+    """True when route-gate is a hook command for this event in this settings text, False when not, None when the text is
     not a JSON object (bin/route-gate --install refuses such a file)."""
     import json
     text = text.lstrip("\ufeff")  # a byte order mark, which --install reads too
@@ -147,8 +147,8 @@ def hook_state(text):
     if not isinstance(cfg, dict):
         return None
     hooks = cfg.get("hooks") if isinstance(cfg.get("hooks"), dict) else {}
-    pre = hooks.get("PreToolUse") if isinstance(hooks.get("PreToolUse"), list) else []
-    return any("route-gate" in str(h.get("command", "")) for e in pre if isinstance(e, dict)
+    entries = hooks.get(event) if isinstance(hooks.get(event), list) else []
+    return any("route-gate" in str(h.get("command", "")) for e in entries if isinstance(e, dict)
                for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else []) if isinstance(h, dict))
 
 

@@ -653,9 +653,10 @@ class Plan:
             return
         try:
             state = hook_state(data.decode("utf-8")) if data is not None else False
+            ends = state and hook_state(data.decode("utf-8"), "SubagentStop")
         except UnicodeDecodeError:
-            state = None
-        if state:
+            state = ends = None
+        if ends:
             self.item(HOOK, "hook", "same", 0, "current", id=iid, have=sha(data))
             return
         if state is None:
@@ -664,8 +665,9 @@ class Plan:
                       safe=False, for_you=True)
             return
         self.writes[HOOK] = None  # bin/route-gate writes it, keeping every entry already there
-        self.item(HOOK, "hook", "add", 2, "the routing hook is off: sessions here are not sent to the rule file a "
-                  "step needs (bin/route-gate)", id=iid, have=sha(data) if data is not None else None)
+        self.item(HOOK, "hook", "add", 2, "the routing hook does not see a helper end: its step would stay open in the "
+                  "record of stages (bin/record)" if state else "the routing hook is off: sessions here are not sent to "
+                  "the rule file a step needs (bin/route-gate)", id=iid, have=sha(data) if data is not None else None)
 
     # ---- CLAUDE.md beside an AGENTS.md that holds the block
     def plan_import(self):

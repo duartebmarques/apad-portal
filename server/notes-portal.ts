@@ -104,6 +104,12 @@ export function due(c: Clock, now: number): boolean {
   return now - c.ended >= c.every * 60_000 || (c.sessionEnded > 0 && now - c.sessionEnded >= 60_000);
 }
 
+/** Give a program a text on its input, `end` = and nothing after it. A program that was stopped meanwhile fails the write at once or later, as a
+ *  promise: one that nobody catches would end the server. That it has ended shows where its answer is read. */
+export function feed(p: { stdin: any } | null, text: string, end = false) {
+  const late = (x: unknown) => { if (x instanceof Promise) x.catch(() => {}); };
+  try { if (text) late(p?.stdin.write(text)); late(end ? p?.stdin.end() : p?.stdin.flush()); } catch {}
+}
 /** The worker process: one job at a time, each answered with one line. */
 class Worker {
   private p: any = null; private buf = ""; private rd: any; private dead = false;
@@ -112,11 +118,11 @@ class Worker {
     if (this.dead) return { ended: true };
     if (!this.p) {
       this.p = Bun.spawn([process.execPath, join(import.meta.dir, "notes-job.ts")], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env }, windowsHide: true } as any); this.rd = this.p.stdout.getReader();
-      this.p.stdin.write(JSON.stringify(this.setting()) + "\n");
+      feed(this.p, JSON.stringify(this.setting()) + "\n");
     }
     const dec = new TextDecoder("utf-8", { fatal: false });
     try {
-      this.p.stdin.write(JSON.stringify(j) + "\n"); this.p.stdin.flush();
+      feed(this.p, JSON.stringify(j) + "\n");
       const parts: Uint8Array[] = []; // a line may come in pieces, cut inside a character
       for (;;) { const r = await this.rd.read(); if (r.done) { this.dead = true; return { ended: true }; } parts.push(r.value); if (r.value.includes(10)) return JSON.parse(dec.decode(Buffer.concat(parts))); }
     } catch { this.dead = true; return { ended: true }; }
@@ -124,7 +130,7 @@ class Worker {
   /** It ended, or was told to. */
   get gone() { return this.dead; }
   /** Nothing more to do: it ends by itself. */
-  close() { this.dead = true; try { this.p?.stdin.end(); } catch {} }
+  close() { this.dead = true; feed(this.p, "", true); }
   /** End it now, with every git it started. */
   async kill() { this.dead = true; if (!this.p) return; if (!hasEnded(this.p)) { try { killTree(this.p.pid, true); } catch {} try { this.p.kill("SIGKILL"); } catch {} } await this.p.exited; }
 }

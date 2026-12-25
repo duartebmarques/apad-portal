@@ -2,7 +2,8 @@
 // "guards: on" only when a stored hook command that runs the playbook's bin/route-gate holds a call back here, tried as
 // Claude Code runs it, for every tool. A checkout without one, or whose own entry does not work (the folder was renamed, or
 // came from the other system), gets one in its git-ignored .claude/settings.local.json; the rest of that file stays, and so
-// does an entry in a form this program does not write.
+// does an entry in a form this program does not write. The same command also stands on SubagentStop, where it records the end
+// of a helper: added beside a working one, and replaced with a stale one (there a script that is gone records nothing).
 // Else "guards: OFF", the cause and what to do. An installed APAD's settings are never changed.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -64,7 +65,9 @@ const GATE = /[\\/]route-gate$/; // a path to it: a command that only names it, 
 const isGate = (h: any): h is Hook => isObject(h) && wordsOf(h).some((w) => GATE.test(w));
 /** Is it held for every tool, and waited for? */
 const forAll = (e: any, h: Hook) => ["", "*", ".*"].includes(e.matcher ?? "") && !h.if && !h.async && !h.asyncRewake;
-const gatesOf = (cfg: any) => (cfg.hooks?.PreToolUse ?? []).flatMap((e: any) => hooksIn(e).filter(isGate).map((h) => ({ h, all: forAll(e, h) }))) as { h: Hook; all: boolean }[];
+const ENDS = "SubagentStop"; // may have another shape: then it is left alone, and the guards count without it
+const listOf = (cfg: any, event: string): any[] => Array.isArray(cfg.hooks?.[event]) ? cfg.hooks[event] : [];
+const gatesOf = (cfg: any, event = "PreToolUse") => listOf(cfg, event).flatMap((e: any) => hooksIn(e).filter(isGate).map((h) => ({ h, all: forAll(e, h) }))) as { h: Hook; all: boolean }[];
 /** The form this program and `route-gate --install` write: a Python, its options, the script. Only that is ever replaced. */
 const plain = (h: Hook) => { const w = wordsOf(h); return (!!args(h) || !String(h.command).replace(WORD, "").trim()) && /(^|[\\/])(python[\d.]*|py)(\.exe)?$/i.test(w[0]) && w.slice(1, -1).every((x) => x.startsWith("-")) && GATE.test(w[w.length - 1]); };
 
@@ -99,13 +102,19 @@ export async function sessionLine(dir: string, sid: string): Promise<string> {
 
   const file = join(dir, ...LOCAL.split("/")), own = settings(file), stored = own && typeof own === "object" ? gatesOf(own.cfg) : [];
   const elsewhere = [[".claude/settings.json", join(dir, ".claude", "settings.json")], ["~/.claude/settings.json", join(homedir(), ".claude", "settings.json")]]
-    .flatMap(([name, f]) => { const s = settings(f); return s && typeof s === "object" ? gatesOf(s.cfg).map((x) => ({ name, ...x })) : []; });
-  const [mine, others] = await Promise.all([Promise.all(stored.map(async (x) => ({ name: LOCAL, ...x, ...(foreign(x.h) ? { state: "fails" as State, why: "it runs another folder's" } : await tryIt(x.h)) }))), Promise.all(elsewhere.map(async (x) => ({ ...x, ...(await tryIt(x.h)) })))]);
+    .flatMap(([name, f]) => { const s = settings(f); return s && typeof s === "object" ? [{ name, gates: gatesOf(s.cfg), ends: gatesOf(s.cfg, ENDS) }] : []; });
+  const [mine, others] = await Promise.all([Promise.all(stored.map(async (x) => ({ name: LOCAL, ...x, ...(foreign(x.h) ? { state: "fails" as State, why: "it runs another folder's" } : await tryIt(x.h)) }))), Promise.all(elsewhere.flatMap(({ name, gates }) => gates.map(async (x) => ({ name, ...x, ...(await tryIt(x.h)) }))))]);
   if ([...mine, ...others].some((x) => x.state === "late")) return offLine("the routing hook in the settings did not answer in time"); // not known to be wrong: left as it is
-  const old = mine.filter((x) => x.state === "fails" && x.all && plain(x.h)), stale = new Set(old.map((x) => JSON.stringify(x.h))), works = [...mine, ...others].some((x) => x.state === "works" && x.all);
+  const old = mine.filter((x) => x.state === "fails" && x.all && plain(x.h)), stale = new Set(old.map((x) => JSON.stringify(x.h))), works = [...mine, ...others].find((x) => x.state === "works" && x.all);
+  // the end of a helper: a stale entry goes, a missing one is added; nothing here says that the guards are off
+  const dev = gated(dir) && where(dir).dev, open = dev && typeof own !== "string" && Array.isArray(own?.cfg.hooks?.[ENDS] ?? []), endsHere = open ? gatesOf(own?.cfg ?? {}, ENDS) : [];
+  const staleEnds = new Set((await Promise.all(endsHere.filter((x) => x.all && plain(x.h)).map(async ({ h }) => {
+    const id = JSON.stringify(h), state = mine.find((x) => JSON.stringify(x.h) === id)?.state ?? (foreign(h) ? "fails" : (await tryIt(h)).state); return state === "fails" ? [id] : [];
+  }))).flat());
+  const noEnds = open && ![...endsHere.filter((x) => !staleEnds.has(JSON.stringify(x.h))), ...elsewhere.flatMap((x) => x.ends)].some((x) => x.all);
   let note = "";
-  if (!works || stale.size) {
-    if (!gated(dir) || !where(dir).dev) return offLine("the settings hold no routing hook that works here for every tool");
+  if (!works || stale.size || staleEnds.size || noEnds) {
+    if (!dev) return offLine("the settings hold no routing hook that works here for every tool");
     if (typeof own === "string") return offLine(`${LOCAL} ${own}`);
     const fresh = { type: "command", command: [resolve(py[0]), ...py.slice(1), gate].map((s) => WIN ? s.replace(/\\/g, "/") : s).map((s) => /^-\w+$/.test(s) ? s : quoted(s)).join(" ") };
     if (!works) { const t = await tryIt(fresh); if (t.state !== "works") return offLine(t.state === "late" ? "the playbook's route-gate did not answer in time" : `the playbook's route-gate failed (${t.why})`); }
@@ -113,14 +122,27 @@ export async function sessionLine(dir: string, sid: string): Promise<string> {
     // same file of what it reads, and the entry another one has already written is not added again.
     try {
       const now = settings(file); if (typeof now === "string") return offLine(`${LOCAL} ${now}`);
-      const cfg = now?.cfg ?? {}, pre: any[] = (cfg.hooks ??= {}).PreToolUse ?? []; let at = -1;
-      const kept = pre.flatMap((e, i) => { const left = hooksIn(e).filter((h) => !(isGate(h) && stale.has(JSON.stringify(h)))); if (left.length === hooksIn(e).length) return [e]; if (at < 0) at = i; return left.length ? [{ ...e, hooks: left }] : []; });
-      const add = !works && !kept.some((e) => hooksIn(e).some((h) => h?.command === fresh.command && !args(h) && forAll(e, h)));
-      if (add) kept.splice(at < 0 ? kept.length : at, 0, { matcher: "*", hooks: [fresh] });
-      cfg.hooks.PreToolUse = kept; mkdirSync(dirname(file), { recursive: true });
-      if (add || at >= 0) writeAtomic(real(file), (now?.bom ?? "") + JSON.stringify(cfg, null, 2) + "\n", now ? statSync(file).mode & 0o777 : 0o600);
-    } catch (e) { return offLine(`the routing hook could not be written to ${LOCAL} (${(e as any)?.code ?? (e as Error).message})`); }
-    note = stale.size ? `, repaired just now in ${LOCAL} (its command did not run this checkout's route-gate), in force from this session on` : `, switched on just now in ${LOCAL}, in force from this session on`;
+      const cfg = now?.cfg ?? {}; let changed = false; cfg.hooks ??= {};
+      /** The list of `event` without its stale entries, and with `hook` in their place (else last) where `lacks` says so. */
+      const mend = (event: string, gone: Set<string>, hook: Hook, lacks: (kept: any[]) => boolean) => {
+        let at = -1;
+        const kept = listOf(cfg, event).flatMap((e, i) => { const left = hooksIn(e).filter((h) => !(isGate(h) && gone.has(JSON.stringify(h)))); if (left.length === hooksIn(e).length) return [e]; if (at < 0) at = i; return left.length ? [{ ...e, hooks: left }] : []; });
+        const add = lacks(kept); if (add) kept.splice(at < 0 ? kept.length : at, 0, { matcher: "*", hooks: [hook] });
+        if (add || at >= 0) { cfg.hooks[event] = kept; changed = true; }
+      };
+      mend("PreToolUse", stale, fresh, (kept) => !works && !kept.some((e) => hooksIn(e).some((h) => h?.command === fresh.command && !args(h) && forAll(e, h))));
+      // as `route-gate --install` does: both events run the same command
+      const same = works && plain(works.h) /* a line with work of the user's own beside the gate is not run a second time */ ? Object.fromEntries(["type", "command", "args", "shell", "timeout"].filter((k) => k in works.h).map((k) => [k, (works.h as any)[k]])) : fresh;
+      if (open && Array.isArray(cfg.hooks[ENDS] ?? [])) mend(ENDS, staleEnds, same, (kept) => noEnds && !kept.some((e) => hooksIn(e).some((h) => isGate(h) && forAll(e, h))));
+      mkdirSync(dirname(file), { recursive: true });
+      if (changed) writeAtomic(real(file), (now?.bom ?? "") + JSON.stringify(cfg, null, 2) + "\n", now ? statSync(file).mode & 0o777 : 0o600);
+      note = works && !stale.size && !staleEnds.size ? `, the end of each helper is recorded from this session on (${LOCAL})` : "";
+    } catch (e) {
+      const why = `could not be written to ${LOCAL} (${(e as any)?.code ?? (e as Error).message})`;
+      if (!works || stale.size) return offLine(`the routing hook ${why}`);
+      note = `, but the end of a helper is not recorded: its hook ${why}`;
+    }
+    note ||= stale.size || staleEnds.size ? `, repaired just now in ${LOCAL} (its command did not run this checkout's route-gate), in force from this session on` : `, switched on just now in ${LOCAL}, in force from this session on`;
   }
   const broken = [...mine, ...others].find((x) => x.state === "fails" && !old.includes(x as any));
   if (broken) return offLine(`correct or remove the route-gate command in ${broken.name}, and if it blocks every tool, ask the user to do it; it does not work here (${broken.why.replace(PYTHON_SAYS, "")})`);
