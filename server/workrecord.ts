@@ -72,7 +72,7 @@ export async function parseRecord(file: string, name: string, now: number, pause
 }
 
 /** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
-export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean }
+export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean; /** it runs: its last sign */ sign: number | null }
 /** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. */
 export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number): Visit[] {
   let last: Visit | null = null; const asked = new Set(runs.filter((r) => r.end === null).slice(-OPEN_MAX)); // of older ones without an end nothing is known
@@ -86,7 +86,7 @@ export function look(runs: Run[], live: (run: string) => Live | null, alive_: Al
       result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
     }
     const at = r.start ?? r.first, worked = r.start === null || sign === null || sign < r.start || (r.end === null && result === null) ? null : Math.max(0, sign - r.start - r.silent);
-    const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, minutes: worked === null ? null : round(worked), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
+    const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, sign: result === "running" ? sign : null, minutes: worked === null ? null : round(worked), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
     return (last = v);
   });
 }

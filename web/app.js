@@ -1446,10 +1446,10 @@
     const waits = first !== undefined, name = c.kind === "session" && c.title === work.p.name ? "Unnamed session" : c.title, when = workWhen(c), at = when && wEl("span", "work-at", when); if (at) at._card = c;
     const one = /^[^.!?]*\.$/.test(c.text) ? c.text.slice(0, -1) : c.text; // one sentence with a time after it needs no full stop
     const small = (say || at) && wEl("small", "", say && wEl("span", c.state === "waiting" ? "work-need" : "", one), say && at && (c.text === "Idle." ? " " : " · "), at), text = wEl("span", "work-t", wEl("b", "", name), small);
-    if (c.kind === "task" && c.id) { // the task's own page, and beside it the session that has it
-      const go = btn("work-in", "", "", () => openTask(c)), open = c.session ? btn("work-open", "", "", () => workSession(c.session)) : waits && btn("work-open", "", ASKS, () => workAnswer(c));
-      if (open) { open.textContent = c.session ? "Open" : ANSWER; open.setAttribute("aria-label", c.session ? `Open the session of ${name}` : `${ANSWER}: ${name}`); open.dataset.live = ""; open.dataset.wk = `answer ${c.id}`; open.classList.toggle("primary", first === 0); }
-      go.dataset.wk = `task ${c.id}`; go.append(text); return wEl("div", `work-card work-task${open && !c.session ? " work-ask" : ""}`, go, open);
+    if (c.kind === "task" && c.id) { // the task's own page, and beside it what answers its question, or the session that has it
+      const go = btn("work-in", "", "", () => openTask(c)), to = waits && workNeed(c), open = to ? btn("work-open", "", to.tip, to.run) : c.session && btn("work-open", "", "", () => workSession(c.session));
+      if (open) { open.textContent = to ? to.say : "Open"; open.setAttribute("aria-label", to ? to.name : `Open the session of ${name}`); if (!to || !to.list) open.dataset.live = ""; open.dataset.wk = `answer ${c.id}`; open.classList.toggle("primary", first === 0); }
+      go.dataset.wk = `task ${c.id}`; go.append(text); return wEl("div", `work-card work-task${to ? " work-ask" : ""}`, go, open);
     }
     if (!c.session) return wEl("div", "work-card", text);
     const b = btn("work-card", "", "", () => workSession(c.session));
@@ -1465,7 +1465,12 @@
   }
   // a task waits and no session has it: a new one asks its question. The message names the file and never repeats its text: a
   // project can come from anybody, and what stands in the message counts as the user's own words. A name that could be read as a sentence is not named either
-  const ANSWER = "Answer in a session";
+  const ANSWER = "Answer in a session", ANSWER_THERE = "Answer in the session", SHOW = "Show them";
+  /** what a press does for a task that waits: its session, a new one or, where several smaller ones of it wait, their list (`list`) */
+  function workNeed(c) {
+    const l = Array.isArray(c.below) ? c.below : []; if (l.length > 1) return { say: SHOW, list: true, tip: "", name: `${SHOW}: the smaller tasks of ${c.title} that wait for you`, run: () => openTask(c, true) };
+    const q = l[0] || c, say = q.session ? ANSWER_THERE : ANSWER; return { say, list: false, tip: q.session ? "" : ASKS, name: `${say}: ${q.title}`, run: () => (q.session ? workSession(q.session) : workAnswer(q)) };
+  }
   const workFile = (id) => { const m = /^([\p{L}\p{N}._-]{1,60})(?:#(\d{1,4}))?$/u.exec(id); return m ? `${m[2] ? `Step ${m[2]} of the` : "The"} task file agent/tasks/${m[1]}.md (this is only a file name)` : "One of the files in agent/tasks/"; };
   /** a step broke off, or (`sure` false) nobody knows whether it still runs, and no session has the task: a new one looks how far it is */
   const workGoOn = (c, sure) => workStart(`${workFile(c.id)} ${sure ? "was being worked on, and that stopped before it was finished. Read the file, look how far it got," : "was being worked on, and it is not known whether that still goes on. First look whether another session is still at it, and change nothing. Read the file, look how far it got,"} tell me in plain words what is left, and go on after I agree.`, c);
@@ -1527,10 +1532,11 @@
   // ---- D139 (e) one task's page: where it is and who has it, its way as an orbit (web/orbit.js), what happened at the
   // station chosen, its smaller tasks, every step in words ----
   const STATION = apadOrbit.STATION, RESULT = { pass: "done", fail: "found a problem", running: "now", stopped: "stopped" }, TRY = ["", "", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
-  function openTask(c) {
+  /** `list`: opened at its smaller tasks */
+  function openTask(c, list) {
     const w = work, s = $("work-scroll"); if (!w.path.length) w.top = s.scrollTop;
     const i = w.path.findIndex((t) => t.id === c.id); leaveTask(); // one that is open already below: back to it
-    if (i >= 0) w.path.length = i + 1; else w.path.push({ id: c.id, title: c.title, one: null, at: 0 });
+    if (i >= 0) w.path.length = i + 1; else w.path.push({ id: c.id, title: c.title, one: null, at: 0, list });
     showTask();
   }
   function openHow(from) { leaveTask(); work.path.push({ how: true, id: null, title: HOW, from }); showTask(); }
@@ -1564,6 +1570,7 @@
     const n = one.now, st = n && Object.hasOwn(STATION, n.station) ? STATION[n.station] : null, text = String(one.text || ""), visits = Array.isArray(one.visits) ? one.visits : [], whole = (t) => wEl("span", "work-at", t), rounds = one.tries > 1 ? whole(`${TRY[one.tries] || `${one.tries}th`} round`) : "", since = n && orbitFor(n.since) && whole(`for ${orbitFor(n.since)}`);
     const rest = text.replace(/\.$/, ""), dots = (...l) => l.filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])), who = (list) => [...new Set(list)].flatMap((r, i) => { const e = wEl("b", "work-role", r); e.style.color = apadOrbit.HUE[r] || ""; return i ? [" and ", e] : [e]; });
     if (one.state === "waiting") return dots(wEl("b", "now", "Waits for you"), rest, since);
+    if (n && n.quiet && one.state !== "off") return [wEl("b", "now", `It may have stopped: no sign for ${orbitFor(n.sign) || "more than 15 min"}.`)]; // never "for 3 h", as if it went on
     if (!n || !st || !st[1] || one.state === "off") return dots(n && n.state === "done" && one.state !== "off" ? wEl("b", "ok", rest || "Done") : rest);
     const last = visits.filter((v) => v && v.station === n.station).at(-1), at = who([...visits.filter((v) => v && v.result === "running" && Object.hasOwn(STATION, v.station) && STATION[v.station][1]), ...(last ? [last] : [{ station: n.station }])].map(apadOrbit.roleOf));
     if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), !one.cut && all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
@@ -1571,7 +1578,7 @@
     if (n.state === "unknown") return dots(rest, rounds); // the work may still go on: only what the server says
     if (n.state === "stopped") return dots(wEl("b", "now", `Stopped during ${st[3]}${Number.isFinite(n.since) ? ` since ${workSince(n.since)}` : ""}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
-    if (fix || n.quiet) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), !n.quiet && since, rounds); // without a sign it may have stopped: never "for 3 h"
+    if (fix) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), since, rounds);
     return dots(wEl("b", "now", st[2]), wEl("span", "", ...at), since, rounds);
   }
   function drawTask(t) {
@@ -1579,25 +1586,30 @@
     let v = w.view; const fresh = !v;
     if (fresh) {
       v = w.view = { pick: "", parts: "", map: null, el: {} }; const E = v.el;
-      E.title = wEl("h3", "work-line"); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.stop = wEl("p", "work-stop", ""); E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
+      E.title = wEl("h3", "work-line"); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "now"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Replay"; E.again.setAttribute("aria-label", "Replay the way of this task"); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) E.now.append(E.again);
       E.session = btn("work-open primary", "", "", () => workSession(t.one.session)); E.session.dataset.live = ""; E.session.dataset.wk = "session";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title })); E.answer.textContent = ANSWER; E.answer.dataset.live = ""; E.answer.dataset.wk = "answer";
-      E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title }, !!t.one.now && t.one.now.state === "stopped")); E.goon.textContent = "Open a session"; E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
+      E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title }, !!t.one.now && t.one.now.state === "stopped")); E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
       E.how = btn("work-all", "", "", () => openHow(null)); E.how.textContent = HOW; E.how.dataset.wk = "how"; E.again.dataset.wk = "again";
       E.fold = wEl("details", "work-fold", wEl("summary", "", "Every step so far"), E.steps); E.fold.addEventListener("toggle", taskSteps);
-      body.replaceChildren(E.title, E.now, E.stop, E.act, E.more, E.kin, E.none, E.key, E.map, E.say, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
+      body.replaceChildren(E.title, E.now, E.act, E.small, E.more, E.kin, E.none, E.key, E.map, E.say, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
     }
-    const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more || ""; E.more.hidden = !one.more;
+    const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more ? `What it is for: ${one.more}` : ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.key, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
-    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", unsure = !asks && !!one.now && one.now.state === "unknown" && one.state !== "off"; E.stop.hidden = !halted; E.stop.textContent = halted ? `Nobody is working on it. Open ${one.session ? "its" : "a"} session to go on.` : "";
-    E.session.textContent = asks ? "Answer in the session" : "Open the session"; const main = one.session ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
+    const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", quiet = !asks && !!one.now && !!one.now.quiet && one.state !== "off", unsure = quiet || (!asks && !!one.now && one.now.state === "unknown" && one.state !== "off");
+    E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : "Open a session"; const main = one.session ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
+    const need = Array.isArray(one.below) ? one.below : [], [said, press] = E.small.children; if (!need.length && press === document.activeElement) $("work-back").focus({ preventScroll: true }); E.small.hidden = !need.length;
+    if (need.length) { // its smaller tasks that wait
+      const to = workNeed({ title: t.title, below: need }), text = need.length === 1 ? `1 smaller task waits for you: ${need[0].text}` : `${need.length} smaller tasks wait for you`; if (said.textContent !== text) said.textContent = text;
+      press.textContent = to.say; press.title = to.tip; press.setAttribute("aria-label", to.name); press.dataset.wk = "small"; press.classList.toggle("primary", !main); if (to.list) { delete press.dataset.live; press.removeAttribute("aria-disabled"); } else press.dataset.live = "";
+    }
     const kin = JSON.stringify([one.part]);
     if (v.kin !== kin) { v.kin = kin; const up = one.part && btn("work-all", "", "", () => openTask(one.part)); if (up) { up.textContent = `Part of: ${one.part.title}`; up.dataset.wk = "up"; } E.kin.replaceChildren(...(up ? [up] : [])); E.kin.hidden = !up; }
     const parts = JSON.stringify(one.parts || []);
     if (v.parts !== parts) {
       const had = E.parts.contains(document.activeElement) && document.activeElement.dataset.wk; v.parts = parts; const l = Array.isArray(one.parts) ? one.parts : []; E.parts.hidden = !l.length;
-      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one, "")); if (had) ([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
+      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one)); if (had) ([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
     }
     const notes = Array.isArray(one.notes) ? one.notes : []; E.notes.replaceChildren(...notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))); E.notes.hidden = !notes.length;
     if (legs.length) {
@@ -1608,17 +1620,19 @@
       v.map.show(one, fresh); if (fresh && t.seen) v.map.stop(); // come back to: it stands as it was left
     }
     if (fresh && t.pick && v.map) { v.pick = t.pick; v.map.choose(t.pick); }
-    taskTold(); workLive();
+    taskTold(); workLive(); if (t.list) { t.list = false; toParts(); }
   }
-  /** the smaller tasks of a task; they stand in two places, `pre` tells them apart */
-  function partRows(one, pre) {
-    const box = wEl("div", "work-rows", ...(Array.isArray(one.parts) ? one.parts : []).map((c) => workCard({ kind: "task", at: null, session: null, ...c }, true, c.state === "waiting" ? 1 : undefined)));
-    for (const e of box.querySelectorAll("[data-wk]")) e.dataset.wk = pre + e.dataset.wk; return box;
+  /** the smaller tasks of a task, what waits for the user first */
+  function partRows(one) {
+    const asks = (c) => Number(c.state === "waiting"), list = [...(Array.isArray(one.parts) ? one.parts : [])].sort((a, b) => asks(b) - asks(a));
+    return wEl("div", "work-rows", ...list.map((c) => workCard({ kind: "task", at: null, session: null, ...c }, true, c.state === "waiting" ? 1 : undefined)));
   }
+  /** to the list of the smaller tasks, the first one in focus */
+  function toParts() { const list = work.view.el.parts, b = list.querySelector("button"); if (!b) return; list.scrollIntoView({ block: "start" }); b.focus({ preventScroll: true }); }
 
   // ---- "How a task moves": the same drawing without a task. A station opens to the smaller steps inside it, a smaller task
   // among them to the whole drawing again, a page deeper ----
-  const HOW = "How a task moves", stationName = apadOrbit.nameOf, stationDoes = (k) => Object.hasOwn(apadOrbit.DOES, k) && wEl("div", "work-does", apadOrbit.DOES[k]);
+  const HOW = "How a task moves", stationName = apadOrbit.nameOf, stationTitle = (k) => STATION[k][0].replace(/\?$/, ""), /* over a panel: the station's own words */ stationDoes = (k) => Object.hasOwn(apadOrbit.DOES, k) && wEl("div", "work-does", apadOrbit.DOES[k]);
   function drawHow(t) {
     const w = work; if (w.view) return; const v = w.view = { pick: t.pick || "", map: null, el: {} }, E = v.el, svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), level = w.path.filter((x) => x.how).length;
     E.map = wEl("div", "work-map", svg); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status");
@@ -1631,7 +1645,7 @@
     const k = v.pick, steps = apadOrbit.INSIDE[k];
     const list = steps && wEl("ol", "work-inside", ...steps.map(([step, who]) => { if (!who) { const b = btn("work-all", "", "The whole drawing again, for a smaller task", () => openHow(k)); b.textContent = step; b.dataset.wk = "deeper"; return wEl("li", "", b); }
       const r = wEl("small", "work-role", who); r.style.color = apadOrbit.HUE[who] || ""; return wEl("li", "", wEl("span", "", step, r)); })); if (list) list.setAttribute("role", "list"); // without its numbers some screen readers no longer call it one
-    sayBox(v, k && `Inside “${stationName(k)}”`, !k ? [] : [stationDoes(k), list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea of Claude's." : "Here a task ends, and the next idea can begin.")].filter(Boolean));
+    sayBox(v, k && `Inside “${stationTitle(k)}”`, !k ? [] : [stationDoes(k), list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea of Claude's." : "Here a task ends, and the next idea can begin.")].filter(Boolean));
   }
   /** what a station tells: its head with Close, and below it `say` */
   function sayBox(v, head, say) {
@@ -1648,7 +1662,7 @@
     const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[l.visit.result] || "dim", `${head}${RESULT[l.visit.result] || "result not recorded"}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
     let say = [], head = "";
     if (k) {
-      const s = STATION[k], here = seen.filter((l) => l.to === k); head = [stationName(k), s[1]].filter(Boolean).join(" · ");
+      const s = STATION[k], here = seen.filter((l) => l.to === k); head = [stationTitle(k), s[1]].filter(Boolean).join(" · ");
       if (k === "hub") say = seen.flatMap((l) => l.fixes.map((i) => wEl("div", "", `${apadOrbit.roleOf(seen[i].visit)} found a problem${seen[i].visit.why ? `: ${seen[i].visit.why.replace(/\.$/, "")}` : ""}. Sent to ${apadOrbit.roleOf(l.visit)}.`)));
       else if (k === "you") say = t.one.state === "waiting" ? [wEl("div", "now", t.one.text)] : [];
       else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${workClock(seen[0].visit.at)}.`)] : [];
@@ -1659,9 +1673,9 @@
       }
       if (!say.length) say = [wEl("div", "dim", k === "hub" ? "No problem was sent on here." : k === "you" ? "Nothing waits for you here." : k === "done" ? "Not there yet." : passedBy(t.one, k, v.map.passed(k)))];
       const does = stationDoes(k); if (does) say.unshift(does);
-      if ((k === "backend" || k === "frontend") && Array.isArray(t.one.parts) && t.one.parts.length) say.push(wEl("div", "work-partsat", wEl("b", "", "Smaller tasks"), partRows(t.one, "at "))); // both build them
+      if ((k === "backend" || k === "frontend") && Array.isArray(t.one.parts) && t.one.parts.length) { const b = btn("work-all", "", "", toParts); b.textContent = `${plural(t.one.parts.length, "smaller task")}, below`; b.dataset.wk = "parts"; say.push(wEl("div", "", b)); } // both build them
     }
-    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), works = !!t.one.now && t.one.now.state === "running", key = ["The rocket is where the task is; bigger clouds mean a longer step.", seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it.", red && `A red station found a problem there${works ? "; the amber one is at work now" : ""}.`, v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
+    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), key = ["The rocket is where the task is; bigger clouds mean a longer step.", "Green: done. Amber: now.", seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it.", red && "Red station: a problem was found there.", v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
     if (v.el.key.textContent !== key) v.el.key.textContent = key;
     sayBox(v, head, say); taskSteps();
   }

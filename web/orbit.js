@@ -67,7 +67,7 @@ window.apadOrbit = (() => {
       if (k === "build") { n.backend = { ...u, x: u.x - (tall ? 0 : 6), y: u.y - (tall ? 32 : 44), w, h }; n.frontend = { ...u, x: u.x - (tall ? 0 : 22), y: u.y + (tall ? 46 : 50), w, h }; }
       else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 2 : 8) : w, h: end ? 18 : h };
     });
-    if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; n.backend.w = n.frontend.w = 62; n.backend.x += 4; n.frontend.x += 4; } // clear of their neighbours
+    if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; n.backend.w = 62; n.backend.x += 4; n.frontend.x -= 28; } // clear of their neighbours
     n.hub = { x: cx, y: cy + (tall ? 30 : 22), w: tall ? 52 : 72, h: tall ? 52 : 72, round: true }; n.you = { x: tall ? 140 : cx - 182, y: tall ? cy - 158 : cy - 34, w: 27, h: 27, round: true };
     /** a curve as its points 2 units apart, so that a frame of the flight only looks them up */
     const way = (q, a, b, c, d) => {
@@ -84,7 +84,11 @@ window.apadOrbit = (() => {
     const BOW = tall ? [0.5, 0.2, -0.16, 0.12, -0.12, 0.3] : [0.45, 0.44, 0.3, 0.5, 0.34, 0.34]; SHORT.forEach((q, i) => bow(q, BOW[i]));
     for (const k of ASK) bow(`${k}>hub`, tall ? -0.12 : -0.16);
     for (const [q, t, d] of [["hub>backend", -0.2, -0.3], ["hub>frontend", 0.16, 0.2], ["hub>docs", 0.24, 0.3], ["mockup>you", 0.1, -0.22], ["you>hub", 0.22, -0.3], ["hub>you", 0.22, -0.3]]) bow(q, tall ? t : d);
-    if (tall) for (const [k, b, c, dy] of [["backend", [184, 330], [180, 118], 18], ["frontend", [238, 400], [224, 196], 10], ["docs", [264, 440], [240, 312], 12]]) { const h = n.hub, s = n[k]; way(`hub>${k}`, [h.x, h.y], b, c, [s.x - s.w, s.y + dy]); } // free of the stations below: they end at the left edge
+    if (tall) for (const [k, b, c, dy] of [["backend", [172, 330], [158, 118], 18], ["frontend", [222, 400], [196, 200], 10], ["docs", [264, 440], [240, 312], 12]]) { const h = n.hub, s = n[k]; way(`hub>${k}`, [h.x, h.y], b, c, [s.x - s.w, s.y + dy]); } // free of the stations below: they end at the left edge
+    if (tall) { // around Screens, never behind it: it would look as if the task had been there
+      way("backend>docs", [n.backend.x, n.backend.y], [374, n.backend.y + 30], [378, n.docs.y - 34], [n.docs.x, n.docs.y]);
+      way("outcome>backend", [n.outcome.x, n.outcome.y], [150, n.outcome.y - 20], [150, n.backend.y + 10], [n.backend.x, n.backend.y]);
+    }
     const drawn = Object.keys(ways); // the others are there only for a task that went that way
     for (const k of VISITED) for (const q of [`${k}>hub`, `hub>${k}`]) if (!ways[q]) bow(q, tall ? 0.14 : 0.2);
 
@@ -239,7 +243,7 @@ window.apadOrbit = (() => {
       if (!task || !list.length) return fleet([]);
       const n = task.now || {}, end = list[list.length - 1], runs = n.state === "running" ? [...new Set(list.filter((l) => l.visit && l.visit.result === "running").map((l) => l.to))] : [];
       if (n.state === "running" && VISITED.includes(n.station) && !runs.includes(n.station)) runs.push(n.station);
-      fleet((runs.length ? runs : [end.visit && VISITED.includes(n.station) ? n.station : end.to]).map((k) => ({ ...L.spots[k], on: runs.length > 0, still: true })));
+      fleet((runs.length ? runs : [end.visit && VISITED.includes(n.station) ? n.station : end.to]).map((k) => ({ ...L.spots[k], on: runs.length > 0 && !n.quiet, still: true })));
     }
 
     // ---- the flight: `at` legs lie there, `pos` is where the rocket is ----
@@ -271,7 +275,7 @@ window.apadOrbit = (() => {
     }
     /** a step that runs: its cloud swells and its time goes on while one looks */
     function grow() {
-      if (document.hidden || !live()) return; o.tick && o.tick(); if (frame) return;
+      if (document.hidden || !(live() || (task && task.now && task.now.quiet))) return; o.tick && o.tick(); if (frame || !live()) return; // without a sign only the words go on: for how long
       const sums = {}; for (const l of list) for (const q of l.visit ? l.ways : []) { const m = minutes(l.visit); if (m !== null) sums[q] = (sums[q] || 0) + m; }
       for (const l of list) if (l.visit && l.visit.result === "running") { station(l.to, standing(l.to)); for (const q of l.ways) { const t = trail(q); if (q in sums && Math.abs(radius(sums[q]) - radius(t.sum)) > 0.04) { t.sum = sums[q]; t.timed = true; lie(q); } } }
     }

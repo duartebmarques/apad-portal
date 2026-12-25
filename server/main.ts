@@ -281,7 +281,7 @@ const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () =>
 const work = new Work(logSecrets);
 /** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
 function workWho(path: string): Who {
-  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
+  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
   return { open: [...mine.filter((s) => samePath(s.path, path)), ...foreign.filter((f) => samePath(f.project, path)).map((f) => ({ sid: f.sessionId, id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))],
     alive: living(mine, foreign, listed), sure: listed !== null };
 }

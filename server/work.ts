@@ -30,13 +30,17 @@ export interface Card {
   state: "waiting" | "progress" | "running" | "stopped" | "working" | "open" | "planned" | "done" | "off";
   /** ms: when it was last noted, began (a session's present state) or was finished; null = not known. `day`: only the day is known */
   at: number | null; day: boolean;
-  /** the session one tap opens */
+  /** the session one tap opens; of a task that waits, the one opened from this page to answer it */
   session: string | null;
   /** an idea: whose wish it is */
   by: "user" | "claude" | null;
   /** how many steps of a task are recorded; null = not recorded */
   steps: number | null;
+  /** a task that waits only because smaller ones of it do: these */
+  below?: Need[];
 }
+/** A smaller task that waits for the user, with its question and the session opened to answer it. */
+export interface Need { id: string; title: string; text: string; session: string | null }
 export interface Board {
   /** the page's first line */
   line: string;
@@ -53,10 +57,11 @@ export interface Board {
 export interface Path {
   /** older steps than those in `visits` were there: what these add up to is not all of it */ cut?: true;
   id: string; title: string; text: string; state: Card["state"]; more: string | null; session: string | null;
-  part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string }[];
+  part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string; session: string | null; below?: Need[] }[];
+  /** the smaller tasks that wait for the user, however deep */ below: Need[];
   visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
-  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes */ quiet?: true; /** between two steps: what comes then, where that is known */ next?: Station } | null;
+  now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
   due: Station[] | null;
   tries: number; notes: Board["notes"];
@@ -64,7 +69,7 @@ export interface Path {
 /** Who works in a project: its open sessions, the Claude Code sessions that live on this computer, and whether these are all. */
 export interface Who { open: Open[]; alive: Alive[]; sure: boolean }
 /** A session of this project that is open now; `id` null = not started in this APAD; `sid`: Claude Code's id of it. */
-export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null }
+export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null; /** the task of the page it was opened for */ task?: string | null }
 
 const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, DAY = 24 * 3600e3;
 const HIDDEN = "(hidden: it looks like a password or key)";
@@ -156,7 +161,7 @@ export class Work {
     const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null) => {
       const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe.at, name, now, pause) : null, rec = r?.got ?? null;
       const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now) : [], heads = rec?.heads ?? [];
-      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r && !rec ? r.why : "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), where: null! };
+      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r && !rec ? r.why : "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), where: null!, below: [] };
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
 
@@ -180,7 +185,7 @@ export class Work {
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
     for (const n of kept.records.keys()) if (!pipe.names.has(n)) kept.records.delete(n);
     for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
-    return { hide, notes, tasks, git, known, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
+    return { hide, notes, tasks, strip: tellUp(tasks), git, known, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
   }
 
   /** The board of a listed project. */
@@ -189,16 +194,17 @@ export class Work {
   private boardOf(k: Known, open: Open[]): Board {
     const b: Board = { line: "", empty: false, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
+    const held = new Set(k.tasks.filter((it) => it.where.state === "waiting").map((it) => openedFor(open, it.id))); // the task's own card leads to it
     for (const s of open) {
-      const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
+      if (held.has(s)) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: ASKED[t.what ?? "question"] });
       else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "Claude is working." });
       else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "Claude stopped because of an error." : t.s === "done" ? "Claude has finished its answer." : "Idle." });
     }
     for (const it of k.tasks) {
-      const { state, group, text } = it.where, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
-      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: at || it.at || (it.visits.at(-1)?.ended ?? null), day: !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null };
-      if (state === "waiting") waits(b[group], c); else b[group].push(c);
+      const { state, group, text, session, below } = shownAs(it, open), v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
+      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: at || it.at || (it.visits.at(-1)?.ended ?? null), day: !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(below && { below }) };
+      if (k.strip.has(it)) waits(b[group], c); else b[group].push(c); // one that waits below another stands in that one's card
     }
     for (const c of k.git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
     const sorted = [...k.ideas.filter((i) => i.by === "user"), ...k.ideas.filter((i) => i.by === "claude")];
@@ -227,11 +233,12 @@ export class Work {
     const s = v?.r.sid ? who.open.find((o) => o.id !== null && o.sid === v.r.sid) ?? null : null, asks = v?.result === "running" && s?.turn?.s === "ask" ? s.turn : null, last = Math.max(0, ...all.map((x) => x.ended ?? 0)) || null;
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null) => ({ station: v?.r.station ?? null, state, since });
     const due = it.rec?.due ?? null, next = nextOf(all, due);
-    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const }) } : v.result === null ? at("unknown", v.ended) : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
+    const now = where.state === "waiting" ? at("waiting", null) : where.state === "done" ? at("done", last ?? it.at) : !v ? null : asks ? at("waiting", asks.at) : v.result === "running" ? { ...at("running", v.at), ...(v.quiet && { quiet: true as const, ...(v.sign && { sign: v.sign }) }) } : v.result === null ? at("unknown", v.ended) : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
-    const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, state: p.state, text: p.text }; }),
-      ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => ({ ...brief(x), state: x.where.state, text: x.where.text }))];
-    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: s?.id ?? null, part: step ? brief(it) : up ? brief(up) : null, parts, visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes };
+    const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, state: p.state, text: p.text, session: null }; }),
+      ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => { const { state, text, session, below } = shownAs(x, who.open); return { ...brief(x), state, text, session, ...(below && { below }) }; })];
+    const opened = openedFor(who.open, id)?.id ?? null, recorded = s?.id ?? null; // one that waits is answered where its question was asked
+    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks ? ASKED[asks.what ?? "question"] : where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: !asks && where.state === "waiting" ? opened ?? recorded : recorded ?? opened, part: step ? brief(it) : up ? brief(up) : null, parts, below: step ? [] : needsOf(it, who.open), visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes };
   }
 
   // ---- what changed, for the pages that are open ----
@@ -317,9 +324,9 @@ export class Work {
 
 /** A task: its file's text (null = not read) and its record. `gone`: "removed" from the main branch, "unread" = its file is there
  *  but cannot be read, "elsewhere" = only the record knows it. `at`: noted, or removed. `added`: what was built is on the main branch. */
-interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; where: Where }
+interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; where: Where; /** the tasks that wait among those it is made of, however deep */ below: Item[] }
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
-interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; git: Git; known: Set<string>; ideas: Idea[]; marks: Map<string, string> }
+interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; ideas: Idea[]; marks: Map<string, string> }
 const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
 /** When a look that began at `began` and ended now is due again: after `least` ms, and so that looking takes a twentieth of the time at
  *  most; within 5 minutes, also when the computer slept meanwhile. */
@@ -357,6 +364,27 @@ function partOf(it: Item, n: number, hide: Mask): Where {
   const visits = it.visits.filter((v) => v.r.step === n), v = current(visits), over = it.where.state === "done", said = new Map(visits.slice(visits.findLastIndex((x) => FIXES.has(x.r.station)) + 1).filter((x) => ASKS.has(x.r.station)).map((x) => [x.r.station, x.result])), proven = said.size > 0 && [...said.values()].every((r) => r === "pass");
   if (!v) return over ? { state: "done", group: "done", text: "Done." } : { state: "planned", group: "planned", text: "Its steps are not recorded." };
   return { state: v.result === "running" ? "running" : over ? "done" : v.result === "stopped" ? "stopped" : v.result === "pass" && proven && current(it.visits)!.result !== "fail" ? "done" : "progress", group: "progress", text: sayAt(visits, hide) };
+}
+
+/** Notes each task that waits at all it is a part of, as far as these are not over. The answer: those that say so on the board, one
+ *  card for each that waits: the largest task's above it, but never past one that waits for something of its own. */
+function tellUp(tasks: Item[]): Set<Item> {
+  const by = new Map(tasks.map((t) => [t.name, t])), strip = new Set<Item>();
+  for (const w of tasks) {
+    if (w.where.state !== "waiting") continue; const seen = new Set([w]); let top = w, free = true; // a file can name itself, or two each other
+    for (let up = by.get(w.t?.part ?? ""); up && !seen.has(up) && up.where.group !== "done"; up = by.get(up.t?.part ?? "")) { seen.add(up); up.below.push(w); free &&= up.where.state !== "waiting"; if (free) top = up; }
+    strip.add(top);
+  }
+  return strip;
+}
+/** The session opened from the page for this task. */
+const openedFor = (open: Open[], id: string) => open.find((s) => s.id !== null && s.task === id);
+const needsOf = (it: Item, open: Open[]): Need[] => it.below.map((w) => ({ id: w.id, title: w.title, text: w.where.text, session: openedFor(open, w.id)?.id ?? null }));
+/** Where a task stands on the board and in the list of a larger one: it waits too while a smaller one of it does. */
+function shownAs(it: Item, open: Open[]): Where & { session: string | null; below?: Need[] } {
+  if (it.where.state === "waiting") return { ...it.where, session: openedFor(open, it.id)?.id ?? null };
+  const below = needsOf(it, open), n = below.length; if (!n) return { ...it.where, session: null };
+  return { ...it.where, state: "waiting", text: n === 1 ? cut(`1 smaller task waits for you: ${below[0].text}`) : `${n} smaller tasks wait for you.`, session: null, below };
 }
 
 /** The folder of the records, in the git folder that all worktrees share, and the names of the tasks that have one, newest first.
