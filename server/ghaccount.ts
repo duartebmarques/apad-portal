@@ -121,7 +121,7 @@ export class GitHubAccount {
     const k = read(this.o.state); let was = t ? this.mine(t)?.login ?? "" : k.login ?? this.o.before?.().find((x) => !same(x, now.login)) ?? now.login;
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
     if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
-      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? New private copies, private notes and copies of published pages then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
+      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? Private copies of projects that have none yet, private notes and all published pages kept on this computer then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
     this.take(now.login, cli); this.shown = null; return { done: true };
   }
 }

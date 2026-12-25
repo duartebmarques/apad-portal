@@ -13,7 +13,7 @@ import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
-import { signIn } from "./github";
+import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
 import { machineSessions, projectOf, repoKey, type Foreign } from "./parallel";
@@ -801,7 +801,7 @@ async function githubLogin(): Promise<string> {
   if (tokenLogin?.tok === tok) return tokenLogin.login;
   try {
     const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(limit(10000)) });
-    const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
+    const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && LOGIN_RE.test(j.login) ? j.login : "";
     if (login) heard.login(a!, login); else if (r.status === 401) heard.refused(a!);
     tokenLogin = { tok, login }; return login;
   } catch { return ""; }
@@ -1610,7 +1610,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (clean.length > 1 && !spec[2]) return json({ error: `${spec[0]} takes one value` }, 400);
     if (spec[0] === "bind" && clean[0] && !["127.0.0.1", "::1", "localhost"].includes(clean[0])) return json({ error: "this computer only for now: choose 127.0.0.1, ::1 or localhost" }, 400);
     if (spec[0] === "config_dir" && clean[0] && loginDirMisplaced(resolvePath(clean[0]))) return json({ error: LOGIN_DIR_RULE }, 400); // D60
-    if (["project_backup", "artifact_copies"].includes(spec[0]) && clean[0] && clean[0].toLowerCase() !== "no") return json({ error: "This is switched on in APAD menu → Keep my work safe, which says first what goes to which GitHub account." }, 409); // D138: one way to a yes
+    if (["project_backup", "artifact_copies"].includes(spec[0]) && clean[0]?.toLowerCase() !== "no") /* a blank is no No: published pages would go on as before there was a switch */ return json({ error: "This is switched on in APAD menu → Keep my work safe, which says first what goes to which GitHub account." }, 409); // D138: one way to a yes
     // validate on a copy first: same checks as check-config, errors for this key refuse the change
     const tmpf = join(STATE, `settings-check-${process.pid}.md`);
     try { writeFileSync(tmpf, existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH, "utf8") : "", { mode: 0o600 }); setConfigValues(tmpf, spec[0], clean.length ? clean : null, spec[1], false); } catch (e) { return json({ error: "could not prepare the change" }, 500); }

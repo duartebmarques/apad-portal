@@ -26,7 +26,7 @@ import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync
 import { isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
 import { ensureRepo, remoteUrl } from "./notes";
-import { NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
+import { LOGIN, NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
 import { inside, key, nameProblem, plainText, real } from "./paths";
 import { writeAtomic } from "./os";
 import { testSwitch } from "./testswitch";
@@ -458,7 +458,7 @@ export class Artifacts {
     if (this.repo) return this.repo;
     if (!this.ready()) return null;
     const u = this.g(["remote", "get-url", "origin"]); if (u.code !== 0) return null;
-    const m = /([A-Za-z0-9-]{1,39})[\\/]([A-Za-z0-9._-]{1,100}?)(?:\.git)?[\\/]?$/.exec(u.out.trim());
+    const m = new RegExp(`(?:^|[\\\\/:])(${LOGIN})[\\\\/]([A-Za-z0-9._-]{1,100}?)(?:\\.git)?[\\\\/]?$`).exec(u.out.trim());
     return m ? { owner: m[1], name: m[2] } : null;
   }
   /** Each copy's folder → its tree in a commit (two git calls, whatever the number of copies). */

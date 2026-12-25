@@ -37,7 +37,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
-export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
+export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; /** when APAD tries that yes again by itself */ next: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
 const ownerOf = (repo: string) => repo.split("/")[0];
@@ -186,7 +186,7 @@ export class NotesPortal {
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
         sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
-    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
+    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: !!this.round_, last: this.s.last,
       trouble: this.trouble && this.s.on ? troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
   }
@@ -299,15 +299,17 @@ export class NotesPortal {
   private ok(): Reply { this.changed(); return { status: 200, body: this.state() }; }
   private failed(r: any): Reply {
     if (r.clash) return no(409, clashWords(r.clash), { sameAs: r.clash.id });
-    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.shown().repo ?? (this.shown().account ? `${this.shown().account}/${NOTES_REPO}` : NOTES_REPO), machine: this.machine }).text : r.why ?? "APAD could not finish this. Try again in a moment.");
+    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.shown().repo ?? (this.shown().account ? `${this.shown().account}/${NOTES_REPO}` : NOTES_REPO), machine: this.machine }).text : r.why ?? `${this.whyNot(r)} Try again in a moment.`);
   }
+  /** Why a job of the engine did not end well, where it is no trouble it knows: the system's own words, or that its program ended. */
+  private whyNot(r: any): string { const t = String(r.why ?? r.failed ?? "").split("\n")[0].trim().slice(0, 200).replace(/\.$/, ""); return r.why ? `${t}.` : t ? `A step on ${this.machine} failed: ${t}.` : `The program that sets private notes up on ${this.machine} ended before it was done.`; }
   async call(route: string, b: any): Promise<Reply> {
     if (!this.available) return no(404, "not found");
     if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
     if (route === "on" && b.on === false) return this.turnOff(); // at once: nothing is waited for first
     if (this.o.safe && !(route === "project" && b.sync === false)) return no(409, `${SAFE_WHY}. Put your settings right first (APAD menu → Settings).`);
-    if (!this.lookedAt) await this.look();
-    if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b);
+    const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
+    if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);
     if (!["device", "every", "project", "sync"].includes(route)) return no(404, "not found");
     if (!this.s.on) return no(409, "Private notes are off.");
     if (route === "device") return this.device(b);
@@ -318,13 +320,13 @@ export class NotesPortal {
   private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this computer a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
   /** `account`: the one the page named ("" = it could name none). Signed in as another one, nothing is made or sent, and
    *  the page shows where the notes would go now. Turned off meanwhile: what waits its turn does not begin. */
-  private async turnOn(b: any, turn = this.turn): Promise<Reply> {
+  private async turnOn(b: any, turn: number): Promise<Reply> {
     const name = this.named(b), still = () => this.turn === turn; if (typeof name !== "string") return name;
     let token = ""; const r = await this.o.exclusive(async () => !still() ? { ended: true } : (token = this.o.token(), this.once({ do: "name", authors: this.main.authors, name, sameAs: typeof b.sameAs === "string" ? b.sameAs : undefined, was: this.heres(), create: true, owner: typeof b.account === "string" ? b.account : "" }))); this.take(r);
     if (!still()) return no(409, "Private notes were switched off meanwhile.");
     if (r.ok || r.trouble?.kind === "account") this.o.heard?.(token, r.ok ? ownerOf(r.repo) : r.trouble.text);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
-    if (!r.ok) { const x = this.failed(r); if (!r.clash) this.wantWhy = { text: (x.body as any).error, offline: r.trouble?.kind === "offline", kind: r.trouble?.kind }; return x; }
+    if (!r.ok) { const x = this.failed(r); if (!r.clash) this.wantWhy = { text: r.trouble ? (x.body as any).error : this.whyNot(r), offline: r.trouble?.kind === "offline", kind: r.trouble?.kind }; return x; }
     if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
     for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes" && !sameRepo(a.repo, r.repo)) delete this.s.projects[id]; // a yes for another repository counts no more; what the user stopped stays stopped
     this.wantWhy = null; Object.assign(this.s, { on: true, want: false, declined: false, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.trouble = null; this.save(); this.o.yes(ownerOf(r.repo));
@@ -366,7 +368,7 @@ export class NotesPortal {
         const m = await this.o.may(); if (m.login === undefined) { this.wantWhy = { text: `${m.why}.`, offline: /could not be reached|did not answer in time/.test(m.why) }; break; }
         if (!((await this.turnOn({ name: this.suggest() || freeName(this.main.devices, deviceId(), "Computer"), account: m.login }, turn)).body as any)?.sameAs) break;
       } // a name another device has: now the list is known, and the next one is free
-    })().catch((e) => { this.wantWhy = { text: "APAD could not finish this.", offline: false }; console.error(`apad: private notes: ${(e as Error).message}`); })
+    })().catch((e) => { this.wantWhy = { text: this.whyNot({ failed: (e as Error).message }), offline: false }; console.error(`apad: private notes: ${(e as Error).message}`); })
       .finally(() => { this.wanting = null; this.wantNext = Date.now() + ((this.wantWhy as { offline: boolean } | null)?.offline ? 60_000 : 3600_000); this.changed(); this.o.told?.(); if (this.wantMore) { this.wantMore = false; this.wantWhy = null; this.wantNext = 0; void this.begin(); } });
   }
   /** The projects have their private copies now, and with them an address: their notes can go too. */

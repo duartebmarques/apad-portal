@@ -34,7 +34,7 @@
 - `bun tools/ui-check-notes.ts [--shots DIR]` — D101, a part of uicheck, also alone: the Private notes page against staged answers (`tools/ui-notes-states.ts`). `agent/tools/screens.md`
 
 ## ui-check-safety
-- uicheck part `tools/ui-check-safety.ts` (D138), also alone: `bun tools/ui-check-safety.ts [--shots DIR]` — the question "Keep my work safe?" against a real server and the stand-in GitHub with two accounts: a yes for an account that is no longer in use (card and dialog drawn again), No thanks over a reload, the ways back from a project's dialog and the page Artifacts.
+- uicheck part `tools/ui-check-safety.ts` (D138), also alone: `bun tools/ui-check-safety.ts [--shots DIR]` — the question "Keep my work safe?" against a real server and the stand-in GitHub with two accounts: a yes for an account that is no longer in use (card and dialog drawn again), No thanks over a reload, the ways back from a project's dialog and the page Artifacts, and the choice between two accounts: the same words on each page, one press as the whole yes.
 
 ## ui-check-plain
 - uicheck part `tools/ui-check-plain.ts` (D137), also alone: `bun tools/ui-check-plain.ts [--shots DIR]` — what a person sees first, against a server of its own with seven sessions, a projects folder that is gone and a stand-in Claude Code: the start page and both lists' order, the ring of a waiting dot, Restart and Stop at both sizes, Health, the folder put right by one pick, Settings, the GitHub row, what is still to do (staged through `window.apad.withInfo`), a phone's bar and usage line, the locked page and an APAD that stopped. A run ended from outside leaves its browser running: its profile folder is `apad-uiplain-*` in the system's temp folder.

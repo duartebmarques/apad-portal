@@ -14,7 +14,7 @@ import { takeOut } from "./say";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
-import { api, getRepo, NOTES_REPO, reason, signIn, whoami } from "./github";
+import { api, getRepo, LOGIN, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
 import { findGitDir } from "./projects";
@@ -53,7 +53,7 @@ export interface BackupDeps {
 /** Whose the private copies of these projects are, as each project's own git settings note it (`apad.backup`). */
 export function copyOwners(dirs: string[]): string[] {
   const out = new Map<string, string>();
-  for (const d of dirs) { const o = /^\s*backup = \d+ ([A-Za-z0-9-]+)\//m.exec(noted(d))?.[1]; if (o) out.set(o.toLowerCase(), o); }
+  for (const d of dirs) { const o = new RegExp(`^\\s*backup = \\d+ (${LOGIN})/`, "m").exec(noted(d))?.[1]; if (o) out.set(o.toLowerCase(), o); }
   return [...out.values()];
 }
 /** What APAD noted in a project's git settings, read without a program. */

@@ -45,9 +45,11 @@ export function reason(r: Answer, what: string): string {
 const statusOf = (r: Answer) => (r.ok ? r.status : undefined);
 const repoOf = (j: any): Repo => ({ owner: String(j?.owner?.login ?? ""), name: String(j?.name ?? ""), id: Number(j?.id) || 0, private: j?.private === true, description: String(j?.description ?? "") });
 
+/** An account's name: an account that a company manages has a `_` in it (`bob_corp`). */
+export const LOGIN = "[A-Za-z0-9_-]{1,39}", LOGIN_RE = new RegExp(`^${LOGIN}$`);
 export async function whoami(a: Auth): Promise<{ ok: true; login: string } | { ok: false; why: string; status?: number }> {
   const r = await api("GET", "/user", a);
-  if (r.ok && r.status === 200 && typeof r.json?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(r.json.login)) return { ok: true, login: r.json.login };
+  if (r.ok && r.status === 200 && typeof r.json?.login === "string" && LOGIN_RE.test(r.json.login)) return { ok: true, login: r.json.login };
   return { ok: false, why: reason(r, "the question who is signed in"), status: statusOf(r) };
 }
 export async function getRepo(a: Auth, owner: string, name: string): Promise<{ ok: true; repo: Repo | null } | { ok: false; why: string; status?: number }> {

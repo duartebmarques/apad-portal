@@ -89,7 +89,7 @@ function troubleKind(status: number | undefined, words = ""): Trouble["kind"] {
   return "offline";
 }
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
-const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const REPO_RE = /^[A-Za-z0-9_-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** A project's address as kept on `main`: owner/name on GitHub, host/path/name elsewhere. */
 const ADDRESS_RE = /^[a-z0-9][a-z0-9.:-]*(\/[a-z0-9._~+-]+)+$/;
 const projectDir = (c: Ctx) => c.project ?? c.apad;
