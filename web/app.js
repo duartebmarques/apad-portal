@@ -1352,6 +1352,7 @@
     // keyed by path + listed name: an alias and its target are separate rows (QB-10)
     for (const s of lastSessions) if (s.running) live.set(s.path + "\0" + s.name, (live.get(s.path + "\0" + s.name) || 0) + 1);
     const shown = lastProjects.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || (p.git && (p.git.branch || "").toLowerCase().includes(f)));
+    $("filter").hidden = lastProjects.projects.length <= 8 && !f; // a short list needs no search
     if (!shown.length) { const l = li("empty"); l.textContent = lastProjects.projects.length ? `no projects match “${$("filter").value.trim()}” (name or branch)` : lastProjects === NOT_ASKED ? "loading…" : `no projects yet in your projects folder${lastProjects.roots.length > 1 ? "s" : ""}`; ul.append(l); return; }
     const multi = lastProjects.roots.length > 1;
     for (const root of lastProjects.roots) {
@@ -1367,8 +1368,8 @@
         // only exceptions are marked: nothing where all is well
         const rs = rulesOf(p.path), cat = rulesCat(rs), due = cat === "ok" || (!!rs && !!CAT[cat].chip);
         if (!!p.brain !== !!p.claudeMd && !due) meta += `<span class="tag" title="Partly set up for Claude: it has ${p.claudeMd ? "its instructions (CLAUDE.md) but no notes folder (agent/)" : "a notes folder (agent/) but no instructions (CLAUDE.md)"}. Click the project to finish it.">partly set up</span>`;
-        if (n) meta += `<span class="live" title="${n} live session(s)">● ${n}</span>`;
-        const ib = btn("item", `<span class="nm">${esc(p.name)}</span> ${meta}`, `${p.path} — click for launch options${p.git ? `\nbranch ${p.git.branch || "?"}: ${p.git.dirty ? "changes not saved to the project's history yet" : p.git.dirty === false ? "every change saved to the history" : "checking for changes…"}` : ""}`, () => openLaunch(p));
+        const on = `<span class="live" title="${n} live session(s)">● ${n}</span>`;
+        const ib = btn("item", `<span class="nm">${esc(p.name)}</span>${n ? ` ${on}` : ""}${meta ? `<small class="p-sub">${meta}</small>` : ""}`, `${p.path} — click for launch options${p.git ? `\nbranch ${p.git.branch || "?"}: ${p.git.dirty ? "changes not saved to the project's history yet" : p.git.dirty === false ? "every change saved to the history" : "checking for changes…"}` : ""}`, () => openLaunch(p));
         l.dataset.git = !p.git ? "none" : p.git.dirty ? "changes" : p.git.dirty === false ? "saved" : "checking";
         ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
         l.append(ib);
@@ -1376,10 +1377,11 @@
         l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
         if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
         if (p.git && p.git.fails) l.append(gateRow(p)); // D134
-        rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
+        rulesRowParts(p, l); // D124: the rules chip
         ul.append(l);
       }
     }
+    const done = shown.filter((p) => { const e = rulesOf(p.path), k = e && CAT[rulesCat(e)]; return e && !k.chip && recentAuto(e); }); if (done.length) ul.append(rulesDone(done));
   }
   $("filter").addEventListener("input", renderProjects);
   // a page that shows the same as before is not drawn again: `changed(what, answer)` = is it another answer than the last one
@@ -2295,14 +2297,20 @@
       const d = document.createElement("div"); d.className = "rd-line"; d.append(b); if (c !== "updating") d.append(rowCheck(p, e));
       l.append(d); return k.need;
     }
-    if (recentAuto(e)) {
-      const d = document.createElement("div"); d.className = "rules-done";
-      d.append(btn("rd-what", `Rules updated ${agoText(e.last.at)} (${filesN(e.last.files.length)})`, "Shows what changed, with Undo", () => openRules(p.path, "last")),
-        btn("rd-undo", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e)),
-        btn("rd-x", "&times;", "Hide this note", () => { try { localStorage.setItem(doneKey(e), e.last.at); } catch {} renderProjects(); }));
-      l.append(d);
-    }
     return false;
+  }
+  // what the automatic updates did, once and under the list, so that the list stays a list: a line that opens into a row for each project
+  let doneOpen = false;
+  function rulesDone(ps) {
+    const l = li("proj-done"), hide = () => { for (const p of ps) { const e = rulesOf(p.path); try { localStorage.setItem(doneKey(e), e.last.at); } catch {} } renderProjects(); };
+    const b = btn("rd-all", `Rules updated in ${ps.length === 1 ? esc(ps[0].name) : `${ps.length} projects`}`, "Shows what changed, with Undo", () => { doneOpen = !doneOpen; renderProjects(); document.querySelector("#projects .rd-all")?.focus(); });
+    b.setAttribute("aria-expanded", String(doneOpen)); l.append(b, btn("rd-x", "&times;", "Hide this note", hide));
+    if (doneOpen) for (const p of ps) {
+      const e = rulesOf(p.path), d = document.createElement("div"); d.className = "rules-done"; d.dataset.name = p.name;
+      const what = btn("rd-what", `<b>${esc(p.name)}</b> ${agoText(e.last.at)}, ${filesN(e.last.files.length)}`, "Shows what changed, with Undo", () => openRules(p.path, "last")), undo = btn("rd-undo", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e));
+      undo.setAttribute("aria-label", `${p.name}: Undo the rules update`); d.append(what, undo); l.append(d);
+    }
+    return l;
   }
 
   // the project dialog: one line on its rules files (one state), Check now, the way into the one dialog; the last
