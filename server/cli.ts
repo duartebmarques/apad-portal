@@ -322,7 +322,7 @@ const testSub = async (file: string, a: string[], internet = false, bun = BUN) =
  *  one is fetched first and the run goes on it; when that cannot be had the run goes on as it is and says what to do. */
 async function cmdSelftest(a: string[]): Promise<number> {
   const R = await import("./runtimes"); let bun = BUN;
-  if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.includes("--list")) {
+  if (R.pinHint() && kind(APAD_DIR) === "dev" && !a.some((x) => ["--list", "--help", "-h"].includes(x))) {
     const r = await R.fetchPinned();
     if ("why" in r) say(`apad: Bun ${R.pinned()} could not be fetched (${r.why}); ${R.pinHint()}`);
     else { bun = r.bin; say(`apad: the selftest runs on Bun ${R.pinned()}, ${r.fetched ? `fetched into ${runtimeName(r.bin)} (checksum verified)` : `from ${runtimeName(r.bin)}`}; this is ${Bun.version}`); }

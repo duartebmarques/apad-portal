@@ -1,6 +1,7 @@
 // bun tools/turns-test.ts [-v] — D131 what a session is doing (server/turnmark.ts, turnhook.ts), both systems, headless,
 // ~5 s: the rule after each hook event, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
+import "./help";
 import { checker } from "./suite";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

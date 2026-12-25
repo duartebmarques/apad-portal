@@ -1,6 +1,7 @@
 // ./apad selftest — headless end-to-end check of the real server (spawned as a subprocess on a
 // free port with a temp state dir + config). Prints one verdict line; exit 1 on failure.
 // The real `claude` launch sends no input at all (no model tokens): TUI bytes are enough.
+import "../tools/help";
 import { alive, CAP_MS, HANG_MS, never, OwnPids, until } from "../tools/wait";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -14,7 +15,7 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 // files never count. Set before this process starts: Bun.spawn without an env does not pass on later process.env changes.
 const OUTPUT_NAME = "selftest-output.log"; // every check of the run, in its temp folder: kept when the run fails (D126)
 if (!process.env.APAD_SELFTEST_TMP) {
-  const runTmp = mkdtempSync(join(tmpdir(), "apad-t-"));
+  const runTmp = mkdtempSync(join(tmpdir(), "apad-t-")); void import("../tools/test-guard").then((g) => g.sweep()).catch(() => {}); // what a test that is gone left running
   const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => p.kill(sig));
   const code = await p.exited;
@@ -46,10 +47,10 @@ const suiteEnv = (): Record<string, string | undefined> => { const { APAD_PLAYBO
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-starts", "artifacts", "cutoff", "turns", "backup", "project-gate", "penpot", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-starts", "artifacts", "cutoff", "turns", "backup", "project-gate", "penpot", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "orphans", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 /** How long a phase takes, roughly: the longest start first. `--shard k/n` (hosted checks: n computers at once): every phase
  *  is in exactly one shard. The heaviest first, each to the lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. integrate, python and sweep run after the others (Windows), so they weigh more than their time. */
-const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-starts": 100, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
+const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, orphans: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-starts": 100, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
 function shardOf(ids: string[], k: number, n: number): string[] {
   const w = (x: string) => WEIGHT[x] ?? 40, bins = Array.from({ length: n }, () => ({ sum: 0, ids: [] as string[] }));
   for (const id of [...ids].sort((x, y) => w(y) - w(x) || (x < y ? -1 : 1))) { const b = bins.reduce((p, q) => (q.sum < p.sum ? q : p)); b.sum += w(id); b.ids.push(id); }
@@ -472,7 +473,7 @@ async function run() {
       ...parts("update", "update", "update-states-test.ts", ["table-1", "table-2"]), ["update states", () => suitePhase("update", "update-states-test.ts", "rest")],
       ...parts("notes", "notes", undefined, ["sync", "guards", "both", "ended"]),
       ["notes portal", () => suitePhase("notes-portal", undefined, "answers")], ...parts("notes", "notes-portal", undefined, ["stops", "itself", "work", "ends", "starts"]),
-      ...["release", "artifacts", "cutoff", "turns", "backup", "project-gate", "penpot", "faults", "reports-dev", "suggest", "ci-tools", "port-filter", "agents", "hud"].map((x) => suite(x)),
+      ...["release", "artifacts", "cutoff", "turns", "backup", "project-gate", "penpot", "faults", "reports-dev", "suggest", "ci-tools", "orphans", "port-filter", "agents", "hud"].map((x) => suite(x)),
       suite("reports", "report-test.ts"), suite("sending", "reports-send-test.ts"), suite("receive", "report-receive-test.ts"), suite("workflows", "workflow-test.ts"),
       ...(existsSync(join(APAD_DIR, "agent")) ? [suite("rules"), suite("gate"), suite("guards"), ["project update", projectUpdatePhase] as Row] : []),
       ...(WINS ? [] : [suite("python"), suite("integrate")]),

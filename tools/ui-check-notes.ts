@@ -9,6 +9,7 @@
 //           project's name and no question before the list is opened.
 //  steps:   turn on with the name clash and with another account than the one shown, stop and sync again, devices, how
 //           often, each trouble's buttons; the focus after each; what is folded open stays open; names that hold HTML stay text.
+import "./help";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";

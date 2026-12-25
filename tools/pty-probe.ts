@@ -6,6 +6,7 @@
 // server, so a loss is placed before or after it. Conditions run one after the other, the sessions of one in parallel.
 // Opens no window. Made for Windows (agent/KNOWN_ISSUES.md, the first key typed after a resize); runs on Linux as a control.
 // Exit 0 = measured (whatever the counts), 1 = a reader did not start, 2 = wrong argument.
+import "./help";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";

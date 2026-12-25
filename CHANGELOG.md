@@ -9,6 +9,7 @@ On a phone, the button for fresh usage numbers is back at the right, and Health 
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
+- **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
 
 ### After updating
 Nothing to do.

@@ -9,6 +9,7 @@
 // reply. The recorded hook inputs, scrubbed (made-up ids, links and paths), go to server/fixtures/artifact-hook/.
 // A delete asks the owner to confirm, which a headless session cannot: the run prints what it published, and the
 // person running it deletes those items (claude.ai, or a session's delete_artifact / Docs delete).
+import "./help";
 import { until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

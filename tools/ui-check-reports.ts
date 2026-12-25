@@ -11,6 +11,7 @@
 //           not the menu; Not this one; Stop reporting asks, then turns them off.
 //  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
 //           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
+import "./help";
 import { NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";

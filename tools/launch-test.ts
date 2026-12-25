@@ -4,6 +4,7 @@
 // (no console), second launch, status/stop via apad.cmd, port fallback, safe mode, state-as-a-file (QF-01),
 // a copy started while the original runs, a long path. Linux: the same through `apad open`.
 // Dialogs and the browser are recorded (APAD_GUI_LOG / APAD_OPENER_LOG) — nothing pops up.
+import "./help";
 import { checkLine } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

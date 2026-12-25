@@ -2,6 +2,7 @@
 // headless, no network, ~1 s: the thresholds, once per threshold per window, a new window re-arms it, the weekly window,
 // stale numbers, a missing or garbage usage file, two hooks at once give one note, and the hook itself (silent, valid
 // hook JSON for each event, exit 0 on every path). One line per check; selftest phase `cutoff` reads them.
+import "./help";
 import { checker } from "./suite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
