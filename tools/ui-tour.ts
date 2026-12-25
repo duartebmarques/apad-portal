@@ -1,4 +1,4 @@
-// ./apad ui-tour [--out DIR] [--only desktop|phone] [--pictures] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
+// ./apad ui-tour [--out DIR] [--only desktop|phone|small] [--shots REGEX] [--pictures] — screenshots for the UX critic (playbook agents/ux/skills/screen-review.md).
 // D76: also every dialog, every page of the APAD menu and each confirmation open, scrolled to the end (`-partNofM`).
 // Headless (no window on the desktop, no model request): its own server on a free port with temp state, a stand-in
 // Claude Code that answers `--version`, `--help`, `auth status` and `-p /usage` (D71) and shows a still screen as a
@@ -6,6 +6,7 @@
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
 import "./help";
+import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -14,7 +15,7 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { LONG, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
+import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
@@ -24,6 +25,7 @@ const APAD_DIR = resolve(import.meta.dir, "..");
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
 const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uitour-")));
 const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`));
+const match = arg("--shots") ? new RegExp(arg("--shots")!) : null; // only the shots whose name fits, for iterating: what they show is set up all the same, and the coverage is not judged
 const pictures = process.argv.includes("--pictures"), only = pictures ? undefined : arg("--only"); // both sizes for the pictures
 mkdirSync(out, { recursive: true });
 const WIN = process.platform === "win32";
@@ -90,7 +92,7 @@ for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTE
 const procs: Bun.Subprocess[] = []; // every server this tour started, ended in `finally` whatever happens
 async function startServer(state: string, more: Record<string, string> = {}, config = cfg) {
   // D95's one-time Remote Control note is shot once on its own ("home-remote-control-notice"), not over every screen
-  mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n");
+  mkdirSync(state, { recursive: true }); const rcSeen = join(state, "remote-control-notice-seen"); if (!existsSync(rcSeen)) writeFileSync(rcSeen, "tour\n"); safetyAnswered(state, config);
   const { proc, base, token } = await startTestServer({ config, state, env: { ...env, ...more }, onProc: (p) => procs.push(p) });
   const api = (p: string, o: RequestInit = {}) => fetch(base + p, { ...o, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
   return { proc, base, token, api, url: `${base}/?token=${encodeURIComponent(token)}` };
@@ -120,7 +122,7 @@ async function covNote(p: Page, shot: string) {
   for (const k of Array.isArray(keys) ? keys : []) { const l = covSeen.get(k) ?? []; l.push(shot.replace(/\.png$/, "")); covSeen.set(k, l); }
 }
 let failed = "";
-const sizes: [string, number, number, number, boolean][] = ([["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as [string, number, number, number, boolean][]).filter(([n]) => !only || n === only);
+const sizes: [string, number, number, number, boolean][] = ([["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true], ["small", 360, 780, 2, true]] as [string, number, number, number, boolean][]).filter(([n]) => (only ? n === only : n !== "small")); // small: a narrow phone, only when it is asked for
 // the Get started list (here: only "Claude HUD is not installed", which the stand-in lacks) closed, as a user who has it never sees it
 const hideGetStarted = async (p: Page) => { await Bun.sleep(1500); await p.ev(`(()=>{const g=document.getElementById('getstarted');const x=g&&!g.hidden&&g.querySelector('button[title^="Hide"]');if(x)x.click();return !!x})()`); };
 const OVER_SEL = "'#usage *, #home *, #strip > *, dialog[open] *'";
@@ -134,6 +136,7 @@ const still = (p: Page) => p.ev(`new Promise((done) => { const t0 = performance.
   const look = () => { const n = performance.now(); if (window.__open > 0 && n - t0 < 30000) { free = 0; at = n; } else free ||= n; const moving = document.getAnimations().some((a) => a.playState === "running" && a.effect && a.effect.getComputedTiming().endTime !== Infinity);
     if (free && ((n - at >= 150 && !moving) || n - free > 1000)) { o.disconnect(); done(1); } else setTimeout(look, 16); }; setTimeout(look, 16); })`);
 async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size: string) => Promise<void>, scroller?: string | ((size: string) => string)) {
+  if (match && !match.test(name)) return;
   for (const [size, w, h, dpr, mobile] of sizes) {
     await p.viewport(w, h, dpr, mobile); await still(p);
     if (prep) await prep(p, size);
@@ -171,9 +174,11 @@ const confirmOf = (page: string, click: string, adv = false) => async (pg: Page)
 // Artifacts: the list with copies (many, long titles), the rendered view (from the list and from a link), opening, an
 // error. The copies are recorded as the server records a publish (this computer only); a sent copy's GitHub link is
 // staged in the list's answer (a test run never reaches GitHub)
+/** the word beside a page of the menu, which the tour's own server does not know of a staged state */
+const sampleNav = (id: string, text: string, cls = "") => `(()=>{const e=document.getElementById(${J(id)});e.textContent=${J(text)};e.className=${J(cls)};e.closest('.m-go').hidden=false;return 1})()`;
 async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   const { Artifacts } = await import("../server/artifacts");
-  const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
+  const store = new Artifacts({ may: async () => ({ why: "no sign-in" }), on: () => true, apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => "" });
   const page = (h: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h}</title><style>body{font:16px system-ui,sans-serif;margin:0;color:#1d2430;background:#f6f4ef}header{background:#1d2430;color:#fff;padding:22px 24px}h1{margin:0;font-size:24px}main{padding:16px 24px;max-width:46em}li{margin:6px 0}</style></head><body><header><h1>${h}</h1></header><main>${body}</main></body></html>\n`;
   const titles = ["Release notes for the team", "Quarterly usage dashboard", "Onboarding checklist for new contributors to the data-tools project and its documentation site", "Sign-up form prototype", "Decision record: storage format", "Weekly status", "Bug triage board", "Design review notes"];
   let first: any = null;
@@ -192,6 +197,10 @@ async function artifactTour(p: Page, s: { api: (q: string, o?: RequestInit) => P
   await p.ev(closeAll); await Bun.sleep(6000);
   await shoot(p, "artifact-view-error", "a link to a copy this computer does not have and cannot get (offline): the view says why", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=${"0".repeat(40)}:artifacts/weekly-status--deadbeef';return 1})()`); await pg.waitFor(`/could not find this copy/.test(document.getElementById('artview-msg').textContent)`, 20000); });
+  const offNow = `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/artifacts')return r;const j=await r.clone().json();j.on=false;return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`;
+  await shoot(p, "menu-artifacts-off", "APAD menu → Artifacts, copies to GitHub switched off (D138): they stay on this computer, with the way to send them too", async (pg) => { await pg.ev(closeAll); await pg.ev(offNow); await menuAt("artifacts")(pg); await pg.waitFor(`document.getElementById('art-on').checkVisibility()&&document.querySelectorAll('#art-list .art-row').length > 0`, 8000); await pg.ev(unfake); }, PAGES);
+  await shoot(p, "menu-artifacts-hold", "APAD menu → Artifacts, the yes was for another GitHub account (D138): copies stay on this computer until the user says which one", async (pg) => { await pg.ev(closeAll); const v = safetyFor("bea", { off: [] }).safety as any; for (const x of ["backup", "notes", "pages"]) v.parts[x].again = "ann"; await pg.ev(gh.replace("sample-user", "ann").replace("for(const a of j.artifacts||[]){", "for(const [i,a] of (j.artifacts||[]).entries()){if(i===0)continue;").replace("a.sent=true", "a.sent=i!==1")); await pg.ev(`window.apad.withInfo({safety:${J(v)}}); 0`); await menuAt("artifacts")(pg); await pg.waitFor(`document.getElementById('art-hold').checkVisibility()&&document.querySelectorAll('#art-list .art-row').length > 0`, 8000); await pg.ev(sampleNav("nav-notes", "on hold", "notes-warn")); }, PAGES);
+  await p.ev(closeAll); await p.ev(unfake); await p.ev(`window.apad.withInfo({safety:null,githubWaits:null}); 0`);
   await shoot(p, "artifact-view-bad-link", "a link to a copy that was cut short (an incomplete commit id)", async (pg) => { await pg.ev(closeAll);
     await pg.ev(`(()=>{location.hash='#artifact=abc:artifacts/weekly-status--deadbeef';return 1})()`); await still(pg); });
   await p.ev(closeAll);
@@ -276,17 +285,20 @@ async function reportsTour(p: Page) {
 async function notesTour(p: Page) {
   const byKey = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`;
   const at = (st: NotesState, press: string[] = [], o: Parameters<typeof stage>[1] = {}) => async (pg: Page) => {
-    await pg.ev(closeAll); await pg.ev(stage(st, o)); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await menuAt("notes")(pg);
+    const now = st.trouble?.account ?? (st.signin === "none" ? "" : "ann"), v = safetyFor(now, { off: [] }).safety as any; v.parts.notes = { on: !!st.on, answered: true, ...(st.want ? { wants: true } : {}), ...(st.trouble?.account ? { again: "ann" } : {}) }; // the menu's line of "Keep my work safe" fits the staged notes
+    await pg.ev(closeAll); await pg.ev(stage(st, o)); await pg.ev(`window.apad.withInfo({githubWaits:null,safety:${J(v)}}); 0`); await pg.ev(`document.getElementById('apad-menu').click(); 1`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await menuAt("notes")(pg);
     for (const k of press) { await pg.waitFor(`${byKey(k)}`); await pg.ev(`(()=>{${byKey(k)}.click();return 1})()`); await still(pg); }
   };
   const W = "/sample/website", menu = "APAD menu → Private notes";
   const shots: [string, string, (pg: Page) => Promise<void>][] = [
     ["off", "off (first use): what private notes are, and Turn on", at(STATES.off)],
-    ["nosignin", "off, with no GitHub sign-in on this computer: what is missing and the way to Sign-in & secrets", at(STATES.nosignin)],
-    ["turnon", "turning on: what happens, the name of this computer (filled in), Turn on", at(STATES.off, ["on"])],
-    ["clash", "turning on with a name another device has: the reason, the free name it will have, or It is the same computer", at(STATES.off, ["on", "on-yes"], { on: { on: { status: 409, state: { ...STATES.off, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
+    ["wants", "a yes that waits for the GitHub sign-in: what is missing and the button (D138)", at(STATES.wants)],
+    ["starting", "a yes at work: private notes are being turned on", at(STATES.starting)],
+    ["stuck", "a yes that cannot go through, as the repository is public: what strangers can read and how to end it, as where private notes are on", at(STATES.stuck)],
+    ["failed", "a yes that cannot go through for another reason: Try again", at(STATES.failed)],
+    ["wants-moved", "a yes that waits, and APAD is signed in to GitHub as another account now: both accounts are named, with both choices (D138)", async (pg) => { const v = safetyFor("bea", { off: ["backup", "pages"] }).safety as any; v.parts.notes = { on: false, wants: true, answered: true, again: "ann" }; await at({ ...STATES.off, want: true, account: "bea" })(pg); await pg.ev(`window.apad.withInfo({safety:${J(v)}}); 0`); await pg.waitFor(`/Go back to ann/.test(document.getElementById('notes-body').textContent)`); }],
+    ["wants-choose", "a yes that waits, and the plain sign-in to GitHub is another account's: the same choice as on the start page (D138)", async (pg) => { const v = safetyFor("", { off: [] }).safety as any; v.sign = "waits"; v.parts.notes = { on: false, wants: true, answered: true }; await at({ ...STATES.off, want: true, signin: "none", account: null })(pg); await pg.ev(`window.apad.withInfo({githubWaits:{was:"ann",now:"bea"},safety:${J(v)}}); 0`); await pg.waitFor(`/Keep copies in bea/.test(document.getElementById('notes-body').textContent)`); }],
     ["offagain", "turned off after use", at(STATES.offagain)],
-    ["turnon-again", "turning on again: also which project stays stopped", at(STATES.offagain, ["on"])],
     ["on", "on: one line says how many projects are in sync and how many are not sent; the list of projects is folded", at(STATES.on)],
     ["on-all", "on, every project in sync: the notes were the same here and on GitHub at the last sync", at({ ...STATES.on, projects: STATES.on.projects.slice(0, 2) })],
     ["pair", "a note changed on two devices: both versions are kept as two notes, the project is in sync and nothing is asked", at({ ...STATES.on, projects: [STATES.left.projects[0]].map((x) => ({ ...x, notes: 2, left: [] })) }, ["list", `row:${W}`])],
@@ -296,7 +308,7 @@ async function notesTour(p: Page) {
     ["out-open", "a stopped project opened: Sync again", at(STATES.on, ["list", "row:/sample/notes-app"])],
     ["empty", "on, no project has notes yet", at(STATES.empty)],
     ["waiting", "a change waits to be sent, the list opened", at(STATES.waiting, ["list"])],
-    ["account", "signed in to GitHub as another account: nothing is sent; the way to Sign-in & secrets to go on as before, or turning on for it", at(STATES.account)],
+    ["account", "signed in to GitHub as another account: nothing is sent; the way back to the first one, or turning on for it, as on the start page's card", at(STATES.account)],
     ["account-clash", "turning on for the other account, where another device has this computer's name", at(STATES.account, ["on-other"], { on: { on: { status: 409, state: { ...STATES.account, suggest: "Desk 2" }, body: { error: "Desk is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } } } })],
     ["offline", "GitHub cannot be reached: changes wait here, Try again", at(STATES.offline)],
     ["public", "the repository is public: everything stopped, what to do", at(STATES.public)],
@@ -320,9 +332,12 @@ async function notesTour(p: Page) {
   ];
   try {
     for (const [name, what, prep] of shots) await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES);
+    const card = (st: NotesState, o: Parameters<typeof safetyFor>[1] = {}) => async (pg: Page) => { await at(st, ["on"], { safety: safetyFor("ann", o) })(pg); await pg.waitFor(`document.getElementById('safe').open`); };
+    await shoot(p, "notes-card", `${menu} → Turn on private notes…: the card of "Keep my work safe", for the notes alone (D138)`, card(STATES.off));
+    await shoot(p, "notes-card-again", `${menu}, turned off after use → Turn on private notes…: the card also says that what was made meanwhile is included and which project stays stopped`, card(STATES.offagain, { earlier: true, stopped: [{ name: "notes-app", path: "/sample/notes-app" }] }));
     await shoot(p, "confirm-notes-off", `${menu} → Turn off private notes: the confirmation`, at(STATES.on, ["off"]));
     await shoot(p, "confirm-notes-remove", `${menu} → Your devices → Remove: the confirmation`, at(STATES.on, ["devices", "remove:bbbbbbbbbbbb"]));
-  } finally { await p.ev(closeAll); await p.ev(unstage); await p.ev(`document.getElementById('apad-menu').click(); 1`); await p.waitFor(`document.getElementById('nav-notes').textContent==='off'`); await p.ev(closeAll); }
+  } finally { await p.ev(closeAll); await p.ev(unstage); await p.ev(`window.apad.withInfo({githubWaits:null,safety:null}); 0`); await p.ev(`document.getElementById('apad-menu').click(); 1`); await p.waitFor(`document.getElementById('nav-notes').textContent==='off'`); await p.ev(closeAll); }
 }
 async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Promise<any> }) {
   await s.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) }); // a saved key, for its Remove confirmation
@@ -462,8 +477,6 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     [...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!document.getElementById('launch-mockups').hidden`, 5000); await q.ev(`window.fetch=window.__f; 1`); };
   await shoot(p, "project-dialog-mockups", "a project's dialog with a Penpot token saved: how many of its mockups are in the user's Penpot, and the way there", mockupLine({ n: 3, state: "ok" }), "#launch");
   await shoot(p, "project-dialog-mockups-waits", "the same when a new mockup waits because Penpot cannot be reached", mockupLine({ n: 3, state: "waits", why: "Penpot could not be reached. APAD tries again after Claude's next turn." }), "#launch");
-  await shoot(p, "settings-copies-signin", "APAD menu → Settings, private copies switched on without a GitHub sign-in: the row says so, with the button", async (q) => { await menuAt("settings")(q); await q.waitFor(`document.getElementById('set-project_backup')`, 5000); await q.ev(`window.apad.withInfo({backupNoSignIn:true}); document.querySelector('.set-lacks').scrollIntoView({block:'center'}); 1`); });
-  await p.ev(`window.apad.withInfo({backupNoSignIn:false}); 1`);
   const gateLine = (v: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).startsWith('/api/gate?')?Promise.resolve(new Response(JSON.stringify({gate:{path:decodeURIComponent(String(u).split('path=')[1]),...${J(v)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
     [...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!document.getElementById('launch-gate').hidden`, 5000); await q.ev(`window.fetch=window.__realFetch; 1`); };
   await shoot(p, "project-dialog-gate-passes", "a project's dialog with guardrails (D134): its self-test passes, and the switch", gateLine({ state: "on", test: "passes", at: at.getTime() }), "#launch");
@@ -567,15 +580,50 @@ async function fullTour() {
   await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
   await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
   await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
-  await shoot(p, "home-private-copies-offer", "the one offer of private copies: how many projects exist only on this computer (D132)", async (q) => { await q.ev(`window.apad.withInfo({backupOffer:3}); 0`); await q.waitFor(`/exist only on this computer/.test(document.getElementById('topnote').textContent)`, 5000); });
-  await p.ev(`window.apad.withInfo({backupOffer:0}); 0`);
-  await shoot(p, "home-guardrails-offer", "the one offer of guardrails for the projects that were there before (D134)", async (q) => { await q.ev(`window.apad.withInfo({gateOffer:3}); 0`); await q.waitFor(`/guard 3 projects you already have/.test(document.getElementById('topnote').textContent)`, 5000); });
-  await p.ev(`window.apad.withInfo({gateOffer:0}); 0`);
+  { // D138: one yes for all that keeps the user's work safe: the card, the result's lines, the page and a later yes (staged)
+    const part = (on: boolean, more: object = {}) => ({ on, answered: on, ...more }), view = (o: object = {}) => J({ ask: ["gate", "backup", "pages", "notes"], parts: { gate: part(false, { some: true }), backup: part(false), pages: part(false), notes: part(false) }, login: "ann", sign: "ok", result: null, ...o });
+    const all = { gate: part(true), backup: part(true), pages: part(true), notes: part(true) }, withSafety = (o: object) => `window.apad.withInfo({safety:${view(o)}}); 0`, note = (re: string) => `${re}.test(document.getElementById('topnote').textContent)`;
+    await shoot(p, "home-safety-card", "the one question: what a yes switches on, what is made on GitHub and in which account (D138)", async (q) => { await q.ev(withSafety({})); await q.waitFor(note("/Keep my work safe/"), 5000); });
+    await shoot(p, "home-safety-card-nosignin", "the one question where APAD has no GitHub sign-in: in the account signed in to next (D138)", async (q) => { await q.ev(withSafety({ sign: "none", login: "" })); await q.waitFor(note("/sign in to next/"), 5000); });
+    await shoot(p, "home-safety-card-one", "the one question for one part that was never answered: what is made, its name and its account (D138)", async (q) => { await q.ev(withSafety({ ask: ["notes"], parts: { ...all, notes: part(false) } })); await q.waitFor(note("/named apad-private-notes/"), 5000); });
+    const moved = { ask: ["backup", "pages", "notes"], login: "bea", parts: { gate: part(true), backup: part(true, { again: "ann" }), pages: part(true, { again: "ann" }), notes: part(true, { again: "ann" }) } };
+    await shoot(p, "home-safety-card-moved", "all was on, and APAD is signed in to GitHub as another account now: both are named, with a way back; nothing is sent until the answer (D138)", async (q) => { await q.ev(withSafety(moved)); await q.waitFor(note("/changed from ann to bea/"), 5000); });
+    await shoot(p, "home-safety-card-unknown", "all was on, and for which account is not known (D138)", async (q) => { await q.ev(withSafety({ ...moved, parts: { ...moved.parts, ...Object.fromEntries(["backup", "pages", "notes"].map((x) => [x, part(true, { again: "" })])) } })); await q.waitFor(note("/does not know which GitHub account/"), 5000); });
+    for (const [name, what, result, re, more] of [["signin", "the yes is kept, the sign-in to GitHub is missing", { kind: "signin" }, "/sign in to GitHub once/", { sign: "none", login: "" }], ["choose", "the sign-in is another account's: what happened, what would go there, and the two ways", { kind: "account" }, "/You are signed in to GitHub as bea, but APAD worked with ann/", { sign: "waits", login: "", now: "bea" }], ["working", "APAD makes the copies", { kind: "working" }, "/making the copies now/", {}], ["offline", "GitHub cannot be reached", { kind: "offline" }, "/cannot be reached/", {}],
+      ["notes", "strangers can read the private notes, the rest is on", { kind: "notes", cause: "public", why: "Syncing is stopped for now: your notes repository ann/apad-private-notes is public now.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/Anyone can read your private notes/", {}], ["notes-other", "private notes need the user for another reason", { kind: "notes", cause: "right", why: "This GitHub sign-in is not allowed to save to ann/apad-private-notes.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/Private notes need you/", {}],
+      ["failed", "the copies of published pages did not go: the reason, and Try again", { kind: "pages", why: "No copy was sent to GitHub: the copies here could not be combined with those on GitHub. They are kept on this computer.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/could not be combined/", {}], ["done", "all well", { kind: "done", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/^Done: 3 projects/", {}]] as const)
+      await shoot(p, `home-safety-${name}`, `after the yes: ${what} (D138)`, async (q) => { await q.ev(`window.apad.withInfo({githubWaits:${name === "choose" ? '{was:"ann",now:"bea"}' : "null"}}); 0`); await q.ev(withSafety({ ask: [], parts: all, ...more, result })); await q.waitFor(note(re), 5000); });
+    await shoot(p, "menu-safety-choose", "APAD menu → Keep my work safe, the plain sign-in to GitHub is another account's: the same choice (D138)", async (q) => { await q.ev(`window.apad.withInfo({githubWaits:{was:"ann",now:"bea"},safety:${view({ ask: [], parts: all, sign: "waits", login: "", now: "bea" })}}); 0`); await menuAt("safety")(q); await q.waitFor(`!!document.querySelector('#safety-rows .acc-choice')`, 5000); await q.ev(sampleNav("nav-notes", "waiting until you choose the GitHub account", "notes-warn")); }, PAGES);
+    await p.ev(closeAll); await p.ev(`window.apad.withInfo({githubWaits:null}); 0`);
+    const offs = { gate: part(false, { answered: true, some: true }), backup: part(false, { answered: true }), pages: part(false, { answered: true }), notes: part(false, { answered: true }) }, answer = (o: object) => ({ on: { safety: { status: 200, body: { safety: JSON.parse(view({ ask: [], ...o })) } } }, safety: safetyFor("ann") });
+    const hide = `(()=>{const b=[...document.querySelectorAll('#topnote button')].find((x)=>x.textContent==='Hide');if(b)b.click();return 1})()`; // the note stays until it is closed
+    await shoot(p, "home-safety-nothanks", "after No thanks: where to change one's mind (D138)", async (q) => { await q.ev(hide); await q.ev(stage(STATES.off, answer({ parts: offs }))); await q.ev(withSafety({})); await q.waitFor(note("/Keep my work safe\\?/"), 5000); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='No thanks').click(); 0`); await q.waitFor(note("/^Fine\\./"), 5000); });
+    await p.ev(hide); await p.ev(unstage);
+    await shoot(p, "menu-safety-hold", "APAD menu → Keep my work safe, signed in to GitHub as another account: what is on hold and why, with both choices (D138)", async (q) => { await q.ev(withSafety(moved)); await menuAt("safety")(q); await q.waitFor(`document.getElementById('nav-safety').textContent==='3 of 4 on hold'`, 5000); await q.ev(sampleNav("nav-notes", "on hold", "notes-warn")); }, PAGES);
+    await shoot(p, "menu-signin-goback", "what follows Go back to ann: APAD menu → Sign-in & secrets, what happened and the sign-in as the first account (D138)", async (q) => { await q.ev(closeAll); await q.ev(withSafety(moved)); await q.waitFor(note("/changed from ann to bea/"), 5000); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u)!=='/api/secrets')return r;const j=await r.clone().json();j.github_from='cli';return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='Go back to ann').click(); 0`); await q.waitFor(`document.getElementById('menu').open&&!!document.querySelector('#secrets .acc-choice')`, 8000); await still(q); await q.ev(sampleNav("nav-notes", "on hold", "notes-warn")); }, PAGES);
+    await shoot(p, "menu-signin-token-goback", "the same with a saved token of the other account: also the way to use the plain sign-in instead (D138)", async (q) => { await q.ev(closeAll); await q.ev(withSafety(moved)); await q.waitFor(note("/changed from ann to bea/"), 5000); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u)!=='/api/secrets')return r;const j=await r.clone().json();j.github_from='settings';return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='Go back to ann').click(); 0`); await q.waitFor(`document.getElementById('menu').open&&!!document.querySelector('#secrets .acc-choice')`, 8000); await still(q); await q.ev(sampleNav("nav-notes", "on hold", "notes-warn")); }, PAGES);
+    await shoot(p, "project-dialog-account", "a project's dialog, on hold as another GitHub account is signed in: the same choice (D138)", async (q) => { await q.ev(closeAll); await q.ev(withSafety(moved)); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).startsWith('/api/backup?')?Promise.resolve(new Response(JSON.stringify({copy:{path:decodeURIComponent(String(u).split('path=')[1]),state:'waits',why:'Sample.'}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);[...document.querySelectorAll('#projects .item')].find((e)=>e.textContent.includes('website')).click();return 1})()`); await q.waitFor(`!!document.querySelector('#launch-copy .acc-choice')`, 5000); await still(q); await q.ev(`window.fetch=window.__realFetch; 1`); }, "#launch");
+    const withNotes = (st: NotesState, word: string, cls: string) => async (q: Page) => { await q.ev(closeAll); await q.ev(stage(st, { safety: safetyFor("ann", { off: [] }) })); await q.ev(withSafety({ ask: [], parts: all })); await menuAt("safety")(q); await q.waitFor(`document.getElementById('nav-notes').textContent===${J(word)}&&document.getElementById('nav-notes').className===${J(cls)}&&!!document.getElementById('safe-notes-hold')`, 8000); };
+    await shoot(p, "menu-safety-public", "APAD menu → Keep my work safe while strangers can read the notes repository: that part says so in red (D138)", withNotes(STATES.public, "stopped for now", "notes-bad"), PAGES);
+    await shoot(p, "menu-safety-offline", "APAD menu → Keep my work safe while GitHub cannot be reached: everything waits by itself (D138)", withNotes(STATES.offline, "waiting for GitHub", "notes-warn"), PAGES);
+    await p.ev(closeAll); await p.ev(unstage);
+    await shoot(p, "menu-safety-switched-off", "APAD menu → Keep my work safe, right after Published pages was switched off (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.off, answer({ parts: { ...all, pages: part(false, { answered: true }) } }))); await q.ev(withSafety({ ask: [], parts: all })); await menuAt("safety")(q); await q.waitFor(`document.getElementById('safe-pages')?.checked===true`, 5000); await q.ev(`document.getElementById('safe-pages').click(); 0`); await q.waitFor(`/stays there/.test(document.getElementById('safety-rows').textContent)`, 5000); await q.ev(sampleNav("nav-notes", "on")); }, PAGES);
+    await p.ev(closeAll); await p.ev(unstage);
+    await shoot(p, "safety-later-moved", "a later yes as a dialog, and the account became another one while it was read: nothing was done, both accounts are named, with the way back (D138)", async (q) => { const off1 = safetyFor("ann", { off: ["pages"] }), bea = safetyFor("bea", { off: ["pages"] }).safety; await q.ev(closeAll); await q.ev(stage(STATES.off, { safety: off1, on: { safety: { status: 409, body: { error: "APAD is signed in to GitHub as bea now. Read once more where the copies go.", account: "bea", safety: bea } } } })); await q.ev(`window.apad.withInfo({safety:${J(off1.safety)}}); 0`); await menuAt("safety")(q); await q.ev(`document.getElementById('safe-pages').click(); 0`); await q.waitFor(`document.getElementById('safe').open`, 5000); await q.ev(`document.getElementById('safe-yes').click(); 0`); await q.waitFor(`document.getElementById('safe-back').checkVisibility()`, 5000); });
+    await p.ev(closeAll); await p.ev(unstage);
+    await shoot(p, "menu-safety", "APAD menu → Keep my work safe: a switch for each part, two of four on (D138)", async (q) => { await q.ev(withSafety({ ask: [], parts: { ...all, notes: part(false, { answered: true }), pages: part(false, { answered: true }) } })); await menuAt("safety")(q); await q.waitFor(`document.getElementById('nav-safety').textContent==='2 of 4 on'`, 5000); }, PAGES);
+    await shoot(p, "menu-safety-signin", "APAD menu → Keep my work safe, on without a GitHub sign-in: the page says so, with the button (D138)", async (q) => { await q.ev(withSafety({ ask: [], parts: all, sign: "none", login: "" })); await menuAt("safety")(q); await q.waitFor(`!!document.querySelector('#safety-rows .set-lacks')`, 5000); await q.ev(`document.getElementById('nav-notes').textContent='waiting for your GitHub sign-in'; 0`); /* the tour's own server has them off */ }, PAGES);
+    await shoot(p, "safety-later-yes", "a later yes: the same card as a dialog, for one part (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.off, { safety: safetyFor("ann", { off: ["pages"] }) })); await q.ev(withSafety({ ask: [], parts: { ...all, pages: part(false, { answered: true }) } })); await menuAt("safety")(q); await q.waitFor(`!!document.getElementById('safe-pages')`, 5000); await q.ev(`document.getElementById('safe-pages').click(); 0`); await q.waitFor(`document.getElementById('safe').open`, 5000); });
+    // a later yes for all that is off, with projects the user stopped (their names are buttons), and an answer that was not taken as the account is another one now
+    const s2 = safetyFor("ann", { off: ["backup", "notes"], earlier: true, stopped: [{ name: "website", path: P("website") }, { name: "a-project-with-a-rather-long-folder-name", path: P("a-project-with-a-rather-long-folder-name") }] }), other = { status: 409, body: { error: "APAD is signed in to GitHub as bea now. Read once more where the copies go.", account: "bea", safety: { ...safetyFor("bea").safety, ask: ["gate", "backup", "pages", "notes"] } } };
+    await shoot(p, "safety-later-stopped", "a later yes for the two parts that are off: what was made meanwhile is included, and which projects the user stopped stay stopped (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.offagain, { safety: s2 })); await q.ev(`window.apad.withInfo({safety:${J(s2.safety)}}); 0`); await menuAt("safety")(q); await q.ev(`[...document.querySelectorAll('#safety-rows button')].find((b)=>/^Turn on all that is off/.test(b.textContent)).click(); 0`); await q.waitFor(`document.getElementById('safe').open&&!!document.querySelector('#safe [data-stopped]')`, 5000); });
+    await shoot(p, "home-safety-card-account", "the one question, answered for an account that is no longer the one in use: nothing was done, the card says so and names the account it is now (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.off, { safety: s2, on: { safety: other } })); await q.ev(withSafety({})); await q.waitFor(note("/GitHub account ann/"), 5000); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='Yes, keep it safe').click(); 0`); await q.waitFor(note("/changed from ann to bea.*GitHub account bea/"), 5000); });
+    await p.ev(closeAll); await p.ev(unstage); await p.ev(`window.apad.withInfo({safety:null}); 0`); }
   { const failing = (on: boolean) => `window.apad.setFails(${J(P("website"))},${on}); 1`, rail = (open: boolean) => `document.body.classList.contains('rail-open')!==${open}&&document.getElementById('rail-toggle').click(); 1`;
     await shoot(p, "rail-self-test-fails", "the sidebar with the tag \"self-test fails\" on a project whose last self-test failed (D134)", async (q, size) => { await q.ev(failing(true)); if (size === "phone") await q.ev(rail(true)); await q.waitFor(`!!document.querySelector('.gate-due')`, 5000); await q.ev(`document.querySelector('.gate-due').scrollIntoView({block:'center'}); 1`); });
     await p.ev(rail(false)); await p.ev(failing(false)); }
-  { const held = (on: boolean) => `(()=>{const p=${J(P("website"))};window.apad.setCopy(p,${on ? `{path:p,state:'found',needs:true,why:'The history holds what looks like a key.'}` : "null"});window.apad.withInfo({backupDone:${on ? `{copied:2,held:[{name:'website',path:p}]}` : "null"}});return 1})()`;
-    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/now have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
+  { const held = (on: boolean) => `(()=>{const p=${J(P("website"))};window.apad.setCopy(p,${on ? `{path:p,state:'found',needs:true,why:'The history holds what looks like a key.'}` : "null"});window.apad.withInfo({safety:${on ? `{ask:[],parts:{gate:{on:true},backup:{on:true},pages:{on:true},notes:{on:true}},login:'ann',sign:'ok',result:{kind:'held',copied:2,on:['backup'],held:[{name:'website',path:p}]}}` : "null"}});return 1})()`;
+    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/projects have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
     const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
     if (sizes.length) { await shoot(p, "rail-private-copy-tag", "phone: the sidebar with the tag \"not backed up\" on that project", async (q) => { await q.ev(held(true)); await q.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); document.querySelector('.copy-due').scrollIntoView({block:'center'}); 1`); }); await p.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click()`); }
     sizes.splice(0, sizes.length, ...wide); await p.ev(held(false)); }
@@ -860,7 +908,7 @@ try {
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
-  else if (failed) {} else if (cov.missing.length && !only && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
+  else if (failed) {} else if (cov.missing.length && !only && !match && !pictures) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
   if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
@@ -868,6 +916,6 @@ writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
 writeFileSync(join(out, "coverage.json"), JSON.stringify({ entries: covEntries, seen: [...covSeen] })); // one size of two: `bun tools/ui-coverage.ts <coverage.json>…` judges them together
 if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
 rmSync(tmp, { recursive: true, force: true });
-const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only || pictures ? ` (${only ? "one size" : "the healthy state"} only: not enforced)` : ""}` : "";
+const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only || match || pictures ? ` (${match ? "some shots" : only ? "one size" : "the healthy state"} only: not enforced)` : ""}` : "";
 console.log(failed ? `apad ui-tour: FAIL — ${failed} (${notes.length} shots in ${out}${covLine})` : `apad ui-tour: ${notes.length} shots in ${out}${covLine}`);
 process.exit(failed ? 1 : 0);

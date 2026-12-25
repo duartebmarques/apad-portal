@@ -27,7 +27,7 @@ export function githubStandIn() {
   let commenter = { login: "someone", assoc: "NONE" };
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
-  const tokens = new Map<string, string | null>();
+  const tokens = new Map<string, string | null>(); let making: Promise<unknown> | null = null; // a new repository's answer waits for this
   let gate: Promise<unknown> | null = null; // a slow storage host: its answers wait for this
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
@@ -96,10 +96,10 @@ export function githubStandIn() {
     if (u.pathname === "/user" && req.method === "GET") return j({ login: who ?? login, id: 1 });
     if (u.pathname === "/user/repos" && req.method === "POST") {
       let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
-      const k = `${login}/${b.name}`.toLowerCase(), r: StandInRepo = { id: ++nextId, name: String(b.name), owner: { login }, private: b.private === true, description: String(b.description ?? "") };
+      const by = who ?? login, k = `${by}/${b.name}`.toLowerCase(), r: StandInRepo = { id: ++nextId, name: String(b.name), owner: { login: by }, private: b.private === true, description: String(b.description ?? "") };
       if (mode === "422") { if (!repos.has(k)) { repos.set(k, r); onCreate?.(r); } return j({ message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] }, 422); }
       if (repos.has(k)) return j({ message: "Repository creation failed." }, 422);
-      repos.set(k, r); onCreate?.(r); return j(r, 201);
+      repos.set(k, r); onCreate?.(r); await making; return j(r, 201);
     }
     let rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/contents\/(.*)$/);
     if (rc && req.method === "GET") {
@@ -158,6 +158,10 @@ export function githubStandIn() {
     setCommenter(login: string, assoc: string) { commenter = { login, assoc }; },
     /** D101: the signed-in account, a repository in the table, the hooks for creation and for a file's bytes */
     setLogin(x: string) { login = x; },
+    /** who a token is that `setToken` does not name */
+    login: () => login,
+    /** a repository is made at once, but the answer to it comes only once `p` is done */
+    holdMaking(p: Promise<unknown> | null) { making = p; },
     /** whose a token is; null = GitHub no longer takes it */
     setToken(token: string, who: string | null) { tokens.set(token, who); },
     repo(owner: string, name: string, o: Partial<StandInRepo> = {}) { const r: StandInRepo = { id: ++nextId, name, owner: { login: owner }, private: true, description: "", ...o }; repos.set(`${owner}/${name}`.toLowerCase(), r); return r; },

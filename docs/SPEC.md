@@ -162,6 +162,7 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D135 Mockups in the user's Penpot, kept there by APAD itself. [spec/D135.md](spec/D135.md)
 - D136 Releases have a version number. [spec/D136.md](spec/D136.md)
 - D137 The page says one thing in one place, in plain words, with one first action. [spec/D137.md](spec/D137.md)
+- D138 One yes for everything that keeps the user's work safe. [spec/D138.md](spec/D138.md)
 - D139 The Work page and the record of stages. [spec/D139.md](spec/D139.md)
 
 ## Process

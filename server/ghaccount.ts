@@ -29,10 +29,11 @@ export const compared = (state: string) => (a: Auth) => read(state).cli === id(a
 
 export class GitHubAccount {
   private shown: (AccountNote & { cli: string }) | null = null; private looking: Promise<void> | null = null; private meeting: Promise<void> | null = null;
-  private met = { cli: "", until: 0 }; private retry: Timer | undefined;
+  private met = { cli: "", until: 0 }; private retry: Timer | undefined; private naming: Timer | undefined;
+  /** why GitHub did not say whose the sign-in is, when it was asked last */ unsaid = "";
   /** `cli`: the plain sign-in, not compared yet, or null. `before`: accounts that hold copies made before the account was noted.
    *  `told`: something to say, or another sign-in counts now. */
-  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; again?: number }) {}
+  constructor(private o: { state: string; saved: () => string; cli: () => Auth | null; before?: () => string[]; told: () => void; /** it became known whose the saved token is */ named?: () => void; again?: number }) {}
   private keep(k: Kept) { try { writeAtomic(join(this.o.state, "github-account.json"), JSON.stringify(k) + "\n"); } catch (e) { console.error(`apad: could not note which GitHub account is used: ${(e as Error).message}`); } }
   /** The account is this one now, with this sign-in of the CLI's; what was asked about another one counts no more, so that one is
    *  asked about again when it comes back. */
@@ -53,6 +54,7 @@ export class GitHubAccount {
     clearTimeout(this.retry);
     return this.meeting = (async () => {
       const now = await whoami(a), k = read(this.o.state), was = [...(k.login ? [k.login] : this.o.before?.() ?? [])];
+      this.unsaid = now.ok ? "" : now.why;
       if (!now.ok) {
         const wait = this.o.again ?? limit(60_000); this.met = { cli, until: Date.now() + wait }; if (was.length) this.shown = { kind: "unsure", was: was[0], now: "", cli };
         this.retry = setTimeout(() => { const c = this.o.cli(); if (c) this.allows(c); }, wait + 10); (this.retry as any).unref?.();
@@ -61,7 +63,20 @@ export class GitHubAccount {
     })().finally(() => { this.meeting = null; this.o.told(); });
   }
   /** Before something the user asked for: the comparison, where one is due, is waited for. */
-  async ready() { const c = this.token() ? null : this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c); }
+  /** `named`: also whose a saved token is, which works without knowing it. */
+  /** `anew`: asked again although it is known: an account that was renamed keeps its sign-in. */
+  async ready(named = true, anew = false) {
+    const t = this.token(); if (t) { if (named && (anew || !this.login())) { const m = await whoami({ token: t, from: "settings" }); this.unsaid = m.ok ? "" : m.why; if (m.ok) this.known(t, m.login); else if (m.status !== 401) { clearTimeout(this.naming); this.naming = setTimeout(() => void this.ready(), this.o.again ?? limit(60_000)); (this.naming as any).unref?.(); } } return; }
+    const c = this.o.cli(); if (c && !compared(this.o.state)(c)) await this.meet(c);
+    else if (c && anew) { const m = await whoami(c); if (m.ok) this.heard("", m.login); await this.meeting; }
+  }
+  /** The account in use, by name; "" = there is no sign-in, one that waits for the user's yes, or it is not known yet whose it is. */
+  login(): string {
+    const t = this.token(); if (t) return this.mine(t)?.login ?? "";
+    const c = this.o.cli(); return c && compared(this.o.state)(c) ? read(this.o.state).login ?? "" : "";
+  }
+  /** Is a sign-in there, whether or not it is known whose, and may be used? */
+  there(): boolean { return !!(this.token() || this.o.cli()); }
   /** The sign-in that waits for the user's yes, also after a "Not now"; null = none. */
   waits(): { was: string; now: string } | null { const n = this.current(); return n && ["ask", "switch", "unsure"].includes(n.kind) ? { was: n.was, now: n.now } : null; }
   /** what is so for the sign-in as it is now */
@@ -73,7 +88,14 @@ export class GitHubAccount {
   /** GitHub said whose the saved token is (while it works): saving it was the choice of that account. */
   known(token: string, login: string) {
     if (!token || token !== this.token()) return; const k = read(this.o.state); if (k.saved?.id === id(token) && k.saved.login === login && k.login === login) return;
-    this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) });
+    this.keep({ ...k, login, saved: { id: id(token), login }, ...(same(k.login, login) ? {} : { cli: undefined }) }); this.o.named?.();
+  }
+  /** GitHub said whose a sign-in is that something just worked with (`token`: the saved one it used, "" = the CLI's). A compared one can
+   *  only have another name than the noted one when the account was renamed: compared anew, so that the user is asked. */
+  heard(token: string, login: string) {
+    if (token) return this.known(token, login);
+    const c = this.token() ? null : this.o.cli(), k = read(this.o.state); if (!c || k.cli !== id(c.token) || same(k.login, login)) return;
+    this.met = { cli: "", until: 0 }; this.keep({ ...k, cli: undefined }); void this.meet(c);
   }
   /** GitHub refused the saved token (`signedIn` false), or the user has just signed in: which of the two counts, and what the page says. */
   async look(token: string, signedIn = false): Promise<void> {
@@ -92,14 +114,15 @@ export class GitHubAccount {
     this.o.told();
   }
   /** Use the plain sign-in from now on. The same account: done. Another one, or not known whose it was: only with the user's yes to
-   *  that very account (`yes`), else what to ask. */
-  async use(yes = ""): Promise<{ done?: true; ask?: string; now?: string; none?: boolean; error?: string }> {
+   *  that very account (`yes`), else what to ask. `goes`: what then goes to it, for the question. `taken`: told of that yes right before
+   *  the sign-in counts, so that nothing is sent with it before it is known for what the yes was. */
+  async use(yes = "", o: { goes?: () => string; taken?: (login: string) => void } = {}): Promise<{ done?: true; ask?: string; now?: string; none?: boolean; error?: string }> {
     const t = this.o.saved(), cli = this.o.cli(); if (!cli) return { none: true };
     const now = await whoami(cli); if (!now.ok) return { error: now.why };
     const k = read(this.o.state); let was = t ? this.mine(t)?.login ?? "" : k.login ?? this.o.before?.().find((x) => !same(x, now.login)) ?? now.login;
     if (t && !was) { const m = await whoami({ token: t, from: "settings" }); if (m.ok) was = m.login; }
-    if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
-      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? New private copies, private notes and copies of published pages then go to ${now.login}; what ${was || "the other account"} has stays there and is no longer kept current.` };
-    this.take(now.login, cli); this.shown = null; return { done: true };
+    const goes = o.goes?.() ?? ""; if (!same(was, now.login) && !same(yes, now.login)) return { now: now.login,
+      ask: `You are signed in to GitHub as ${now.login}. ${!was ? "Whose the saved token was, APAD cannot tell." : t ? `The saved token is ${was}'s, another account.` : `Until now APAD worked with ${was}, another account.`} Use ${now.login} from now on? ${goes ? `${goes} then go to ${now.login}; what` : "What"} ${was || "the other account"} has stays there and is no longer kept current.` };
+    if (same(yes, now.login)) o.taken?.(now.login); this.take(now.login, cli); this.shown = null; return { done: true };
   }
 }
