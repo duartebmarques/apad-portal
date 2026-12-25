@@ -20,6 +20,8 @@ const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-orphans-")));
 /** A temp folder of its own for what runs, as the system's: its guards and their sweep see nothing else. */
 const place = (n: string) => { const d = join(base, n); mkdirSync(d, { recursive: true }); return d; };
 const envOf = (t: string) => { const { APAD_SELFTEST_TMP: _, ...e } = process.env; return { ...e, TMPDIR: t, TEMP: t, TMP: t, APAD_TEST: "1", APAD_TEST_NO_OPEN: "1" }; };
+/** The stand-ins run until they are ended, or until this test is gone. */
+const STAY = `setInterval(() => { try { process.kill(${process.pid}, 0); } catch { process.exit(); } }, 1000);`;
 const own: Bun.Subprocess[] = [];
 /** On Linux in a process group of its own, as a terminal gives one to a command. */
 const start = (file: string, args: string[], t: string) => { const p = Bun.spawn([...(WIN ? [] : ["setsid"]), process.execPath, file, ...args], { env: envOf(t), stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any); own.push(p); return p; };
@@ -42,15 +44,15 @@ try {
   if (!findBrowser(base)) console.log("ok   orphans: skipped: no Chromium-family browser on this computer, so nothing it leaves can be tested");
   else {
     const A = place("stand-in apad"); mkdirSync(join(A, "server")); // a server with a program of its own
-    writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1]; const own = require("node:path").join(st, "stand-in.ts"); require("node:fs").writeFileSync(own, "setInterval(() => {}, 1000)"); Bun.spawn([process.execPath, own], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });\nrequire("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a\\n"); setInterval(() => {}, 1000);`);
+    writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1]; const own = require("node:path").join(st, "stand-in.ts"); require("node:fs").writeFileSync(own, ${J(STAY)}); Bun.spawn([process.execPath, own], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });\nrequire("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a\\n"); ${STAY}`);
     const holder = join(base, "holder.ts"), old = join(base, "old.ts"), idle = join(base, "idle.ts");
     writeFileSync(holder, `import { launchBrowser } from ${J(join(TOOLS, "ui-shot.ts"))}; import { startTestServer } from ${J(join(TOOLS, "test-server.ts"))}; import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const d = process.argv[2]; mkdirSync(join(d, "state"), { recursive: true }); const b = await launchBrowser(join(d, "browser")); await b.page("about:blank");
 await startTestServer({ apad: ${J(A)}, config: "none", state: join(d, "state"), env: process.env }); mkdirSync(join(d, "state0")); (await startTestServer({ apad: ${J(A)}, config: "none", state: join(d, "state0"), env: process.env })).proc.kill("SIGKILL"); // its own program stays
-writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.close(); process.exit(0); } setInterval(() => {}, 1000);`);
+writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.close(); process.exit(0); } ${STAY}`);
     // as tests did before the guard: a program of its own session, which only their own end-of-test code ended
-    writeFileSync(old, `const [up, ...argv] = process.argv.slice(2); Bun.spawn([...(process.platform === "win32" ? [] : ["setsid"]), ...argv], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); require("node:fs").writeFileSync(up, ""); setInterval(() => {}, 1000);`);
-    writeFileSync(idle, "setInterval(() => {}, 1000);\n");
+    writeFileSync(old, `const [up, ...argv] = process.argv.slice(2); Bun.spawn([...(process.platform === "win32" ? [] : ["setsid"]), ...argv], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); require("node:fs").writeFileSync(up, ""); ${STAY}`);
+    writeFileSync(idle, STAY);
     const hold = (n: string, what: string, end: (p: Bun.Subprocess) => unknown, ...more: string[]) => { const t = place(n), d = join(t, "apad-x"); return endsWith(what, holder, [d, ...more], t, () => existsSync(join(d, "up")), end); };
     await hold("killed", "a browser, a server and what a server that ended before left end with their test when it is killed, the browser's profile goes, and so does the guard", kill);
     await hold("limit", "the same when it is ended with its whole tree, as at a time limit", (p) => killTreeAsync(p.pid));
