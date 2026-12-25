@@ -24,6 +24,7 @@ Log:
 - 2026-12-25 designed: the state lies in one folder of the private notes with the names of agent/, a marker decides the one look-up, joining goes by kind of file. Steps: 1 the record travels; 2 a quick sync while a device is in use; 3 a session's start waits for its state; 4 lists and added lines are joined; 5 the look-up; 6 one hand-over; 7 the memory; 8 the move and its way back; 9 this project. The record is still written where it is and copied, never kept only in the notes.
 - 2026-12-25 step 1: the product stage's high and medium findings are worded in (start line, cards, Private notes page, unknown ending, CHANGELOG, D101, D138, D139); no change of behaviour. Passed: the notes and work parts of uicheck, work-test.
 - 2026-12-25 step 1 built on `feat/record-travels` (D139 g): `server/place.ts` lays each device's record into the notes at a sync, `joinRecords` reads all as one, the Work page says "on <device>". Tests: phases `work` and `notes-record`, `tools/ui-check-work.ts`; not run on Windows yet.
+- 2026-12-25 `tools/two-devices.ts`: a stage of two APADs for trying step 1 by hand. Run by hand on Linux: sign-in, step, offline on and off, files, end with SIGINT and SIGTERM; not run on Windows. No test switch moves the 15-minute wait.
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
