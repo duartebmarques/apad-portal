@@ -34,7 +34,7 @@ export function turnsKnown(version: string | null | undefined): boolean {
   const i = v.findIndex((n, k) => n !== TURN_MIN[k]); return i < 0 || v[i] > TURN_MIN[i];
 }
 /** The events turnhook.ts is run for (the others have a hook of APAD's already), with their matcher. */
-export const TURN_EVENTS: [string, string?][] = [["PermissionRequest", "*"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog"], ["PostToolUseFailure", "*"], ["Interrupt"], ["StopFailure"]];
+export const TURN_EVENTS: [string, string?][] = [["PermissionRequest", "*"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|elicitation_complete|elicitation_response"], ["PostToolUseFailure", "*"], ["SubagentStop"], ["Interrupt"], ["StopFailure"]];
 
 const WHAT: Record<string, TurnWhat> = { AskUserQuestion: "question", ExitPlanMode: "plan" };
 const str = (x: unknown) => (typeof x === "string" ? x.slice(0, 200) : "");
@@ -109,6 +109,18 @@ export function limitOf(before: Limit | null, t: Turn, full: number | null, now:
   return { until, reset: now >= until + NO_SIGN ? until + NO_SIGN : null };
 }
 
+/** A dialog refused elsewhere (Remote Control) has no event. Tools of one step begin together, so one that began this long after the question is of a
+ *  later step: who asked goes on. The time also covers a hook that starts slowly. */
+const LATER = 10_000;
+/** A form of a connected tool: only a notification tells of it, and it names neither the tool nor who asks. */
+const isForm = (t: Turn) => t.what === "question" && !t.tool;
+/** Does the end of this tool say that what `cur` asks is over? */
+function answers(cur: Turn, tool: string, agent: string, ms: unknown, now: number): boolean {
+  if (!cur.tool) return isForm(cur) ? tool.startsWith("mcp__") : /^(Bash|PowerShell|Monitor)$/.test(tool); // the other one: a sandboxed command's way to the network
+  if ((cur.agent ?? "") !== agent) return false;
+  return cur.tool === tool || (typeof ms === "number" && now - ms > (cur.since ?? cur.at) + LATER); // `duration_ms`: without the wait for a permission
+}
+
 /** The mark after a hook event, null = the one that is there stays. */
 export function nextTurn(cur: Turn | null, event: string, input: Record<string, unknown>, now: number): Turn | null {
   if (cur?.closed) return null;
@@ -117,12 +129,15 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
     case "UserPromptSubmit": return { s: "work", at: now, from: now };
     // a tool that ended answers the question it asked; another one running beside it does not, and an agent in the
     // background says nothing about the session's own turn
-    case "PostToolUse": case "PostToolUseFailure": return asks ? (cur!.agent ?? "") === agent && cur!.tool === tool ? { s: "work", at: now, from } : null : agent || cur?.s === "work" ? null : { s: "work", at: now, from };
+    case "PostToolUse": case "PostToolUseFailure": return asks ? answers(cur!, tool, agent, input.duration_ms, now) ? { s: "work", at: now, from } : null : agent || cur?.s === "work" ? null : { s: "work", at: now, from };
+    case "SubagentStop": return asks && agent && cur!.agent === agent ? { s: "work", at: now, from } : null; // it asks no more; the session's own turn goes on or is woken
     case "PermissionRequest": return { s: "ask", at: now, what: WHAT[tool] ?? "permission", tool, agent, since: now, from, ...askedBy(tool, input) };
     // comes seconds after the dialog: says again what is asked (the answer to an earlier one may have cleared it), or tells of
     // one that has no event of its own: a connected tool's form, a sandboxed command's way to the network
     case "Notification": {
-      const form = str(input.notification_type).startsWith("elicitation"), wasForm = cur?.what === "question" && !cur.tool; if (asks && form === wasForm) return { ...cur!, at: now };
+      const type = str(input.notification_type), form = type.startsWith("elicitation"), wasForm = !!cur && isForm(cur);
+      if (type === "elicitation_response" || type === "elicitation_complete") return asks && wasForm ? { s: "work", at: now, from } : null;
+      if (asks && form === wasForm) return { ...cur!, at: now };
       return { s: "ask", at: now, what: form ? "question" : "permission", tool: "", agent: "", since: now, from, text: [form ? cut(words(input.message), WORDS_MAX) || ASKED.form : ASKED.permission] };
     }
     case "Stop": return helpersWork(input.background_tasks) ? (asks && cur!.agent ? null /* one of them still asks */ : { s: "work", at: now, from }) : { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message) };

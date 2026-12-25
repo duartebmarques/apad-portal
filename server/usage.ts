@@ -3,9 +3,9 @@
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
 import { closeTurn, closeTurns, readTurn, turnFile, type Turn } from "./turnmark";
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { APAD_DIR, type Config } from "./config";
 import { writeAtomic } from "./os";
 import { checkWrite } from "./layout";
@@ -253,7 +253,10 @@ export class UsageStore {
   turn(id: string): Turn | null { return readTurn(turnFile(this.dir, id)); }
   /** The session ended; or every one did, at a server's start: what it asked is kept no longer. */
   closeTurn(id: string) { closeTurn(turnFile(this.dir, id)); }
-  closeTurns() { closeTurns(this.dir); }
+  closeTurns() {
+    closeTurns(this.dir); const state = dirname(this.dir); // also in the state of another computer that used this folder (main.ts installCheck): it may never start here again
+    try { for (const n of readdirSync(state)) if (n.startsWith("foreign-")) closeTurns(join(state, n, "usage")); } catch {}
+  }
 
   snapshot() {
     return { billing: this.billingOf(), now: Date.now(), account: this.account, native: this.native,

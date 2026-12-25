@@ -6,7 +6,7 @@ The Work page is easier to skim, and it no longer misses a check that ran after 
 
 ### Changed
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
-- **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*: Claude goes on by itself when they are done.
+- **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done.
 - **Seen once is seen everywhere.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
 
 ### Fixed

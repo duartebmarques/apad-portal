@@ -1088,10 +1088,11 @@ export class SessionManager {
     return null;
   }
 
-  /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. */
-  pollDone(): { id: string; at: number }[] {
-    const out: { id: string; at: number }[] = [];
-    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at }); }
+  /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
+   *  not finished, helpers work on or one of them asks (D131 g; the hook writes the turn's mark before this one). */
+  pollDone(): { id: string; at: number; goesOn: boolean }[] {
+    const out: { id: string; at: number; goesOn: boolean }[] = [];
+    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at, goesOn: /^(work|ask)$/.test(this.usage.turn(s.id)?.s ?? "") }); }
     return out;
   }
 
