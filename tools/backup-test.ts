@@ -1,6 +1,6 @@
 // bun tools/backup-test.ts [-v] — D132 a private copy of a project on GitHub (server/backup.ts), both systems, headless,
 // ~10 s: the stand-in GitHub API (tools/github-standin.ts) and local bare repositories as its git side. Whole rounds of the
-// engine (what goes, what waits and why, each kind of key, never by force), then a real server (the offer, the one yes, a
+// engine (what goes, what waits and why, each kind of key, never by force), then a real server (the one yes, a
 // session's turn that ended), and where the token went.
 // One line per check; selftest phase `backup` reads them.
 import "./help";
@@ -40,8 +40,8 @@ Object.assign(process.env, env, { APAD_TEST: "1", APAD_TEST_GH: "none", APAD_TES
 const said: string[] = []; for (const k of ["error", "log"] as const) { const f = console[k].bind(console); console[k] = (...a: unknown[]) => { if (k === "error") said.push(a.join(" ")); f(...a); }; }
 /** The engine with its own switch and sign-in; `list` = the projects it is given. */
 const engine = (list: string[], o: { on?: boolean | null; token?: string } = {}) => {
-  const st = { done: null as any, kicked: [] as string[], now: Date.now(), on: o.on === undefined ? true : o.on, token: o.token ?? TOKEN, offered: -1 };
-  const e = new Backups({ apadDir: join(import.meta.dir, ".."), token: () => st.token, secrets: () => [TOKEN], gh: null, on: () => st.on, projects: () => list, ending: () => false, now: () => st.now, say: (_, v) => { said.push(J(v)); }, offer: (n) => { st.offered = n; }, changed: () => {}, done: (copied, held) => { st.done = { copied, held }; }, kick: (p) => { st.kicked.push(p); } });
+  const st = { done: null as any, kicked: [] as string[], now: Date.now(), on: o.on === undefined ? true : o.on, token: o.token ?? TOKEN };
+  const e = new Backups({ may: async () => ({ login: gh.login() }), apadDir: join(import.meta.dir, ".."), token: () => st.token, secrets: () => [TOKEN], gh: null, on: () => st.on, projects: () => list, ending: () => false, now: () => st.now, say: (_, v) => { said.push(J(v)); }, changed: () => {}, done: (copied, held) => { st.done = { copied, held }; }, kick: (p) => { st.kicked.push(p); } });
   return Object.assign(st, { round: () => e.round(), tell: e.tell.bind(e), rest: e.rest.bind(e), begin: () => e.begin(), look: (d: string) => e.look(d), v: (d: string) => e.view(d) });
 };
 const made = () => gh.bodies.length, short = (d: string, rev: string) => g(d, "rev-parse", rev).out.slice(0, 7), head = (d: string) => g(d, "rev-parse", "HEAD").out, commit = (d: string, m = "more") => { g(d, "commit", "-q", "--allow-empty", "-m", m); return head(d); };
@@ -56,7 +56,7 @@ try {
     const theirs = join(base, "theirs.git"); mkdirSync(theirs); g(theirs, "init", "-q", "--bare"); g(own, "remote", "add", "origin", theirs); g(own, "push", "-q", "-u", "origin", "main"); commit(own);
     await engine([more]).round(); const first = refs("more"); writeFileSync(join(more, "a.txt"), "2\n"); g(more, "commit", "-qam", "next"); g(more, "tag", "-a", "v1", "-m", "v1"); writeFileSync(join(more, "a.txt"), "not saved\n");
     const off = engine([fresh, more, own], { on: false }), open = engine([fresh, more, own], { on: null }), n = gh.seen.length; await off.round(); await open.round();
-    check("switched off, or never answered: GitHub is asked nothing; unanswered, it counts the projects that are only here", gh.seen.length === n && off.offered === 0 && open.offered === 1 && off.v(more) === null && refs("more") === first, [gh.seen.length - n, off.offered, open.offered]);
+    check("switched off, or never answered: GitHub is asked nothing; after a No a project that is only here has a line that says so, unanswered it has none", gh.seen.length === n && off.v(more) === null && refs("more") === first && J(await off.look(fresh)) === J({ path: fresh, branch: "main", state: "off" }) && await off.look(own) === null && await open.look(fresh) === null && (await open.look(more))?.state === "off" && gh.seen.length === n, [gh.seen.length - n, await off.look(fresh), await open.look(fresh)]);
     const e = engine([fresh, more, own]), cfgOwn = readFileSync(join(own, ".git", "config"), "utf8"); await e.round(); const b = gh.bodies.at(-1);
     check("one round: a project that is only here gets a private repository with its history, its remote and its upstream", b.private === true && b.auto_init === false && b.description === BACKUP_DESC && refs("My-demo") === `refs/heads/main ${head(fresh)}` && g(fresh, "rev-parse", "@{u}").out === head(fresh) && e.v(fresh)?.state === "ok" && e.v(fresh)?.url === "https://github.com/ann/My-demo", [e.v(fresh), refs("My-demo")]);
     check("a copy made here gets the new commits, and nothing else: no tag, no file that is not committed", first !== refs("more") && refs("more") === `refs/heads/main ${head(more)}` && e.v(more)?.state === "ok" && g(more, "status", "--porcelain").out === "M a.txt", [e.v(more), refs("more")]);
@@ -67,7 +67,7 @@ try {
       commit(d, "outside a session"); const l = await x.look(d), kick = x.kicked.join(); await x.round(); const l2 = await x.look(d);
       check("a commit made outside a session: the line does not say up to date, and looking starts the sending", l?.state === "working" && kick === d && l2?.state === "ok" && refs("mine").endsWith(head(d)), [l, x.kicked, l2]);
       await x.tell(d, "stop"); const st = await x.look(d); x.on = false; const sw = await x.look(d), none = await x.look(k), theirs = await x.look(own);
-      check("stopped, or switched off: the line stays with the time of the last copy; a project that never had one has none", st?.state === "stopped" && sw?.state === "off" && [st, sw].every((v) => Math.abs((v!.at ?? 0) - x.now) < 1000 && v!.url === "https://github.com/ann/mine") && none === null && theirs === null, [st, sw, none]);
+      check("stopped, or switched off: the line stays with the time of the last copy; one that never had a copy says that it is only here", st?.state === "stopped" && sw?.state === "off" && [st, sw].every((v) => Math.abs((v!.at ?? 0) - x.now) < 1000 && v!.url === "https://github.com/ann/mine") && none?.state === "off" && !none.at && theirs === null, [st, sw, none]);
     }
     const quiet = gh.seen.length; await e.round(); check("nothing new: a round asks GitHub nothing", gh.seen.length === quiet && e.v(more)?.state === "ok");
 
@@ -144,23 +144,23 @@ try {
     const plain = join(root, "plain"), empty = project("empty"), part = join(root, "mono", "part"); mkdirSync(plain); writeFileSync(join(part, "p"), "p"); g(join(root, "mono"), "init", "-q"); g(join(root, "mono"), "add", "-A"); g(join(root, "mono"), "commit", "-qm", "all");
     const proxied = project("proxied", { "a.txt": "1\n" }); g(proxied, "config", "http.proxy", "http://127.0.0.1:9"); const e = engine([plain, empty, part, proxied]), n = gh.seen.length; await e.round();
     check("no history, no commit, a part of a larger history: nothing is said; settings that lead elsewhere: it waits with the reason; GitHub is not asked", [plain, empty, part].every((d) => e.v(d) === null) && /http\.proxy/.test(e.v(proxied)?.why ?? "") && gh.seen.length === n, e.v(proxied));
-    const d = project("later", { "a.txt": "1\n" }), out = engine([d], { token: "" }), none = engine([d], { on: null, token: "" }); await out.round(); await none.round(); const w = out.v(d); gh.setMode("401"); const bad = engine([d]); await bad.round(); gh.setMode("ok");
-    check("no GitHub sign-in: nothing is offered, and a copy waits for one, which is no mark on the project; a sign-in GitHub does not accept (any more): says so, and marks the project", none.offered === 0 && w?.why === "APAD needs your GitHub sign-in for this." && w.signin === true && !w.needs && /did not accept/.test(bad.v(d)?.why ?? "") && bad.v(d)?.signin === true && bad.v(d)?.needs === true, [none.offered, w, bad.v(d)]);
+    const d = project("later", { "a.txt": "1\n" }), out = engine([d], { token: "" }); await out.round(); const w = out.v(d); gh.setMode("401"); const bad = engine([d]); await bad.round(); gh.setMode("ok");
+    check("no GitHub sign-in: a copy waits for one, which is no mark on the project; a sign-in GitHub does not accept (any more): says so, and marks the project", w?.why === "APAD needs your GitHub sign-in for this." && w.signin === true && !w.needs && /did not accept/.test(bad.v(d)?.why ?? "") && bad.v(d)?.signin === true && bad.v(d)?.needs === true, [w, bad.v(d)]);
   }
   const why = (e: string, k: boolean) => pushWhy(e, k).why;
   check("git's refusals in plain words: a private e-mail address, workflow files, no connection", /keep private/.test(why("remote: error: GH007: Your push would publish a private email address.", false)) && /"workflow"/.test(why("! [remote rejected] main -> main (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/a.yml` without `workflow` scope)", false)) && /internet/.test(why("fatal: unable to access 'x': Could not resolve host: github.com", false)));
-  { // the server: the offer, the one yes, and a session's turn that ended
+  { // the server: the one yes, and a session's turn that ended
     const sroot = join(base, "served"), cfg = join(base, "settings.md"), state = join(base, "state"); mkdirSync(sroot); const d = project(join("..", "served", "novel"), { "a.txt": "1\n" }), prog = join(base, "prog.ts"); writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`);
     writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${sroot}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${home}\n## GitHub\n- token: ${TOKEN}\n`);
     srv = await startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST_BACKUP_MS: "200", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     const api = async (path: string, body?: unknown) => { const r = await fetch(`${srv!.base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${srv!.token}`, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) }), t = await r.text(); said.push(t); return { status: r.status, ...JSON.parse(t) }; };
     const info = async () => { const w = new WebSocket(`${srv!.base.replace("http", "ws")}/ws/events?token=${srv!.token}`); try { return await new Promise<any>((ok) => { w.onmessage = (m) => { const x = JSON.parse(String(m.data)); const i = x.info ?? (x.type === "config" ? x : null); if (i) ok(i); }; }); } finally { w.close(); } };
-    const copy = async () => (await api(`/api/backup?path=${encodeURIComponent(d)}`)).copy, offered = await until(async () => (await info()).backupOffer === 1, 20_000), before = gh.repos.has("ann/novel");
-    const yes = await api("/api/backup/on", { on: true }), first = await until(async () => (await copy())?.state === "ok", 30_000), i2 = await info();
-    check("the server offers it once a sign-in is there; the one yes is kept in the settings and the copy is made by itself", offered && !before && yes.on === true && first && i2.backupOffer === 0 && /- project_backup: yes/.test(readFileSync(cfg, "utf8")) && refs("novel").endsWith(head(d)), [offered, before, yes, await copy()]);
+    const copy = async () => (await api(`/api/backup?path=${encodeURIComponent(d)}`)).copy, asks = (await info()).safety.ask.includes("backup"), before = gh.repos.has("ann/novel");
+    const yes = await api("/api/safety", { answer: "yes", parts: ["backup"], account: (await info()).safety.login }), first = await until(async () => (await copy())?.state === "ok", 30_000), i2 = await info();
+    check("the server asks nothing of GitHub before the yes; the yes is kept in the settings and the copy is made by itself", asks && !before && yes.status === 200 && first && !i2.safety.ask.includes("backup") && i2.safety.ask.length === 3 && /- project_backup: yes/.test(readFileSync(cfg, "utf8")) && refs("novel").endsWith(head(d)), [asks, before, yes, await copy()]);
     const id = (await api("/api/sessions", { path: d })).session.id, h = commit(d, "a turn's work"), hook = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "donehook.ts"), id], { stdin: new Blob(["{}"]), stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_USAGE_DIR: join(state, "usage") } }); await hook.exited;
     check("a session's turn ended: its new commits go by themselves", await until(() => refs("novel").endsWith(h), 30_000), refs("novel"));
-    const r = [await api("/api/backup", { path: home, do: "stop" }), await api("/api/backup", { path: d, do: "send", head: "x" }), await api("/api/backup", { path: d, do: "stop" }), await api("/api/backup/on", { on: "yes" })];
+    const r = [await api("/api/backup", { path: home, do: "stop" }), await api("/api/backup", { path: d, do: "send", head: "x" }), await api("/api/backup", { path: d, do: "stop" }), await api("/api/safety", { answer: "maybe", parts: ["backup"] })];
     check("a folder that is no project, and an unknown request: refused; Stop answers at once", r[0].status === 403 && r[1].status === 400 && r[2].copy?.state === "stopped" && r[3].status === 400, r);
   }
   { // the token
@@ -172,7 +172,7 @@ try {
   }
   { // D137 (g): a sign-in whose account was not compared makes and sends nothing; whose the copies are is read from the projects
     const d = project("other-account", { "a.txt": "1\n" }), n = gh.seen.length, m = made(), { guardCli } = await import("../server/release"), prog = join(base, "gh-cli.ts"); writeFileSync(prog, `console.log("cli_token_of_the_test_0123456789");\n`); guardCli(() => false);
-    const e = new Backups({ apadDir: join(import.meta.dir, ".."), token: () => "", secrets: () => [], gh: [process.execPath, prog], unused: () => "You are signed in to GitHub as bea, but APAD worked with ann.", on: () => true, projects: () => [d], ending: () => false, say: () => {}, offer: () => {}, changed: () => {}, done: () => {}, kick: () => {} });
+    const e = new Backups({ may: async () => ({ login: gh.login() }), apadDir: join(import.meta.dir, ".."), token: () => "", secrets: () => [], gh: [process.execPath, prog], unused: () => "You are signed in to GitHub as bea, but APAD worked with ann.", on: () => true, projects: () => [d], ending: () => false, say: () => {}, changed: () => {}, done: () => {}, kick: () => {} });
     await e.round(); const held = e.view(d), none = gh.seen.length === n && made() === m; guardCli(() => true); await e.round(); const made1 = e.view(d); guardCli(null);
     check("a sign-in of another account: no repository is made, GitHub is not asked, and the line says whose it is; once it is allowed the copy is made", held?.state === "waits" && held.signin === true && /as bea, but APAD worked with ann/.test(held.why ?? "") && none && made1?.state === "ok" && J(copyOwners([d, join(base, "nowhere")])) === '["ann"]', [held, none, made1, copyOwners([d])]);
   }

@@ -11,14 +11,17 @@ export const project = (name: string, o: NotesState = {}): NotesState => ({ proj
 const waits = (name: string, o: NotesState = {}) => project(name, { state: "waiting", text: "waiting to be sent", ...o });
 const SYNCED = [project("apad", { notes: 6 }), project("data-tools", { notes: 3, sent: iso(2 * D) })];
 const OUT = [project("notes-app", { group: "out", state: "out", notes: 1, sent: null, received: null })];
-const base: NotesState = { available: true, on: true, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), trouble: null, projects: [...SYNCED, ...OUT] };
+const base: NotesState = { available: true, on: true, want: false, why: null, cause: null, next: null, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), trouble: null, projects: [...SYNCED, ...OUT] };
 const off: NotesState = { ...base, on: false, repo: null, me: { ...base.me, name: "" }, devices: [], last: null, projects: [] };
 const trouble = (kind: string, text: string): NotesState => ({ ...base, trouble: { kind, text } });
 /** private notes are on for ann, and `login` is signed in */
 export const otherAccount = (login: string): NotesState => ({ ...base, trouble: { kind: "account", text: `APAD is signed in to GitHub as ${login}, but private notes are on for ann, so nothing is sent or received.`, account: login } });
 export const STATES = {
   unavailable: { ...off, available: false },
-  off, nosignin: { ...off, signin: "none", account: null },
+  off,
+  // a yes that waits (D138): for a sign-in, for its first round, and for what keeps it from going through
+  wants: { ...off, want: true, signin: "none", account: null }, starting: { ...off, want: true },
+  stuck: { ...off, want: true, why: "Syncing is stopped for now: your notes repository ann/apad-private-notes is public now.", cause: "public" }, failed: { ...off, want: true, why: "A step on this computer (Desk) failed: error: unable to write new index file.", next: iso(-H) },
   offagain: { ...base, on: false },
   on: base,
   empty: { ...base, projects: [], devices: [DESK] },
@@ -44,16 +47,21 @@ export const STATES = {
   many: { ...base, projects: [project(LONG, { notes: 4 }), project("mobile-client", { notes: 5 }), ...SYNCED, ...["billing-service", "design-system", "infra-scripts", "docs-site", "chat-bot", "photo-sorter", "home-dashboard"].map((n, i) => project(n, { notes: i + 1, sent: iso((i + 1) * D) })), project(`${LONG}-2`, { notes: 4 }), ...OUT, project("old-experiments", { group: "out", state: "out", notes: 1 })] },
   twins: { ...base, devices: [DESK, POCKET, { ...TOWER, name: "Pocket" }] },
 } satisfies Record<string, NotesState>;
+/** What `/api/safety` says of an APAD where only the notes are off (server/safety.ts): `login` is signed in, "" = nobody. */
+export const safetyFor = (login: string, o: { off?: string[]; stopped?: { name: string; path: string }[]; earlier?: boolean } = {}) => {
+  const off = o.off ?? ["notes"], none = { earlier: false, stopped: [] };
+  return { safety: { ask: [], parts: Object.fromEntries(["gate", "backup", "pages", "notes"].map((p) => [p, { on: !off.includes(p), answered: true }])), login, sign: login ? "ok" : "none", result: null }, more: { gate: none, backup: none, pages: none, notes: { earlier: !!o.earlier, stopped: o.stopped ?? [] } } };
+};
 /** Page code: `/api/notes*` is answered from window.__notes: `state`, and per route `on[<route>]` = one
  *  answer or a list of them ({ status, body, state } — `state` replaces the state first); without one a call answers the
- *  state. `hold` keeps answers back until `release()`; `fail` = no connection. Every call is kept in `calls`. */
-export const stage = (state: NotesState, o: { on?: Record<string, any>; fail?: boolean } = {}) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;
-  const N=window.__notes={state:${JSON.stringify(state)},on:${JSON.stringify(o.on ?? {})},fail:${!!o.fail},calls:[],hold:false,waiting:[]};
+ *  state. With `safety` (`safetyFor()`) `/api/safety` is answered too, a yes from `on.safety` in the same way. `hold` keeps answers back until `release()`; `fail` = no connection. Every call is kept in `calls`. */
+export const stage = (state: NotesState, o: { on?: Record<string, any>; fail?: boolean; safety?: ReturnType<typeof safetyFor> } = {}) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;
+  const N=window.__notes={state:${JSON.stringify(state)},on:${JSON.stringify(o.on ?? {})},fail:${!!o.fail},safety:${JSON.stringify(o.safety ?? null)},calls:[],hold:false,waiting:[]};
   N.release=()=>{N.hold=false;for(const go of N.waiting.splice(0))go()};
-  window.fetch=async(u,q)=>{const [path,query]=String(u).split('?');if(path!=='/api/notes'&&!path.startsWith('/api/notes/'))return f(u,q);
-    const route=path.slice(11),post=!!(q&&q.method==='POST');N.calls.push({route,post,query:query||'',body:post?JSON.parse(q.body):null});
+  window.fetch=async(u,q)=>{const [path,query]=String(u).split('?'),safe=path==='/api/safety'&&N.safety;if(!safe&&path!=='/api/notes'&&!path.startsWith('/api/notes/'))return f(u,q);
+    const route=safe?'safety':path.slice(11),post=!!(q&&q.method==='POST');N.calls.push({route,post,query:query||'',body:post?JSON.parse(q.body):null});
     if(N.fail)throw new TypeError('Failed to fetch');if(N.hold)await new Promise((go)=>N.waiting.push(go));
-    let a=N.on[route];if(Array.isArray(a))a=a.shift();if(a&&a.state)N.state=a.state;
-    const body=a&&a.body?a.body:N.state;
+    let a=safe&&!post?null:N.on[route];if(Array.isArray(a))a=a.shift();if(a&&a.state)N.state=a.state;if(a&&a.body&&a.body.safety)N.safety={...N.safety,safety:a.body.safety};
+    const body=a&&a.body?a.body:safe?(post?{safety:N.safety.safety}:N.safety):N.state;
     return new Response(JSON.stringify(body),{status:(a&&a.status)||200,headers:{'content-type':'application/json'}})};return 1})()`;
 export const unstage = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;delete window.__notes;return 1})()`;

@@ -57,6 +57,7 @@ export interface Ctx {
   token?: string;               // the settings' GitHub token; none = the GitHub CLI's sign-in
   create?: boolean;             // false: a repository that is not there is not made (a round by itself)
   owner?: string;               // the GitHub account private notes were turned on for: signed in as another one, nothing is read or written on GitHub
+  still?: () => Promise<boolean>; // asked again before anything is made or sent: is the user's yes still so? none = yes
   gh?: string[] | null;         // the GitHub CLI (tests: a stand-in); undefined = the real one
   out?: (line: string) => void;
   guards?: Guards;              // what the folders' own git settings said, kept by a caller of several calls (the portal's worker); none = read anew by each call
@@ -88,7 +89,7 @@ function troubleKind(status: number | undefined, words = ""): Trouble["kind"] {
   return "offline";
 }
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
-const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const REPO_RE = /^[A-Za-z0-9_-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** A project's address as kept on `main`: owner/name on GitHub, host/path/name elsewhere. */
 const ADDRESS_RE = /^[a-z0-9][a-z0-9.:-]*(\/[a-z0-9._~+-]+)+$/;
 const projectDir = (c: Ctx) => c.project ?? c.apad;
@@ -123,6 +124,7 @@ const author = (name: string, email = "apad-notes@invalid") => ({ GIT_AUTHOR_NAM
  *  addresses never share an id: where the joined form could be read two ways, or is too long, a hash of the address
  *  is part of it. */
 export function addressOf(origin: string): { id: string; address: string } | null {
+  { const base = testSwitch("APAD_TEST_GITHUB_BASE"); if (base && origin.startsWith(base)) origin = `https://github.com${origin.slice(base.length).replaceAll("\\", "/")}`; } // a private copy made in a test: remoteUrl's way back
   const u = origin.trim(), m = u.match(/^(https?|ssh|git):\/\/(?:[^/@]*@)?([^/:@]+)(?::(\d+))?\/+(.+)$/i) ?? (/:\/\//.test(u) ? null : u.match(/^()(?:[^/@:\\]+@)?([^/:@\\]{2,}):()(?!\\)(.+)$/));
   if (!m) return null;
   const web = /^http/i.test(m[1] ?? ""), port = web && m[3] && m[3] !== (m[1].toLowerCase() === "https" ? "443" : "80") ? `:${m[3]}` : "";
@@ -149,7 +151,7 @@ const writeIfMissing = (f: string, text: string, made: string[], name: string) =
 // ---------------- the repository ----------------
 export type Ensured = { ok: true; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string; reg: string; sent: { ok: boolean; why: string } | null; /** GitHub's branches as it named them at this contact: `p/<id>` → commit; none = not asked, or no answer */ heads?: Record<string, string> }
   | { ok: false; kind: "clone"; why: string; found: "ours" | "created" | "adopted"; a: Auth; repo: Repo; full: string; url: string }
-  | { ok: false; kind: "none" | "local" | "refused" | "account"; why: string; status?: number };
+  | { ok: false; kind: "none" | "local" | "refused" | "account" | "ended"; why: string; status?: number };
 /** Files for the repository's `main` (null = removed), and the commit's words. Asked again when another device was faster. */
 export type Register = (reg: string) => { files: Record<string, string | null>; message: string } | null;
 /** The private repository (D101): signed in with the settings' GitHub token, else the GitHub CLI's (github.signIn);
@@ -167,7 +169,8 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   const me = await whoami(a);
   if (!me.ok) return { ok: false, kind: "local", why: me.why, status: me.status };
   if (c.owner !== undefined && me.login.toLowerCase() !== c.owner.toLowerCase()) return { ok: false, kind: "account", why: me.login };
-  const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false);
+  const ended = async () => !!c.still && !(await c.still()), END = { ok: false as const, kind: "ended" as const, why: "This was switched off meanwhile." }; if (await ended()) return END;
+  const f: Found = await findOrCreate(a, me.login, NOTES_REPO, c.create !== false); if (await ended()) return END;
   if (f.state === "local" || f.state === "refused") return { ok: false, kind: f.state, why: f.why, status: f.status };
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
   const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
@@ -236,6 +239,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
       if (cm.code !== 0) return end({ ok: false, why: cm.why });
     }
     const head = rev("HEAD"); if (!head || head === there) return end(null);
+    if (c.still && !(await c.still())) return end({ ok: false, why: "This was switched off meanwhile." });
     const pu = await runGitNet(c, reg, ["push", "-q", "origin", "HEAD:refs/heads/main"], { token: a.token });
     if (pu.code === 0) return end({ ok: true, why: "" });
     if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return end({ ok: false, why: pu.why });

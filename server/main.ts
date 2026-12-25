@@ -9,17 +9,18 @@ import { tmpdir } from "node:os";
 import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
 import { Projects, transcriptTexts } from "./projects";
 import { GitChecker, type GitState } from "./gitcheck";
-import { Backups, copyOwners } from "./backup";
+import { Backups, copyOwners, copyStopped } from "./backup";
+import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
 import { Work, type Who } from "./work";
-import { signIn } from "./github";
+import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
 import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
 import { UsageStore } from "./usage";
-import { NotesPortal } from "./notes-portal";
+import { NotesPortal, type Listed } from "./notes-portal";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
@@ -225,13 +226,15 @@ const ghCli = testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === 
 /** The one GitHub sign-in: the token of the settings, else the GitHub CLI's login (a test never uses this computer's). */
 const cliSign = () => (inTestRun() && !ghCli.gh ? null : ghCli.gh ? cliAuth(ghCli.gh) : cliAuth()), ghSign = () => signIn(githubToken(), inTestRun() && !ghCli.gh ? null : ghCli.gh);
 /** D137 (g): the account APAD works with; every use of the CLI's sign-in, here and in the helper processes, goes through it. */
-const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), told: () => { broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn(); } });
+const account = new GitHubAccount({ state: STATE, saved: savedGithub, cli: cliSign, before: () => copyOwners(projects.names().map((p) => p.path)), told: () => { safety.bind(); broadcast({ type: "config", info: configInfo() }); signInCounts(); }, named: () => { safety.bind(); if (safety.sends()) signInCounts(); safetySoon(); } });
+/** Another sign-in counts now: what waited for one goes on. */
+function signInCounts() { backupSoon(); notes.signedIn(); void artifacts.retry().then(safetySoon); }
 guardCli((a) => (inTestRun() && !ghCli.gh ? false : account.allows(a))); // a test run has only the stand-in CLI
 const unusedSignIn = () => { const w = account.waits(); return !w ? "" : w.now ? `You are signed in to GitHub as ${w.now}, but APAD worked with ${w.was || "another account"}.` : "APAD could not ask GitHub whose the sign-in is, and tries again by itself."; };
 /** The saved GitHub token as it is to be used; "" = the plain sign-in counts. */
 function githubToken(): string { return account.token(); }
 heard.refused = (a) => { if (a.from === "settings") void account.look(a.token); };
-heard.login = (a, login) => { if (a.from === "settings") account.known(a.token, login); };
+heard.login = (a, login) => { if (a.from === "settings") account.known(a.token, login); else if (a.token === cliSign()?.token) account.heard("", login); };
 const gitc = new GitChecker(() => githubToken() || (cfg.projectBackup ? signIn("", ghCli.gh)?.token ?? "" : ""), testSwitch("APAD_TEST_GIT") || "git");
 const GIT_MODES = new Set(["new", "continue", "resume", "pick", "integrate"]);
 const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
@@ -250,25 +253,26 @@ async function scanRules(force = false) {
 }
 // D132: private copies of the projects on the user's GitHub, by itself: shortly after the start, after a session's turn
 // and every 15 minutes, one project at a time. In a test only with APAD_TEST_BACKUP_MS (the wait before the first two)
-let backupOffer = 0, backupDone: { copied: number; held: { name: string; path: string }[] } | null = null;
+let backupDone: { copied: number; held: Held[] } | null = null; // how the first round after the yes ended
+/** For a test: a look by itself is over, which is the event that "nothing more was sent" is judged by. */
+const looked = (what: string) => { if (testSwitch("APAD_TEST_BACKUP_MS")) console.log(`looked: ${what}`); };
 const BACKUP_MS = Number(testSwitch("APAD_TEST_BACKUP_MS")) || (inTestRun() || process.env.APAD_NO_FETCH ? 0 : 30_000);
-const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, on: () => cfg.projectBackup, ending: () => stopping,
+const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, on: () => cfg.projectBackup, may: () => safety.may("backup"), ending: () => stopping,
   projects: () => projects.names().map((p) => p.path).filter((p) => DEV || !samePath(p, APAD_DIR)), say: (path, copy) => broadcast({ type: "backup", path, copy }),
-  ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), offer: (n) => { if (n !== backupOffer) { backupOffer = n; broadcast({ type: "config", info: configInfo() }); } }, changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
+  ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
   kick: (p) => { if (BACKUP_MS && !SAFE) void backups.round([p]); },
-  done: (copied, held) => { if (!copied && !held.length) return; const names = projects.names(); backupDone = { copied, held: held.map((path) => ({ path, name: names.find((n) => samePath(n.path, path))?.name ?? path })) }; broadcast({ type: "config", info: configInfo() }); } }); // again: a check that had begun before the copy was there
+  done: (copied, held) => { if (!ghSign() || copiesOffline() || safety.view().parts.backup.again !== undefined) return; const names = projects.names(); notes.copied(); backupDone = { copied, held: held.map((path) => ({ path, name: names.find((n) => samePath(n.path, path))?.name ?? path })) }; broadcast({ type: "config", info: configInfo() }); } }); // again: a check that had begun before the copy was there
 const backupTimers = new Map<string, Timer>();
 /** A look after a moment, at one project or at all (""): several calls meanwhile are one. */
 function backupSoon(path = "") {
   if (!BACKUP_MS || SAFE) return; clearTimeout(backupTimers.get(path));
-  backupTimers.set(path, setTimeout(() => { backupTimers.delete(path); void backups.round(path ? [path] : undefined).catch((e) => console.error("apad: private copies:", (e as Error).message)); }, Math.max(BACKUP_MS, path ? backups.rest(path) : 0)));
+  backupTimers.set(path, setTimeout(() => { backupTimers.delete(path); void (path ? backups.round([path]) : safety.awaits("backup") && !backupDone ? backups.begin() : backups.round()).catch((e) => console.error("apad: private copies:", (e as Error).message)).finally(() => looked("copies")); }, Math.max(BACKUP_MS, path ? backups.rest(path) : 0)));
 }
 backupSoon(); setInterval(() => backupSoon(), 15 * 60e3).unref?.();
-// D134: the guardrails in the projects that were there before, after one yes (No in Settings: in none); a new project has them from its stamp. In a
+// D134: the guardrails in the projects that were there before, after one yes (switched off: in none); a new project has them from its stamp. In a
 // test only with APAD_TEST_GATE_MS (the wait before the first look)
-let gateOffer = 0, gateOwn = 0; const GATE_MS = Number(testSwitch("APAD_TEST_GATE_MS")) || (inTestRun() ? 0 : 30_000);
-const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, ending: () => stopping, projects: () => projects.names().map((p) => p.path).filter((p) => !holdsOwnPointers(p)),
-  offer: (n, own) => { if (n !== gateOffer || own !== gateOwn) { gateOffer = n; gateOwn = own; broadcast({ type: "config", info: configInfo() }); } } });
+const GATE_MS = Number(testSwitch("APAD_TEST_GATE_MS")) || (inTestRun() ? 0 : 30_000);
+const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, ending: () => stopping, projects: () => projects.names().map((p) => p.path).filter((p) => !holdsOwnPointers(p)) });
 let gateTimer: Timer | undefined;
 function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(gateTimer); gateTimer = setTimeout(() => void gates.round().catch((e) => console.error("apad: guardrails:", (e as Error).message)), ms); }
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
@@ -420,16 +424,37 @@ setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resol
 setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
-// CLI's); copies recorded earlier and not yet sent go at start
+// CLI's); copies recorded earlier and not yet sent go at start.
+// D138: only after the yes (`artifact_copies`). Never answered, on a computer that sent copies before there was a switch: that goes on
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
-const artifacts = new Artifacts({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
+const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= artifacts.sentBefore())); let pagesBefore: boolean | null = null; // safe mode does not know the answers
+const artifacts = new Artifacts({ on: pagesOn, safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
-  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings") { if (s.trouble?.kind === "signin") void account.look(savedGithub()); else if (s.account && !s.trouble) account.known(savedGithub(), s.account); } broadcast({ type: "notes", notes: s }); },
+const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
-if (!SAFE) void account.ready(); // whose the sign-in is, before the first thing that needs it
+// D138: one yes for the four parts; each answer stands where its part keeps it
+const COPIES_OFFLINE = /could not be reached|did not answer in time/, copiesOffline = () => backups.all().some((v) => v.state === "waits" && COPIES_OFFLINE.test(v.why ?? ""));
+const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (account.waits() ? unusedSignIn() : account.unsaid),
+  owners: (p) => (p === "backup" ? copyOwners(projects.names().map((x) => x.path)) : [p === "pages" ? artifacts.sentTo() : notes.holder()].filter(Boolean)), ready: (anew) => account.ready(true, anew),
+  parts: () => { const n = notes.asked(), g = cfg.projectGate; return { gate: { on: g === "yes", answered: g !== null, some: g === "new" || g === null }, backup: { on: cfg.projectBackup === true, answered: cfg.projectBackup !== null },
+    pages: { on: pagesOn(), answered: cfg.artifactCopies !== null || pagesOn() }, notes: { on: n.on, answered: n.answered, wants: n.want } }; },
+  // a sign-in that is there and could not be named is not "none": nobody can say yes to it
+  sign: () => { const w = account.waits(); if (w) return { state: "waits", login: "", now: w.now, unnamed: !w.now }; const there = !!ghSign() || account.there(), login = there ? account.login() : ""; return { state: there ? "ok" : "none", login, unnamed: there && !login }; },
+  set: (p, a, login) => {
+    if (p === "notes") { if (a === "yes") return notes.want(login); if (a === "no") return notes.decline(); return notes.call("on", { on: false }).then(() => {}); }
+    const [k, sec, v] = p === "gate" ? ["project_gate", "Projects", a === "yes" ? "yes" : a === "no" ? "new" : "no"] : [p === "backup" ? "project_backup" : "artifact_copies", "GitHub", a === "yes" ? "yes" : "no"];
+    if (p === "backup" && a === "yes") backupDone = null; setConfigValues(CONFIG_PATH, k, [v], sec);
+  },
+  apply: () => { configState.mtime = -1; pollConfig(); void artifacts.retry().then(safetySoon); },
+  progress: () => { const n = notes.asked(); return { backup: { settled: !!backupDone || !BACKUP_MS, copied: backupDone?.copied ?? 0, held: backupDone?.held ?? [], offline: copiesOffline() }, notes: n, pages: { settled: !artifacts.waiting, ...(artifacts.failed ? { problem: artifacts.failed.text, offline: artifacts.failed.offline } : {}) } }; } });
+let safetySent = "";
+/** Tell the pages, when what they show of it changed. */
+function safetySoon() { const t = JSON.stringify(safety.view()); if (t !== safetySent) { safetySent = t; broadcast({ type: "config", info: configInfo() }); } }
+const needsName = () => !SAFE && safety.needsName(); // the card names the account, and a yes is for one
+if (!SAFE) void account.ready(needsName()); // whose the sign-in is, before the first thing that needs it
 sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
@@ -470,7 +495,7 @@ function serveView(req: Request, url: URL): Response {
   return new Response(req.method === "HEAD" ? null : body, { headers: { ...VIEW_HEADERS, ...(type ? { "content-type": type } : { "content-type": "application/octet-stream", "content-disposition": "attachment" }) } });
 }
 setInterval(() => artifacts.poll(usage.dir), Number(process.env.APAD_ARTIFACT_POLL_MS) || 500);
-setTimeout(() => void artifacts.retry(), 5000).unref?.();
+setTimeout(() => void artifacts.retry(), 5000).unref?.(); setInterval(() => void artifacts.retry().then(safetySoon), 15 * 60e3).unref?.();
 
 const PLAYBOOK = playbookDir(); // env APAD_PLAYBOOK_DIR: tests only
 // ---- D123 problem reports, the sending half (server/reports.ts): off until the user opts in in the portal ----
@@ -496,7 +521,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); backupSoon(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -504,7 +529,7 @@ const SERVER_STARTED = new Date().toISOString();
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
-  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false], ["project_gate", "Projects", false], ["penpot_url", "Penpot", false]];
+  ["remote_control", "Claude", false], ["device_name", "Portal", false], ["project_git_check", "Projects", false], ["parallel_check", "Projects", false], ["done_sound", "Portal", false], ["update_rules", "Playbook", false], ["project_backup", "GitHub", false], ["artifact_copies", "GitHub", false], ["project_gate", "Projects", false], ["penpot_url", "Penpot", false]];
 const MODES = new Set<Mode>(["new", "continue", "resume", "pick"]);
 
 // ---- config hot reload (M4, D24): safe keys apply live; listener/token keys need a restart ----
@@ -565,10 +590,17 @@ function tellUpdateResult() {
   const ask = () => { if (updateNote()) broadcast({ type: "config", info: configInfo() }); else if (open()) setTimeout(ask, 300); };
   setTimeout(ask, 300);
 }
+/** What the page of "Keep my work safe" and a later yes say beside the switches: was a part on before, and which projects did the user stop. */
+async function safetyMore() {
+  await account.ready(); const n = await notes.get(), own = (x: Listed) => ({ name: x.name, path: x.path }), listed = projects.names().filter((x) => DEV || !samePath(x.path, APAD_DIR));
+  const more: Record<Part, { earlier: boolean; stopped: Held[] }> = { gate: { earlier: false, stopped: [] }, pages: { earlier: artifacts.unsent(), stopped: [] },
+    backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: x.project })) } };
+  return { safety: safety.view(), more };
+}
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, backupOffer: cfg.projectBackup === null ? backupOffer : 0, backupDone, gateOffer: cfg.projectGate === null ? gateOffer : 0, gateOwn, backupNoSignIn: !!cfg.projectBackup && BACKUP_MS > 0 && !signIn(githubToken(), ghCli.gh), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -698,11 +730,12 @@ function pollConfig() {
   applyOverrides(next);
   if (next.errors.length) { configState.errors = next.errors; broadcast({ type: "config", info: configInfo() }); return; } // keep running config
   configState.errors = [];
-  const backed = cfg.projectBackup, gated = cfg.projectGate, pen = `${cfg.penpotUrl} ${cfg.penpotToken}`; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
+  const backed = cfg.projectBackup, paged = cfg.artifactCopies, gated = cfg.projectGate, pen = `${cfg.penpotUrl} ${cfg.penpotToken}`; for (const k of HOT_KEYS) (cfg as any)[k] = next[k];
   cfg.source = next.source; cfg.warnings = next.warnings;
   configState.restart = RESTART_KEYS.filter((k) => next[k] !== running[k]).map((k) => (k === "accessToken" ? "access_token" : k));
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
   void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
+  if (paged !== cfg.artifactCopies) { pagesBefore = null; void artifacts.retry().then(safetySoon); }
   gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
   if (cfg.penpotToken && pen !== `${cfg.penpotUrl} ${cfg.penpotToken}`) penpotAll();
   broadcast({ type: "config", info: configInfo() });
@@ -779,7 +812,7 @@ async function githubLogin(): Promise<string> {
   if (tokenLogin?.tok === tok) return tokenLogin.login;
   try {
     const r = await fetch(`${testSwitch("APAD_TEST_GITHUB_API") ?? "https://api.github.com"}/user`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json", "user-agent": "APAD" }, signal: AbortSignal.timeout(limit(10000)) });
-    const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(j.login) ? j.login : "";
+    const j: any = r.ok ? await r.json() : null, login = typeof j?.login === "string" && LOGIN_RE.test(j.login) ? j.login : "";
     if (login) heard.login(a!, login); else if (r.status === 401) heard.refused(a!);
     tokenLogin = { tok, login }; return login;
   } catch { return ""; }
@@ -1102,24 +1135,19 @@ async function api(req: Request, url: URL): Promise<Response> {
     const g = gitc.get(proj.path); if (g) gitPush(g);
     return why ? json({ error: why, git: g }, 409) : json({ ok: true, git: g });
   }
-  if (p === "/api/backup/on" && req.method === "POST") { // D132: the one answer, for all projects
-    const b = await body(req); if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
-    try { setConfigValues(CONFIG_PATH, "project_backup", [b.on ? "yes" : "no"], "GitHub"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
-    configState.mtime = -1; pollConfig(); return json({ on: cfg.projectBackup });
+  if (p === "/api/safety" && (req.method === "GET" || req.method === "POST")) { // D138: one answer for private copies, private notes, published pages and guardrails
+    if (SAFE) return json({ error: "APAD runs in safe mode: your settings have errors. Put them right first (APAD menu → Settings)." }, 409);
+    if (req.method === "GET") return json(await safetyMore());
+    const b = await body(req); if (b?.answer !== "seen" && loadConfig(CONFIG_PATH).errors.length) return json({ error: "Your settings have errors. Put them right first (APAD menu → Settings)." }, 409);
+    const r = await safety.answer(b); safetySoon(); return json(r.body, r.status);
   }
-  if (p === "/api/backup/seen" && req.method === "POST") { backupDone = null; broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
   if (p === "/api/backup" && (req.method === "GET" || req.method === "POST")) { // D132: a project's copy; POST: stop, start again, or send although something looks like a key
     const q = req.method === "POST" ? await body(req) : null, at = req.method === "POST" ? q?.path : url.searchParams.get("path"), proj = projects.resolve(typeof at === "string" ? at : null);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     if (req.method === "GET") return json({ copy: await backups.look(proj.path) });
     if (!["stop", "start", "send"].includes(q.do) || (q.do === "send" && !/^[0-9a-f]{40,64}$/.test(String(q.head)))) return json({ error: "do must be stop, start or send (with head)" }, 400);
-    if (!cfg.projectBackup) return json({ error: "Private copies are off (APAD menu → Settings)." }, 409);
+    if (!cfg.projectBackup) return json({ error: "Private copies are off (APAD menu → Keep my work safe)." }, 409);
     const why = await backups.tell(proj.path, q.do, q.head); return why ? json({ error: why }, 409) : json({ copy: backups.view(proj.path) });
-  }
-  if (p === "/api/gate/all" && req.method === "POST") { // D134: the one answer, for the projects that were there before
-    const b = await body(req); if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
-    try { setConfigValues(CONFIG_PATH, "project_gate", [b.on ? "yes" : "new"], "Projects"); } catch { return json({ error: "APAD could not save that in your settings." }, 500); }
-    configState.mtime = -1; pollConfig(); return json({ on: cfg.projectGate });
   }
   if (p === "/api/gate" && (req.method === "GET" || req.method === "POST")) { // D134: a project's guardrails and how its self-test stands; POST: the switch
     const q = req.method === "POST" ? await body(req) : null, at = req.method === "POST" ? q?.path : url.searchParams.get("path"), proj = projects.resolve(typeof at === "string" ? at : null);
@@ -1158,7 +1186,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
   if (p.startsWith("/api/notes/") && req.method === "POST") { const r = await notes.call(p.slice(11), await body(req)); return json(r.body, r.status); }
-  if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
+  if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend(), on: pagesOn() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;
     let commit = b?.commit;
@@ -1420,7 +1448,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (v && b.key === "api_key" && cur.oauthToken) return json({ error: "A portable sign-in token is set. Remove it first if you really want pay-per-token billing with an API key." }, 409);
     setConfigValues(CONFIG_PATH, spec.key, v ? [v] : null, spec.section);
     configState.mtime = -1; // pick the change up on the next poll (restart notice for access_token)
-    if (b.key === "github_token") void account.ready();
+    if (b.key === "github_token") void account.ready(needsName()).then(signInCounts);
     return json({ ok: true, key: b.key, set: !!v, restartNeeded: b.key === "access_token" });
   }
   if (p === "/api/github/sign-in" && req.method === "POST") { // D137 (g): the plain sign-in in the saved token's place, or the note was read
@@ -1428,12 +1456,17 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (b?.do === "seen") { account.answered(); return json({ ok: true }); }
     if (b?.do !== "use") return json({ error: "do must be use or seen" }, 400);
     if (DEV) return json({ error: DEV_REFUSAL, daily: true }, 409);
-    const w = await account.use(typeof b.account === "string" ? b.account : "");
+    const HUB = ["backup", "notes", "pages"] as const, GOES = { backup: "private copies of projects that have none yet", notes: "private notes", pages: "all published pages kept on this computer" };
+    if (b.parts !== undefined && (!Array.isArray(b.parts) || !b.parts.every((x: any) => HUB.includes(x)))) return json({ error: `parts must name some of ${HUB.join(", ")}` }, 400);
+    let on: Part[] = []; // what the question names, and so what a yes to it is for
+    const goes = () => { on = HUB.filter((x) => safety.sending().includes(x)); const l = on.map((x) => GOES[x as (typeof HUB)[number]]), t = l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`; return t && t[0].toUpperCase() + t.slice(1); };
+    // the user read whose account it is and what goes there from now on: that is the yes to it, for the parts that text named and no other
+    const w = await account.use(typeof b.account === "string" ? b.account : "", { goes, taken: (login) => safety.chosen(login, b.parts ?? []) });
     if (w.none) return json({ error: "Sign in to GitHub first.", none: true }, 409);
     if (w.error) return json({ error: w.error }, 502);
-    if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now }, 409); // the yes names the account it is for
+    if (w.ask) return json({ error: w.ask, confirm: w.ask, account: w.now, parts: on }, 409); // the yes names the account and the parts it is for
     if (savedGithub()) { setConfigValues(CONFIG_PATH, "token", null, "GitHub"); configState.mtime = -1; }
-    broadcast({ type: "config", info: configInfo() }); backupSoon(); notes.signedIn();
+    broadcast({ type: "config", info: configInfo() }); signInCounts();
     return json({ ok: true });
   }
   if (p === "/api/faults" && req.method === "GET") return json({ faults: faults.rows(), dropped: faults.bad, pausedUntil: faults.pausedUntil() || null }); // D123: the local journal (nothing is sent)
@@ -1597,6 +1630,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (clean.length > 1 && !spec[2]) return json({ error: `${spec[0]} takes one value` }, 400);
     if (spec[0] === "bind" && clean[0] && !["127.0.0.1", "::1", "localhost"].includes(clean[0])) return json({ error: "this computer only for now: choose 127.0.0.1, ::1 or localhost" }, 400);
     if (spec[0] === "config_dir" && clean[0] && loginDirMisplaced(resolvePath(clean[0]))) return json({ error: LOGIN_DIR_RULE }, 400); // D60
+    if (["project_backup", "artifact_copies"].includes(spec[0]) && clean[0]?.toLowerCase() !== "no") /* a blank is no No: published pages would go on as before there was a switch */ return json({ error: "This is switched on in APAD menu → Keep my work safe, which says first what goes to which GitHub account." }, 409); // D138: one way to a yes
     // validate on a copy first: same checks as check-config, errors for this key refuse the change
     const tmpf = join(STATE, `settings-check-${process.pid}.md`);
     try { writeFileSync(tmpf, existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH, "utf8") : "", { mode: 0o600 }); setConfigValues(tmpf, spec[0], clean.length ? clean : null, spec[1], false); } catch (e) { return json({ error: "could not prepare the change" }, 500); }
@@ -1617,11 +1651,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     // PERSONAL/backups (D60: never next to the program; a --config test file keeps its backup beside it)
     const backup = !existsSync(CONFIG_PATH) ? null : opt("--config") ? `${CONFIG_PATH}.backup-${stamp()}` : join(W.backups, `APAD.config-${stamp()}.md`);
     if (backup) { try { mkdirSync(dirname(backup), { recursive: true, mode: 0o700 }); checkWrite(backup, "settings backup"); } catch (e) { return json({ error: "could not keep a backup of the current settings, so nothing was changed" }, 500); } }
-    const old = loadConfig(CONFIG_PATH);
+    const old = loadConfig(CONFIG_PATH), yesNo = (x: boolean | null) => (x === null ? "" : x ? "yes" : "no"); // D138: the answers are kept too: a No is not asked about again
     const ghTok = savedGithub();
     if (backup) { writeFileSync(backup, readFileSync(CONFIG_PATH), { mode: 0o600 }); }
     writeFileSync(CONFIG_PATH, readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8"), { mode: 0o600 }); protect(CONFIG_PATH, false);
-    for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok], ["penpot_token", "Penpot", old.penpotToken], ["penpot_url", "Penpot", old.penpotToken ? old.penpotUrl : ""]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
+    for (const [k, sec, v] of [["oauth_token", "Claude", old.oauthToken], ["api_key", "Claude", old.apiKey], ["access_token", "Portal", old.accessToken], ["token", "GitHub", ghTok], ["penpot_token", "Penpot", old.penpotToken], ["penpot_url", "Penpot", old.penpotToken ? old.penpotUrl : ""],
+      ["project_gate", "Projects", old.projectGate ?? ""], ["project_backup", "GitHub", yesNo(old.projectBackup)], ["artifact_copies", "GitHub", yesNo(old.artifactCopies)]] as const) if (v) setConfigValues(CONFIG_PATH, k, [v], sec);
     configState.mtime = -1;
     return json({ ok: true, backup: backup ? basename(backup) : null });
   }

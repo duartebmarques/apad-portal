@@ -2,13 +2,21 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-On a phone, the button for fresh usage numbers is back at the right, and Health no longer says a program is not installed when it is only slow to answer.
+One yes keeps your work safe, and on a phone the button for fresh usage numbers is back at the right.
+
+### Added
+- **"Keep my work safe?"** The start page asks once. Your yes switches on what you have not answered yet: private copies of projects that are only on this computer, private notes, private copies of the pages Claude publishes, and safety checks for all your projects. It says what goes to GitHub and into which account. Without a GitHub sign-in your yes is kept until you sign in.
+- **APAD menu → Keep my work safe** has a switch for each part. After *No thanks* nothing asks again; a later yes does the same as the first, and what was made meanwhile is included.
 
 ### Added
 - **Work**: see for each project what is planned, what Claude is doing now and what waits for you. *Work* stands beside each project in the list on the left and in its dialog. Choose a task to see its way: a small rocket flies from station to station, with bigger clouds where a step took longer and red ones where a problem was sent back.
 
 ### Changed
 - **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.
+- **Everything stays in the GitHub account your yes was for.** When another account is signed in, APAD sends nothing there, names both accounts and asks. A yes to the new account sends all published pages kept on this computer there, the earlier ones too.
+- **Pages Claude publishes** are copied to GitHub only after your yes. Where APAD already sent such copies, that goes on.
+- **Private notes** are turned on with the same question. This computer gets a name by itself; change it on the page Private notes under *Your devices*.
+- The switches for private copies and for safety checks (until now "guardrails") moved there from Settings, and *Reset settings* keeps your answers.
 
 ### Fixed
 - **Health said "not installed" about a program you have**, for example on a busy computer. It now says the program is slow to answer and offers *Check again* instead of *Install*.
@@ -16,7 +24,7 @@ On a phone, the button for fresh usage numbers is back at the right, and Health 
 - **Hidden browser programs left running** after a mockup was drawn for Penpot, on Linux with Chrome, Chromium, Brave or Edge from Flatpak. They used memory until you signed out; now all of them end with the drawing.
 
 ### After updating
-Nothing to do.
+Nothing to do. If some of these parts were never offered to you, the start page asks about them once.
 
 ## APAD 1.1.0 (2026-12-24)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.

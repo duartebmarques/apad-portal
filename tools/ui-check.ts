@@ -5,6 +5,7 @@
 // tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
 import "./help";
+import { safetyAnswered } from "./safety-answered";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -84,7 +85,7 @@ let srvLogText = "";
 const srvLog = (t: string) => { srvLogText = (srvLogText + t).slice(-3000); };
 async function startServer() {
   // D95's one-time note has its own check (the migration server); here it would appear mid-test and resize the terminal
-  mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n");
+  mkdirSync(state, { recursive: true }); writeFileSync(join(state, "remote-control-notice-seen"), "uicheck\n"); safetyAnswered(state, cfg);
   const s = await startTestServer({ config: cfg, state, onLog: srvLog,
     env: { ...process.env, APAD_TEST: "1", APAD_TEST_RC: "on", APAD_TEST_TURNS: "on", APAD_PARALLEL_POLL_MS: "3000", APAD_TEST_COPY_PLACES: (() => { const d = join(tmp, "this computer"); mkdirSync(join(d, "USB STICK", "inner folder"), { recursive: true }); mkdirSync(join(d, ".hidden one"), { recursive: true }); writeFileSync(join(d, "a file.txt"), "x"); return d; })(), APAD_PLAYBOOK_DIR: fakePb, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", ...gitEnv, ...homeEnv } });
   return { proc: s.proc, base: s.base, token: s.token };
@@ -723,7 +724,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const md = join(tmp, "mig"), mcfg = join(tmp, "cfg-mig.md"); mkdirSync(join(md, "state"), { recursive: true });
     writeFileSync(mcfg, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n`);
     writeFileSync(join(md, "migration.json"), JSON.stringify({ at: new Date().toISOString(), moved: ["state", "settings"], aside: ["settings"], strays: 2, pending: [], backups: "PERSONAL/backups/261115-120000", seen: false }));
-    const mpS = await startTestServer({ config: mcfg, state: join(md, "state"), args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
+    safetyAnswered(join(md, "state"), mcfg); const mpS = await startTestServer({ config: mcfg, state: join(md, "state"), args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_PLAYBOOK_DIR: fakePb } });
     const mp = mpS.proc;
     try {
       const pm = await b.page(mpS.url);
@@ -803,6 +804,10 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await shot(p3, "first-launch");
     await p3.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Skip/.test(b.textContent)).click(); 0`);
     const skipped = await p3.waitFor(`document.getElementById('topnote').textContent.includes('Using defaults') && document.getElementById('topnote').textContent.includes('APAD menu → Settings')`, 4000);
+    // what the server tells every page right after an answer: no first launch any more, and a question that waits for its turn
+    const asks = JSON.stringify({ firstLaunch: false, rcNotice: false, safety: { ask: ["gate"], parts: Object.fromEntries(["gate", "backup", "pages", "notes"].map((x) => [x, { on: false, answered: x !== "gate" }])), login: "", sign: "none", result: null } });
+    const stays = await p3.ev(`(()=>{const n=document.getElementById('topnote'),is=()=>!n.hidden&&n.textContent.includes('Using defaults');window.apad.withInfo({firstLaunch:false});const a=is();window.apad.withInfo(${asks});const b=is();const h=[...n.querySelectorAll('button')].find(x=>x.textContent==='Hide');if(h)h.click();return JSON.stringify([a,b,!!h,/^Keep my work safe\\?/.test(n.textContent),n.textContent.slice(0,40)])})()`);
+    check("first launch: what Skip says stays over what the server tells next, until the user closes it; only then the question \"Keep my work safe?\" comes", String(stays).startsWith("[true,true,true,true,"), String(stays));
     check("first launch: helper opens automatically, explains the trust dialog, skip says which defaults", opened && /First launch/.test(note ?? "") && /trust/.test(note ?? "") && skipped, String(note));
     await p3.close();
   } finally { fl.kill("SIGTERM"); await Promise.race([fl.exited, Bun.sleep(6000)]); }
@@ -1009,7 +1014,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const emptySaid = await p1.waitFor(`/No copies yet/.test(document.getElementById('art-list').textContent)`, 5000);
     // the copies, recorded as the server records a publish (this computer only: no GitHub in a test run)
     const { Artifacts } = await import("../server/artifacts");
-    const store = new Artifacts({ apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
+    const store = new Artifacts({ may: async () => ({ why: "no sign-in" }), on: () => true, apad: APAD_DIR, store: join(tmp, "notes"), token: () => "", gh: null, deny: () => [APAD_DIR], origin: () => srv.base });
     const pd = join(tmp, "probe"); mkdirSync(pd, { recursive: true });
     // a plain-http service on this computer (another port, open to every origin): the copy's CSP must keep the page from reaching it
     let trapHits = 0; const trap = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { trapHits++; return new Response("x", { headers: { "access-control-allow-origin": "*" } }); } });
@@ -1146,6 +1151,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   await (await import("./ui-check-gate")).gatePageChecks({ b, tmp, check, shot }); // D134
+  await (await import("./ui-check-safety")).safetyPageChecks({ b, tmp, check, shot }); // D138
   await (await import("./ui-check-plain")).plainPageChecks({ b, tmp, check, shot }); // what a person sees first
   await (await import("./ui-check-penpot")).penpotPageChecks({ b, tmp, check, shot }); // D135
   await (await import("./ui-check-work")).workPageChecks({ b, tmp, check, shot }); // D139
