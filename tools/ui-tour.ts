@@ -857,7 +857,7 @@ async function fullTour() {
 }
 /** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */
 async function workTour() {
-  const { workProjects } = await import("./ui-check-work"), at = join(tmp, "work"), wRoot = join(at, "Projects"), cfgW = join(at, "cfg.md"), st = join(at, "state"); mkdirSync(wRoot, { recursive: true }); workProjects(wRoot);
+  const { STAND_IN, workProjects, workTasks } = await import("./ui-check-work"), at = join(tmp, "work"), wRoot = join(at, "Projects"), cfgW = join(at, "cfg.md"), st = join(at, "state"); mkdirSync(wRoot, { recursive: true }); workProjects(wRoot);
   writeFileSync(cfgW, `## Portal\n- port: ${port}\n## Projects\n- root: ${wRoot}\n## Claude\n- command: ${process.execPath} ${fake}\n- config_dir: ${cfgDir}\n`); writeFileSync(scen, usageText(34, 41, 28));
   const s = await startServer(st, { APAD_TEST_TURNS: "on" }, cfgW), min = 60e3;
   for (const [name, label, m, ago] of [["garden-planner", "sign-up page", { s: "ask", what: "question" }, 5], ["garden-planner", "rain and watering", { s: "work" }, 12], ["garden-planner", "", { s: "idle" }, 120], ["recipes", "bigger pictures", { s: "work" }, 3]] as [string, string, object, number][]) {
@@ -873,6 +873,12 @@ async function workTour() {
   await shoot(p, "work-empty", "a project with nothing yet", open("new-idea"), body);
   await shoot(p, "work-partly-unreadable", "a project where one task and the list of plans cannot be read", open("photos"), body);
   await shoot(p, "work-40-tasks", "40 tasks with long titles; the long columns start with 8", open("house-move"), body);
+  // one task's page; the server's answer for it is staged (D139 d), so that each state is there
+  await p.ev(`${STAND_IN}; 1`); const T = workTasks(), task = (t: object, then = "") => async (q: Page) => { await open("garden-planner")(q); await q.ev(`window.__task=${J(t)};document.querySelector('[data-wk="task watering-reminders"]').click(); 1`); if (!await q.waitFor(`document.querySelector('.work-where')&&!document.querySelector('#work-orbit.flying')`, 20000)) throw new Error("the task's page did not open"); if (then) { await q.ev(then); await still(q); } };
+  for (const [name, what, t, then] of [["running", "a task in review: its way so far, the rocket with its engine on", T.running, ""], ["waiting", "a task that waits for the user", T.waiting, ""], ["stopped", "a task whose session ended in the middle of the review", T.stopped, ""], ["done", "a finished task: the rocket has landed", T.done, ""],
+    ["sent-back-twice", "a task sent back twice, with its smaller tasks", T.twice, ""], ["station", "the same, the review chosen: what happened there", T.twice, `document.querySelector('[data-n=review]').dispatchEvent(new MouseEvent('click',{bubbles:true})); 1`], ["steps", "the same with every step so far opened", T.twice, `document.querySelector('.work-fold').open=true; 1`],
+    ["smaller-one", "a smaller task: what it is part of", T.part, ""], ["session", "a task whose session asks: one tap opens it", { ...T.waiting, session: "s" }, ""], ["not-recorded", "a task whose steps were never recorded", T.unrecorded, ""]] as [string, string, object, string][]) await shoot(p, `work-task-${name}`, what, task(t, then), body);
+  await p.ev(`window.__task=null; 1`);
   await shoot(p, "work-loading", "the page while APAD reads the project (its answer held back)", async (q) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith('/api/work')?new Promise(()=>{}):f(u,o);${row("garden-planner")}.querySelector('.work-go').click();window.fetch=f;return 1})()`); });
   await shoot(p, "work-error", "a project whose folder is gone since the page was opened (the server's answer, staged)", async (q) => { await q.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).startsWith('/api/work')?Promise.resolve(new Response(JSON.stringify({error:'This folder is not one of the projects in your projects folders (APAD menu → Settings).'}),{status:403,headers:{'content-type':'application/json'}})):f(u,o);return 1})()`); await open("old-shop")(q); await q.ev(`window.fetch=window.__f; 1`); }, body);
   await open("garden-planner")(p); s.proc.kill("SIGKILL"); await s.proc.exited; await p.waitFor(`document.body.classList.contains('offline')`, 8000);

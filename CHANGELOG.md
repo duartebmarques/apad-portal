@@ -5,7 +5,7 @@ What changed for people who use APAD, newest version first; earlier versions are
 On a phone, the button for fresh usage numbers is back at the right, and Health no longer says a program is not installed when it is only slow to answer.
 
 ### Added
-- **Work**: see for each project what is planned, what Claude is doing now and what waits for you. *Work* stands beside each project in the list on the left and in its dialog.
+- **Work**: see for each project what is planned, what Claude is doing now and what waits for you. *Work* stands beside each project in the list on the left and in its dialog. Choose a task to see its way: a small rocket flies from station to station, with bigger clouds where a step took longer and red ones where a problem was sent back.
 
 ### Changed
 - **On a phone** the button for fresh numbers stands at the right of your limits again, in place of a row of its own, so the usage takes less room. It never covers a reset time, and the limits stay where they are when its text changes. With the usage folded to one line, the button is there too.

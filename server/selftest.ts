@@ -2088,7 +2088,7 @@ async function leak() {
     ["server/main.ts", "web/index.html", "apad", "apad.cmd", "Start APAD (Windows).vbs", "PROGRAM.files", "APAD.config.example.md"].every((f) => inst.includes(f))
     && !inst.some((f) => /^(agent|\.github|\.claude|agentic-pipeline-playbook)\/|^CLAUDE\.md$|^\.git/.test(f)), JSON.stringify(inst.filter((f) => !/^(server|web|tools|prompts|docs)\//.test(f))));
   { // the source itself: no statement hidden after a // comment on its line (a joined line), no function or class declared twice in one file
-    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js")];
+    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js"), join("web", "orbit.js")];
     const hidden: string[] = [], twice: string[] = [];
     for (const f of files) {
       const names = new Map<string, number>();
