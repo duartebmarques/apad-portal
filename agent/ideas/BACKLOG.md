@@ -16,3 +16,4 @@
 - [todo] [idea] Health: program paths in brackets move to Advanced — noise for a newcomer.
 - [todo] [idea] Private notes page: the held, left-out and rights states lead with one short line and show the technical detail on opening; "starting" gets a progress sign — long amber paragraphs today.
 - [todo] [idea] The record knows the task of a checkout that no builder's report names (a small fix by the coordinator on a branch of its own): `run-checks --task <name>`, or the task whose commits the branch builds on — today such a green run is missing, and the page keeps "Runs everywhere?" red.
+- [todo] [idea] A home screen instead of the drawer: Claude's question large and answered on the spot with one tap, live cards for what runs, the projects as tiles — what needs the user is seen without opening anything. Drawn and judged; to try first: an answer given on the page reaches the running session safely.

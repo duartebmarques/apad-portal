@@ -11,7 +11,7 @@ Done-when:
 - selftest, uicheck, the tour with its coverage and the hosted checks are green; the short Windows 10 check before a release
 
 Log:
-- 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). To try before building: can an answer given on the page reach the running session safely?
+- 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). The user chose the drawer with surfaces (E); the home screen (F) is kept as an idea.
 - 2026-12-25 asked for on a picture of the phone, after the update to 1.2.0.
 
 ## Step 1: the side panel
