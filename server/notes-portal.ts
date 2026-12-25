@@ -37,7 +37,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
-export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
+export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
 const ownerOf = (repo: string) => repo.split("/")[0];
@@ -186,7 +186,7 @@ export class NotesPortal {
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
         sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
-    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
+    return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: !!this.round_, last: this.s.last,
       trouble: this.trouble && this.s.on ? troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
   }
@@ -299,7 +299,7 @@ export class NotesPortal {
   private ok(): Reply { this.changed(); return { status: 200, body: this.state() }; }
   private failed(r: any): Reply {
     if (r.clash) return no(409, clashWords(r.clash), { sameAs: r.clash.id });
-    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.shown().repo ?? `your ${NOTES_REPO}`, machine: this.machine }).text : r.why ?? "APAD could not finish this. Try again in a moment.");
+    return no(502, r.trouble ? troubleWords(r.trouble, { repo: this.shown().repo ?? (this.shown().account ? `${this.shown().account}/${NOTES_REPO}` : NOTES_REPO), machine: this.machine }).text : r.why ?? "APAD could not finish this. Try again in a moment.");
   }
   async call(route: string, b: any): Promise<Reply> {
     if (!this.available) return no(404, "not found");
@@ -324,7 +324,7 @@ export class NotesPortal {
     if (!still()) return no(409, "Private notes were switched off meanwhile.");
     if (r.ok || r.trouble?.kind === "account") this.o.heard?.(token, r.ok ? ownerOf(r.repo) : r.trouble.text);
     if (!r.ok && r.trouble?.kind === "account") return this.otherAccount(r.trouble.text);
-    if (!r.ok) { const x = this.failed(r); if (!r.clash) this.wantWhy = { text: (x.body as any).error, offline: r.trouble?.kind === "offline" }; return x; }
+    if (!r.ok) { const x = this.failed(r); if (!r.clash) this.wantWhy = { text: (x.body as any).error, offline: r.trouble?.kind === "offline", kind: r.trouble?.kind }; return x; }
     if (!sameRepo(this.s.repo, r.repo)) this.s.results = {}; // another account: what was sent went to the other one
     for (const [id, a] of Object.entries(this.s.projects)) if (a.answer === "yes" && !sameRepo(a.repo, r.repo)) delete this.s.projects[id]; // a yes for another repository counts no more; what the user stopped stays stopped
     this.wantWhy = null; Object.assign(this.s, { on: true, want: false, declined: false, name, repo: r.repo, account: ownerOf(r.repo) }); this.seenAccount = this.s.account; this.trouble = null; this.save(); this.o.yes(ownerOf(r.repo));
@@ -339,7 +339,7 @@ export class NotesPortal {
   /** counts the turnings off: a turning on that began before one ends without a trace */ private turn = 0;
   private async turnOff(): Promise<Reply> { this.turn++; this.wantWhy = null; Object.assign(this.s, { on: false, want: false, declined: true }); this.save(); await this.endRound(); return this.ok(); }
   // ---- the one yes (D138, server/safety.ts) ----
-  private wantWhy: { text: string; offline: boolean } | null = null; private wantNext = 0; private wanting: Promise<void> | null = null; /** a yes, or another sign-in, came while an earlier one was at work: begun anew after it */ private wantMore = false;
+  private wantWhy: { text: string; offline: boolean; kind?: Trouble["kind"] } | null = null; private wantNext = 0; private wanting: Promise<void> | null = null; /** a yes, or another sign-in, came while an earlier one was at work: begun anew after it */ private wantMore = false;
   /** The yes: on as soon as a sign-in is there, with a name for this computer that no other device has. On for another account than
    *  the one it names (`account`; "" = none yet): turned on anew for that one. */
   want(account = "") {
@@ -353,9 +353,9 @@ export class NotesPortal {
   /** "No thanks", where nothing was ever answered. */
   decline() { if (this.asked().answered) return; this.s.declined = true; try { this.save(); } catch (e) { this.s.declined = false; throw e; } }
   /** `earlier`: they were on before. `settled`: on, and no round is at work. */
-  asked(): { on: boolean; want: boolean; answered: boolean; earlier: boolean; settled: boolean; problem?: string; offline?: boolean } {
-    const { on, want, repo, declined } = this.s, t = on && this.trouble ? { text: troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }).text, offline: this.trouble.kind === "offline" } : want ? this.wantWhy : null;
-    return { on, want: want && !on, answered: on || want || !!repo || declined, earlier: !!repo, settled: on && !this.round_ && (this.clock.ended > 0 || !!this.s.last || !this.s.every), ...(t ? { problem: t.text, offline: t.offline } : {}) };
+  asked(): { on: boolean; want: boolean; answered: boolean; earlier: boolean; settled: boolean; problem?: string; cause?: string; offline?: boolean } {
+    const { on, want, repo, declined } = this.s, t = on && this.trouble ? { text: troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }).text, offline: this.trouble.kind === "offline", kind: this.trouble.kind } : want ? this.wantWhy : null;
+    return { on, want: want && !on, answered: on || want || !!repo || declined, earlier: !!repo, settled: on && !this.round_ && (this.clock.ended > 0 || !!this.s.last || !this.s.every), ...(t ? { problem: t.text, ...(t.kind ? { cause: t.kind } : {}), offline: t.offline } : {}) };
   }
   private begin(): Promise<void> {
     if (!this.s.want || this.s.on || this.stopping || this.over || this.o.safe || !signIn(this.o.token(), this.o.gh)) return Promise.resolve();

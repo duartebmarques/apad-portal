@@ -660,17 +660,17 @@
     const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
     const when = v.at ? new Date(v.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
-    el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Guardrails off: this project has checks of its own." : `Guardrails off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
+    el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
     if (on && v.test === "fails") el.append(" ", askLine("Ask Claude to fix it", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
-    el.append(" ", btn("banner-act quiet", on ? "Turn guardrails off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
+    el.append(" ", btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
       const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); if (launchProject === p) renderGate(r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
   }
   /** Another program put a hook of its own in place of one of ours: what still works, and what does not */
   function partly(missing) {
     const not = [missing.includes("pre-commit") && "new changes are not checked for keys or untested code", missing.includes("pre-merge-commit") && "a merge is not checked", missing.includes("pre-push") && "the self-test at a push is not checked", missing.includes("selftest") && "new runs of the self-test are not recorded"].filter(Boolean);
     const ff = missing.includes("fast-forward") ? " This project has a merge setting of its own, so finished work can reach the main branch unchecked; it is checked when it is sent to a server." : "";
-    if (!not.length) return `Guardrails are on.${ff}`;
-    return `Guardrails are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
+    if (!not.length) return `Safety checks are on.${ff}`;
+    return `Safety checks are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
   }
   const GUARDS = "Every change that Claude saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
   const gateRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short gate-due", `<span class="rd-in"><span class="rd-chip">self-test fails</span></span>`, `${p.name}: its last self-test failed. Click to see more`, () => openLaunch(p))); return d; };
@@ -682,25 +682,53 @@
     el.append(m.state === "working" ? ". APAD is bringing them up to date." : m.why ? `. ${m.why}` : ".");
   }
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
-  const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says]
-    ["backup", "Private copies of projects", "For projects without a git server of their own, kept current by itself.", "Projects that are only on this computer: a private copy on GitHub, kept current."],
-    ["notes", "Private notes", "Claude's working notes, the same on each computer where you use this.", "Claude's working notes of all your projects: kept on GitHub, the same on each computer where you use this."],
-    ["pages", "Pages Claude publishes", "A copy of each in your private GitHub repository.", "Pages Claude publishes: a private copy on GitHub."],
-    ["gate", "Guardrails", "No keys or passwords get into a project's history, and its main version takes only tested code.", "Every project: passwords and keys are kept out of its saved history, and its main version takes only code that passed the project's test."],
+  const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
+    ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
+    ["notes", "Private notes", "Claude's working notes, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, the same on each computer where you turn this on.", "Claude's working notes of all your projects, the same on each computer where you turn this on."],
+    ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", ": a copy of each page Claude publishes in an APAD session.", "A copy of each page Claude publishes in an APAD session."],
+    ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished.", ""],
   ];
+  const SAFE_TITLE = { backup: "Turn on private copies of projects?", notes: "Turn on private notes?", pages: "Keep copies of published pages?" };
   const safeOn = (p) => { const x = info.safety.parts[p]; return x.on || !!x.wants; };
+  /** Why a part that is switched on sends nothing now, in a few words; "" = nothing holds it */
+  function safeHold(p) {
+    const s = info.safety; if (p === "gate" || !safeOn(p)) return "";
+    if (s.parts[p].again !== undefined) return "on hold";
+    if (s.unnamed) return "waiting for GitHub";
+    if (s.sign !== "ok") return s.sign === "none" ? "waiting for your GitHub sign-in" : "waiting until you choose the GitHub account";
+    return p === "notes" && notes && notes.on && nHalted() ? N_STOPPED : "";
+  }
   /** the parts to ask about: only where the page is ready to work and there is something to keep safe */
   const safeAsk = () => (info.safety && info.claude && info.claude.usable && lastProjects.projects.length ? SAFE_UI.map(([p]) => p).filter((p) => info.safety.ask.includes(p)) : []);
-  /** the same words for the first yes and a later one; `more`: what is particular to a later one */
+  const andList = (l) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`);
+  /** The account is not the one these parts had their yes for, or not the one the page named (`was`): the words for it, the same on
+   *  each page, and the account to go back to. null = nothing changed. */
+  function safeMoved(parts, was = "", to = info.safety ? info.safety.login : "") {
+    const p = info.safety ? info.safety.parts : {}, hub = parts.filter((x) => x !== "gate"), again = hub.map((x) => p[x] && p[x].again).filter((x) => x !== undefined);
+    const from = [...new Map([was, ...again].filter((x) => x && x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()], names = esc(andList(from)), now = esc(to);
+    if (!from.length && !again.includes("")) return null;
+    // another part may have its yes for the new account already: then not "nothing"
+    const some = ["backup", "notes", "pages"].some((x) => !hub.includes(x) && p[x] && (p[x].on || p[x].wants) && p[x].again === undefined);
+    const what = !some ? "Nothing is" : hub.length > 1 ? "What is listed here is not" : hub[0] === "backup" ? "Private copies of projects are not" : hub[0] === "notes" ? "Private notes are not" : "Published pages are not";
+    const not = to ? `${what} sent to ${now} unless you say yes.` : `${what} sent now.`;
+    return from.length ? { html: `${to ? `Your GitHub account changed from ${names} to ${now}.` : `APAD is no longer signed in to GitHub as ${names}.`} ${not} What is in ${names} stays there.`, back: from[0] }
+      : { html: `APAD does not know which GitHub account your yes was for. ${not} What was sent before stays where it is.`, back: "" };
+  }
+  const safeBack = (m) => (m && m.back ? { label: `Go back to ${m.back}…`, run: () => openMenu("signin") } : null);
+  const safeYes = (m) => (m && info.safety.login ? `Turn on for ${info.safety.login}` : "");
+  /** the same words for the first yes and a later one; `more`: what is particular to a later one, whose title names a single part */
   function safeText(parts, more) {
-    const s = info.safety, hub = parts.filter((p) => p !== "gate"), both = parts.includes("notes") && parts.includes("pages") ? "notes and pages" : parts.includes("notes") ? "the notes" : "the pages";
-    const acc = s.login ? `in your account <b>${esc(s.login)}</b>` : s.sign === "none" ? "in the GitHub account you sign in to next (a free one is enough)" : s.sign === "waits" ? "in the GitHub account you choose for APAD" : "in your GitHub account";
-    const made = [parts.includes("backup") && "one for each copied project", hub.some((p) => p !== "backup") && `one named apad-private-notes for ${both}`].filter(Boolean).join(", and ");
-    const stopped = !more ? [] : [...new Map(parts.flatMap((p) => more[p].stopped).map((x) => [x.path, x])).values()];
-    return `With ${parts.length > 1 ? "one" : "your"} yes, APAD does this by itself, for the projects you have and new ones:<ul class="safe-list">${SAFE_UI.filter(([p]) => parts.includes(p)).map((x) => `<li>${x[3]}</li>`).join("")}</ul>`
-      + (hub.length ? `On GitHub, APAD makes private online folders ("repositories") ${acc}: ${made}. Only you and people you add can open them. Nothing is sent before your yes, and what looks like a password or key is held back. You can switch ${parts.length > 1 ? "each part" : "it"} off later; what was sent stays on GitHub until you delete it there.` : "You can switch it off later.")
-      + (more && parts.some((p) => more[p].earlier) ? " This includes what was made while it was off." : "")
-      + (stopped.length ? ` ${stopped.length === 1 ? "1 project" : `${stopped.length} projects`} you stopped yourself ${stopped.length === 1 ? "stays" : "stay"} stopped: ${stopped.map((x) => `<button type="button" class="link-btn" data-stopped="${esc(x.path)}">${esc(x.name)}</button>`).join(", ")}.` : "");
+    const s = info.safety, hub = parts.filter((p) => p !== "gate"), one = parts.length === 1 && SAFE_UI.find(([p]) => p === parts[0]), own = one ? "your" : "your own";
+    const acc = s.login ? `in ${own} GitHub account <b>${esc(s.login)}</b>` : s.sign === "none" ? "in the GitHub account you sign in to next (a free one is enough)" : s.sign === "waits" ? "in the GitHub account you choose for APAD" : `in ${own} GitHub account`;
+    const stopped = !more ? [] : [...new Map(parts.flatMap((p) => more[p].stopped).map((x) => [x.path, x])).values()], out = [];
+    if (one) {
+      out.push(more ? one[4] : `<b>${one[1]}</b>${one[3]}`);
+      if (hub.length) out.push(parts[0] === "backup" ? `APAD makes a private online folder (a "repository") for each project, ${acc}. Only you and people you add can open them.` : `APAD keeps them in one private online folder (a "repository") named apad-private-notes, ${acc}. Only you and people you add can open it.`);
+    } else out.push(`With your yes, APAD keeps private copies of your work ${acc}. Only you, and people you add, can open them.`, `<ul class="safe-list">${SAFE_UI.filter(([p]) => parts.includes(p)).map((x) => `<li><b>${x[1]}</b>${x[3]}</li>`).join("")}</ul>`);
+    if (more && parts.some((p) => more[p].earlier)) out.push("Work you made while this was off is sent too.");
+    if (stopped.length) out.push(`${stopped.length === 1 ? "This stays off because you stopped it:" : "These stay off because you stopped them:"}`, `<ul class="safe-stopped">${stopped.map((x) => `<li><span>${esc(x.name)}</span><button type="button" data-stopped="${esc(x.path)}" aria-label="Open project ${esc(x.name)}">Open project</button></li>`).join("")}</ul>`);
+    out.push(`You can switch ${one ? "it" : "each part"} off later${hub.length ? "; what was sent stays until you delete it on GitHub" : ""}.`);
+    return out.map((x) => (x.startsWith("<ul") ? x : `<p>${x}</p>`)).join(" ");
   }
   /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. `account`: the one the text named; null = it
    *  named none, the same yes once more: the server takes it only for the account it was given for. */
@@ -711,7 +739,7 @@
       return true;
     } catch (e) {
       if (e.message === "unauthorized") return false; if (e.body && e.body.safety) setInfo({ ...info, safety: e.body.safety });
-      if (fail) fail(e.message); else actionTopnote(esc(e.message), []); return false;
+      if (fail) fail(e.message, !!e.body && typeof e.body.account === "string"); else actionTopnote(esc(e.message), []); return false; // true: the account is another one now
     }
   }
   /** A later yes: the card as a dialog, for these parts; true = said and kept. Guardrails alone need no words: nothing leaves the computer.
@@ -721,48 +749,68 @@
     let more; try { const r = await api("/api/safety"); more = r.more; info.safety = r.safety; } catch (e) { if (e.message !== "unauthorized") { if (fail) fail(artWhy(e)); else actionTopnote(esc(artWhy(e)), []); } return false; }
     return new Promise((done) => {
       let account = ""; // the one the text names: the yes is for that one, whatever this page learned meanwhile
-      const d = $("safe"), draw = () => { account = info.safety.login; $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
+      let was = ""; // that account, once the server said that it is another one now
+      const d = $("safe"), back = $("safe-back"), draw = (why = "") => {
+        account = info.safety.login; const m = safeMoved(parts, was), b = safeBack(m); $("safe-title").textContent = parts.length === 1 ? SAFE_TITLE[parts[0]] : "Keep my work safe?";
+        $("safe-err").innerHTML = m ? m.html : esc(why); $("safe-err").className = m ? "safe-moved" : "err"; $("safe-yes").textContent = safeYes(m) || "Yes, turn on";
+        back.hidden = !b; back.textContent = b ? b.label : ""; back.onclick = () => { end(false); b.run(); };
+        $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
       const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
-      $("safe-err").textContent = ""; draw(); d.onclose = () => end(false); $("safe-no").onclick = () => end(false);
-      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, account, (why) => { $("safe-err").textContent = why; draw(); }); $("safe-yes").disabled = false; if (ok) end(true); };
+      draw(); d.onclose = () => end(false); $("safe-no").onclick = () => end(false);
+      $("safe-yes").onclick = async () => { $("safe-yes").disabled = true; const ok = await safeAnswer("yes", parts, account, (why, other) => { was = other ? account : ""; draw(why); }); $("safe-yes").disabled = false; if (ok) end(true); };
       d.showModal(); $("safe-yes").focus();
     });
   }
-  let safeWhy = ""; // why the last answer on the start page's card was not taken: said on the card, which is drawn again as things are now
-  async function safeCard(answer, parts, account) { safeWhy = ""; return safeAnswer(answer, parts, account, (why) => { safeWhy = why; setInfo(info); }); }
+  let safeWhy = "", safeWas = ""; // why the last answer on the start page's card was not taken, or the account it named, which is another one now: said on the card, which is drawn again as things are now
+  async function safeCard(answer, parts, account) { safeWhy = safeWas = ""; return safeAnswer(answer, parts, account, (why, other) => { if (other && account) safeWas = account; else safeWhy = why; setInfo(info); }); }
+  const safeNote = (html) => `<span class="safe-n">${html}</span>`;
+  /** the question on the start page: topnote's arguments */
+  function safeQuestion(parts) {
+    const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = safeBack(m), had = parts.some((p) => info.safety.parts[p].again !== undefined);
+    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${safeText(parts)}`), [{ label: safeYes(m) || "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, ...(back ? [{ ...back, quiet: true }] : []),
+      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>.", []); } }], m ? "warn" : undefined];
+  }
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
     const r = info.safety && info.safety.result; if (!r) return null;
     const seen = async () => { info.safety = { ...info.safety, result: null }; setInfo(info); try { await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) }); } catch {} }, ok = { label: "OK", quiet: true, run: seen };
-    const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "copies of published pages", gate: "guardrails" }[p]));
+    const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
     const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
-    if (r.kind === "signin") return ["Your yes is kept. Sign in to GitHub once, and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }]];
-    if (r.kind === "account") return ["Your yes is kept. APAD waits until you choose the GitHub account.", [...(info.safety.now ? [{ label: `Use ${info.safety.now}…`, run: () => useSignIn() }] : []), { label: "Later", quiet: true, run: seen }]];
-    if (r.kind === "offline") return ["Your yes is kept. GitHub cannot be reached. APAD goes on by itself when it can.", [ok]];
+    if (r.kind === "signin") return ["Almost done: sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn"];
+    if (r.kind === "account") return ["Almost done: choose the GitHub account for APAD and it starts.", [...(info.safety.now ? [{ label: `Use ${info.safety.now}…`, run: () => useSignIn() }] : []), { label: "Later", quiet: true, run: seen }], "warn"];
+    if (r.kind === "offline") return ["GitHub cannot be reached right now. APAD keeps trying; you need do nothing.", [ok]];
     if (r.kind === "working") return ["Thank you. APAD is making the copies now; this page says when it is done.", [ok]];
     if (r.kind === "held") { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(r.held[0].path)), h = r.held.length; return [`${good ? `${esc(good[0].toUpperCase() + good.slice(1))}. ` : ""}${h} ${h === 1 ? "waits" : "wait"} for you: ${esc(r.held.slice(0, 3).map((x) => x.name).join(", "))}${h > 3 ? ` and ${h - 3} more` : ""}.`, [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { ...ok, quiet: !!p }]]; }
-    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${good ? ` The rest is on.` : ""}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok]];
-    if (r.kind === "pages") return [esc(r.why), [ok]];
+    const rest3 = SAFE_UI.map(([p]) => p).filter((p) => p !== "notes").every((p) => safeOn(p) && !safeHold(p)) ? " Everything else is on." : good ? ` ${esc(good[0].toUpperCase() + good.slice(1))}.` : "";
+    if (r.kind === "notes" && r.cause === "public") return [`${info.safety.parts.notes.on ? "Anyone can read your private notes on GitHub now. APAD has stopped sending them." : "Anyone can read what is in your notes repository on GitHub now. APAD sends nothing there."}${rest3}`, [{ label: "Fix this", run: () => { seen(); openMenu("notes"); } }, { label: "Later", quiet: true, run: seen }], "bad"];
+    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${rest3}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok], "warn"];
+    if (r.kind === "pages") return [`<b>Published pages.</b> ${esc(r.why)}`, [{ label: "Try again", run: () => safeAnswer("yes", ["pages"], null) }, ok], "warn"];
     return [`Done: ${esc(good)}.`, [{ label: "OK", run: seen }]];
   }
   /** The page "Keep my work safe", and the line under its entry in the menu */
   let safeDrawn = "";
   function renderSafety() {
     const s = info.safety, nav = $("nav-safety"); $("nav-safety-go").hidden = !s; if (!s) return;
-    const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p));
-    nav.textContent = (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (hub && s.sign !== "ok" ? ", needs your GitHub sign-in" : "");
-    const now = JSON.stringify([s, info.githubSaved, info.githubWaits]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
-    if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append("APAD needs your GitHub sign-in for this. ", signInGitHub()); box.append(l); }
+    const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (hub && s.sign !== "ok" ? `, ${safeHold(on.find((p) => p !== "gate"))}` : "");
+    const now = JSON.stringify([s, info.githubSaved, info.githubWaits, safeHold("notes")]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
+    const again = async (parts) => { let why = ""; await safeLater(parts, (m) => { why = m; }); safeDrawn = ""; renderSafety(); if (why) { const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); } };
+    if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append(nEl("span", "", "APAD needs your GitHub sign-in for this."), " ", signInGitHub()); box.append(l); }
+    if (held.length) { // the switches stay as they are; nothing goes until the user says which account
+      const m = safeMoved(held), l = document.createElement("div"), t = document.createElement("span"), b = safeBack(m); l.className = "set-lacks"; l.setAttribute("role", "status"); t.innerHTML = m.html;
+      l.append(t, btn("banner-act", esc(safeYes(m) || "Turn on again") + "…", "Says first what is made on GitHub", () => again(held)), ...(b ? [btn("banner-act quiet", esc(b.label), "Opens Sign-in & secrets", b.run)] : [])); box.append(l);
+    } else if (hub && s.sign === "ok" && s.login) { const l = document.createElement("p"); l.className = "safe-where"; l.append("Kept in your GitHub account ", nEl("b", "", s.login), "."); box.append(l); }
     for (const [p, name, help] of SAFE_UI) {
       const x = s.parts[p], row = setRow(`safe-${p}`, name, help, "yes", safeOn(p), async (want) => {
         let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
-        safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; return said.textContent;
+        safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; return said.textContent;
       });
-      if (p === "gate" && x.some && !x.on) { const m = document.createElement("small"); m.append("On only in the projects made with APAD. ", btn("banner-act quiet", "Turn off there too", "Guardrails: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
-      if (p === "notes") { const m = document.createElement("small"); m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
+      const hold = safeHold(p); if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold; w.id = `safe-${p}-hold`; w.className = "set-ok wait"; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
+      if (p === "gate" && x.some && !x.on) { const m = document.createElement("div"); m.className = "set-act"; m.append(nEl("small", "", "On only in the projects made with APAD."), btn("banner-act quiet", "Turn off there too", "Safety checks: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
+      if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
     }
-    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn("primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", async () => { let why = ""; await safeLater(off, (m) => { why = m; }); safeDrawn = ""; renderSafety(); if (why) { const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); } })); box.append(r); }
+    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn(held.length ? "" : "primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", () => again(off))); box.append(r); }
     if (had && had.startsWith("safe-") && $(had)) $(had).focus();
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
@@ -1514,7 +1562,8 @@
       topnote("First launch: the Settings helper sets up your settings with you. Claude Code first asks whether you trust the folder it works in (its own folder inside your PERSONAL folder) — choose <b>Yes, I trust this folder</b> to continue (it is Claude's own safety check).", [{ label: "Skip — keep defaults", quiet: true, run: async () => {
         try { await api("/api/setup/skip", { method: "POST" }); } catch {}
         // what "defaults" means, and where to change it later
-        topnote("Using defaults: projects from ~/Projects, this computer only (127.0.0.1), your existing Claude login (no API key). Change any of it later in <b>APAD menu → Settings</b>.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
+        info.firstLaunch = false; // answered: the note below stays until it is closed, whatever the server tells meanwhile
+        actionTopnote("Using defaults: projects from ~/Projects, this computer only (127.0.0.1), your existing Claude login (no API key). Change any of it later in <b>APAD menu → Settings</b>.", []);
       } }]);
       const live = lastSessions.find((s) => s.mode === "helper" && s.running);
       if (!autoHelperTried) { autoHelperTried = true; if (live) attach(live); else openHelper(); }
@@ -1523,10 +1572,9 @@
       topnote("New: sessions now start with <b>Remote Control</b>, so you can also see and use them in the Claude app and at claude.ai/code on your other devices signed in to your Claude account. This page itself stays on this computer.",
         [{ label: "OK", run: seen }, { label: "Turn it off…", quiet: true, run: async () => { await seen(); openMenu("settings"); } }]);
     } else if (safeResult()) { // D138: how the yes went, the first that is so
-      topnote(...safeResult());
+      const [said, ...rest] = safeResult(); topnote(safeNote(said), ...rest);
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
-      const parts = safeAsk(), account = info.safety.login;
-      topnote(`<b>Keep my work safe?</b> ${safeWhy ? `<span class="safe-why" role="alert">${esc(safeWhy)}</span> ` : ""}${safeText(parts)}`, [{ label: "Yes, keep it safe", run: () => safeCard("yes", parts, account) }, { label: "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts)) actionTopnote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>.", []); } }]);
+      topnote(...safeQuestion(safeAsk()));
     } else topnote("");
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
@@ -2646,10 +2694,11 @@
       return;
     }
     if (gen !== artListGen) return;
-    const list = r.artifacts, off = r.on === false, send = !off && r.github !== false;
+    const list = r.artifacts, off = r.on === false, held = !off && info.safety && info.safety.parts.pages.again !== undefined ? safeMoved(["pages"]) : null, send = !off && !held && r.github !== false;
     $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
       : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
-    $("art-nosend").hidden = send || off; $("art-off").hidden = !off;
+    $("art-nosend").hidden = send || off || !!held; $("art-off").hidden = !off && !held;
+    $("art-hold").hidden = !held; $("art-hold").innerHTML = held ? held.html : ""; $("art-on").textContent = held ? `${safeYes(held) || "Turn on again"}…` : "Keep private copies on GitHub too…";
     $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
     ul.replaceChildren();
     if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
@@ -2744,9 +2793,9 @@
   }
 
   /** the menu's word while they are not on: off, or a yes that waits (D138) */
-  const nIdle = (n) => (!n.want ? "off" : n.signin === "none" ? "needs your GitHub sign-in" : n.why ? "needs you" : "starting");
+  const nIdle = (n) => (!n.want ? "off" : n.signin === "none" ? "waiting for your GitHub sign-in" : n.why ? "needs you" : "starting");
   const N_STOPPED = "stopped for now", nHalted = () => !!notes.trouble && notes.trouble.kind !== "offline"; // a trouble that stops everything
-  function nNav() {
+  function nNav() { renderSafety(); // its switch says when they are stopped
     const on = !!(notes && notes.available), s = $("nav-notes");
     if (nLost) { s.textContent = "could not be loaded"; s.className = ""; return; }
     $("nav-notes-go").hidden = !on;
@@ -2774,7 +2823,8 @@
     if (e) { e.focus({ preventScroll: !focus }); if (at && e.setSelectionRange) e.setSelectionRange(at[0], at[1]); if (focus) e.scrollIntoView({ block: "nearest" }); }
   }
   const nTop = (e) => { e.tabIndex = -1; return nKey(e, "top"); };
-  const nSignin = (k, main) => nBtn("Open Sign-in & secrets", { k, main }, () => { menuGo("signin"); const b = document.querySelector('#menu .m-go[data-page="signin"]'); (b.getClientRects().length ? b : $("menu-back")).focus(); });
+  const nGoSignin = () => { menuGo("signin"); const b = document.querySelector('#menu .m-go[data-page="signin"]'); (b.getClientRects().length ? b : $("menu-back")).focus(); };
+  const nSignin = (k, main) => nBtn("Open Sign-in & secrets", { k, main }, nGoSignin);
 
   // ---- off, and turning on ----
   function nNameField(k, value, changed, enter) {
@@ -2802,17 +2852,21 @@
     const lead = nTop(nEl("p", "m-lead", N_LEAD));
     if (!notes.want) return [lead, nErr("on"), nRow(nBtn("Turn on private notes…", { k: "on", main: true }, async () => {
       nUi.err = null; await safeLater(["notes"], (why) => { nUi.err = { k: "on", text: why }; }); nDraw("on"); }))];
+    const pub = notes.cause === "public", moved = info.safety && info.safety.parts.notes.again !== undefined ? safeMoved(["notes"]) : null;
     if (notes.signin === "none") { const w = info.githubWaits && info.githubWaits.now;
       return [lead, nBox("", nEl("p", "", "Your yes is kept. Private notes start by themselves once APAD has your GitHub sign-in."), nRow(nBtn(w ? `Use ${w}…` : "Sign in to GitHub…", { k: "signin", main: true }, () => goGitHub())))]; }
+    if (moved) return [lead, nBox("art-bad", nMoved(moved), nErr("want"), nRow(nBtn(`${safeYes(moved) || "Turn on again"}…`, { k: "want", main: true }, async () => { nUi.err = null; await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); }), nBack(moved)))];
     if (!notes.why) return [lead, nEl("p", "", "Your yes is kept. APAD is turning private notes on.")];
-    return [lead, nBox("art-bad", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", "Your yes is kept, and APAD tries again by itself."), nErr("want"), nRow(nBtn("Try again", { k: "want", main: true, post: true, wait: "Trying…" }, async () => {
+    return [lead, nBox("art-bad", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", pub ? N_HELP.public() : "Your yes is kept, and APAD tries again by itself."), nErr("want"), nRow(pub ? nGithub("Open the repository on GitHub", "primary") : null, nBtn(pub ? "Check again" : "Try again", { k: "want", main: !pub, post: true, wait: pub ? "Checking…" : "Trying…" }, async () => {
       nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], null, () => { no = true; }); nUi.busy = null; nDraw("want");
       if (no) { await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); } })))]; // not taken, for example as the account is another one now: the card says where the notes would go
   }
 
   // ---- on: one line that says how it stands, and the projects in a folded list ----
+  const nMoved = (m) => { const b = nEl("b", ""), p = nEl("p", "", b); b.innerHTML = m.html; return p; }; // its words are escaped where they are made
+  const nBack = (m) => { const b = safeBack(m); return b && nBtn(b.label, { k: "t-signin" }, () => nGoSignin()); };
   const N_HELP = {
-    account: (t) => `To go on as before, sign in as ${notes.account} again. Or turn private notes on for ${t.account}: then the notes of every project on ${nMe()}, now and later, go to the private repository ${t.account}/${N_REPO}.`,
+    account: (t) => `Turned on for ${t.account}, the notes of every project on ${nMe()}, now and later, go to the private repository ${t.account}/${N_REPO}.`,
     offline: () => `Changes wait on ${nMe()} and are sent when GitHub answers again; APAD keeps trying. Check the internet connection if this stays.`,
     public: () => "Nothing is being sent. Notes already in it can be read by anyone until you make it private again. On GitHub, open the repository's Settings, then \"Change visibility\", and choose Private. Then check again here.",
     right: () => "Nothing is being sent; your notes stay where they are. Sign in to GitHub again in Sign-in & secrets; for a saved token, choose Use the sign-in instead there.",
@@ -2824,9 +2878,12 @@
   function nTrouble() {
     const t = notes.trouble; if (!t) return null;
     const again = (text, main) => nBtn(text, { k: "again", main, post: true, wait: "Checking…" }, () => nPost("sync", {}, "again", () => { nSay(notes.trouble ? notes.trouble.text : "Syncing goes on."); nDraw(notes.trouble ? "again" : "top"); }));
-    const kids = [nEl("p", "", nEl("b", "", t.text)), N_HELP[t.kind] ? nEl("p", "", N_HELP[t.kind](t)) : null, nErr("again")];
+    const moved = t.kind === "account" ? safeMoved(["notes"], notes.account || "", t.account) : null, on = (main) => nBtn(`Turn on for ${t.account}`, { k: "on-other", main, post: true, wait: "Turning on…" }, () => nTurnOn("on-other", t.account));
+    // asked for the other account, and this computer's name is taken there: that question alone, until it is answered or left
+    if (moved && nUi.clash) return nBox("", nEl("p", "", nEl("b", "", `Turning on for ${t.account}: this computer needs another name.`)), ...nName("on-other", t.account).filter(Boolean), ...[nErr("on-other")].filter(Boolean), nRow(on(true), nSame("on-other", t.account), nBtn("Cancel", { k: "clash-no" }, () => { nReset(); nDraw("on-other"); })));
+    const kids = [moved ? nMoved(moved) : nEl("p", "", nEl("b", "", t.text)), N_HELP[t.kind] ? nEl("p", "", N_HELP[t.kind](t)) : null, nErr("again")];
     if (t.kind === "offline") kids.push(nRow(again("Try again")));
-    else if (t.kind === "account") kids.push(...(nUi.clash ? nName("on-other", t.account) : []), nErr("on-other"), nRow(nSignin("t-signin", true), nBtn(`Turn on for ${t.account}`, { k: "on-other", post: true, wait: "Turning on…" }, () => nTurnOn("on-other", t.account)), nSame("on-other", t.account), again("Check again")));
+    else if (t.kind === "account") kids.push(nErr("on-other"), nRow(on(true), nBack(moved), again("Check again")));
     else if (t.kind === "right" || t.kind === "signin") kids.push(nRow(nSignin("t-signin", true), again("Check again")));
     else if (t.kind === "gone") kids.push(nErr("make"), nRow(again("Check again", true), nBtn("Make a new private repository", { k: "make", post: true, wait: "Making it…" }, () => nPost("on", { on: true, name: notes.me.name, account: notes.account || "" }, "make", () => nDraw("top"), async (e) => { if (e.body && typeof e.body.account === "string") await loadNotes(); nDraw("make"); }))));
     else if (t.kind === "git") kids.push(nRow(nBtn("Open Health", { k: "health", main: true }, () => { menuGo("health"); $("health-recheck").focus(); }), again("Check again")));
@@ -2834,8 +2891,8 @@
     return nBox(t.kind === "offline" ? "" : "art-bad", ...kids.filter(Boolean));
   }
   function nGithub(text, cls) {
-    if (!notes.repo || !/^https:\/\//.test(notes.repo.url || "")) return null;
-    const a = document.createElement("a"); a.href = notes.repo.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; a.className = `notes-a ${cls || ""}`.trim(); return nKey(a, "github");
+    const url = (notes.repo && notes.repo.url) || (notes.cause === "public" && notes.account ? `https://github.com/${encodeURIComponent(notes.account)}/${N_REPO}` : ""); if (!/^https:\/\//.test(url)) return null; // a yes that waits has no repository of its own yet
+    const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; a.className = `notes-a ${cls || ""}`.trim(); return nKey(a, "github");
   }
   const nIs = (n) => (n === 1 ? "is" : "are");
   /** How the notes stood at the last sync, in one line that is true for every project: another device may have sent more since. */

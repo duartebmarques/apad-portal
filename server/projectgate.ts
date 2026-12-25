@@ -98,7 +98,7 @@ export class Gates {
   async tell(dir: string, on: boolean): Promise<string | null> {
     const r = await this.script(dir, on ? "install" : "remove"), s = r?.state; this.own.delete(key(dir));
     if (!on) await this.mark(dir, "chosen", false); else if (s === "on" || s === "partly") { await this.mark(dir, "paused", false); if (!this.wanted(dir)) await this.mark(dir, "chosen", true); }
-    if (on && r?.why) return `APAD could not switch the guardrails on: ${r.why}.`;
+    if (on && r?.why) return `APAD could not switch the safety checks on: ${r.why}.`;
     return (on ? s === "on" || s === "partly" : s === "off") ? null : s === "own" ? "This project has commit checks of its own, so APAD leaves them as they are." : "APAD could not change that in the project. Try again (APAD menu → Show log has the reason).";
   }
 

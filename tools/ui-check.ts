@@ -803,6 +803,10 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await shot(p3, "first-launch");
     await p3.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Skip/.test(b.textContent)).click(); 0`);
     const skipped = await p3.waitFor(`document.getElementById('topnote').textContent.includes('Using defaults') && document.getElementById('topnote').textContent.includes('APAD menu → Settings')`, 4000);
+    // what the server tells every page right after an answer: no first launch any more, and a question that waits for its turn
+    const asks = JSON.stringify({ firstLaunch: false, rcNotice: false, safety: { ask: ["gate"], parts: Object.fromEntries(["gate", "backup", "pages", "notes"].map((x) => [x, { on: false, answered: x !== "gate" }])), login: "", sign: "none", result: null } });
+    const stays = await p3.ev(`(()=>{const n=document.getElementById('topnote'),is=()=>!n.hidden&&n.textContent.includes('Using defaults');window.apad.withInfo({firstLaunch:false});const a=is();window.apad.withInfo(${asks});const b=is();const h=[...n.querySelectorAll('button')].find(x=>x.textContent==='Hide');if(h)h.click();return JSON.stringify([a,b,!!h,/^Keep my work safe\\?/.test(n.textContent),n.textContent.slice(0,40)])})()`);
+    check("first launch: what Skip says stays over what the server tells next, until the user closes it; only then the question \"Keep my work safe?\" comes", String(stays).startsWith("[true,true,true,true,"), String(stays));
     check("first launch: helper opens automatically, explains the trust dialog, skip says which defaults", opened && /First launch/.test(note ?? "") && /trust/.test(note ?? "") && skipped, String(note));
     await p3.close();
   } finally { fl.kill("SIGTERM"); await Promise.race([fl.exited, Bun.sleep(6000)]); }

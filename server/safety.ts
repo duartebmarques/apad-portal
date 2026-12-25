@@ -24,9 +24,9 @@ export type May = { login: string; why?: undefined; now?: undefined } | { login?
 export const SAFE_WHY = "APAD runs in safe mode, so it sends nothing";
 export interface Held { name: string; path: string }
 /** How far the parts are. A `problem` stops its part until the user, or GitHub, does something. */
-export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; offline?: boolean }; pages: { settled: boolean; problem?: string; offline?: boolean } }
+export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; /** the kind of that problem, where it is one of the sync's own (server/notes.ts) */ cause?: string; offline?: boolean }; pages: { settled: boolean; problem?: string; offline?: boolean } }
 /** How the last yes went: the first of these that is so. */
-export interface Result { kind: "signin" | "account" | "offline" | "held" | "pages" | "notes" | "working" | "done"; why?: string; copied?: number; held?: Held[]; /** the parts of that yes that are on */ on?: Part[] }
+export interface Result { kind: "signin" | "account" | "offline" | "held" | "pages" | "notes" | "working" | "done"; why?: string; /** notes: "public" = strangers can read the repository */ cause?: string; copied?: number; held?: Held[]; /** the parts of that yes that are on */ on?: Part[] }
 export interface SafetyView { ask: Part[]; parts: Record<Part, PartState>; login: string; sign: Sign["state"]; now?: string; unnamed?: boolean; result: Result | null }
 export interface SafetyDeps {
   state: string; parts: () => Record<Part, PartState>; sign: () => Sign; /** find out whose the sign-in is, where that is not known; `anew`: also where it is */ ready: (anew?: boolean) => Promise<void>;
@@ -46,7 +46,7 @@ export function resultOf(pending: Part[], parts: Record<Part, PartState>, sign: 
   const count = has("backup") ? { copied: at.backup.copied } : {}, on = of.filter((p) => parts[p].on);
   if ((has("backup") && !at.backup.settled) || (has("notes") && !at.notes.settled && !at.notes.problem) || (has("pages") && !at.pages.settled && !at.pages.problem)) return { kind: "working" };
   if (has("backup") && at.backup.held.length) return { kind: "held", held: at.backup.held, ...count, on };
-  if (has("notes") && at.notes.problem) return { kind: "notes", why: at.notes.problem, ...count, on };
+  if (has("notes") && at.notes.problem) return { kind: "notes", why: at.notes.problem, ...(at.notes.cause ? { cause: at.notes.cause } : {}), ...count, on };
   if (has("pages") && at.pages.problem) return { kind: "pages", why: at.pages.problem, ...count, on };
   return { kind: "done", ...count, on };
 }
