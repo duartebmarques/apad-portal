@@ -1388,7 +1388,7 @@
     if (!n || !st || !st[1] || one.state === "off") return dots(n && n.state === "done" && one.state !== "off" ? wEl("b", "ok", rest || "Done") : rest);
     const last = visits.filter((v) => v && v.station === n.station).at(-1), at = who([...visits.filter((v) => v && v.result === "running" && Object.hasOwn(STATION, v.station) && STATION[v.station][1]), ...(last ? [last] : [{ station: n.station }])].map(apadOrbit.roleOf));
     if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
-    if (n.state === "waiting") return dots(rest, whole(`waiting${Object.hasOwn(STATION, n.next) ? ` for ${STATION[n.next][3]}` : ""}${Number.isFinite(n.since) ? ` for ${orbitFor(n.since)}` : ""}`), rounds); // between two steps
+    if (n.state === "waiting") return dots(rest, `waiting${Object.hasOwn(STATION, n.next) ? ` for ${STATION[n.next][3]}` : ""}${Number.isFinite(n.since) ? ` for ${orbitFor(n.since)}` : ""}`, rounds); // between two steps
     if (n.state === "stopped") return dots(wEl("b", "now", `Stopped during ${st[3]}${Number.isFinite(n.since) ? ` since ${workSince(n.since)}` : ""}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
     if (fix || n.quiet) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), !n.quiet && since, rounds); // without a sign it may have stopped: never "for 3 h"
