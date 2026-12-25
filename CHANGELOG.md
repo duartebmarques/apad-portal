@@ -11,6 +11,7 @@ The Work page is easier to skim, and it no longer misses a check that ran after 
 
 ### Fixed
 - **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
+- **A published page no longer misses its copy on Windows** when another program, such as a virus scanner, holds APAD's note about it for a moment: APAD makes the copy as soon as it can, and says so when it cannot.
 
 ### After updating
 Nothing to do.

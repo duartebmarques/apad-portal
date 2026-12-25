@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
+import { until } from "./wait";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1";
@@ -238,6 +239,25 @@ try {
   check(`hand-off: requests answered oldest first across sessions; one older than ${A.REQ_MAX_MS / 60_000} minutes dropped uncopied; a .tmp left by a killed hook swept after 2 minutes, a fresh one kept`,
     JSON.stringify(order) === '["first","between","second"]' && !left.some((n) => n.startsWith(`${now - A.REQ_MAX_MS - 60_000}-4`)) && !left.includes(`${now - 600_000}-5.tmp`) && !left.includes(`${now - 600_000}-1.ans.json.tmp`) && left.includes(`${now}-6.tmp`),
     JSON.stringify({ order, left }));
+
+  // ---- the hand-off where a file is held or damaged (Windows: a virus scanner has it open). A folder in the file's place stands in for the held file ----
+  { const U2 = join(base, "usage-held"), S = join(U2, "s.artifacts"), O = join(U2, "o.artifacts"), at = Date.now(), did: string[] = []; mkdirSync(S, { recursive: true }); mkdirSync(O);
+    const req = (n: number) => join(S, `${at - 1000 + n}-${n}.req.json`), ans = (n: number) => { try { return JSON.parse(readFileSync(join(S, `${at - 1000 + n}-${n}.ans.json`), "utf8")).text as string; } catch { return null; } };
+    const H = device("dev-held"); let swap = false; (H as any).copy = (p: any) => { did.push(p.title); if (swap) { rmSync(req(4)); mkdirSync(req(4)); } return Promise.resolve({ ok: true, text: `copied ${p.title}` }); };
+    mkdirSync(req(1)); writeFileSync(req(2), named("later")); writeFileSync(join(O, `${at}-9.req.json`), named("other session"));
+    H.poll(U2); await until(() => did.length > 0 && !existsSync(join(O, `${at}-9.req.json`))); const first = [[...did], existsSync(req(1)), ans(1), ans(2)];
+    rmSync(req(1), { recursive: true }); writeFileSync(req(1), named("held")); H.poll(U2); await until(() => ans(1) !== null && ans(2) !== null);
+    check("hand-off: a request that cannot be opened now is not given up: it waits without an answer, the later one of its session behind it, another session's not; then both are copied in their order",
+      JSON.stringify(first) === JSON.stringify([["other session"], true, null, null]) && JSON.stringify(did) === JSON.stringify(["other session", "held", "later"]) && ans(1) === "copied held", JSON.stringify({ first, did, a: ans(1) }));
+    writeFileSync(req(3), named("half").slice(0, 40)); H.poll(U2); await until(() => ans(3) !== null && !existsSync(req(3)));
+    check("hand-off: a damaged request is said to the session, never answered with nothing", /made no copy of this artifact: .*damaged/.test(ans(3) ?? "") && did.length === 3, JSON.stringify([ans(3), did]));
+    swap = true; writeFileSync(req(4), named("stuck")); H.poll(U2); await until(() => ans(4) !== null); swap = false; await Bun.sleep(0); H.poll(U2); H.poll(U2); await Bun.sleep(0); const once = did.filter((x) => x === "stuck").length, there = existsSync(req(4));
+    rmSync(req(4), { recursive: true }); writeFileSync(req(4), named("stuck")); H.poll(U2); await Bun.sleep(0);
+    check("hand-off: a request that cannot be deleted after its answer ends no server and is not copied again; it goes at a later look", there && once === 1 && did.filter((x) => x === "stuck").length === 1 && !existsSync(req(4)), JSON.stringify([there, once, did, readdirSync(S)])); }
+  { // the hook program: its folder cannot be made (a file is in the place)
+    const U3 = join(base, "usage-full"); mkdirSync(U3); writeFileSync(join(U3, "s-1.artifacts"), "");
+    const h = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "server", "artifacthook.ts"), "s-1"], { stdin: readFileSync(join(FIX, "publish_version-create.json")), stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, APAD_USAGE_DIR: U3, APAD_TEST_ARTIFACT_WAIT_MS: "300" } }), out = h.stdout.toString();
+    check("hook: a publish it cannot hand over is said to the session and recorded; the tool call does not fail", h.exitCode === 0 && /APAD made no copy of this artifact: it could not write/.test(out) && existsSync(join(U3, "s-1.faults")) && readdirSync(join(U3, "s-1.faults")).length === 1, JSON.stringify([h.exitCode, out, h.stderr.toString().slice(-300)])); }
 
   // ---- the list reads index.json as untrusted (it may come from another computer) ----
   { const D6 = device("dev6"); await run(D6, fixture("publish_version-create"));

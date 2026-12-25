@@ -23,7 +23,7 @@
 // Same code on Linux and Windows (git with core.autocrlf=false and core.longpaths=true; names split on `/` only).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { runGit, runGitNet, type GitCtx } from "./notegit";
 import { ensureRepo, remoteUrl } from "./notes";
 import { LOGIN, NOTES_REPO, signIn, stillPrivate, whoami } from "./github";
@@ -546,9 +546,14 @@ export class Artifacts {
 
   // ---------------- the hand-off folders ----------------
   private busy = new Set<string>();
+  /** Answered, but Windows would not delete the request (another program had it open): never copied twice, deleted at a later look. */
+  private done = new Set<string>();
+  /** Delete a hand-off file; false = another program holds it, a later look tries again. */
+  private gone(f: string): boolean { try { rmSync(f, { force: true }); this.done.delete(f); return true; } catch { return false; } }
   /** One look at `<usage dir>/*.artifacts/`: new requests start in the order they were made (their names begin with the
    *  hook's time; one queue across sessions); a request older than REQ_MAX_MS is dropped uncopied (the files it names may
-   *  have changed since); answers nobody took and half-written `.tmp` files of a killed hook or server go after 2 minutes. */
+   *  have changed since); one that cannot be opened now (on Windows another program may hold it) stays for a later look, and
+   *  the later ones of its session wait behind it, so that the newest page stays the newest; answers nobody took and half-written `.tmp` files of a killed hook or server go after 2 minutes. */
   poll(usageDir: string, now = Date.now()) {
     let dirs: string[] = []; try { dirs = readdirSync(usageDir).filter((n) => n.endsWith(".artifacts")); } catch { return; }
     const reqs: { f: string; at: number }[] = [];
@@ -562,31 +567,38 @@ export class Artifacts {
           if (age(f) <= 120_000) continue;
           // D123 G4: an answer begun (.ack) whose copy is still at work after 2 minutes: the hand-off stalled
           if (n.endsWith(".ack.json") && this.busy.has(join(dir, n.replace(/\.ack\.json$/, ".req.json")))) noteFault(plainFault("hook", "an artifact copy was still at work 2 minutes after it began"), d.replace(/\.artifacts$/, ""));
-          rmSync(f, { force: true }); continue;
+          this.gone(f); continue;
         }
         if (!n.endsWith(".req.json") || this.busy.has(f)) continue;
+        if (this.done.has(f)) { this.gone(f); continue; }
         const t = /^(\d{12,16})-/.exec(n), at = t ? Number(t[1]) : now - age(f);
-        if (now - at > REQ_MAX_MS || age(f) > REQ_MAX_MS) { rmSync(f, { force: true }); noteFault(plainFault("hook", "an artifact request waited over 15 minutes and was dropped"), d.replace(/\.artifacts$/, "")); continue; } // D123 G4
+        if (now - at > REQ_MAX_MS || age(f) > REQ_MAX_MS) { if (this.gone(f)) noteFault(plainFault("hook", "an artifact request waited over 15 minutes and was dropped"), d.replace(/\.artifacts$/, "")); continue; } // D123 G4
         reqs.push({ f, at });
       }
     }
+    const held = new Set<string>();
     for (const { f } of reqs.sort((a, b) => a.at - b.at || (a.f < b.f ? -1 : 1))) {
+      if (held.has(dirname(f))) continue;
+      let raw = ""; try { raw = readFileSync(f, "utf8"); } catch (e) { if ((e as any)?.code !== "ENOENT") held.add(dirname(f)); continue; }
       this.busy.add(f);
-      void this.answer(f).finally(() => this.busy.delete(f));
+      void this.answer(f, raw).finally(() => this.busy.delete(f));
     }
   }
-  private async answer(req: string) {
+  private async answer(req: string, raw: string) {
     const base = req.slice(0, -".req.json".length);
     const put = (ext: string, text: string) => { try { writeAtomic(`${base}.${ext}.json`, JSON.stringify({ text })); } catch {} };
-    let h: any = null; try { h = JSON.parse(readFileSync(req, "utf8")); } catch {}
+    // the hook writes a request whole or not at all, and only for a publish: one that cannot be understood is damaged, and is said
+    let h: any = null; try { h = JSON.parse(raw); } catch {}
     const p = readHook(h);
-    const r: Result = p ? await this.copy(p, (t) => put("ack", t)) : { ok: false, text: "" };
+    if (!p) noteFault(plainFault("hook", "an artifact request could not be understood"));
+    const r: Result = p ? await this.copy(p, (t) => put("ack", t)) : { ok: false, text: DAMAGED };
     if (r.detail) console.error(`artifacts: a copy was not sent to GitHub (${r.detail})`); // git's words: the log only, never the session
     put("ans", r.text);
-    rmSync(req, { force: true });
+    if (!this.gone(req)) this.done.add(req);
   }
 }
 
+const DAMAGED = "APAD made no copy of this artifact: what the session handed over arrived damaged. Publish it again, and a copy is made.";
 const what = (p: Pub): "artifact" | "doc" => (p.kind === "doc" ? "doc" : "artifact");
 const blobLink = (r: { owner: string; name: string }, commit: string, folder: string, entry: string) => `https://github.com/${r.owner}/${r.name}/blob/${commit}/${enc(folder)}/${enc(entry)}`;
 const treeLink = (r: { owner: string; name: string }, folder: string) => `https://github.com/${r.owner}/${r.name}/tree/${BRANCH}/${enc(folder)}`;
