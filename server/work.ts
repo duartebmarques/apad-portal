@@ -198,7 +198,7 @@ export class Work {
   private boardOf(k: Known, open: Open[]): Board {
     const b: Board = { line: "", empty: false, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
-    const held = new Set(k.tasks.map((it) => it.now.session?.id)); // the task's own card leads to it
+    const held = new Set(k.tasks.filter((it) => it.now.state === "waiting" || !it.below.length).map((it) => it.now.session?.id)); // the task's own card leads to it (that of one whose smaller ones wait leads to those)
     for (const s of open) {
       if (s.id !== null && held.has(s.id)) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: ASKED[t.what ?? "question"] });
@@ -207,7 +207,7 @@ export class Work {
     }
     for (const it of k.tasks) {
       const { state, group, text, session, ...small } = shownAs(it), strip = k.strip.has(it), turned = session ? it.now.since : null, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
-      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(strip && small) };
+      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text: state === "running" ? withOthers(it, text) : text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(strip && small) };
       if (c.at === null && state === "done" && it.fileAt) { c.at = it.fileAt; c.byFile = true; }
       if (strip) waits(b[group], c); else b[group].push(c); // one that waits below another stands in that one's card
     }
@@ -337,13 +337,15 @@ interface Item { name: string; id: string; title: string; t: Task | null; gone: 
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
 interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; ideas: Idea[]; marks: Map<string, string> }
 /** What the sessions do changes where a task stands: one whose step runs waits while the session of that step asks (a session that runs
- *  steps of several tasks does not say for which one, and has its own card), and one that waits does not while the session opened to answer it works. */
+ *  steps of several tasks does not say for which one, and has its own card), and one that waits does not while the session opened to answer it works.
+ *  A session opened from a task's page or card belongs to it as long as it is open: one card, the task's, that leads to it. */
 function standNow(tasks: Item[], open: Open[]): void {
   const by = new Map<string, Map<Item, Visit>>(); for (const it of tasks) for (const v of it.visits) if (v.result === "running" && v.r.sid) by.set(v.r.sid, (by.get(v.r.sid) ?? new Map<Item, Visit>()).set(it, v));
   for (const s of open) { const of = s.id !== null && s.sid && s.turn?.s === "ask" ? by.get(s.sid) : null; if (of?.size === 1) { const [[it, v]] = of; it.asks ??= { v, session: s, at: s.turn!.at, text: ASKED[s.turn!.what ?? "question"] }; } }
   for (const it of tasks) {
-    const { asks: a, where } = it, s = where.state === "waiting" ? openedFor(open, it.id) ?? null : null;
-    it.now = a ? { state: "waiting", group: "progress", text: a.text, session: a.session, since: a.at } : s?.turn?.s === "work" ? { state: "working", group: "progress", text: "Claude is at work on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
+    const { asks: a, where } = it, s = openedFor(open, it.id) ?? null, t = s?.turn, own = where.state === "waiting" || where.state === "running" || where.state === "done" || where.state === "off"; // says more than that its session is at work
+    it.now = a ? { state: "waiting", group: "progress", text: a.text, session: a.session, since: a.at } : t?.s === "ask" && where.state !== "waiting" ? { state: "waiting", group: "progress", text: ASKED[t.what ?? "question"], session: s, since: t.at }
+      : s && t?.s === "work" && (!own || where.state === "waiting") ? { state: "working", group: "progress", text: "Claude is at work on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
   }
 }
 const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
@@ -395,6 +397,11 @@ function tellUp(tasks: Item[]): Set<Item> {
     strip.add(top);
   }
   return strip;
+}
+/** Two steps at once: the card says who else works, and who may have stopped. */
+function withOthers(it: Item, text: string): string {
+  const v = current(it.visits), who = (q: boolean) => [...new Set(it.visits.filter((x) => x !== v && x.result === "running" && !!x.quiet === q && x.r.role !== v?.r.role && /^[a-z]{2,20}$/.test(x.r.role)).map((x) => x.r.role.length === 2 ? x.r.role.toUpperCase() : x.r.role[0].toUpperCase() + x.r.role.slice(1)))].slice(0, 3).join(" and ");
+  const on = who(false), off = who(true); return `${text}${on ? ` Also at work: ${on}.` : ""}${off ? ` ${off} may have stopped.` : ""}`;
 }
 /** The session opened from the page for this task. */
 const openedFor = (open: Open[], id: string) => open.find((s) => s.id !== null && s.task === id);
