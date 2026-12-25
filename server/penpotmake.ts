@@ -81,7 +81,9 @@ export async function openBrowser(cmd: string[], profile: string, tied?: ReturnT
     async close() {
       const over = () => p.exitCode !== null || p.signalCode !== null, wait = async (f: () => boolean, ms: number) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await Bun.sleep(30); };
       raw("Browser.close").catch(() => {}); await wait(over, 8000); if (p.pid && !over()) await killTreeAsync(p.pid);
-      await endBrowsers(profile); if (!tied) return; // Flatpak: a page that does not end stays when the browser has ended await wait(() => !tied!.others().length, 2000); // Windows: its helpers can outlive it and hold the profile's files
+      await endBrowsers(profile); // Flatpak: a page that does not end stays when the browser has ended
+      if (!tied) return;
+      await wait(() => !tied!.others().length, 2000); // Windows: its helpers can outlive it and hold the profile's files
       for (const id of tied.others()) try { process.kill(id); } catch {} await wait(() => !tied!.others().length, 10_000); // what is left then ends with this program
     },
   };

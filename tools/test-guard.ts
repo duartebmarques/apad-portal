@@ -18,6 +18,9 @@ interface Tied { kind: Kind; path: string }
 const RECORD = /^test-guard-(\d+)-(\w*)\.txt$/; // not `apad-*`: the selftest counts those as left behind while this guard still ends its work
 const PROFILE = /^ui-shot-profile-/;
 
+/** As the test was started: one that makes its own temp folder its home takes that folder away, and Windows' PowerShell,
+ *  asked by the guard afterwards, would make it again. */
+const ENV = { ...process.env };
 let record = "";
 /** From now on the programs that name `path` (a browser's profile, a server's state folder) end with this process. */
 export function tie(kind: "browser" | "server", path: string): void {
@@ -28,7 +31,7 @@ export function tie(kind: "browser" | "server", path: string): void {
   writeFileSync(f, lines, { mode: 0o600, flag: "wx" }); record = f;
   // The record goes by the environment: a command line that named this temp folder would count as a program left in it.
   // In between stands a program that ends at once, so that ending the test's whole tree does not reach the guard.
-  const env = { ...process.env, APAD_TEST_GUARD: f }, me = [process.execPath, import.meta.path];
+  const env = { ...ENV, APAD_TEST_GUARD: f }, me = [process.execPath, import.meta.path];
   const argv = WIN ? [...me, "start"] : ["sh", "-c", `"$@" &`, "sh", ...me, "watch"];
   spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore", windowsHide: true, env, cwd: dirname(process.execPath) }).unref();
 }
@@ -51,19 +54,22 @@ function orphan(p: Program): boolean {
   try { return readFileSync(`/proc/${p.ppid}/comm`, "utf8").trim() === "systemd"; } catch { return false; }
 }
 /** What tests that are gone left in `tmp`: by the record of a guard that was ended too, and, from a test without a guard, a
- *  test browser (its profile's name) or the server of a screen test, whose starter is gone. Anything else is left alone. */
+ *  test browser (its profile's name) or the server of a screen test, whose starter is gone. Anything else is left alone,
+ *  also what lies in the temp folder of a test that runs (it holds the record of a guard): that is swept from within. */
 export async function sweep(tmp = tmpdir()): Promise<void> {
-  const root = same((() => { try { return realpathSync.native(tmp); } catch { return tmp; } })()).replace(/[\\/]+$/, "") + (WIN ? "\\" : "/"), left: Tied[] = [];
+  const root = same((() => { try { return realpathSync.native(tmp); } catch { return tmp; } })()).replace(/[\\/]+$/, "") + (WIN ? "\\" : "/"), left: Tied[] = [], done: string[] = [];
+  const busy = (path: string): boolean => { for (let d = dirname(path); same(d).startsWith(root); d = dirname(d)) try { if (readdirSync(d).some((n) => { const m = n.match(RECORD); return !!m && !gone(Number(m[1]), m[2]); })) return true; } catch {} return false; };
   for (const n of readdirSync(tmp)) {
     const m = n.match(RECORD), f = join(tmp, n); if (!m || !gone(Number(m[1]), m[2])) continue;
-    try { const s = lstatSync(f); if (!s.isFile() || (process.getuid && s.uid !== process.getuid())) continue; await Bun.sleep(1000); left.push(...parse(readFileSync(f, "utf8"))); rmSync(f, { force: true }); } catch {} // gone within that second: its own guard did it
+    try { const s = lstatSync(f); if (!s.isFile() || (process.getuid && s.uid !== process.getuid())) continue; await Bun.sleep(1000); left.push(...parse(readFileSync(f, "utf8"))); done.push(f); } catch {} // gone within that second: its own guard did it
   }
   for (const p of await programs()) {
     const dir = p.line.match(/ --user-data-dir=(.*?[\\/]ui-shot-profile-[^\\/\s]+)(?= |$)/)?.[1], state = p.line.match(/[\\/]main\.ts .*--state (.*?)(?= --|\s*$)/)?.[1];
-    if (dir && / --remote-debugging-port=/.test(p.line) && !/ --type=/.test(p.line) && same(dir).startsWith(root) && orphan(p)) left.push({ kind: "browser", path: dir });
-    if (state && !/ --daemon/.test(p.line) && same(state).startsWith(`${root}apad-ui`) && orphan(p)) left.push({ kind: "server", path: state }); // --daemon: its starter ends by design
+    if (dir && / --remote-debugging-port=/.test(p.line) && !/ --type=/.test(p.line) && same(dir).startsWith(root) && orphan(p) && !busy(dir)) left.push({ kind: "browser", path: dir });
+    if (state && !/ --daemon/.test(p.line) && same(state).startsWith(`${root}apad-ui`) && orphan(p) && !busy(state)) left.push({ kind: "server", path: state }); // --daemon: its starter ends by design
   }
   if (left.length) await finish(left);
+  for (const f of done) rmSync(f, { force: true }); // only now: when the work failed, the next test does it
 }
 
 if (import.meta.main) {
