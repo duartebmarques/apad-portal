@@ -9,10 +9,14 @@
 // Chrome where they install, else a Chromium-family Flatpak (FLATPAK_IDS). The profile is a fresh dir under the given
 // scratch dir (a Flatpak gets --filesystem for it: its /tmp is private). Everything started here is killed on close(), and
 // without a close() when this process ends in any way (tools/test-guard.ts).
+//
+// Text of the screen checks (a program named ui-check*): on Linux their pages draw with the widths and heights of Windows'
+// text (.github/fonts), so that a layout that fails only there fails here; APAD_TEST_FONT=system keeps the system's font
+// (the hosted Linux job does). Not covered: monospace, signs the font lacks. Windows draws with its own; both print TEXT.
 import "./help";
 import { until } from "./wait";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { killChild, quietNetSelf } from "../server/os";
 import { endNaming, tie } from "./test-guard";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
@@ -34,6 +38,20 @@ export function browserCmd(profile: string, port: number, read: string[] = []): 
     if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", "--env=ZYPAK_ZYGOTE_STRATEGY_SPAWN=0" /* see ZYPAK in server/penpotmake.ts */, `--filesystem=${profile}`, ...read.map((d) => `--filesystem=${resolve(d)}:ro`), id, ...flags]; // a Flatpak browser reads only the folders it is given (Chrome's gets no /tmp)
   throw new Error("no Chromium-family browser found (set APAD_BROWSER)");
 }
+
+const CHECKS = /^ui-check[\w-]*\.ts$/.test(basename(Bun.main)), FONTS = join(import.meta.dir, "..", ".github", "fonts");
+/** The height of a line of Segoe UI, as Windows' Edge measures it at 1000 px: 1079 above the base line, 251 below. */
+const ASCENT = "107.9%", DESCENT = "25.1%", TEXT = "Your work is copied to your own private GitHub repository every few minutes.";
+/** The script that gives a page Windows' text, or "" where the system's own is used. From bytes, as the page's security
+ *  policy refuses a font by address; such a font is ready at once, so no page is ever measured without it. */
+const windowsText = ((): string => {
+  if (!CHECKS || process.platform !== "linux" || process.env.APAD_TEST_FONT === "system" || !existsSync(FONTS)) return ""; // a package carries no fonts
+  const face = (file: string, weight: number) => [readFileSync(join(FONTS, file)).toString("base64"), weight];
+  return `(()=>{if(window!==top)return;for(const [b,weight] of ${JSON.stringify([face("selawk.woff2", 400), face("selawksb.woff2", 600), face("selawkb.woff2", 700)])}){
+    const f=new FontFace("Windows text",Uint8Array.from(atob(b),(c)=>c.charCodeAt(0)).buffer,{weight:String(weight),ascentOverride:"${ASCENT}",descentOverride:"${DESCENT}",lineGapOverride:"0%"});
+    if(f.status!=="loaded")throw new Error("the test font was not ready at once: "+f.status);document.fonts.add(f)}
+    const s=new CSSStyleSheet();s.replaceSync('body{font-family:"Windows text",system-ui,"Segoe UI",sans-serif!important}');document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]})()`;
+})();
 
 async function freePort(): Promise<number> {
   const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
@@ -93,6 +111,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
       };
       await send("Page.enable"); await send("Runtime.enable");
       await p.viewport(1280, 800);
+      if (windowsText) await send("Page.addScriptToEvaluateOnNewDocument", { source: windowsText });
       if (init) await send("Page.addScriptToEvaluateOnNewDocument", { source: init });
       await send("Page.navigate", { url });
       pages.push(p);
@@ -112,6 +131,13 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
     },
     pid: proc.pid, profile,
   };
+  if (CHECKS) { // the size of one text, on every system: what these pages draw with, to compare with another run's
+    const p = await browser.page("about:blank"), size = /^[\d.]+ x [\d.]+ px$/; let said = "";
+    await until(async () => size.test(said = String(await p.ev(`(()=>{const e=document.createElement("span");e.style.cssText='position:absolute;white-space:nowrap;font-size:13px;line-height:normal${windowsText ? "" : `;font-family:system-ui,"Segoe UI",sans-serif`}';e.textContent=${JSON.stringify(TEXT)};document.body.append(e);${windowsText ? `if(!getComputedStyle(e).fontFamily.startsWith('"Windows text"')||[...document.fonts].filter((f)=>f.family.includes("Windows text")&&f.status==="loaded").length!==3)return "the page does not have the test font";` : ""}const r=e.getBoundingClientRect();return r.width.toFixed(1)+" x "+r.height.toFixed(1)+" px"})()`))), 10000, 100, "the browser measures a text");
+    await p.close(); pages.splice(pages.indexOf(p), 1);
+    if (!size.test(said)) { await browser.close(); throw new Error(`the text of the test browser could not be measured: ${said}`); }
+    console.error(`text: ${windowsText ? "Windows' measures" : "the system's font"}; ${TEXT.length} letters at 13 px are ${said}`);
+  }
   return browser;
 }
 

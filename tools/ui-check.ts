@@ -227,6 +227,8 @@ try {
   await pH.viewport(390, 844, 2, true); await Bun.sleep(500);
   const pL = await layout(pH);
   await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
+  const cut = await pH.ev(`JSON.stringify([...(document.querySelector('#home-sessions .own')?.clientWidth>0?[]:['no session name is shown']),...[...document.querySelectorAll('#home-sessions .nm, #home-sessions .own')].filter((e)=>e.scrollWidth>e.clientWidth).map((e)=>e.textContent+' '+e.clientWidth+' of '+e.scrollWidth+' px')])`);
+  check("start page: a short project name with a short session name stands in full, on the desktop", cut === "[]", String(cut));
   check("layout (D72): Projects header on one line, no horizontal overflow on desktop and phone, every meter on screen; home panel lists sessions and projects",
     dL.oneLine && dL.h < 26 && dL.docW <= dL.vw && dL.uOver <= 0 && !dL.meterOut && pL.docW <= pL.vw && pL.uOver <= 0 && !pL.meterOut && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
   // D81: the sidebar's Tools (Playbook, APAD menu) stay on screen however long the lists above them and however
@@ -369,9 +371,16 @@ try {
       await Bun.sleep(150);
     };
     const vy = () => p1.ev(`window.apad.term.buffer.active.viewportY`);
-    // what of the finger reaches the page, for the detail of a failure (all the touch checks fail together in some runs)
+    // a finger that rests opens the text view (D92), and on a loaded computer the slow taps and drags here can take that long: the view then covers
+    // the terminal for every later touch. So in this part the hold's timer (one set while a touchstart is handled) never runs: its delay and the
+    // event that cancels it are recorded and checked, with no clock. The hold on the real timer has its own check below
+    await p1.ev(`(()=>{const set=window.setTimeout,clear=window.clearTimeout,c=window.__holdOff=new AbortController(),o={signal:c.signal,passive:true},holds=window.__holds=[];
+      window.addEventListener('touchstart',()=>{window.setTimeout=(f,ms)=>-holds.push({ms:ms||0,cancel:null})},{...o,capture:true});window.addEventListener('touchstart',()=>{window.setTimeout=set},o);
+      window.clearTimeout=(id)=>{if(!(id<0))return clear(id);const h=holds[-id-1];if(h&&!h.cancel)h.cancel=window.event?window.event.type:'no event'};
+      c.signal.addEventListener('abort',()=>{window.setTimeout=set;window.clearTimeout=clear});return 0})()`);
+    // what of the finger reaches the page, and what lies under it, for the detail of a failure
     await p1.ev(`(()=>{window.__touch=[];for(const k of ['touchstart','touchmove','touchend','touchcancel'])document.addEventListener(k,e=>{const t=e.changedTouches[0];window.__touch.push([k.slice(5),t&&Math.round(t.clientX),t&&Math.round(t.clientY),e.cancelable,e.target.className||e.target.id].join(' '));window.__touch=window.__touch.slice(-24)},{capture:true,passive:true});return 0})()`);
-    const touches = async () => JSON.stringify(await p1.ev(`({t:window.__touch,mouse:window.apad.term.modes.mouseTrackingMode,buf:window.apad.term.buffer.active.type,scale:visualViewport.scale,coarse:matchMedia('(pointer: coarse)').matches})`));
+    const touches = async () => JSON.stringify(await p1.ev(`({t:window.__touch,mouse:window.apad.term.modes.mouseTrackingMode,buf:window.apad.term.buffer.active.type,scale:visualViewport.scale,coarse:matchMedia('(pointer: coarse)').matches,textView:!!document.getElementById('selview')&&!document.getElementById('selview').hidden,under:((e)=>{const p=[];for(;e&&e!==document.body;e=e.parentElement)p.push(e.tagName.toLowerCase()+(e.id?'#'+e.id:e.classList[0]?'.'+e.classList[0]:''));return p.join(' < ')})(document.elementFromPoint(${box}))})`));
     await p1.ev(`new Promise(r=>window.apad.term.write(Array.from({length:200},(_,i)=>'history '+i).join('\\r\\n')+'\\r\\n',()=>{window.apad.term.scrollToBottom();r(1)}))`);
     const bottom = await vy();
     await drag(3); // a tap that wobbles
@@ -381,6 +390,10 @@ try {
     await drag(-80);
     const down = await vy();
     check("touch: a finger drag scrolls the screen history (down = older, up = newer; a tap does not)", bottom > 0 && afterTap === bottom && up < bottom - 3 && down > up && down < bottom, `${bottom} ${afterTap} ${up} ${down} ${box} ${await touches()}`);
+    const holds = await p1.ev(`window.__holds`) as { ms: number; cancel: string | null }[]; // of the tap and the two drags
+    check("touch: each touch on the terminal starts one press-and-hold of 400 to 800 ms", holds.length === 3 && holds.every((h) => h.ms >= 400 && h.ms <= 800), JSON.stringify(holds));
+    check("touch: a drag ends the press-and-hold at its move", holds[1]?.cancel === "touchmove" && holds[2]?.cancel === "touchmove", JSON.stringify(holds));
+    check("touch: a tap ends the press-and-hold when the finger lifts", holds[0]?.cancel === "touchend", JSON.stringify(holds));
     // a program that takes the mouse gets the drag as wheel reports, as from a real wheel
     await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000h\\x1b[?1006h',()=>{window.apad.term.scrollToBottom();r(1)}))`);
     const m2 = recText().length;
@@ -391,8 +404,9 @@ try {
     const WIN = process.platform === "win32";
     if (!WIN) await until(() => /\[<64;\d+;\d+M/.test(recText().slice(m2)), 3000);
     const sent = String(await p1.ev(`(()=>{window.__wheelOff.dispose();return window.__wheel})()`)), wheel = WIN ? sent : recText().slice(m2);
-    check(`touch: with the mouse taken by the program the drag ${WIN ? "leaves the terminal" : "arrives"} as wheel-up reports, the history stays put`, /\[<64;\d+;\d+M/.test(sent) && /\[<64;\d+;\d+M/.test(wheel) && !wheel.includes("[<65;") && !sent.includes("[<65;") && (await vy()) === bottom, JSON.stringify([sent.slice(0, 60), wheel.slice(0, 80)]));
+    check(`touch: with the mouse taken by the program the drag ${WIN ? "leaves the terminal" : "arrives"} as wheel-up reports, the history stays put`, /\[<64;\d+;\d+M/.test(sent) && /\[<64;\d+;\d+M/.test(wheel) && !wheel.includes("[<65;") && !sent.includes("[<65;") && (await vy()) === bottom, `${JSON.stringify([sent.slice(0, 60), wheel.slice(0, 80)])} ${await touches()}`);
     await p1.ev(`new Promise(r=>window.apad.term.write('\\x1b[?1000l\\x1b[?1006l',()=>r(1)))`);
+    await p1.ev(`window.__holdOff.abort(); 0`);
     await p1.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
 
@@ -433,7 +447,7 @@ try {
     const cell = await p1.ev(`(()=>{const t=window.apad.term,b=t.buffer.active,s=t.element.querySelector('.xterm-screen').getBoundingClientRect(),ch=s.height/t.rows,cw=s.width/t.cols;
       for(let i=b.viewportY;i<b.viewportY+t.rows;i++){const l=b.getLine(i),c=l?l.translateToString(true).indexOf('wordD92'):-1;if(c>=0)return {x:s.left+(c+3.5)*cw,y:s.top+(i-b.viewportY+0.5)*ch,left:s.left+c*cw,top:s.top+(i-b.viewportY)*ch,ch}}return null})()`) as any;
     await p1.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cell?.x ?? 0, y: cell?.y ?? 0 }] });
-    await Bun.sleep(800); // press and hold
+    await p1.waitFor(`!document.getElementById('selview').hidden`); // press and hold, until the view is there
     const held = await view(), shown = await p1.ev(`(()=>{const r=getSelection().getRangeAt(0).getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!e&&e.tagName==='PRE'})()`);
     await shot(p1, "select-hold");
     // a phone makes no click when a long press ends; this browser's stand-in finger would (and a click on text drops the selection), so the finger is taken away as a cancelled touch

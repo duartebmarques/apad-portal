@@ -2009,8 +2009,8 @@
     if (!$("menu").open) return; loadSecrets(); if (menuPage === "artifacts") loadArtifacts(); else if (menuPage === "notes") nDraw();
   }
   // D130: a restart under way, asked here or on another page. `restarting`: since when this page waits for it;
-  // `restartGone`: has the old server gone?
-  let restarting = 0, restartGone = false, restartText = "";
+  // `serverGone`: has the old server stopped answering? (also for an update, D60)
+  let restarting = 0, serverGone = false, restartText = "";
   async function restartApad() {
     const live = lastSessions.filter((s) => s.running).length;
     if (!(await ask(`Restart APAD now?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, "Restart APAD"))) return;
@@ -2030,9 +2030,13 @@
     restartText = moved ? "APAD is restarting and opens at its new address." : "APAD is restarting. This page comes back by itself; on a slow computer that can take a few minutes.";
     topnote(restartText);
     if (moved) { setTimeout(() => { location.href = target.href; }, 2500); return; } // another address cannot be asked from this page: it is opened after a moment
-    // loaded again when a server answers after the old one went (the new one, or the old one that says why it failed),
-    // never before: the browser's own error page would stay
-    const back = async () => { const p = await alivePid(); if (p && (restartGone || p !== r.pid)) location.reload(); else { if (!p) restartGone = true; setTimeout(back, 500); } };
+    loadWhenBack(r.pid);
+  }
+  /** The page is loaded again when a server answers after the old one went (the new one, or the old one put back, which
+   *  says why), never before: the browser's own error page would stay. Another process number than `old` shows it too,
+   *  but not alone: Windows can give the new server the number the old one left. */
+  function loadWhenBack(old) {
+    const back = async () => { const p = await alivePid(); if (p && (serverGone || p !== old)) location.reload(); else { if (!p) serverGone = true; setTimeout(back, 500); } };
     setTimeout(back, 500);
   }
 
@@ -3960,9 +3964,7 @@
     updating = Date.now(); info.update = null;
     updOwn = { head: what === "undo" ? "Going back" : "Updating APAD", kind: "busy", html: `APAD restarts to put ${esc(to || "the new version")} ${what === "undo" ? "back" : "in place"}. This page comes back by itself; that can take a few minutes.`, actions: [] };
     $("menu").close(); setInfo(info);
-    // loaded again as soon as another server answers (the new version, or the previous one put back), never before
-    const back = async () => { const p = await alivePid(); if (p && p !== old) location.reload(); else setTimeout(back, 500); };
-    setTimeout(back, 500);
+    loadWhenBack(old);
   }
   async function updateCoreGo(what) {
     const live = lastSessions.filter((s) => s.running).length;
@@ -4256,7 +4258,7 @@
     };
     sock.onclose = () => {
       if (events !== sock) return;
-      events = null; if (restarting) restartGone = true;
+      events = null; if (restarting || updating) serverGone = true;
       $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage(); workLive();
       clearTimeout(offlineHelp); const help = () => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return;
         if (updating && Date.now() - updating < 180000) { offlineHelp = setTimeout(help, 5000); return; } // an update is being put in place: that takes longer than a restart

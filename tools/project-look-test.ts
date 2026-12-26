@@ -6,10 +6,11 @@ import { checker, NO_AGENTS } from "./suite";
 import { renameOver } from "../server/atomic";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
 import { Colours, HUES, ProjectLooks } from "../server/projectlook";
 import { Projects, titleIn, transcriptDirName, transcriptPath } from "../server/projects";
+import { key } from "../server/paths";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
@@ -40,10 +41,11 @@ try {
   });
   await part("looks", async () => {
     const home = join(base, "home1"), root = join(base, "r1"), a = join(root, "a b"), b = join(root, "a-b"), never = join(root, "never"), young = join(root, "young"); for (const d of [a, b, never, young]) mkdirSync(d, { recursive: true });
-    const old = talk(home, a, a, "", uuid(), 1_700_000_000), newest = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(20_000) })}\n`, uuid(), 1_700_000_500), deep = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(80_000) })}\n`, uuid(), 1_700_009_000), theirs = talk(home, b, b, "", uuid(), 1_700_001_000), y = talk(home, young, null);
+    const old = talk(home, a, a, "", uuid(), 1_700_000_000), newest = talk(home, a, `${a}${sep}` /* the same folder, spelled otherwise, as Windows does */, `${J({ type: "x", pad: "y".repeat(20_000) })}\n`, uuid(), 1_700_000_500), deep = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(80_000) })}\n`, uuid(), 1_700_009_000), theirs = talk(home, b, b, "", uuid(), 1_700_001_000), y = talk(home, young, null);
     const dir = join(home, "projects", transcriptDirName(a)); writeFileSync(join(dir, "notes.jsonl"), J({ cwd: a })); mkdirSync(join(dir, `${uuid()}.jsonl`)); if (!WIN) symlinkSync(old.f, join(dir, `${uuid()}.jsonl`));
+    // the last uses as sessions.used() gives them: by key(), here from a second spelling of each folder, so that plain text misses on every system
     let told = 0; const looks = new ProjectLooks(() => home), seen = (p: string) => { const k = looks.of(p); return k && `${k.ids.size} ${k.last}`; }; looks.onChange = () => { told++; }; let ready = (p: string) => until(() => looks.of(p) !== null);
-    const P = new Projects({ roots: [root] } as any, { colours: new Colours(join(base, "l.json")), looks, used: () => new Map([[never, 5000], [a, 6000]]) }), row = (n: string) => { const x = P.list().projects.find((q) => q.name === n)!; return `${x.last} ${x.conversations}`; };
+    const P = new Projects({ roots: [root] } as any, { colours: new Colours(join(base, "l.json")), looks, used: () => new Map([[never, 5000], [a, 6000]].map(([p, at]) => [key(`${p}/`), at as number])) }), row = (n: string) => { const x = P.list().projects.find((q) => q.name === n)!; return `${x.last} ${x.conversations}`; };
     const first = row("a b"); looks.all([a, b, never, young]); await Promise.all([a, b, never, young].map(ready)); const now = [row("a b"), row("a-b"), row("never"), row("young")];
     check("a list answers before anything was counted, and soon says how many conversations each project has and when it was used last; one of another project in a folder of the same name, a link, a folder and a file of another name count for nothing", first === "6000 null" && now[0] === "1700000500000 2" && now[1] === "1700001000000 1" && now[2] === "5000 0" && now[3] === "null 0" && told > 0, [first, now, told]);
     const reads = looks.reads, id = talk(home, a, a, "", uuid(), 1_700_002_000).id; for (let i = 0; i < 50; i++) P.list(); await Bun.sleep(50); const still = row("a b"), none = looks.reads === reads && still === now[0]; // the new one is not looked for by a list

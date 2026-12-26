@@ -5,7 +5,7 @@ import { lstatSync } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readSmallFile, writeAtomic } from "./os";
-import { key } from "./paths";
+import { key, samePath } from "./paths";
 import { cwdIn, transcriptDirName, TRANSCRIPT } from "./projects";
 
 export const COLOURS_FILE = "projects.json"; // in the state folder
@@ -116,7 +116,7 @@ export class ProjectLooks {
       try {
         const f = join(dir, n), st = await lstat(f); if (!st.isFile()) continue; // never follows a link out of Claude's folder (QB-06)
         let t = before?.get(id); if (!t || (t.cwd === null && t.size < HEAD && t.size !== st.size)) t = { size: st.size, cwd: await this.head(f, st.size) };
-        told.set(id, t); if (t.cwd !== path) continue; // the folder's name is not unique: "a b" and "a-b" share one (QB-05)
+        told.set(id, t); if (!t.cwd || !samePath(t.cwd, path)) continue; // the folder's name is not unique: "a b" and "a-b" share one (QB-05)
         out.ids.add(id); out.last = Math.max(out.last ?? 0, Math.round(st.mtimeMs));
       } catch {} // gone, or held by another program: the next look has it
     }
