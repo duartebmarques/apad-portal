@@ -31,6 +31,7 @@ const results: boolean[] = [], pi = process.argv.indexOf("--part"), PART = pi > 
 const check = checker("update", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { CAP_MS, OwnPids, until } from "./wait";
+import { bornMark } from "../server/os";
 import { finished } from "./test-server";
 const SWP = await import("./swap"), alive = SWP.alive; // alive as the product asks it
 /** what a pid is at this moment, for a failed check's detail: an ended process's pid can be another program's by now */
@@ -87,6 +88,11 @@ const env: Record<string, string> = { ...process.env as any, HOME: home, USERPRO
 for (const k of ["DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "APAD_TEST_WRITE_TRACE", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
 const cli = (...a: string[]) => { const t0 = Date.now(), r = Bun.spawnSync([process.execPath, join(A, "server", "cli.ts"), ...a], { cwd: base, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), ms: Date.now() - t0 }; };
 const pidNow = () => Number(read(join(STATE, "apad.pid")).trim().split(/\s/)[0]) || 0;
+/** the server of this moment, to be told from the next one: its number alone does not (Windows can give the new server the number the old one just left) */
+interface Server { pid: number; mark: string }
+const serverNow = (pid = pidNow()): Server => ({ pid, mark: pid ? bornMark(pid) : "" });
+const another = (now: Server, old: Server) => !!now.pid && (now.pid !== old.pid || (!!now.mark && !!old.mark && now.mark !== old.mark));
+const replaced = (old: Server) => { const n = serverNow(); return another(n, old) && alive(n.pid); };
 const api = async (p: string, method = "GET", b?: unknown, ms = CAP_MS) => {
   const u = read(join(STATE, "url")).trim(), tok = decodeURIComponent(u.split("token=")[1] ?? "");
   const r = await fetch(u.replace(/\/\?.*$/, "") + p, { method, headers: { "x-apad-token": tok, "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(ms) });
@@ -108,14 +114,14 @@ const applyNow = async () => api("/api/update/apply", "POST", { id: (await api("
 /** press a button that restarts: wait for the swap to finish and the server (a new pid) to answer */
 let lastApply: unknown = null; // the answer of the last apply/undo, named in a failed check's detail
 async function restartVia(path: string, want: string): Promise<boolean> {
-  const before = pidNow(), atBefore = journal()?.at, r = path.endsWith("apply") ? await applyNow() : await api(path, "POST", { id: (await api("/api/update/core")).j.last?.at }); lastApply = { status: r.status, j: r.j };
+  const before = serverNow(), atBefore = journal()?.at, r = path.endsWith("apply") ? await applyNow() : await api(path, "POST", { id: (await api("/api/update/core")).j.last?.at }); lastApply = { status: r.status, j: r.j };
   if (r.status !== 200) return false;
   // The condition: the journal says `want`, and a new server process answers. It ends at once on another outcome (this
   // swap ended as something else and its swapper is gone); the bound is only a ceiling: the swapper's own limits are
   // 60 s for the old server to end, 10 s per held file and 120 s for the new server to answer.
   const otherEnd = () => { const j = journal(); return !!j && j.at !== atBefore && j.state !== want && ["done", "undone", "rolledback"].includes(j.state) && !SWP.swapperRuns(A, j); };
   const t0 = Date.now(); let ok = false, lacks = "", unanswered = 0;
-  await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) { lacks = `journal ${j?.state}`; return false; } const p = pidNow(); if (!p || p === before || !alive(p)) { lacks = `pid ${p} (before ${before}, ${p && alive(p) ? "alive" : "gone"})`; return false; }
+  await until(async () => { if (otherEnd()) return true; return (ok = await (async () => { const j = journal(); if (!j || j.state !== want) { lacks = `journal ${j?.state}`; return false; } if (!replaced(before)) { lacks = `no new server: now ${JSON.stringify(serverNow())}, before ${JSON.stringify(before)}`; return false; }
     try { const s = (await api("/api/info", "GET", undefined, CAP_MS / 4)).status; lacks = `status ${s}`; return s === 200; } catch (e) { unanswered++; lacks = `no answer at ${read(join(STATE, "url")).trim().replace(/\?.*/, "")}: ${(e as Error).name} ${(e as Error).message}`; return false; } })()); }, WIN ? 200000 : 60000);
   // not there in time: how long it waited, where the swapper was, and what it and the new server wrote
   if (!ok) { const j = journal(); lastApply = { ...(lastApply as object), waitedMs: Date.now() - t0, lacks, unanswered, journal: j?.state, steps: j?.steps?.length, swapper: swapper(), pid: pidNow(), swapLog: read(join(U, "swap.log")).slice(-400), serverLog: read(join(STATE, "server.log")).replace(/token=[^\s"]+/g, "token=…").slice(-400) }; }
@@ -302,10 +308,10 @@ async function swapCases() {
 
   // ---- cut off half-way → the next double-click / start puts it back ----
   { // an undo that a held file stops half-way: the portal says why until it is answered, and the next start finishes it
-    writeFileSync(lockFile, "web/index.html"); const p0 = pidNow();
+    writeFileSync(lockFile, "web/index.html"); const p0 = serverNow();
     const r = await api("/api/update/undo", "POST", { id: (await api("/api/update/core")).j.last?.at });
     const core = async () => { try { return (await api("/api/update/core")).j; } catch { return null; } };
-    const up = await until(async () => { const p = pidNow(); return !!p && p !== p0 && alive(p) && !!(await core())?.interrupted; }, WIN ? 200000 : 60000); pids.add(pidNow());
+    const up = await until(async () => { return replaced(p0) && !!(await core())?.interrupted; }, WIN ? 200000 : 60000); pids.add(pidNow());
     const c = await core(), u = (await api("/api/info")).j.update, again = await api("/api/update/undo", "POST", { id: c?.last?.at });
     await api("/api/update/seen", "POST"); const after = (await api("/api/info")).j.update, still = (await core())?.interrupted;
     const WHY = /^Going back to .+ did not finish\. Another program is using a file of APAD in the folder .+ then quit APAD and start it again: it finishes that then\.$/;
@@ -332,12 +338,12 @@ async function swapCases() {
   const st2 = cli("start", "-d"); pids.add(pidNow());
   check("an update cut off half-way is put back by the next start before anything runs", ok6 && mid > 0 && st2.code === 0 && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback", JSON.stringify([ok6, mid, st2.out.slice(-300), diff(T0, tree(A)), journal()?.state, ok6 ? null : lastApply]));
   { // the same from the portal: Restart APAD on the Update page (a restart starts the server without the launcher)
-    const p0 = pidNow(), cut2 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut2.error; SW.saveJournal(A, cut2); SW.place(A, cut2); cut2.state = "swapping"; SW.saveJournal(A, cut2);
-    const half = diff(T0, tree(A)).length, told = (await api("/api/update/core")).j.interrupted, r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow());
+    const p0 = serverNow(), cut2 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut2.error; SW.saveJournal(A, cut2); SW.place(A, cut2); cut2.state = "swapping"; SW.saveJournal(A, cut2);
+    const half = diff(T0, tree(A)).length, told = (await api("/api/update/core")).j.interrupted, r = await api("/api/restart", "POST"), up = await until(async () => { try { return replaced(p0) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow());
     const c = up ? (await api("/api/update/core")).j : {}; check("an update cut off half-way is put back by Restart APAD in the portal too, before the new server runs", half > 0 && !!told && r.status === 200 && up && diff(T0, tree(A), true).length === 0 && journal()?.state === "rolledback" && c.interrupted === null && c.last?.state === "rolledback", JSON.stringify([half, told, r.status, up, diff(T0, tree(A)).slice(0, 5), journal()?.state, c.interrupted]));
   }
   { // the repair itself fails in the restart (its record cannot be written: a folder has the name of its temporary file): APAD starts again all the same, and the next restart repairs
-    const go = async () => { const p0 = pidNow(), r = await api("/api/restart", "POST"), up = await until(async () => { const p = pidNow(); try { return !!p && p !== p0 && alive(p) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow()); return r.status === 200 && up; };
+    const go = async () => { const p0 = serverNow(), r = await api("/api/restart", "POST"), up = await until(async () => { try { return replaced(p0) && (await api("/api/update/core")).status === 200; } catch { return false; } }, WIN ? 200000 : 60000); pids.add(pidNow()); return r.status === 200 && up; };
     const cut3 = { ...j, steps: [], at: new Date(Date.now() - 120_000).toISOString(), state: "swapping" }; delete cut3.error; SW.saveJournal(A, cut3); SW.place(A, cut3); cut3.state = "swapping"; SW.saveJournal(A, cut3); const inWay = join(U, `journal.json.${pidNow()}.tmp`); mkdirSync(inWay);
     const first = await go(), left = journal()?.state; rmSync(inWay, { recursive: true, force: true }); const second = await go();
     check("a restart whose repair of an unfinished update fails starts APAD all the same, and the next one repairs", first && left === "swapping" && second && journal()?.state === "rolledback" && diff(T0, tree(A), true).length === 0, JSON.stringify([first, left, second, journal()?.state]));
@@ -361,6 +367,8 @@ const swapGone = () => until(() => { const j = journal(); return !!j?.swapPid &&
 // I4 the swapper's every exit leaves the journal saying what happened; I5 no "busy" with a dead swapper.
 async function finishCases() {
   const { X, Y } = versions();
+  { const n = serverNow(), sameNumber = { pid: n.pid, mark: `${n.mark}0` }; // the waits below: a new server with the number the old one had is a new one
+    check("a new server that got the number of the one before counts as new, the same server does not", !!n.mark && replaced(sameNumber) && !replaced(n) && replaced({ pid: n.pid + 1, mark: n.mark }), JSON.stringify(n)); }
   // cut:alive-now: the same cut, but the swapper takes 15 s to end and the restart follows at once (recover waits for it)
   const cases = [...SWP.FINISH.map((st) => `fail:${st}`), "cut:alive", "cut:alive-now", ...SWP.FINISH.map((st) => `cut:${st}`)];
   const bad: string[] = [];
@@ -383,7 +391,7 @@ async function finishCases() {
     if (core.staged && core.staged.version === v) why.push(`I3: ${v} offered as staged`);
     if (!["done", "rolledback", "placed"].includes(jAfter ?? "") || (c === "fail:done" && jAfter !== "rolledback")) why.push(`I4: journal ${jAfter} after the swapper`);
     if ((busyDead && !now) || core.busy) why.push(`I5: busy ${busyDead}/${core.busy} (${busyWho || whoIs(Number(journal()?.swapPid) || 0)})`); // cut:alive-now asks while its swapper still ends: busy is right then
-    if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()}`); }
+    if (rolled) { const ok = await restartVia("/api/update/apply", "done"); if (!ok || version() !== want) why.push(`Retry: ${ok} ${version()} ${JSON.stringify(lastApply)}`); }
     if (why.length) bad.push(`${c}: ${why.join("; ")} | the start said ${JSON.stringify(st.out.trim().replace(/token=[^\s"]+/g, "token=…").slice(-300))} (swapper ${sp || "none"} ${spAlive ? "alive" : "gone"} just before it) | swap.log ${JSON.stringify(read(join(U, "swap.log")).slice(-400))}`);
   }
   check(`finish sequence: each of its ${SWP.FINISH.length} steps failing, and a cut after each (and after the new server answered), keep I1-I5 at the next start (${cases.length} cases)`, bad.length === 0, bad.join(" || "));

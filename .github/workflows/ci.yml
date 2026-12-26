@@ -44,6 +44,8 @@ jobs:
       - name: browser checks (headless Chrome)
         if: always()
         shell: bash
+        env:
+          APAD_TEST_FONT: system # a local run draws with the measures of Windows' text (tools/ui-shot.ts); here Linux's own font is covered
         run: APAD_BROWSER="google-chrome --no-sandbox" bun tools/ui-check.ts 2>&1 | tee "$RUNNER_TEMP/logs/ui-check.log"
       - name: checkout untouched (no test left a file in it)
         if: always()
