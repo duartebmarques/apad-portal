@@ -682,7 +682,7 @@ async function fullTour() {
   // 2) near the limits
   writeFileSync(scen, usageText(92, 97, 100));
   await p.ev(`document.getElementById('u-account').click()`);
-  await p.waitFor(`/97/.test(document.getElementById('u-account').textContent)`, 8000);
+  if (!(await until(async () => { if (await p.ev(`/97/.test(document.getElementById('u-account').textContent)`) === true) return true; await s.api("/api/usage/refresh", { method: "POST" }); return false; }, 8000, 500))) throw new Error("the numbers near the limits did not come"); // a press is nothing while an older question is still asked
   await shoot(p, "session-nearlimit", "a session open; 5h 92%, week 97%, Fable week 100% (limit reached)");
   { const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
     if (sizes.length) { await shoot(p, "session-chips-open", "phone: the one chip tapped: every chip of the session", async (q) => { await q.ev(`document.body.classList.contains('chips-open') || document.getElementById('all-chip').click(); 1`); }); await p.ev(`document.body.click(); 1`);
