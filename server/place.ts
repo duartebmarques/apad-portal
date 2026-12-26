@@ -3,9 +3,10 @@
 // copy of the project. The copies are how the record reaches the user's other devices: a sync of the notes (server/notes.ts) lays
 // this one's there first, the Work page (server/work.ts) reads all of them. Each folder has one writer, so no copy is ever changed
 // on two devices. Nothing is written or read through a link. Reads files only, starts no git.
+// Also where its state files lie (`lookUp`): the plan, the tasks and the list of plans, in the project or in its private notes.
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { sender } from "./hide";
 import { deviceId } from "./notes-devices";
 import { readSmallFile, replaceFile } from "./os";
@@ -32,11 +33,56 @@ export function placeOf(dir: string): { main: string; common: string } | null {
   const main = real(basename(common) === ".git" ? dirname(common) : dir); return main ? { main, common } : null;
 }
 
-/** The main checkout of a worktree, for its private notes; null = `dir` is none, or that repository does not know it: a `.git` file
- *  that came with somebody's folder may name any place. */
+// ---- the one look-up, the same as in the playbook's bin/state-folder; both are tested with its tests/state-samples.json ----
+/** The first line of agent/private/work/README.md where the state lies there, and that of agent/STATUS.md once it has moved. */
+export const STATE_MARK = "agent-work: 1", STATE_AWAY = "The plan and state of this project are kept in its maintainers' private notes (agent/private/work/, same file names).";
+const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
+/** The beginning of a file, "" when it cannot be read. */
+function headText(p: string): string {
+  if (!isFile(p)) return ""; let fd: number | null = null; // a pipe would hang the call
+  try { fd = openSync(p, "r"); const b = Buffer.alloc(64 * 1024); return b.toString("utf8", 0, readSync(fd, b, 0, b.length, 0)).replace(/^\ufeff/, ""); } catch { return ""; } finally { if (fd !== null) closeSync(fd); }
+}
+/** Without the spaces at its ends; a second byte order mark is no space, though `trim` takes it for one. */
+const firstLine = (p: string) => { const l = headText(p).split(/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/, 1)[0]; return l.includes("\ufeff") ? "" : l.trim(); };
+/** The top of the checkout that the real path `at` is in, `at` itself when it is in none. The notes are passed over: they belong to the project they lie in. */
+function topOf(at: string): string {
+  for (let d = at; ; ) {
+    const g = join(d, ".git"), up = dirname(d);
+    if (isFile(g) || isFile(join(g, "HEAD"))) { if (key(basename(d)) !== "private" || key(basename(up)) !== "agent") return d; at = d = dirname(up); continue; }
+    if (up === d) return at; d = up;
+  }
+}
+/** The checkout whose private notes count for the checkout `top` (a real path): of a worktree the one its repository lies in, else `top` itself.
+ *  A `.git` file that came with somebody's folder may name any repository, so that one has to know the worktree; and a folder
+ *  that came along does not speak for it: git keeps its worktrees in a place of their own. */
+function mainCheckout(top: string): string {
+  const m = /^gitdir: ([^\n]+)/.exec(headText(join(top, ".git"))); if (!m) return top; // the file of a worktree or a submodule
+  const under = (d: string, p: string) => (isAbsolute(p) ? p : `${d}${sep}${p}`), own = under(top, m[1].trim()), says = (n: string) => headText(`${own}${sep}${n}`).trim(), to = says("commondir"), back = says("gitdir"); if (!to || !back) return top;
+  const [mine, it, at, common] = [join(top, ".git"), under(own, back), own, under(own, to)].map(real); if (!mine || !it || !at || !common || !samePath(it, mine)) return top;
+  return basename(common) === ".git" && samePath(dirname(at), join(common, "worktrees")) ? dirname(common) : top;
+}
+/** Where the state files of the project around `path` lie. "private": `at` is the `work` folder in the private notes of `main`, for every
+ *  branch and worktree; "project": `at` is the checkout's own `agent`, there or not; "absent": they are in private notes that this computer
+ *  does not have, which is told, never shown as an empty plan. null = no such folder. */
+export function lookUp(path: string): { kind: "private" | "project" | "absent"; at: string; top: string; main: string } | null {
+  const here = real(path); try { if (!here || !statSync(here).isDirectory()) return null; } catch { return null; }
+  const top = topOf(here), main = mainCheckout(top); let at = main;
+  if (["agent", "private", "work"].every((n) => itself(at = join(at, n)))) { const f = join(at, "README.md"); try { if (lstatSync(f).isFile() && firstLine(f) === STATE_MARK) return { kind: "private", at, top, main }; } catch {} }
+  at = join(top, "agent"); return firstLine(join(at, "STATUS.md")) === STATE_AWAY ? { kind: "absent", at: "", top, main } : { kind: "project", at, top, main };
+}
+/** The main checkout of a worktree, for its private notes; null = `dir` is none, or that repository does not know it. */
 export function mainOf(dir: string): string | null {
-  const git = findGitDir(dir), at = placeOf(dir), here = real(dir); if (!git || !at || !here || samePath(at.main, here)) return null;
-  try { const back = real(resolve(git, readFileSync(join(git, "gitdir"), "utf8").trim())); return back && samePath(back, join(here, ".git")) ? at.main : null; } catch { return null; }
+  const here = real(dir), main = here && mainCheckout(here); return main && !samePath(main, here) ? main : null;
+}
+/** The folders whose private notes sync, for the listed projects. Where the state lies in the notes, a worktree has none of its own: its main
+ *  checkout's count, also when only the worktree is listed. A notes folder that is in the worktree all the same still syncs too. */
+export function noteHomes(listed: { path: string; name: string }[]): { path: string; name: string }[] {
+  const out = new Map<string, { path: string; name: string }>(), add = (p: { path: string; name: string }) => { if (!out.has(key(p.path))) out.set(key(p.path), p); };
+  for (const p of listed) {
+    const main = mainOf(p.path); if (!main || lookUp(p.path)?.kind !== "private") { add(p); continue; }
+    if (itself(join(p.path, "agent", "private"))) add(p); add(listed.find((x) => samePath(x.path, main)) ?? { path: main, name: basename(main) });
+  }
+  return [...out.values()];
 }
 
 const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, OPEN_MAX = 200;
@@ -126,7 +172,7 @@ const saysTitle = (l = ""): { t: string; title: string } | null => { if (l.inclu
  *  Judged whole, before it is cut, and as the heading the page reads. Empty = there is none to add; null = it may not be said, and
  *  then no earlier title of this record goes either: the task's short name stands. */
 function titleLine(main: string, task: string, whole: Buffer, was: Buffer | null, holds: (l: string) => boolean, sends: (t: string) => boolean, now: number): Buffer | null {
-  const none = Buffer.alloc(0), dir = join(main, "agent", "tasks"), before = saysTitle(was ? lines(was)[0] : ""), file = itself(dir) ? own(join(dir, `${task}.md`), TASK_MAX) : null;
+  const none = Buffer.alloc(0), state = lookUp(main), dir = join(state?.kind === "private" ? state.at : join(main, "agent"), "tasks"), before = saysTitle(was ? lines(was)[0] : ""), file = itself(dir) ? own(join(dir, `${task}.md`), TASK_MAX) : null;
   const read = file && !file.text.includes("\0") ? file.text : null, full = !file ? before?.title ?? "" : read === null ? "" : titleOf(read), title = cut(full); if (!title) return none;
   if (holds(full) || !sends(full) || (read !== null && !sends(headingOf(read)))) return null;
   let noted: string | undefined; for (const l of lines(whole)) if ((noted = saysTitle(l)?.title) !== undefined) break; if (noted === title) return none;
@@ -150,7 +196,7 @@ function screened(line: string, holds: (l: string) => boolean, sends: (t: string
 
 /** The copies of other devices, and of other clones on this one, in the notes of `dir`'s main checkout; the newest first. Nothing there, as in a project without private notes: none. */
 export function copiesOf(dir: string): { id: string; at: string }[] {
-  const place = placeOf(dir); if (!place) return []; const at = join(place.main, ...RECORD); if (!itself(at)) return [];
+  const git = placeOf(dir), here = real(dir); if (!git || !here) return []; const place = { ...git, main: mainCheckout(here) }, at = join(place.main, ...RECORD); if (!itself(at)) return [];
   const mine = writerOf(place), time = (p: string) => { try { return lstatSync(p).mtimeMs; } catch { return 0; } };
   return filesOf(at).filter((n) => /^[0-9a-f]{12}$/.test(n) && n !== mine && itself(join(at, n))).map((id) => ({ id, at: join(at, id), t: time(join(at, id)) })).sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).map(({ id, at }) => ({ id, at }));
 }

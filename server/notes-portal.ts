@@ -15,8 +15,8 @@ import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
-import { type Said, type Why } from "./notes-start";
-import { itself, mainOf, placeOf, type Lives } from "./place";
+import { NOTHING, type Said, type Why } from "./notes-start";
+import { itself, mainOf, type Lives } from "./place";
 import { samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -235,7 +235,7 @@ export class NotesPortal {
   }
   /** The same for the Work page of a project or a worktree of it; null = nothing of it comes from other devices. */
   from(path: string): From | null {
-    if (!this.available || !this.s.on) return null; const main = placeOf(path)?.main, p = this.o.projects().find((x) => samePath(x.path, path)) ?? (main ? this.o.projects().find((x) => samePath(x.path, main)) : undefined), j = p && this.judged(p); if (!p || !j || j.state === "cannot") return null;
+    if (!this.available || !this.s.on) return null; const main = mainOf(path), p = this.o.projects().find((x) => samePath(x.path, path)) ?? (main ? this.o.projects().find((x) => samePath(x.path, main)) : undefined), j = p && this.judged(p); if (!p || !j || j.state === "cannot") return null;
     const r = this.s.results[p.path], h = this.heard(p.path, j.id, r?.id === j.id ? r : undefined), ids = [...new Set([...(h.news ?? []).map((n) => n.id), ...(h.stoppedOn ?? [])])]; if (!ids.length) return null;
     return { ...(h.asOf ? { asOf: h.asOf } : {}), ...(j.state === "out" ? { stopped: true as const } : {}), devices: ids.map((id) => ({ name: this.called(id), at: h.news?.find((n) => n.id === id)?.at ?? null, ...(h.stoppedOn?.includes(id) ? { stopped: true as const } : {}) })) };
   }
@@ -558,7 +558,7 @@ export class NotesPortal {
    *  file follows what is known, for a /clear. A round at work may have asked GitHub before this start: then one more follows it, for the
    *  projects of all the starts that wait. */
   async starts(id: string, path: string, file: string): Promise<void> {
-    const p = this.homeOf(path); if (!p) return; const since = this.now(), s: Begun = { file, path: p.path, from: Date.now(), since, done: false, tried: false, said: "" }; this.begins.set(id, s); this.say(s);
+    const p = this.homeOf(path); if (!p) { try { writeAtomic(file, NOTHING); } catch {} return; } const since = this.now(), s: Begun = { file, path: p.path, from: Date.now(), since, done: false, tried: false, said: "" }; this.begins.set(id, s); this.say(s);
     try {
       let own = false; while (this.maySync && !s.tried && !this.answered(s) && this.begins.get(id) === s) {
         if (this.round_) { await this.round_; continue; }
@@ -578,7 +578,7 @@ export class NotesPortal {
     const p = this.o.projects().find((x) => x.path === s.path), f = p && this.facts[p.path], j = p && f ? this.judged(p) : null, was = p && this.s.results[p.path], r = f && was?.id !== j?.id ? undefined : was; // no look yet: what was kept
     if (!s.done && this.answered(s)) s.done = true; // its turn is over, the round may go on with others
     try {
-      if (!p || !this.s.on || (j && !j.yes) || (f && !j && this.readAt >= s.since)) { s.said = ""; return rmSync(s.file, { force: true }); } // stopped or off since, or no device has notes of it: nothing is said
+      if (!p || !this.s.on || (j && !j.yes) || (f && !j && this.readAt >= s.since)) { if (s.said !== NOTHING) { writeAtomic(s.file, NOTHING); s.said = NOTHING; } return; } // stopped or off since, or no device has notes of it: nothing is said
       const same = Math.max(this.sameAt.get(p.path) ?? 0, Date.parse(r?.same ?? "") || 0), t = this.trouble?.kind ?? (this.quick.unheard ? "offline" : "");
       const why: Why | "" = this.o.safe ? "safe" : !this.s.every ? "never" : t ? t : !r ? (!s.done ? "late" : f?.has || f?.record ? "unsent" : "failed") : r.held.length ? "held" : r.state === "held" ? "moving" : r.state === "busy" ? "busy" : r.why ? "failed" : r.unsent || this.waits(p.path, r) ? "unsent" : r.state === "synced" && (this.agreed.get(p.path) ?? -Infinity) >= s.since ? "" : s.done ? "failed" : "late"; // "" = the same as on GitHub: only of a question asked after the start
       const said: Said = { v: 1, from: s.from, done: s.done, folder: join(p.path, "agent", "private"), same: Math.floor(same / 60_000) * 60_000, why }, text = JSON.stringify(said);

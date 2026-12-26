@@ -10,6 +10,8 @@
 // a workflow started by a push must have a green, warning-free run for HEAD; another workflow counts only when its
 // latest run is for HEAD, and repeat.yml never does: it is started by hand to count how often a failure comes back, so
 // a red run of it is its purpose, not a verdict on the commit. Sign-in: the GitHub CLI's login, as for releases (the token only in the Authorization header).
+// --release also asks for the hosted checks of the playbook's version that HEAD names, on the playbook's main branch: not
+// green is a problem, no answer only a WARNING line; `--playbook-unchecked <commit>`, the developer's own word, lets that one through.
 // One line per problem, then one verdict line; exit 1 on any problem.
 import "./help";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -117,8 +119,15 @@ async function onlinePart() {
     if (Number(latest.slice(1)) > Number(pin.major.slice(1))) say(`${action}: a newer major exists — ${j.tag_name} (pinned ${pin.major}): read its release notes, then move the workflows and the pin table`);
     else if (verbose) console.log(`workflow-check: ${action} ${pin.major} is current (${j.tag_name})`);
   }
-  if (!files.length) return;
   const G = (...x: string[]) => Bun.spawnSync(["git", "-C", DIR, ...x], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+  const PB = "agentic-pipeline-playbook", at = release ? G("ls-tree", "HEAD", "--", PB).match(/^160000 commit ([0-9a-f]{40,64})\t/)?.[1] : "";
+  if (at) {
+    const { hostedChecks, namesCommit } = await import("../server/playbook"), said = opt("--playbook-unchecked"), c = await hostedChecks(G("config", "--blob", "HEAD:.gitmodules", "--get", `submodule.${PB}.url`), at);
+    if (said && !namesCommit(said, at)) say(`--playbook-unchecked names ${JSON.stringify(said)}, but HEAD has the playbook's version ${at}`);
+    else if (c && "bad" in c && said) console.log(`workflow-check: WARNING: let through without green checks, as you said: ${c.bad}`);
+    else if (c && "bad" in c) say(`${c.bad}. If you, the developer, decide to release with this one version all the same: --playbook-unchecked ${at}`); else if (c) console.log(`workflow-check: WARNING: ${c.unknown}`); else if (verbose) console.log(`workflow-check: the playbook's version ${at.slice(0, 7)}: green`);
+  }
+  if (!files.length) return;
   const link = parseRepoLink(G("remote", "get-url", "origin")) as any, branch = G("rev-parse", "--abbrev-ref", "HEAD"), head = G("rev-parse", "HEAD");
   if (!link?.owner) { say(`${DIR}: origin is not a GitHub repository`); return; }
   const repo = `${link.owner}/${link.repo}`;

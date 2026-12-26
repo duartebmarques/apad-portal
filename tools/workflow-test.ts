@@ -66,6 +66,7 @@ try {
   // ---- online, a stand-in GitHub ----
   let latest: Record<string, string> = { "actions/checkout": "v7.0.1", "actions/setup-python": "v7.1.0" };
   let runs: Record<number, any> = {}, notes: any[] = [];
+  let pbRuns: any[] = [], pbDown = false;
   const seen: string[] = [];
   const api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
     const u = new URL(req.url), p = u.pathname; seen.push(`${p}${u.search} ${req.headers.get("authorization") ?? "-"}`);
@@ -75,6 +76,9 @@ try {
     m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: runs[Number(m[1])] ? [runs[Number(m[1])]] : [] });
     m = p.match(/^\/repos\/test-owner\/demo\/actions\/runs\/(\d+)\/jobs$/); if (m) return j({ jobs: [{ name: "a (ubuntu-24.04)", check_run_url: `https://x/check-runs/${m[1]}0` }] });
     if (/\/check-runs\/\d+\/annotations$/.test(p)) return j(notes);
+    if (p.startsWith("/repos/test-owner/playbook") && pbDown) return j({ message: "Server Error" }, 500);
+    if (p === "/repos/test-owner/playbook") return j({ default_branch: "master" });
+    if (p === "/repos/test-owner/playbook/actions/runs") return j({ workflow_runs: u.searchParams.get("branch") === "master" ? pbRuns.filter((r) => r.head_sha === u.searchParams.get("head_sha")) : [] });
     return j({ message: "Not Found" }, 404);
   } });
   const ENV = { APAD_TEST_GITHUB_API: `http://127.0.0.1:${api.port}` };
@@ -102,6 +106,26 @@ try {
     runs[4] = run(42, rp.head, "failure"); const c = await tool(rp.d, ENV, "--release");
     check("release: a red or still running repeat.yml run on HEAD does not stop it (--online still names it); a red pr.yml run on HEAD does",
       a.code === 0 && b.code === 0 && /repeat\.yml.*is red/.test(line.out) && c.code === 1 && /pr\.yml.*the latest run is red/.test(c.out) && !/repeat\.yml/.test(c.out), [a, line, b, c].map((x) => x.out).join(" | "));
+  }
+  { // the playbook's version: only one whose hosted checks on the playbook's main branch are green is taken in, and released
+    const s = repoWith("with-playbook", { "good.yml": GOOD }), pb = join(s.d, "agentic-pipeline-playbook"), P = (...a: string[]) => testGit(["-C", pb, ...a]), S = (...a: string[]) => testGit(["-C", s.d, ...a]), head = (d: typeof P) => d("rev-parse", "HEAD").out.trim();
+    mkdirSync(join(pb, ".github", "workflows"), { recursive: true }); writeFileSync(join(pb, ".github", "workflows", "check.yml"), MANUAL); P("init", "-q", "-b", "master"); for (const g of [P, S]) for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["core.hooksPath", ""], ["commit.gpgsign", "false"]]) g("config", k, v);
+    P("add", "-A"); P("commit", "-qm", "one"); P("remote", "add", "origin", "https://github.com/test-owner/playbook.git"); writeFileSync(join(s.d, ".gitmodules"), `[submodule "agentic-pipeline-playbook"]\n\tpath = agentic-pipeline-playbook\n\turl = https://github.com/test-owner/playbook.git\n`); S("add", "-A"); S("commit", "-qm", "with the playbook"); const one = head(P);
+    P("commit", "-q", "--allow-empty", "-m", "two"); const two = head(P), kept = { api: process.env.APAD_TEST_GITHUB_API, no: process.env.APAD_NO_FETCH }; process.env.APAD_TEST_GITHUB_API = ENV.APAD_TEST_GITHUB_API;
+    const { bump } = await import("../server/playbook"), at = () => S("ls-tree", "HEAD", "agentic-pipeline-playbook").out.split(/\s+/)[2], pr = (id: number, sha: string, c: string | null, event = "push", w = 9) => ({ ...run(id, sha, c), event, workflow_id: w }), told: any[] = [];
+    const tries: [string, any[], RegExp][] = [["none", [pr(60, one, "success"), pr(61, two, "success", "pull_request")], /has no hosted check on master/], ["red", [pr(63, two, "failure"), pr(62, two, "success")], /not green \(failure, https:\/\/github\.example\/run\/63\)/], ["a second one red", [pr(65, two, "success"), pr(64, two, "cancelled", "push", 8)], /not green \(cancelled/], ["running", [pr(66, two, null)], /has not ended yet/]];
+    for (const [name, list, why] of tries) { pbRuns = list; const b = await bump(pb); told.push([name, !b.ok && why.test(b.msg) && b.msg.includes(two.slice(0, 7)) && at() === one && S("status", "--porcelain", "--ignore-submodules=all").out.trim() === "" && S("diff", "--cached", "--name-only").out.trim() === "", b.msg]); }
+    check("playbook bump: a version without a hosted check on the playbook's main branch, with a red one or one that still runs is refused with its address; nothing is changed or staged", told.every((t) => t[1]), JSON.stringify(told));
+    { const other = await bump(pb, one); pbRuns = []; const no = await bump(pb), kept = at(); const cmd = no.msg.match(/give bump the option --unchecked ([0-9a-f]{40})/)?.[1] ?? "", yes = await bump(pb, cmd), took = at();
+      check("playbook bump: the refusal names the way past for this one commit; the developer's word for another commit does nothing, for this one takes it with a warning", !other.ok && /--unchecked names/.test(other.msg) && !no.ok && kept === one && cmd === two && yes.ok && /WARNING: taken without green checks, as you said: .*no hosted check/.test(yes.msg) && took === two, JSON.stringify([other, no, yes]));
+      S("reset", "-q", "--soft", "HEAD~1"); S("update-index", "--cacheinfo", `160000,${one},agentic-pipeline-playbook`); }
+    pbDown = true; const dark = await bump(pb), took = at(); P("commit", "-q", "--allow-empty", "-m", "three"); const three = head(P); pbDown = false; pbRuns = [pr(68, three, "success"), pr(67, three, "failure")]; const green = await bump(pb);
+    check("playbook bump: no answer from GitHub is a warning and the version is taken; after a green check there is none", dark.ok && /WARNING: the hosted checks of the playbook's version [0-9a-f]{7} are not known: GitHub answered 500/.test(dark.msg) && took === two && green.ok && !/WARNING/.test(green.msg) && at() === three, JSON.stringify([dark, took, green]));
+    for (const [k, v] of [["APAD_TEST_GITHUB_API", kept.api], ["APAD_NO_FETCH", kept.no]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    runs = { 1: run(15, head(S), "success") }; const a = await tool(s.d, ENV, "--release"); pbRuns = [pr(69, three, "failure")]; const b = await tool(s.d, ENV, "--release"), line = await tool(s.d, ENV, "--online"); pbDown = true; const c = await tool(s.d, ENV, "--release");
+    pbDown = false; const past = await tool(s.d, ENV, "--release", "--playbook-unchecked", three), wrong = await tool(s.d, ENV, "--release", "--playbook-unchecked", two);
+    check("release: the refusal names the way past for this one version; the developer's word lets that one through with a warning, never another", b.out.includes(`--playbook-unchecked ${three}`) && past.code === 0 && /WARNING: let through without green checks/.test(past.out) && wrong.code === 1 && /--playbook-unchecked names/.test(wrong.out), [b, past, wrong].map((x) => x.out).join(" | "));
+    check("release: the playbook's version it names has a red check → refused, named; green → OK; no answer → a warning, not a refusal; --online does not ask", a.code === 0 && !/WARNING/.test(a.out) && b.code === 1 && /the latest hosted check of the playbook's version [0-9a-f]{7} on master is not green \(failure/.test(b.out) && line.code === 0 && c.code === 0 && /WARNING: the hosted checks/.test(c.out) && seen.every((x) => x.endsWith(" -")), [a, b, line, c].map((x) => x.out).join(" | "));
   }
   const before = seen.length; const o6 = await tool(g.d, { APAD_NO_FETCH: "1" }, "--online");
   check("a test run (APAD_NO_FETCH, no stand-in): the online part is skipped and says so; nothing is asked", o6.code === 0 && /online part skipped/.test(o6.out) && seen.length === before, o6.out);

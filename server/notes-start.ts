@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { plainText } from "./paths";
 
 /** ms from the session's start: how long its first prompt waits at the most. The hook's own limit in the settings is HOOK_S. */
-export const WAIT = 4500, HOOK_S = 5, PAIRS = 250; // PAIRS: ms after WAIT for the search of pairs
+export const WAIT = 4500, HOOK_S = 5, PAIRS = 250, SOON = 2000; // SOON: ms for the server's first word; PAIRS: ms after WAIT for the search of pairs
 /** From this Claude Code on, the terminal and an earlier conversation are there while a SessionStart hook runs, and only the first
  *  prompt waits for it. Below it a session starts without the hook, as before. */
 export const START_MIN = [2, 1, 268];
@@ -25,8 +25,8 @@ export type Why = keyof typeof WHY;
 export interface Said { v: 1; from: number; done: boolean; folder: string; same: number; why: Why | "" }
 export const startFile = (dir: string, id: string) => join(dir, `${id}.notes.json`);
 /** null = there is none, or it is none: nothing is said. */
-export function readSaid(file: string): Said | null {
-  try { const j = JSON.parse(readFileSync(file, "utf8")); return j?.v === 1 && typeof j.folder === "string" && j.folder && Number.isFinite(j.from) && Number.isFinite(j.same) && typeof j.done === "boolean" && (j.why === "" || Object.hasOwn(WHY, j.why)) ? j : null; } catch { return null; }
+export function readSaid(file: string): Said | "nothing" | null {
+  try { const j = JSON.parse(readFileSync(file, "utf8")); if (j?.v === 1 && j.nothing === true) return "nothing"; return j?.v === 1 && typeof j.folder === "string" && j.folder && Number.isFinite(j.from) && Number.isFinite(j.same) && typeof j.done === "boolean" && (j.why === "" || Object.hasOwn(WHY, j.why)) ? j : null; } catch { return null; }
 }
 
 /** The name of a second note, "next-steps (from Pocket).md" (server/notes-both.ts makes them), without its ending. */
@@ -58,7 +58,14 @@ export function startText(s: Said, pairs: string[]): string {
     ...(pairs.length ? [`Changed on two devices, each beside the note without "(from …)" in its name: ${all}. Join both into that one, then delete the other.`] : [])].join(" ");
 }
 
-/** What the server says once it is done with its sync, or as it stands when the time is over. */
+/** The server's word that there is nothing to say. A file that is not there is another thing: the session was quicker than the
+ *  server, or on Windows its next text is being put in its place. */
+export const NOTHING = '{"v":1,"nothing":true}';
+/** What the server says once it is done with its sync, or as it stands when the time is over; null = nothing, or no word came in time. */
 export async function waitFor(file: string, begun: number, wait: number): Promise<Said | null> {
-  for (;;) { const s = readSaid(file); if (!s || s.done) return s; const left = Math.min(s.from, begun) + wait - Date.now(); if (left <= 0) return s; await Bun.sleep(Math.min(50, left)); }
+  let last: Said | null = null;
+  for (;;) {
+    const s = readSaid(file); if (s === "nothing") return null; if (s) last = s; if (s?.done) return s;
+    const left = (last ? Math.min(last.from, begun) + wait : begun + Math.min(wait, SOON)) - Date.now(); if (left <= 0) return last; await Bun.sleep(Math.min(50, left));
+  }
 }

@@ -1,7 +1,7 @@
 // Playbook plumbing (M6): pointer status/repoint across managed projects, playbook git state,
 // brain-change detection for the harvest ("Playbook sync") session, sync markers, add-brain.
 // No model tokens are spent here; the sync session itself is a visible portal session.
-import { limit } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -11,7 +11,8 @@ import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
 import { checkEnv } from "./gitcheck";
-import { gitEnv } from "./integrate";
+import { api, signIn, type Answer } from "./github";
+import { gitEnv, parseRepoLink } from "./integrate";
 import { pythonArgv, writeAtomic, run } from "./os";
 import { gateCall, inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
 import { gateScript } from "./projectgate";
@@ -627,14 +628,33 @@ export function markRun(s: SyncState, run: string) {
   return Object.keys(pend.projects).length;
 }
 
+/** The hosted checks of the playbook's version `commit` on the main branch of its repository `url`, asked of GitHub: null = green;
+ *  `bad`: they are not, and why; `unknown`: no answer that tells. A stand-in never gets the sign-in. */
+export async function hostedChecks(url: string, commit: string): Promise<null | { bad: string } | { unknown: string }> {
+  const link = parseRepoLink(url), name = `the playbook's version ${commit.slice(0, 7)}`;
+  if ("error" in link) return { unknown: `the hosted checks of ${name} are not known: its repository is not on GitHub` };
+  const au = signIn("", testSwitch("APAD_TEST_GITHUB_API") ? null : undefined), repo = `/repos/${link.owner}/${link.repo}`, not = (r: Answer) => ({ unknown: `the hosted checks of ${name} are not known: ${r.ok ? `GitHub answered ${r.status}` : r.why}` });
+  const r = await api("GET", repo, au); if (!r.ok || r.status !== 200 || typeof r.json?.default_branch !== "string") return not(r); const branch = r.json.default_branch as string;
+  const l = await api("GET", `${repo}/actions/runs?branch=${encodeURIComponent(branch)}&head_sha=${commit}&per_page=100`, au); if (!l.ok || l.status !== 200 || !Array.isArray(l.json?.workflow_runs)) return not(l);
+  const latest = new Map<unknown, any>(); for (const x of l.json.workflow_runs) if (x?.head_sha === commit && x.event !== "pull_request" && !latest.has(x.workflow_id)) latest.set(x.workflow_id, x); // newest first
+  if (!latest.size) return { bad: `${name} has no hosted check on ${branch}: push it there, or take a version that was checked` };
+  const off = [...latest.values()].find((x) => x.status !== "completed" || x.conclusion !== "success"); if (!off) return null;
+  return { bad: off.status !== "completed" ? `the hosted check of ${name} on ${branch} has not ended yet (${off.html_url})` : `the latest hosted check of ${name} on ${branch} is not green (${off.conclusion}, ${off.html_url})` };
+}
+
+/** Does what the developer wrote name this commit: its whole id, or its first 7 digits or more? */
+export const namesCommit = (said: string, commit: string) => /^[0-9a-f]{7,64}$/.test(said) && commit.startsWith(said);
+
 /** `apad playbook bump`: record the playbook submodule's current commit in the superproject with a
  *  path-limited commit (`.gitmodules ignore = all` makes plain `git add` a no-op → `add -f`). APAD's own checkout
  *  also takes the playbook's files into its test fixture; that is code, so the commit gate wants a selftest first:
- *  everything then stays staged, and the next bump commits it. */
-export async function bump(pb = playbookDir()) {
+ *  everything then stays staged, and the next bump commits it. A version whose hosted checks are not green is not taken;
+ *  where GitHub gives no answer that is said, and it is. `unchecked`: the developer's own word for this one commit. */
+export async function bump(pb = playbookDir(), unchecked = "") {
   const sup = dirname(pb), sub = pb.slice(sup.length + 1);
   const head = (await git(pb, "rev-parse", "HEAD")).out.trim();
   if (!head) return { ok: false, msg: `${pb} is not a git checkout` };
+  if (unchecked && !namesCommit(unchecked, head)) return { ok: false, msg: `--unchecked names ${JSON.stringify(unchecked)}, but the playbook is at ${head}. Nothing was changed` };
   const rec = (await git(sup, "ls-tree", "HEAD", sub)).out.trim().split(/\s+/)[2] ?? "";
   if (!rec) return { ok: false, msg: `${sub} is not a submodule recorded in ${sup}` };
   // what is copied is the commit the pointer will name, never files somebody is still changing there
@@ -647,6 +667,9 @@ export async function bump(pb = playbookDir()) {
     const fixtureStale = existsSync(fixture) && (fixtureDiff(files, fixture).length > 0 || !!(await git(sup, "status", "--porcelain", "--untracked-files=all", "--", FIXTURE)).out.trim());
     if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
     if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Check APAD, then try again (nothing was staged)` }; // QC-16
+    const checks = (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
+    if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same, give bump the option --unchecked ${head}${leftOut}` };
+    const warn = !checks ? "" : "bad" in checks ? `; WARNING: taken without green checks, as you said: ${checks.bad}` : `; WARNING: ${checks.unknown}`;
     const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
     const a = await git(sup, "add", "-f", "--", sub);
     if (a.code !== 0) return { ok: false, msg: a.err.trim() };
@@ -657,9 +680,9 @@ export async function bump(pb = playbookDir()) {
     if (roles) for (const l of ag.writeAgents(sup, pb, false, files).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
     const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
     const why = c.err.split("\n").find((l) => /Refused/.test(l))?.trim() || c.err.trim().split("\n")[0] || c.out.trim();
-    if (c.code !== 0 && fixtureStale) return { ok: false, msg: `the pointer and the test fixture (${copied.length} files copied now) are staged, not committed yet: ${why}. Then bump again${leftOut}` };
+    if (c.code !== 0 && fixtureStale) return { ok: false, msg: `the pointer and the test fixture (${copied.length} files copied now) are staged, not committed yet: ${why}. Then bump again${leftOut}${warn}` };
     if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${why}` }; }
-    return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready${leftOut}` };
+    return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready${leftOut}${warn}` };
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

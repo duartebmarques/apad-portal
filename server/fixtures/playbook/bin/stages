@@ -6,7 +6,7 @@ usage: python3 bin/stages <base>..<head> [--project DIR] [--task NAME]
                 are matched against the stage map.
 --project DIR   the project folder (default: the current folder). Its stage map is agent/PIPELINE.md; without
                 one the playbook's templates/project/agent/PIPELINE.md is used and the verdict says so.
---task NAME     the task the change belongs to (its file in agent/tasks/); an unknown one is an error. Default: the task
+--task NAME     the task the change belongs to (its file in tasks/, where bin/state-folder says); an unknown one is an error. Default: the task
                 its branch belongs to, as bin/record tells it.
 Stage map lines: `<path pattern> -> <stage>[, <stage>]`, optionally as a list item (`- `) and with the pattern in
 backticks; `#` lines, blank lines and other prose are ignored. A pattern without `/` matches a file name in any
@@ -27,6 +27,8 @@ when a role disagreed (a line `Disagree: <what> — better: <way>` in its hand-b
 task file) more often than the task file answers (`Answer: changed, …` or `Answer: kept, because …`).
   stages: WARN — no task known, disagreements not checked ...
 when the project has task files, no --task was given and the range does not tell which task it belongs to.
+  stages: WARN — disagreements not checked: the state of this project ...
+when its task files lie in private notes that are not on this computer (bin/state-folder).
 The due stages also go into the record of stages (bin/record) under that task; a record that cannot
 be written changes nothing here.
 Standard library only; Linux and Windows.
@@ -162,9 +164,13 @@ def warn_unanswered(project, rng, task):
     """Say when a role's `Disagree:` has no answer; a fault of the record is no fault of the answer."""
     try:
         tool = record()
+        lies, at = tool.state_at(str(project))
+        if lies == "absent":
+            warn("disagreements not checked: " + tool.load("state-folder").NOT_HERE)
+            return
         task = task or tool.tied(tool.folder(str(project)), str(project), end_of(rng))
         if not task:
-            if any((Path(project) / "agent" / "tasks").glob("*.md")):
+            if any(((Path(at) if lies == "private" else Path(project) / "agent") / "tasks").glob("*.md")):
                 warn("no task known, disagreements not checked; name the task with --task <name>")
             return
         said, answered = tool.exchange(str(project), task)
@@ -210,7 +216,7 @@ def main(argv):
         raise Error(f"--project is not a folder: {project}")
     task = "" if name is None else record().named(str(project), name)
     if name is not None and not task:
-        raise Error(f"--task {name}: no such file in agent/tasks/ and no record of it")
+        raise Error(f"--task {name}: {record().unknown(str(project))}")
     own = project / "agent" / "PIPELINE.md"
     path = own if own.is_file() else DEFAULT_MAP
     if not path.is_file():

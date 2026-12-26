@@ -336,7 +336,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   stop | status                                  stop the portal (sessions become resumable) / show whether it runs
   doctor | check-config                          check dependencies / validate the settings (PERSONAL/APAD.config.md)
   config show | set <key> <value…>               redacted view / set one non-secret key (the Settings helper uses these)
-  playbook status | repoint [--dry-run] | mark <run> | bump | fetch
+  playbook status | repoint [--dry-run] | mark <run> | bump [--unchecked <commit>] | fetch
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
   reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha>   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)

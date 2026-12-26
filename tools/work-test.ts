@@ -9,11 +9,12 @@ import { dirname, join } from "node:path";
 import { bornMark, pidSpace, quietNetSelf, WIN } from "../server/os";
 import { living, sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
-import { headOf, parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
+import { headOf, NOT_HERE, parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
 import { RECORD_KEY } from "../server/hide";
 import { deviceId } from "../server/notes-devices";
-import { COPY, layRecord } from "../server/place";
+import { copiesOf, COPY, layRecord, lookUp, mainOf, noteHomes, STATE_AWAY, STATE_MARK } from "../server/place";
 import { joinRecords, look, parseRecord } from "../server/workrecord";
+import { makeSample, STATE } from "./state-samples";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
@@ -444,6 +445,58 @@ try {
     const l = join(base, "login"); mkdirSync(join(l, "sessions"), { recursive: true }); const f = (pid: number, j: unknown) => writeFileSync(join(l, "sessions", `${pid}.json`), typeof j === "string" ? j : J(j)); f(1, { pid: process.pid, sessionId: "a", startedAt: 5, kind: "bg" }); f(2, { pid: 2 ** 30, sessionId: "dead", startedAt: 5 }); f(3, "{"); f(4, { pid: "x", sessionId: "b" });
     check("the sessions that live, of any kind; no list there: not known", J(sessionsAlive(l)) === J([{ sid: "a", startedAt: 5 }]) && sessionsAlive(join(base, "none such")) === null, sessionsAlive(l));
   });
+  await part("where the state lies", async () => {
+    const wrong: unknown[] = [], pages: unknown[] = [], not: string[] = []; let asked = 0; const titles = (b: Board) => cards(b).filter((c) => c.kind === "task").map((c) => c.title).join();
+    for (const s of STATE.samples) {
+      const at = makeSample(base, s); if (!at) { not.push(s.name); continue; }
+      for (const a of s.answers) {
+        asked++; const dir = join(at, ...a.from.split("/")), g = lookUp(dir), want = a.folder ? join(at, ...a.folder.split("/")) : ""; if ((g?.kind ?? "error") !== a.state || (g?.at ?? "") !== want) wrong.push([s.name, a, g]);
+        if (!g) continue; const b = await engine().board(dir), t = titles(b), own = g.kind === "private" && existsSync(join(want, "tasks")) ? "In the notes" : g.kind === "project" && existsSync(join(dir, "agent", "tasks", "demo.md")) ? "In the project" : "";
+        if (t !== own || (g.kind === "absent") !== (b.line === NOT_HERE) || (g.kind === "absent" && (b.empty || !b.noted)) || b.notes.some((n) => !/^The saved changes/.test(n.text))) pages.push([s.name, a.from, own, b]);
+      }
+    }
+    check(`the playbook's samples of where the state lies: the same folder or answer for each${not.length ? ` (not possible on this system: ${not.join(", ")})` : ""}`, asked > 40 && !wrong.length && STATE.marker === STATE_MARK && STATE.pointer === STATE_AWAY && not.length <= (WIN ? 1 : 0), [asked, wrong]);
+    check("the Work page of each shows the tasks that lie there, and says where they are not on this computer: never an empty plan, never a task as taken off the list", !pages.length, pages);
+
+    const sample = (name: string) => STATE.samples.find((s) => s.name.startsWith(name))!, one = makeSample(base, sample("private notes: one place"))!, proj = join(one, "proj"), tree = join(one, "tree"), notes = "agent/private/work";
+    put(proj, `${notes}/ideas/BACKLOG.md`, "- [todo] a plan in the notes\n"); put(proj, `${notes}/tasks/other.md`, task("the other one")); put(proj, `${notes}/tasks/demo (from Cellar).md`, task("in the notes", "done")); put(proj, `${notes}/tasks/demo (from Cellar) 2.md`, task("in the notes", "open")); put(proj, `${notes}/tasks/lone (from Attic).md`, task("a name of its own"));
+    record(proj, "demo", run(1, "backend", "08:00:00", "08:10:00", "pass")); let all: Board[] = []; await then("09:00:00", async () => { for (const d of [proj, tree, join(proj, "src")]) all.push(await engine().board(d)); }); const [m, w, u] = all;
+    check("main checkout, worktree and subfolder show one board: tasks, plans and steps from the notes", J(m) === J(w) && J(m) === J(u) && card(m, "demo")?.steps === 1 && m.planned.some((c) => c.kind === "idea" && c.title === "A plan in the notes"), [m, w, u]);
+    const pairs = m.notes.filter((n) => /^Changed on two devices\./.test(n.text)); check("a task changed on two devices is one card, and said once; a name that only looks so stands", new Set(cards(m).filter((c) => c.kind === "task").map((c) => c.id)).size === 3 && !cards(m).some((c) => /Cellar/.test(c.id ?? "")) && pairs.length === 1 && m.notes.length === 1 && pairs[0].title === "In the notes" && pairs[0].left === true, m);
+    const plain = project("not folded"); put(plain, "agent/tasks/a.md", task("a")); put(plain, "agent/tasks/a (from Cellar).md", task("b")); const pb = await engine().board(plain); check("in a project without private notes such a file stays a task", cards(pb).length === 2 && !pb.notes.length, pb);
+    { // a task that two devices changed: what either version says is on its one card, whichever of the two got the name and whichever is newer
+      const two = join(makeSample(base, sample("private notes: one place"))!, "proj"), at = `${notes}/tasks`, w = engine(), ASK = "Needs you: say which colour\n", asks = task("paint", "open", ASK + "## Step 1: walls\n"), plain = task("paint", "in the works", LOG + "## Step 2: doors\n"), out: unknown[] = [], bad: unknown[] = [];
+      record(two, "paint", run(1, "backend", "08:00:00", "08:10:00", "pass")); const own = readFileSync(pipe(two, "t-paint.jsonl"), "utf8"); writeFileSync(pipe(two, "t-paint (from Cellar).jsonl"), own.replaceAll("000000000001", "000000000002").replaceAll('"task":"paint"', '"task":"paint (from Cellar)"').replace("08:00:00", "08:20:00").replace("08:10:00", "08:30:00"));
+      for (const second of [true, false]) for (const newer of [true, false]) {
+        put(two, `${at}/paint.md`, second ? plain : asks); put(two, `${at}/paint (from Cellar).md`, second ? asks : plain); const f = join(two, ...at.split("/"), newer ? "paint (from Cellar).md" : "paint.md"); utimesSync(f, 1_760_009_000, 1_760_009_000);
+        await then("09:00:00", async () => {
+          const b = await w.board(two), all = b.waiting.filter((c) => c.kind === "task"), c = all[0], p = await w.path(two, "paint"), v = [{ id: "paint (from Cellar)", device: "Cellar", state: second ? "waiting" : "progress", needs: second ? "Say which colour" : null, differs: second ? { here: "progress", there: "waiting" } : { here: "waiting", there: "progress" } }], line = `Changed on two devices. The version from Cellar ${second ? "waits for you, the other one is in progress" : "is in progress, the other one waits for you"}. Both versions are kept: ask Claude in a session of this project to join them into one.`;
+          out.push([b, p]); if (!(all.length === 1 && c.id === "paint" && c.state === "waiting" && c.text === "Say which colour" && c.steps === 2 && J(c.versions) === J(v) && cards(b).filter((x) => /paint/i.test(x.id ?? "")).length === 1 && b.notes.some((n) => n.title === "Paint" && n.text === line && n.left)
+            && p?.state === "waiting" && p.text === "Say which colour" && p.now?.state === "waiting" && p.visits.length === 2 && J(p.parts.map((x) => x.title)) === J(["Walls", "Doors"]) && J(p.versions) === J(v) && p.notes.some((n) => n.text === line))) bad.push([second, newer, b, p]);
+        });
+      }
+      check("a task changed on two devices waits for you with the question of either version, whichever has the name or is newer; its steps are those of both; the card, its page and a line say so", out.length === 4 && !bad.length, bad);
+      const see = async (first: string, second: string) => { put(two, `${at}/paint.md`, first); put(two, `${at}/paint (from Cellar).md`, second); const b = await engine().board(two); return { b, c: card(b, "paint")!, n: b.notes.filter((x) => /two devices|One version/.test(x.text)).map((x) => x.text).join(" ") }; };
+      const both = await see(asks, task("paint", "open", "Needs you: say how much\n")), over = await see(task("paint", "done"), task("paint", "in the works")), quiet = await see(asks, asks + "\n"), dead = await see("a\0b", asks), blind = await see(asks, "a\0b"), left = readdirSync(join(two, ...at.split("/")));
+      check("two questions show both; one version done and the other not is said; the same state in both differs in nothing", both.c.text === "Say which colour The version from Cellar asks: say how much" && both.c.versions?.[0].differs === null && over.c.state === "done" && J(over.c.versions![0].differs) === J({ here: "done", there: "progress" }) && /The version from Cellar is in progress, the other one is done\./.test(over.n) && quiet.c.versions?.[0].differs === null && quiet.c.text === "Say which colour" && /^Changed on two devices\. Both versions/.test(quiet.n), [both, over, quiet]);
+      check("one version that cannot be read is said, and the other still asks its question; no file goes", dead.c?.text === "Say which colour" && dead.c.state === "waiting" && /One version of this task could not be read/.test(dead.n) && blind.c.text === "Say which colour" && blind.c.versions?.[0].state === null && /The version from Cellar could not be read/.test(blind.n) && left.includes("paint.md") && left.includes("paint (from Cellar).md"), [dead, blind, left]);
+      put(two, `${notes}/ideas/BACKLOG.md`, "- [todo] here\n- [todo] in both\n"); put(two, `${notes}/ideas/BACKLOG (from Cellar).md`, "- [todo] in both\n- [todo] there\n"); const lb = await engine().board(two), ln = lb.notes.filter((n) => n.title === "The list of plans");
+      check("a list of plans changed on two devices is said, with how many plans only the second one has", ln.length === 1 && /^Changed on two devices\. 1 plan is only in the version from Cellar and not shown here\. Both versions are kept/.test(ln[0].text) && lb.planned.filter((c) => c.kind === "idea").length === 2, lb);
+    }
+    layRecord(proj, () => false, Date.now()); const rec = join(proj, ...notes.split("/"), "record"), said = readdirSync(rec).flatMap((d) => readFileSync(join(rec, d, "t-demo.jsonl"), "utf8").trim().split("\n")); check("the copy of the record ends with the title of the task in the notes", JSON.parse(said.at(-1)!).title === "in the notes", said);
+
+    const far = makeSample(base, sample("the pointer line without the notes"))!, gone = join(far, "proj"); record(gone, "demo", run(1, "backend", "08:00:00", "08:10:00", "pass")); const open: Who = { open: [{ id: "s1", title: "x", startedAt: 1, turn: null }], alive: [], sure: true };
+    await then("09:00:00", async () => { const a = await engine().board(gone), b = await engine().board(gone, open), p = await engine().path(gone, "demo"); check("not on this computer: steps recorded here still show; with something at work that comes first and the sentence below", a.line === "1 in progress." && a.notes.some((n) => n.text === NOT_HERE && n.left) && b.notes.some((n) => n.text === NOT_HERE) && p?.visits.length === 1 && !cards(a).some((c) => c.state === "off"), [a, b, p]); });
+
+    // a folder that names another project's repository gets none of what lies in that one's notes
+    const evil = makeSample(base, sample("a .git file with a folder of its own"))!, strange = join(evil, "strange"); mkdirSync(join(evil, "proj", ...notes.split("/"), "record", "0123456789ab"), { recursive: true }); writeFileSync(join(evil, "proj", ...notes.split("/"), "record", "0123456789ab", "t-secret.jsonl"), "{}\n");
+    const lie = makeSample(base, sample("a .git file that names a worktree"))!; mkdirSync(join(lie, "proj", ...notes.split("/"), "record", "0123456789ab"), { recursive: true }); const at = [strange, join(lie, "strange")];
+    check("a folder whose .git names another project: none of that one's notes, records' copies or sync", at.every((d) => mainOf(d) === null && !copiesOf(d).length && J(noteHomes([{ path: d, name: "s" }])) === J([{ path: d, name: "s" }])) && copiesOf(join(lie, "tree")).length === 1, at.map((d) => [mainOf(d), copiesOf(d)]));
+
+    const L = (path: string) => ({ path, name: path.split(/[\\/]/).at(-1)! }), homes = (...l: string[]) => noteHomes(l.map(L)).map((x) => x.path).join("|"), old = makeSample(base, sample("a project without private notes"))!;
+    const got = [homes(tree), homes(tree, proj), homes(proj, tree), homes(join(old, "tree")), homes(join(old, "tree"), join(old, "proj"))]; mkdirSync(join(tree, "agent", "private"), { recursive: true }); const both = homes(tree);
+    check("the notes of a listed worktree are its main checkout's, listed or not, once; as before without a state in the notes; a notes folder in the worktree itself still counts too", J(got) === J([proj, proj, proj, join(old, "tree"), `${join(old, "tree")}|${join(old, "proj")}`]) && both === `${tree}|${proj}`, [got, both]);
+  });
   await part("server", async () => {
     const d = project("served", true), cfg = join(base, "c.md"), state = join(base, "state"), prog = join(base, "prog.ts"); commit(d, "feat: begun"); put(d, "agent/tasks/a.md", task("a", "open", "Needs you: say which\n" + LOG));
     writeFileSync(prog, `${NO_AGENTS}setInterval(() => {}, 1000);\n`); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${prog}"\n- config_dir: ${join(base, "home")}\n`);
@@ -464,6 +517,7 @@ try {
     // one path, and the push: a new line of the record reaches a page that is open
     const T = (ago = 0) => `${new Date(Date.now() - ago).toISOString().slice(0, 19)}Z`, sid = (await api("/api/sessions")).j.sessions.find((x: any) => x.id === id).claudeSessionId, line = (e: string, run: number, role: string, more: object = {}) => J({ v: 1, t: T(), e, run: String(run).padStart(12, "0"), task: "a", stage: role, role, sid, ...more }) + "\n", rec = pipe(d, "t-a.jsonl"), one = async (q = "a") => api(`${url}&task=${encodeURIComponent(q)}`);
     const none = [await one("none such"), await one("../a"), await one(""), await one("x".repeat(500))]; check("no such task: said in words", J(none.map((r) => r.status)) === "[404,404,400,400]" && /not in the project/.test(none[0].j.error), none);
+    const afar = project("state elsewhere"); put(afar, "agent/STATUS.md", `${STATE_AWAY}\n`); const q0 = `/api/work?path=${encodeURIComponent(afar)}`, ans = [await api(q0), await api(`${q0}&task=a`)]; check("a project whose state is not on this computer: the page and a task's page say so", ans[0].j.work?.line === NOT_HERE && !ans[0].j.work.empty && ans[1].status === 404 && ans[1].j.error === NOT_HERE, ans);
     const told: any[] = [], ws = new WebSocket(`${srv.base.replace("http", "ws")}/ws/events?token=${srv.token}`); ws.onmessage = (m) => { const x = JSON.parse(String(m.data)); if (x.type === "work") told.push(x); }; await new Promise((go) => { ws.onopen = go; });
     try {
       mkdirSync(pipe(d, "live"), { recursive: true }); await one(); writeFileSync(pipe(d, "live", "000000000001"), J({ run: "000000000001", agent: "x" })); writeFileSync(rec, line("start", 1, "reviewer")); const came = await until(() => told.length > 0), p = (await one()).j.task as Path;
