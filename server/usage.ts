@@ -2,6 +2,7 @@
 // injected with `claude --settings`. The wrapper saves Claude Code's status JSON to
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
+import { startFile } from "./notes-start";
 import { closeTurn, closeTurns, readTurn, turnFile, type Turn } from "./turnmark";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -88,6 +89,13 @@ export function cutoffHookCommand(usageFile: string, event: "PostToolUse" | "Use
 export const TURN_HOOK = join(APAD_DIR, "server", "turnhook.ts");
 export function turnHookCommand(usageFile: string, event: string): string | null {
   return bunCommand(TURN_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
+}
+
+/** D101 (k): the hook that lets the first prompt wait for the project's private notes → server/notesstarthook.ts reads
+ *  <usage dir>/<id>.notes.json, which the server writes. */
+export const NOTES_START_HOOK = join(APAD_DIR, "server", "notesstarthook.ts");
+export function notesStartCommand(usageFile: string): string | null {
+  return bunCommand(NOTES_START_HOOK, [basename(usageFile).replace(/\.json$/, "")]);
 }
 
 /** `--settings` JSON that wraps the original status line (keeps its padding/refresh options). */
@@ -227,6 +235,7 @@ export class UsageStore {
   forget(id: string) {
     this.sessions.delete(id); this.mtimes.delete(id); this.doneSeen.delete(id);
     rmSync(this.file(id), { force: true }); rmSync(this.doneFile(id), { force: true }); rmSync(turnFile(this.dir, id), { force: true });
+    rmSync(startFile(this.dir, id), { force: true }); // D101 (k)
     rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
     rmSync(join(this.dir, `${id}.cutoff`), { recursive: true, force: true }); // D121: the cutoff notes given
     rmSync(join(this.dir, `${id}.faults`), { recursive: true, force: true }); // D123 S8: the session's fault folder

@@ -2,7 +2,7 @@
 
 This session runs under APAD, the program that started it, and the user has private notes turned on there. Keep this project's working notes in its folder `agent/private/`: what a later session needs to go on and the project itself should not show, such as what is in progress, what was decided and why, and the next steps.
 
-- At the start, read the notes in `agent/private/` if there are any and the task builds on earlier work.
+- At the start, read the notes in `agent/private/` if there are any and the task builds on earlier work. If you are told the folder by its full path at the start, use that one: in a git worktree the notes lie in the main checkout.
 - Write a note when there is something a later session needs, not for every answer. Short Markdown files with plain names; change the note that is there instead of adding another one. In `log.md`, add lines only at its end.
 - The notes must never get into the project's own git. Before you write the first one, make the file `agent/private/.gitignore` with the single line `*`, if there is no such file. Never add, commit or push anything from that folder, and never run git inside it.
 - Two files like `plan.md` and `plan (from Desk).md` are one note that was changed on two devices: read both, put everything that still holds into `plan.md`, then delete the other file.

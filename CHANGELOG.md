@@ -8,6 +8,7 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
 - **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, one notice says so and what is old turns grey.
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
+- **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
 
 ### Fixed
 - **The start page can be used with the keyboard alone.** Tab no longer disappears into a terminal that is not shown while no session is open.

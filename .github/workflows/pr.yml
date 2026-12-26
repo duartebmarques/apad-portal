@@ -139,7 +139,7 @@ jobs:
         shell: bash
         env:
           APAD_BROWSER: google-chrome --no-sandbox
-        run: bun tools/ui-check.ts --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
+        run: bun tools/ui-check.ts -v --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
       - name: its log and shots (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7

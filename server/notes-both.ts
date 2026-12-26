@@ -8,6 +8,7 @@ import { lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runGit, type GitCtx } from "./notegit";
 import { deviceOf, type Device } from "./notes-devices";
+import { SECOND } from "./notes-start";
 import { plainText } from "./paths";
 import { testSwitch } from "./testswitch";
 
@@ -42,7 +43,6 @@ function free(M: string, files: Map<string, string>, path: string, id: string): 
   const low = path.toLowerCase(); for (const f of files.keys()) { const l = f.toLowerCase(); if (l === low || l.startsWith(`${low}/`)) return false; }
   return !there(at(M, path)) || idOf(M, path, id.length) === id;
 }
-const SECOND = / \(from (?:[^()]|\([^()]*\))+\)(?: \d+)?$/; // an earlier version left ( and ) in a device's name
 /** The name of the second note: "next-steps (from Pocket).md", with a number if that is taken by another text. A clash on
  *  a second note is named after the first one, never "… (from Desk) (from Pocket)". */
 export function secondName(M: string, files: Map<string, string>, note: string, device: string, id: string): string {

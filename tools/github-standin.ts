@@ -28,6 +28,7 @@ export function githubStandIn() {
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const tokens = new Map<string, string | null>(); let making: Promise<unknown> | null = null; // a new repository's answer waits for this
+  let still: Promise<unknown> | null = null; // GitHub itself is silent: its answers wait for this
   let gate: Promise<unknown> | null = null; // a slow storage host: its answers wait for this
   const objects = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const u = new URL(req.url); seen.push({ host: "objects", path: u.pathname, auth: req.headers.get("authorization") });
@@ -87,7 +88,7 @@ export function githubStandIn() {
       const id = `GHSA-test-${advisories.length + 1}`, a = { repo: `${ri[1]}/${ri[2]}`, ghsa_id: id, summary: String(b.summary ?? ""), description: String(b.description ?? ""), html_url: `https://github.com/${ri[1]}/${ri[2]}/security/advisories/${id}` };
       advisories.push(a); return j({ ghsa_id: id, html_url: a.html_url, state: "triage" }, 201);
     }
-    const who = tokens.get((req.headers.get("authorization") ?? "").replace("Bearer ", ""));
+    await still; const who = tokens.get((req.headers.get("authorization") ?? "").replace("Bearer ", ""));
     if (mode === "401" || who === null) return j({ message: "Bad credentials" }, 401);
     if (mode === "403") return j({ message: "Resource not accessible" }, 403, { "x-ratelimit-remaining": "4999" });
     if (mode === "rate") return j({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1800) });
@@ -154,6 +155,8 @@ export function githubStandIn() {
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
+    /** GitHub answers only once `p` is done */
+    silent(p: Promise<unknown> | null) { still = p; },
     /** the storage host answers only once `p` is done */
     hold(p: Promise<unknown> | null) { gate = p; },
     /** D123 g: the account (and its association with the repository) the next comments are made as */

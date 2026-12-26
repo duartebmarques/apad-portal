@@ -87,7 +87,8 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
 }
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { titleIn, TITLE_TAIL, transcriptPath } from "./projects";
-import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, type UsageStore } from "./usage";
+import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
+import { HOOK_S, START_EVENTS } from "./notes-start";
 import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 import { cut as shorten } from "./workrecord";
 
@@ -603,6 +604,10 @@ export class Session {
 
 export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; workTask?: string; leftOut?: string[] }
 
+/** D101 (i, k): `told` = the session is told to keep notes; `home` = and they sync, so its start waits for them; `aside` = the
+ *  notes folder to open to it, where that lies outside its own folder. */
+export interface NotesAt { told: boolean; home?: boolean; aside?: string }
+const NO_NOTES: NotesAt = { told: false };
 export class SessionManager {
   readonly sessions = new Map<string, Session>();
   stopping = false;
@@ -706,6 +711,8 @@ export class SessionManager {
 
   /** D131: the installed Claude Code knows every hook event the state needs (set from the probe). */
   turnsKnown = false;
+  /** D101 (k): its terminal does not wait for a hook at a session's start (set from the probe). */
+  startKnown = false;
   /** R12: what the installed Claude Code supports (set from the probe); all true until known. */
   caps: Record<string, boolean> = {};
   rejectsFlags = false;
@@ -753,7 +760,13 @@ export class SessionManager {
   /** D101 (i): where to keep working notes. Told only to a session the user starts in a project, only while private notes
    *  are on (`notesTold`: asked at each start), never to a helper, the playbook's or the APAD folder's session or a task. */
   notesPrompt = join(APAD_DIR, "prompts", "private-notes.md");
-  notesTold: (path: string) => boolean = () => false;
+  notesTold: (path: string) => NotesAt = () => NO_NOTES;
+  private notesOf = new WeakMap<Meta, NotesAt>();
+  /** Asked once for each start: it reads the folder. */
+  private notesAt(meta: Meta): NotesAt {
+    const was = this.notesOf.get(meta); if (was) return was;
+    const mine = !meta.integrate && !meta.argvOverride && ["new", "continue", "resume", "pick"].includes(meta.mode), at = mine ? this.notesTold(meta.path) : NO_NOTES; this.notesOf.set(meta, at); return at;
+  }
   /** The merged instructions of each session (`<state>/prompts/<id>.md`), removed when the session is dismissed. */
   promptFile(id: string) { return join(this.state, "prompts", `${id}.md`); }
   /** The settings a session got as a file (Windows, a script as the Claude command), removed with it. */
@@ -767,7 +780,7 @@ export class SessionManager {
    *  their options as given, the rest left out (named in `dropped`). Without the file option → the text option; reduced
    *  mode → only the user's own. `write` false (the launch preview) names the file without writing it. */
   private appendArg(meta: Meta, helper: string | null, own: OwnAppend[], write = true): string[] {
-    const told = !helper && !meta.integrate && !meta.argvOverride && ["new", "continue", "resume", "pick"].includes(meta.mode) && this.notesTold(meta.path);
+    const told = !helper && this.notesAt(meta).told;
     const apad = [{ file: this.apadPrompt, label: "artifact copy instructions" }, ...(told ? [{ file: this.notesPrompt, label: "private notes instructions" }] : [])].filter((x) => existsSync(x.file)), asGiven = own.flatMap((o) => o.args);
     const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...apad.map((x) => x.label)]); return asGiven; };
     this.appendDrops.delete(meta);
@@ -813,8 +826,11 @@ export class SessionManager {
       ...(post.length ? { PostToolUse: post } : {}), ...(cutPrompt ? { UserPromptSubmit: [{ hooks: [{ type: "command", command: cutPrompt, timeout: 10 }] }] } : {}) };
     // D131: waiting for an answer, stopped by the user or by an error (events an older Claude Code would warn about are left out)
     if (this.turnsKnown) for (const [ev, matcher] of TURN_EVENTS) { const c = turnHookCommand(this.usage.file(meta.id), ev); if (c) h[ev] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: c, timeout: 10 }] }]; }
+    // D101 (k): the first prompt waits for the project's private notes, for a few seconds at most; in a worktree they lie in the main checkout, which Claude Code would ask about
+    const notes = this.notesAt(meta), wait = notes.home && this.startKnown ? notesStartCommand(this.usage.file(meta.id)) : null;
+    if (wait) h.SessionStart = [{ matcher: START_EVENTS, hooks: [{ type: "command", command: wait, timeout: HOOK_S }] }];
     const hooks = Object.keys(h).length ? { hooks: h } : {};
-    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny } }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(notes.aside ? { additionalDirectories: [notes.aside] } : {}) } }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
   }
 
   /** R12: the probe's sign-in answer (set with caps). */
