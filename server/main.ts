@@ -986,7 +986,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
       mine = proj.path; adding.add(mine);
       const was = await pu.setUp(proj.path);
       if (was.why) return json({ error: was.why }, 409);
-      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
+      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice stands in APAD menu → Rules for Claude.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);

@@ -548,7 +548,7 @@
   }
 
   const sessionTitle = (s) => s.label || s.name;
-  /** the project, then the session's own name when it has one: the same order in the sidebar and in the bar */
+  /** the project, then the session's own name when it has one: the order of the bar */
   const fullTitle = (s, sep = " — ") => [s.name, s.label !== s.name && s.label].filter(Boolean).join(sep);
   // ---- D95-D97: the session's chips (Remote Control, git, other sessions); a tap says more, with what can be done ----
   function chip(id, show, text, cls, title, run, sign) {
