@@ -1126,7 +1126,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 .work-in { border-radius: inherit; padding: 12px var(--out); } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
 :is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
-.work-map { background: none; border-radius: 0; } @media (max-width: 720px) { .work-map { margin-inline: -8px; } }
+.work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0 0 8px; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
 .work-say.chosen { bottom: 8px; background: var(--raised); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
 #work :is(.work-where, .work-small) { font-size: 14px; } #work .work-key { font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
 #work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } @media (max-width: 720px), (pointer: coarse) { .work-plan { margin-block: -12px; } } /* its height is for the finger, not for the list */
@@ -1143,7 +1143,7 @@ body.offline #work .work-open { background: var(--off); color: var(--rest, var(-
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }
 #work-orbit :is(.next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 2; }
 #work-orbit :is(.ring, .gap) { display: none; fill: none; stroke: var(--fg); stroke-width: 10; pointer-events: none; } #work-orbit .gap { stroke: var(--page); stroke-width: 6; }
-#work-orbit :is(.pick, .node:focus-visible) :is(.ring, .gap) { display: inline; } #work-orbit .node:focus-visible .ring { stroke: var(--accent); }
+#work-orbit :is(.pick, .node:focus-visible) :is(.ring, .gap) { display: inline; } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
 @media (hover: hover) { #work-orbit .node:hover:not(.cur, .need, .halt, .mute, .next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 1.5; } }
 #work-orbit .wire { stroke: var(--way); } #work-orbit .wire.bad { stroke: var(--way-back); } #work-orbit .tip { fill: var(--field); } #work-orbit .belt { stroke: var(--field); } #work-orbit .dusk { stroke: var(--bg); }
 #work-orbit .unknown { stroke: var(--dim); stroke-width: 2; } #work-orbit .unknown.bad { stroke: var(--bad); } #work-orbit .fin { fill: var(--bad); } #work-orbit .flame { fill: var(--warn); } #work-orbit .pulse { fill: var(--fg); }
