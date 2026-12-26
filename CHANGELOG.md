@@ -1,11 +1,17 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD 1.4.1 (2026-12-26)
-The side panel shows what is open first, then all your projects, then past sessions.
+## APAD next
+A private note that cannot be sent no longer leaves you stuck.
 
 ### Added
 - **Fix it:** when a private note cannot be sent, for example because it is too large, press *Fix it* under *Private notes*. A new session in that project solves it and asks you before anything could be lost.
+
+### After updating
+Nothing to do.
+
+## APAD 1.4.1 (2026-12-26)
+The side panel shows what is open first, then all your projects, then past sessions.
 
 ### Changed
 - **Past sessions moved:** sessions that ended are now under *History*, below your projects. Press it when you need one again.
