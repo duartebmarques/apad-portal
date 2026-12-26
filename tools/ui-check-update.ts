@@ -59,7 +59,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
       const r=n.getBoundingClientRect(),under=['topnote','getstarted'].filter((i)=>vis(g(i)));return {text:n.querySelector('span').textContent,buttons:[...n.querySelectorAll('button')].map((x)=>x.textContent),
       free:[...n.querySelectorAll('button')].every((x)=>{const q=x.getBoundingClientRect();return n.contains(document.elementFromPoint(q.x+q.width/2,q.y+q.height/2))}),under,below:under.every((i)=>g(i).getBoundingClientRect().top>=r.bottom)}})())`))) as { text: string; buttons?: string[]; free?: boolean; under?: string[]; below?: boolean };
     const noteIs = (re: string) => `document.getElementById('updnote').getClientRects().length && ${re}.test(document.getElementById('updnote').textContent)`;
-    const askIs = (re: string) => `document.getElementById('ask').open && ${re}.test(document.getElementById('ask-text').textContent)`;
+    const askIs = (re: string) => `document.getElementById('ask').open && ${re}.test((document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent))`;
     const form = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)${openMenu};${openMenuPage("update")};document.getElementById('upd-adv').open=true;document.getElementById('upd-folder').click();return 1})()`);
     const ready = async (p: Page, re: string) => { await form(p); await p.waitFor(`!document.getElementById('updf-ready').hidden && ${re}.test(document.getElementById('updf-ready-text').textContent)`, 8000); return text(p, "updf-ready-text"); };
     const looked = async () => { for (let i = 0; i < 100; i++) { const c = await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json().catch(() => ({})) as any; if (c.version) break; await Bun.sleep(200); } }; // the server's look at Claude Code has ended
@@ -77,7 +77,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const says: Record<string, string[]> = {};
     for (const [k, v] of [["older", "2026-01-09 bbbbbbb"], ["same", "2026-01-10 aaaaaaa"], ["newer", "2026-01-11 ccccccc"]]) {
       await stage(v); const line = await ready(p, `/^Version ${v}/`), go = [await text(p, "updf-go"), await text(p, "upd-lead")].join("|"); await shot(p, `update-form-${k}`);
-      await p.click("#updf-go"); await p.waitFor(askIs(`/${v}/`), 8000); const q = await text(p, "ask-text"); await p.click("#ask-no"); says[k] = [line, q, go];
+      await p.click("#updf-go"); await p.waitFor(askIs(`/${v}/`), 8000); const q = `${await text(p, "ask-title")} ${await text(p, "ask-text")}`; await p.click("#ask-no"); says[k] = [line, q, go];
     }
     pageIs(oldPage); await stage("2026-01-10 aaaaaaa"); const nothing = await ready(p, "/nothing to update/"), noGo = [await text(p, "updf-go"), await text(p, "upd-lead")].join("|"); pageIs(newPage);
     check("update page: the version that is ready is named as an older one, as the one already running (with or without files to repair) or as a new one, in the form, on its button (none when there is nothing to do) and in the question, which names it",

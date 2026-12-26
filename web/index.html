@@ -4,22 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#070b12">
+<meta name="theme-color" content="#0a0c09">
 <title>APAD</title>
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="preload" href="vendor/fonts/inter-4.1.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 </head>
 <body class="locked">
+<!-- the drawn signs, one set for the whole portal: <svg class="ic"><use href="#i-name"/></svg> -->
+<svg id="signs" width="0" height="0" aria-hidden="true"><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 8h16M4 16h11"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="m5 19 1-4L16 5l3 3L9 18z"/><path d="m13.5 7.5 3 3"/></symbol><symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.1-5L19 9M19 4.500V9h-4.5"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol><symbol id="i-go" viewBox="0 0 24 24"><path d="m10 6.5 5.5 5.5-5.5 5.5"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="m6.5 14.5 5.5-5.5 5.5 5.5"/></symbol><symbol id="i-tick" viewBox="0 0 24 24"><path d="m5.5 12.5 4.5 4.5 8.5-10"/></symbol><symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 5 3.8 19h16.400zM12 10.500v4M12 16.700v.1"/></symbol><symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M6.5 10h.1M10 10h.1M13.9 10h.1M17.4 10h.1M8.5 14h7"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5 12 19.500a5 5 0 0 1-7-7l8.5-8.500a3.4 3.4 0 0 1 4.8 4.800L10 17a1.7 1.7 0 0 1-2.4-2.400l7.7-7.7"/></symbol><symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5m5-5-5 5 5 5"/></symbol><symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol><symbol id="i-rise" viewBox="0 0 24 24"><path d="M12 19V5m-5 5 5-5 5 5"/></symbol><symbol id="i-shift" viewBox="0 0 24 24"><path d="M12 5 4.5 12.5H9V18h6v-5.5h4.5z"/></symbol><symbol id="i-fall" viewBox="0 0 24 24"><path d="M12 5v14m-5-5 5 5 5-5"/></symbol></svg>
 <header id="strip">
-  <button id="rail-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="false">&#9776;</button>
+  <button id="rail-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
   <span id="brand">APAD</span>
   <span id="current" title="">no session</span>
   <span id="chips"><button id="rc-chip" class="chip" type="button" hidden></button><button id="git-chip" class="chip" type="button" hidden></button><button id="par-chip" class="chip" type="button" hidden></button><button id="gs-chip" type="button" title="Show what is still to do" hidden></button></span>
   <button id="all-chip" class="chip" type="button" aria-expanded="false" hidden></button>
   <span id="dev-chip" title="This APAD runs from its development folder: tests and trials only, no secrets" hidden>Development folder</span>
-  <button id="attach" type="button" title="Attach files or images to the session (or paste them, or drop them on the terminal)" aria-label="Attach files"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3"/></svg></button><input id="attach-file" type="file" multiple hidden data-cov-except="never shown: the browser's own file chooser that the shown Attach button opens">
-  <button id="keys-toggle" type="button" title="Show/hide the touch key bar" aria-label="Touch key bar" aria-pressed="false">&#9000;</button>
+  <button id="attach" type="button" title="Attach files or images to the session (or paste them, or drop them on the terminal)" aria-label="Attach files"><svg class="ic" aria-hidden="true"><use href="#i-clip"/></svg></button><input id="attach-file" type="file" multiple hidden data-cov-except="never shown: the browser's own file chooser that the shown Attach button opens">
+  <button id="keys-toggle" type="button" title="Show/hide the touch key bar" aria-label="Touch key bar" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-keys"/></svg></button>
 </header>
 <nav id="rail" aria-label="Projects and sessions">
   <div id="rail-scroll">
@@ -29,7 +31,7 @@
     <ul id="sessions"></ul>
   </section>
   <section>
-    <h2>Projects <span><button id="new-project" type="button" title="Create a new project: it starts with the newest rules">+ new</button> <button id="integrate-project" type="button" title="Add a project you already have (a folder or a GitHub link) and set it up with the playbook">Add a project</button> <button id="refresh" type="button" title="Refresh projects, git status and sessions" aria-label="Refresh projects">&#8635;</button></span></h2>
+    <h2>Projects <span><button id="new-project" type="button" title="Create a new project: it starts with the newest rules">+ new</button> <button id="integrate-project" type="button" title="Add a project you already have (a folder or a GitHub link) and set it up with the playbook">Add a project</button> <button id="refresh" type="button" title="Refresh projects, git status and sessions" aria-label="Refresh projects"><svg class="ic s" aria-hidden="true"><use href="#i-again"/></svg></button></span></h2>
     <input id="filter" type="search" placeholder="filter projects" aria-label="Filter projects" autocomplete="off">
     <ul id="projects"><li class="empty">loading…</li></ul>
   </section>
@@ -46,7 +48,7 @@
 </nav>
 <main id="main">
   <div id="term"></div>
-  <div id="placeholder"><div id="home"><h2 id="home-title">No session open</h2><p class="home-lead" id="home-lead">Start a Claude Code session in a project, or pick one up again.</p><div id="home-first" hidden><button id="home-new" class="home-btn primary" type="button">Create your first project</button> <button id="home-add" class="home-btn quiet" type="button">Add a project you already have</button></div><button id="home-warn" class="home-btn" type="button" hidden></button><button id="home-pb" class="home-btn" type="button" hidden>Playbook: show me</button><div id="home-sessions"></div><div id="home-projects"></div></div></div>
+  <div id="placeholder"><div id="home"><h2 id="home-title">No session open</h2><p class="home-lead" id="home-lead">Start a Claude Code session in a project, or pick one up again.</p><div id="home-first" hidden><button id="home-new" class="home-btn primary" type="button">Create your first project</button> <button id="home-add" class="home-btn" type="button">Add a project you already have</button></div><div id="home-warn" role="status" hidden></div><div id="home-pb" role="status" hidden></div><div id="home-sessions"></div><div id="home-projects"></div></div></div>
   <div id="gh-code" role="region" aria-label="Sign in to GitHub" hidden><p>Your code for GitHub</p><output id="gh-code-is"></output><button id="gh-code-go" type="button" class="primary">Copy the code and open GitHub</button><p id="gh-code-say" role="status"></p><button id="gh-code-stop" type="button">Cancel</button></div>
   <div id="banner" hidden></div>
   <div id="updnote" role="status" hidden></div>
@@ -57,22 +59,22 @@
 <div id="keys" role="toolbar" aria-label="Terminal keys">
   <button type="button" tabindex="-1" data-k="esc">Esc</button>
   <button type="button" tabindex="-1" data-k="tab">Tab</button>
-  <button type="button" tabindex="-1" data-k="stab" aria-label="Shift+Tab">&#8679;Tab</button>
+  <button type="button" tabindex="-1" data-k="stab" aria-label="Shift+Tab"><svg class="ic s" aria-hidden="true"><use href="#i-shift"/></svg>Tab</button>
   <button type="button" tabindex="-1" data-k="ctrl" id="key-ctrl" aria-pressed="false" title="Sticky Ctrl: applies to the next key">Ctrl</button>
-  <button type="button" tabindex="-1" data-k="left" aria-label="Left">&#8592;</button>
-  <button type="button" tabindex="-1" data-k="up" aria-label="Up">&#8593;</button>
-  <button type="button" tabindex="-1" data-k="down" aria-label="Down">&#8595;</button>
-  <button type="button" tabindex="-1" data-k="right" aria-label="Right">&#8594;</button>
+  <button type="button" tabindex="-1" data-k="left" aria-label="Left"><svg class="ic s" aria-hidden="true"><use href="#i-left"/></svg></button>
+  <button type="button" tabindex="-1" data-k="up" aria-label="Up"><svg class="ic s" aria-hidden="true"><use href="#i-rise"/></svg></button>
+  <button type="button" tabindex="-1" data-k="down" aria-label="Down"><svg class="ic s" aria-hidden="true"><use href="#i-fall"/></svg></button>
+  <button type="button" tabindex="-1" data-k="right" aria-label="Right"><svg class="ic s" aria-hidden="true"><use href="#i-right"/></svg></button>
   <button type="button" tabindex="-1" data-k="enter" aria-label="Enter">Enter</button>
   <button type="button" tabindex="-1" data-k="paste">Paste</button>
   <button type="button" tabindex="-1" data-k="select" aria-label="Select and copy" title="Select and copy text (or press and hold on the terminal)">Copy</button>
-  <button type="button" tabindex="-1" data-k="hide" aria-label="Hide key bar" title="Hide (bring back with &#9000; in the top bar)">Hide</button>
+  <button type="button" tabindex="-1" data-k="hide" aria-label="Hide key bar" title="Hide (the keyboard sign in the top bar brings it back)">Hide</button>
 </div>
 <footer id="usage" aria-label="Usage" aria-live="polite">
   <div id="usage-help" role="dialog" aria-label="What to do when plan usage keeps failing" hidden></div>
   <span id="u-account"></span>
   <span id="u-session"></span>
-  <button id="u-more" type="button" aria-label="All usage numbers" aria-expanded="false">&#9652;</button>
+  <button id="u-more" type="button" aria-label="All usage numbers" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></button>
 </footer>
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title"></h2>
@@ -189,7 +191,7 @@
   <div class="row end"><button id="suggest-cancel" type="button">Close</button> <button id="suggest-go" type="button" class="primary">Send</button></div>
 </dialog>
 <dialog id="menu" aria-labelledby="menu-title">
-  <div class="m-top"><button type="button" id="menu-back" class="m-back" aria-label="Back to the list">&#8249; Back</button><h2 id="menu-title">APAD</h2><span id="menu-where"></span><button type="button" id="menu-close" class="m-x" aria-label="Close the APAD menu">&times;</button></div>
+  <div class="m-top"><button type="button" id="menu-back" class="m-back back" aria-label="Back to the list"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="menu-title">APAD</h2><span id="menu-where"></span><button type="button" id="menu-close" class="m-x" aria-label="Close the APAD menu"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="m-body">
   <nav class="m-nav" aria-label="APAD menu sections">
     <button type="button" class="m-go" data-page="health"><span class="m-n">Health</span><small id="nav-health">checking…</small></button>
@@ -362,14 +364,14 @@
   </div>
 </dialog>
 <dialog id="artview" aria-labelledby="artview-title">
-  <div class="av-top"><button type="button" id="artview-back" class="av-back" aria-label="Back to the artifacts">&#8249; Back</button><h2 id="artview-title"></h2>
+  <div class="av-top"><button type="button" id="artview-back" class="av-back back" aria-label="Back to the artifacts"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="artview-title"></h2>
     <span class="av-links"><a id="artview-gh" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open on GitHub</a> <a id="artview-tab" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open in its own tab</a></span></div>
   <p id="artview-note" class="av-note" hidden></p>
   <div id="artview-msg" role="status" hidden><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button></div></div>
   <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
 </dialog>
 <dialog id="work" aria-labelledby="work-title" closedby="none">
-  <div class="av-top"><button type="button" id="work-back" class="av-back">&#8249; Back</button><h2 id="work-title"></h2></div>
+  <div class="av-top"><button type="button" id="work-back" class="av-back back"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="work-title"></h2></div>
   <div id="work-scroll"><div id="work-page">
     <p id="work-offline" class="art-note" role="status" hidden></p>
     <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button><button type="button" id="work-settings" hidden>Open Settings</button><button type="button" id="work-leave" hidden>Back to your projects</button></div></div>
@@ -385,8 +387,8 @@
   <ul id="browse-list"></ul>
   <p id="browse-msg" class="dim"></p>
   <div class="row end"><button type="button" id="browse-cancel">Cancel</button> <button type="button" id="browse-ok" class="primary">Choose this folder</button></div></dialog>
-<dialog id="safe" aria-labelledby="safe-title"><h2 id="safe-title">Keep my work safe?</h2><p id="safe-err" class="err" role="alert"></p><div id="safe-text"></div><div class="row"><button type="button" id="safe-yes" class="primary">Yes, turn on</button> <button type="button" id="safe-back" hidden>Go back…</button> <button type="button" id="safe-no">Cancel</button></div></dialog>
-<dialog id="ask" aria-labelledby="ask-text"><p id="ask-text"></p><div class="row end"><button type="button" id="ask-no">Cancel</button> <button type="button" id="ask-yes" class="primary">OK</button></div></dialog>
+<dialog id="safe" aria-labelledby="safe-title"><h2 id="safe-title">Keep my work safe?</h2><p id="safe-err" class="err" role="alert"></p><div id="safe-text"></div><div class="row end"><button type="button" id="safe-no">Cancel</button> <button type="button" id="safe-back" hidden>Go back…</button> <button type="button" id="safe-yes" class="primary">Yes, turn on</button></div></dialog>
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row end"><button type="button" id="ask-no">Cancel</button> <button type="button" id="ask-yes" class="primary">OK</button></div></dialog>
 <div id="stopped" hidden><div><h1>APAD is stopped</h1><p id="stopped-how">To start it again, double-click <b>APAD</b> in the APAD folder (or the APAD entry in your app menu, if you added one).</p><p class="dim">Sessions that were running can be resumed after the next start.</p></div></div>
 <div id="login" hidden>
   <form id="login-form">

@@ -436,7 +436,7 @@ try {
     };
     const mid = (sel: string) => p1.ev(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`) as Promise<number[]>;
     const view = () => p1.ev(`(()=>{const v=document.getElementById('selview'),k=document.querySelector('#keys [data-k="select"]'),s=getSelection(),r=s.rangeCount?s.getRangeAt(0).getBoundingClientRect():null;
-      return {open:!!v&&!v.hidden,sel:s.toString(),left:r?r.left:-1,top:r?r.top:-1,h:r?r.height:-1,lit:k.classList.contains('on'),key:k.textContent,own:v?!v.querySelector('.sv-copy').hidden:null,
+      return {open:!!v&&!v.hidden,sel:s.toString(),left:r?r.left:-1,top:r?r.top:-1,h:r?r.height:-1,lit:k.classList.contains('on'),key:k.querySelector('use[href="#i-tick"]')?'tick':k.textContent,own:v?!v.querySelector('.sv-copy').hidden:null,
         len:v?v.querySelector('pre').textContent.length:0,first:v?v.querySelector('pre').textContent.includes('history 0\\n'):false,focus:document.activeElement===window.apad.term.textarea}})()`) as Promise<any>;
     // what the page hands to the clipboard, by either way it has (the clipboard itself, else the browser's copy)
     await p1.ev(`(()=>{window.__d92=[];document.addEventListener('copy',()=>window.__d92.push(getSelection().toString()));
@@ -462,7 +462,7 @@ try {
     await tap(kx, ky); // a finger on the key bar's Copy: the selection must survive the tap
     const copied = await view(), handed = await p1.ev(`window.__d92`) as string[];
     check("select: a tap on the key bar's Copy copies the selected word, closes the view and shows a tick",
-      !copied.open && !copied.lit && copied.key === "✓" && handed.length >= 1 && handed.every((t) => t === "wordD92"), JSON.stringify({ copied, handed }));
+      !copied.open && !copied.lit && copied.key === "tick" && handed.length >= 1 && handed.every((t) => t === "wordD92"), JSON.stringify({ copied, handed }));
     await Bun.sleep(1600); // the tick goes away
     await tap(kx, ky);
     const opened = await view();
@@ -567,11 +567,11 @@ try {
   // ---- D97: other sessions on the same project (this APAD; this computer, not started by this APAD) ----
   {
     const second = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, label: "second one" }) })).json() as any).session;
-    const parHere = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return !c.hidden && c.textContent==='⚠ 1' && /Another session in this APAD .*"second one"/.test(c.title)})()`, 8000);
+    const parHere = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return !c.hidden && c.textContent.trim()==='1' && !!c.querySelector('use[href="#i-warn"]') && /Another session in this APAD .*"second one"/.test(c.title)})()`, 8000);
     // a Claude Code session on this computer that this APAD did not start (Claude Code's own session list: this test's own process stands in)
     mkdirSync(join(cfgDir, "sessions"), { recursive: true });
     writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: proj, kind: "interactive", sessionId: "not-apad", startedAt: Date.now() - 3600e3, status: "busy" }));
-    const parBoth = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return c.textContent==='⚠ 2' && /did not start/.test(c.title)})()`, 12000);
+    const parBoth = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return c.textContent.trim()==='2' && /did not start/.test(c.title)})()`, 12000);
     await shot(p1, "session-parallel");
     await p1.ev(`document.getElementById('par-chip').click(); 0`);
     const note = await p1.waitFor(`/Another session in this APAD/.test(document.getElementById('topnote').textContent) && /did not start/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Open it')`, 5000);
@@ -581,7 +581,7 @@ try {
     const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
     await shot(p1, "launch-parallel");
     await p1.ev(`${closeProject}; 0`);
-    check("parallel: a second session of this APAD in the project and a Claude Code session on this computer that APAD did not start → the chip ⚠ 2 says both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
+    check("parallel: a second session of this APAD in the project and a Claude Code session on this computer that APAD did not start → the chip with the sign and 2 says both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
       parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(`document.getElementById('par-chip').title`) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
     await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
@@ -596,10 +596,10 @@ try {
   mkdirSync(tdir, { recursive: true }); writeFileSync(join(tdir, `${sess.claudeSessionId}.jsonl`), "{}\n");
   await stopServer(srv);
   await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
-  const down = await p1.ev(`document.getElementById('banner').innerText`);
-  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('${inSessions(".dot.live")}')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(163, 230, 53)')`, 6000);
+  const said = await p1.waitFor(`/^APAD is not answering\\s+This page keeps trying\\./.test(document.getElementById('topnote').innerText) && !document.getElementById('banner').checkVisibility()`, 8000), down = await p1.ev(`document.getElementById('topnote').innerText`);
+  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('${inSessions(".dot.live")}')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(180, 186, 171)')`, 6000);
   check("server down: no green live dots in the rail", offDots);
-  check("restart: while down the terminal is dimmed and says so", /APAD is not answering/.test(down ?? ""), String(down));
+  check("restart: while down the terminal is dimmed and one notice says so", said, String(down));
   srv = await startServer();
   const back = await until(async () => /interrupted/.test((await p1.ev(`document.getElementById('banner').innerText`)) ?? ""), 8000);
   const ban = await p1.ev(`document.getElementById('banner').innerText`);
@@ -1193,7 +1193,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   const d100 = JSON.parse(String(await p1.ev(`JSON.stringify({ busyOn: document.getElementById('health-recheck').disabled, git: [...document.querySelectorAll('li[data-check=git]')].map((l)=>l.parentElement.id+':'+l.textContent).join('|'), hide: document.querySelector('#keys button[data-k=hide]').textContent.trim(), pw: (document.getElementById('secret-access_token')||{}).placeholder ?? 'not shown' })`)));
   await p1.ev(`document.getElementById('menu-stop').click(); 0`);
   await p1.waitFor(`document.getElementById('ask').open && /Stop APAD/.test(document.getElementById('ask-yes').textContent)`, 4000); // D76: a focused modal, not the browser's box
-  const stopAsk = String(await p1.ev(`document.getElementById('ask-text') ? document.getElementById('ask-text').textContent : document.getElementById('ask').textContent`));
+  const stopAsk = String(await p1.ev(`(document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent)`));
   check("wording (D100): Check again is off while Health checks; the Git row says its version once; the key bar's Hide is a word; the password field asks to type; Stop says it starts again only at the computer, by this system's item",
     busyOff === true && d100.busyOn === false && /Git\b.*\d+\.\d+/.test(d100.git) && !/Git\s+git/i.test(d100.git) && d100.hide === "Hide" && !/paste/.test(d100.pw) && /only at the computer that runs APAD/.test(stopAsk) && (process.platform === "win32" ? /Start APAD \(Windows\)/.test(stopAsk) : /double-click APAD/.test(stopAsk)),
     JSON.stringify({ busyOff, ...d100, stopAsk: stopAsk.slice(0, 300) }));

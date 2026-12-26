@@ -10,6 +10,7 @@ import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { CONTRAST } from "./contrast";
 import { launchBrowser, type Page } from "./ui-shot";
 import { shownOf } from "../server/news";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
@@ -111,7 +112,7 @@ async function chipLit(p: Page, s: { api: (p: string) => Promise<any> }, id: str
   throw new Error(`the Remote Control chip did not light up; the page: ${page}; the server: ${JSON.stringify(x && { state: x.state, claudeSessionId: x.claudeSessionId, rc: x.rc })}; Claude Code's list: ${existsSync(file) ? readFileSync(file, "utf8") : "no file"}`);
 }
 
-const notes: string[] = [], overflow: string[] = [];
+const notes: string[] = [], overflow: string[] = [], faint = new Map<string, string>(); // faint: too little contrast, and the first shot that shows it
 let cov: { missing: CovEntry[]; text: string } | null = null;
 const b0 = await launchBrowser(join(tmp, "browser"));
 const COUNT_INIT = `window.__open = 0; { const f = window.fetch; window.fetch = (...a) => { window.__open++; return f(...a).finally(() => { window.__open--; }); }; }`; // `still` waits for the page's own requests
@@ -151,7 +152,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
     let f = "";
     for (let i = 0; i < parts; i++) {
       if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await still(p); }
-      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
+      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); const dim = await p.ev(CONTRAST); if (!Array.isArray(dim)) faint.set(`not measured: ${dim}`, f); else for (const x of dim) if (!faint.has(x)) faint.set(x, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
     }
     if (geo) await p.ev(`(()=>{const e=${find};if(e)e.scrollTop=0;return 1})()`);
     await p.ev(`window.__vr = (e) => { let r = e.getBoundingClientRect().right; for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { if (getComputedStyle(a).overflowX !== "visible") r = Math.min(r, a.getBoundingClientRect().right); } return r; }; 1`); // the visible right edge (a clipping parent hides the rest)
@@ -660,9 +661,9 @@ async function fullTour() {
   writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: P("apad"), kind: "interactive", sessionId: "terminal-one", startedAt: Date.now() - 50 * 60e3, status: "busy" }));
   const second = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("apad"), label: "release notes" }) })).session;
   await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
-  if (!(await p.waitFor(`document.getElementById('par-chip').textContent==='⚠ 2'`, 15000))) throw new Error("the parallel chip did not show");
-  await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the ⚠ 2 chip (D97)");
-  await shoot(p, "session-parallel-note", "the ⚠ 2 chip tapped: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`document.getElementById('par-chip').click(); 0`); await still(q); });
+  if (!(await p.waitFor(`document.getElementById('par-chip').textContent.trim()==='2'`, 15000))) throw new Error("the parallel chip did not show");
+  await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the chip with the warning sign and 2 (D97)");
+  await shoot(p, "session-parallel-note", "the chip with the warning sign and 2 tapped: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`document.getElementById('par-chip').click(); 0`); await still(q); });
   await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
   await shoot(p, "project-dialog-parallel", "the project's dialog when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
     await q.ev(`${projectDialogOpen} || ${openProjectPage("apad")}; 0`); await still(q); }, PROJECT_DIALOG);
@@ -952,6 +953,7 @@ async function workTour() {
 try {
   if (part) await workTour(); else { await healthyTour(); if (!pictures) await fullTour(); }
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
+  if (faint.size) { failed = [failed, `too little contrast (text 4.5:1, the edge of a field 3:1), ${faint.size}: ${[...faint].slice(0, 40).map(([x, f]) => `${x} in ${f}`).join("; ")}`].filter(Boolean).join("; "); }
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
   else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;

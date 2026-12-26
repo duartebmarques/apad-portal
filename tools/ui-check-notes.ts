@@ -76,7 +76,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     };
     // the card of "Keep my work safe", as the dialog a later yes is
     const cardOpen = () => pg.waitFor(`document.getElementById('safe').open`), cardShut = () => pg.waitFor(`!document.getElementById('safe').open`), cardText = async () => String(await pg.ev(`document.getElementById('safe-title').textContent+'|'+document.getElementById('safe-text').textContent`)), notesOnly = (login = "ann", o: Parameters<typeof safetyFor>[1] = {}) => ({ safety: safetyFor(login, o) });
-    const askYes = async () => { await pg.waitFor(`document.getElementById('ask').open`); const t = String(await pg.ev(`document.getElementById('ask-text').textContent`)); await pg.click("#ask-yes"); return t; };
+    const askYes = async () => { await pg.waitFor(`document.getElementById('ask').open`); const t = String(await pg.ev(`(document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent)`)); await pg.click("#ask-yes"); return t; };
 
     // ---- hidden until the server offers it ----
     await pg.ev(`(()=>{${openMenu};return 1})()`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); // the server's own answer first
