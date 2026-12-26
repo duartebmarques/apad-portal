@@ -10,12 +10,13 @@ import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
 import { readSmallFile, run } from "./os";
 import { key, plainText, real, samePath } from "./paths";
+import { deviceId } from "./notes-devices";
 import { commonDir, copiesOf, findGitDir, itself, parseOpen } from "./place";
 import { mainBranch } from "./projects";
 import { holdsKey, maskShown, redact } from "./redact";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
-import { ASKS, breath, current, FIXES, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
+import { ASKS, bareTitle, breath, COLOUR, current, cut, FIXES, headingOf, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
 
 export interface Card {
   kind: "task" | "session" | "idea" | "commit";
@@ -62,7 +63,7 @@ export interface Path {
   id: string; title: string; text: string; state: Card["state"]; more: string | null; session: string | null; /** as of a card */ sum?: string;
   part: { id: string; title: string } | null; parts: { id: string; title: string; state: Card["state"]; text: string; session: string | null; sum?: string; below?: Need[]; belowCount?: number }[];
   /** the smaller tasks that wait for the user, however deep: the first NEEDS_MAX, and how many there are */ below: Need[]; belowCount: number;
-  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one, `session`: the open one it runs in */ quiet?: true; sign?: number; session?: string | null; /** a step without an end that another device (or another copy of the project on this one) works or worked on: which */ on?: string }[];
+  visits: { at: number; station: Station; role: string; result: Visit["result"]; why: string | null; minutes: number | null; waited: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one, `session`: the open one it runs in */ quiet?: true; sign?: number; session?: string | null; /** the other device it ran or runs on; of a step without an end also another copy of the project on this one */ on?: string }[];
   /** null = no step is recorded and nothing waits; "waiting" also between two steps: only `state` says that it waits for the user */
   now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** `since` is only the time of its file */ byFile?: true; /** as of a visit */ on?: string; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
@@ -80,13 +81,11 @@ const HIDDEN = "(hidden: it looks like a password or key)";
 // What looks like a key is hidden in the text as the file or git has it. Only then is the text cut, split or changed: a key in
 // two halves, with other signs in it, or without the name that stood before it is not recognised.
 type Mask = (t: string) => string;
-const COLOUR = /\x1b\[[0-9;]{0,20}m/g; // as maskShown takes them out: after plainText their rest would stand inside a key
 /** The saved secrets, each also as plainText leaves it. */
 export const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
 /** One whole text of the project on one line, with what looks like a key hidden. */
 export const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
-/** A hidden text at the length the page takes. */
-const HEAD = 90, cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
+const HEAD = 90;
 /** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
  *  `saved` secrets is in it. */
 function hideName(n: string, hide: Mask, saved: string[]): string {
@@ -103,11 +102,11 @@ export interface Task { head: string; title: string; goal: string; state: string
  *  long as the file: a pattern that can fail after a run of blanks or marks sees 300 characters of it at most (its work grows
  *  with the square of them), and one for the whole line ends in `(.*)$` with the flag `s`, which cannot fail. */
 export function parseTask(text: string, hide: Mask = (t) => t): Task {
-  const t: Task = { head: "", title: "", goal: "", state: "", own: "planned", needs: "", at: null, day: false, steps: [], part: "" }; let fence = false, log = false;
+  const head = headingOf(text), t: Task = { head: cut(head), title: bareTitle(hide(head)), goal: "", state: "", own: "planned", needs: "", at: null, day: false, steps: [], part: "" }; let fence = false, log = false;
   for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
     if (/^\s{0,3}(```|~~~)/.test(l)) { fence = !fence; continue; }
     if (fence) continue;
-    const h = /^#{1,6}\s+(.*)$/s.exec(l); if (h) { if (!t.title) { t.head = cut(h[1].trim()); t.title = hide(h[1]).replace(/^task\s*[:—–-]\s*/i, "").trim(); } const s = /^step\s+(\d{1,4})\b/i.exec(h[1]); if (s && Number(s[1]) && t.steps.length < PARTS_MAX && !t.steps.some((x) => x.n === Number(s[1]))) t.steps.push({ n: Number(s[1]), title: hide(h[1]).replace(/^step\s+\d+\s*[:.—–-]*\s*/i, "") }); log = /^log\b/i.test(h[1]); continue; }
+    const h = /^#{1,6}\s+(.*)$/s.exec(l); if (h) { const s = /^step\s+(\d{1,4})\b/i.exec(h[1]); if (s && Number(s[1]) && t.steps.length < PARTS_MAX && !t.steps.some((x) => x.n === Number(s[1]))) t.steps.push({ n: Number(s[1]), title: hide(h[1]).replace(/^step\s+\d+\s*[:.—–-]*\s*/i, "") }); log = /^log\b/i.test(h[1]); continue; }
     const k = /^(?:[-*]\s+)?\*{0,2}(Goal|State|Needs you|Part of|Log)\*{0,2}:\*{0,2}(.*)$/is.exec(l);
     if (k) { const w = k[1].toLowerCase(), v = k[2].trim(); if (w === "log") log = true; else if (w === "goal") t.goal ||= hide(v); else if (w === "state") t.state ||= cut(v.replace(/\s+/g, " ")); else if (w === "part of") t.part ||= cut(v).replace(/^[`"']+|[`"'.]+$/g, "").replace(/^.*[\\/]/, "").replace(/\.md$/i, ""); else t.needs ||= hide(v); continue; }
     const d = log && /^\s*[-*]\s+(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?(?!\d)/.exec(l); if (!d) continue;
@@ -153,7 +152,7 @@ interface Landed { files: string[] | null; on: string; looked: Git }
 /** `sum`: the first 12 digits of the SHA-256 of its bytes; `time`: when it was changed */
 type Read<T> = { mark: string; got: T | null; why: string; sum?: string; time?: number };
 /** Another device's copies of this project's records (server/place.ts): its folder, the device, and the runs it said were open. */
-interface Copy { id: string; at: string; device: string; runs: Map<string, number> }
+interface Copy { id: string; at: string; device: string; runs: Map<string, number>; /** the device in words */ on: string; /** another clone on this computer */ here: boolean }
 /** The record of a task. `far`: the runs that only copies name, and the ids of these; `why` can stand beside `got`: a copy that could not be read. */
 type ReadRec = Read<Rec> & { far?: Map<string, string[]> };
 /** What is known of a project, its texts hidden already by the secrets of `values`. */
@@ -173,10 +172,10 @@ export class Work {
     const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, dir, rel, parse); };
     const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide, saved)); return s; };
     const git = await this.git(kept, dir); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
-    const pipe = recordsOf(dir, (at) => { live.add(OPEN + at); return this.open(all, at); }); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
+    const own_ = deviceId(), pipe = recordsOf(dir, (at) => { live.add(OPEN + at); return this.open(all, at); }, (id) => ({ on: (id && hide(this.device(id))) || "another device", here: id === own_ })); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
     const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null, from?: Read<unknown>) => {
       const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe, name, now, pause) : null, rec = r?.got ?? null;
-      const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now, r!.far && ((run) => this.away(run, pipe.copies.filter((c) => r!.far!.get(run)?.includes(c.id)), hide))) : [], heads = rec?.heads ?? [];
+      const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now, r!.far && ((run) => awayOf(run, pipe.copies, r!.far!.get(run)))) : [], heads = rec?.heads ?? [];
       const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r?.why ?? "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), sum: from?.sum, fileAt: from?.time && from.time <= now + 60e3 ? Math.round(from.time) : null, where: null!, now: null!, asks: null, below: [] };
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
@@ -312,11 +311,6 @@ export class Work {
     const r = st.isFile() ? readSmallFile(at, 64 * 1024, st) : null, got = parseOpen(r && "text" in r ? r.text : ""); if (settled(st)) kept.opens.set(at, { mark, got }); else kept.opens.delete(at);
     return got;
   }
-  /** Where a run goes on that only copies name, and its newest sign there. */
-  private away(run: string, copies: Copy[], hide: Mask): Away | null {
-    if (!copies.length) return null; const of = copies.map((c) => ({ c, sign: c.runs.get(run) ?? null })).sort((a, b) => (b.sign ?? 0) - (a.sign ?? 0) || (a.c.id < b.c.id ? -1 : 1))[0];
-    return { on: (of.c.device && hide(this.device(of.c.device))) || "another device", sign: of.sign };
-  }
 
   /** The record of the task `name`, this computer's and the copies of other devices as one; null = there is none. */
   private async record(kept: Kept, pipe: Pipe, name: string, now: number, pause: () => Promise<void> | void): Promise<ReadRec | null> {
@@ -446,10 +440,15 @@ function shownAs(it: Item): Where & { session: string | null; below?: Need[]; be
 }
 
 interface Pipe { at: string; live: string; copies: Copy[]; names: Set<string>; note: string; /** copies too many to show */ over: number }
+/** Where a run is from that only copies name (`ids`), and its newest sign there. */
+function awayOf(run: string, copies: Copy[], ids: string[] = []): Away | null {
+  if (!ids.length) return null; const of = copies.filter((c) => ids.includes(c.id)).map((c) => ({ c, sign: c.runs.get(run) ?? null })).sort((a, b) => (b.sign ?? 0) - (a.sign ?? 0) || (a.c.id < b.c.id ? -1 : 1))[0];
+  return of ? { on: of.c.on, here: of.c.here, sign: of.sign } : null;
+}
 /** The folder of the records, in the git folder that all worktrees share, the copies of other devices' in the private notes, and the names of the tasks that have one, newest first.
  *  `live`: the folder of the runs that have not ended, "" = none; it is never listed, only asked for the runs of a record. */
-function recordsOf(dir: string, open: (at: string) => ReturnType<typeof parseOpen>): Pipe {
-  const git = findGitDir(dir), common = git && real(commonDir(git)), all = common ? copiesOf(dir) : [], copies = all.slice(0, COPIES_MAX).map((c) => ({ ...c, ...open(c.at) })), seen = new Map<string, number>();
+function recordsOf(dir: string, open: (at: string) => ReturnType<typeof parseOpen>, whose: (device: string) => Pick<Copy, "on" | "here">): Pipe {
+  const git = findGitDir(dir), common = git && real(commonDir(git)), all = common ? copiesOf(dir) : [], copies = all.slice(0, COPIES_MAX).map((c) => { const o = open(c.at); return { ...c, ...o, ...whose(o.device) }; }), seen = new Map<string, number>();
   const add = (d: string) => { for (const n of readdirSync(d).filter((n) => /^t-.+\.jsonl$/.test(n)).sort().slice(0, NAMES_MAX)) { let t = 0; try { t = lstatSync(join(d, n)).mtimeMs; } catch {} const name = n.slice(2, -6); seen.set(name, Math.max(t, seen.get(name) ?? 0)); } };
   const pipe = (at: string, note = ""): Pipe => ({ at, live: at && itself(join(at, "live")) ? join(at, "live") : "", copies, names: new Set([...seen].sort((x, y) => y[1] - x[1]).slice(0, TASKS_MAX).map(([n]) => n)), note, over: all.length - copies.length });
   for (const c of copies) try { add(c.at); } catch {} // being replaced: the next look has it

@@ -3,6 +3,7 @@
 // writes is skipped and counted, a kind of step that is not known here is counted too, and nothing is taken for passed or
 // running that the record and the living processes do not show. Texts stay as the file has them: server/work.ts hides them.
 import { pidSpace, stillRuns } from "./os";
+import { plainText } from "./paths";
 
 export type Station = "outcome" | "design" | "mockup" | "backend" | "frontend" | "docs" | "checks" | "review" | "use" | "looks" | "words" | "systems" | "release";
 export type Result = "pass" | "fail" | "stopped";
@@ -29,6 +30,20 @@ const ROLES = new Map<string, Station>([["product", "outcome"], ["architect", "d
 const DUE = new Map<string, Station>([["architect", "design"], ["docs", "docs"], ["gate", "checks"], ["reviewer", "review"], ["qa", "use"], ["ux", "looks"], ["product", "words"], ["release", "release"]]);
 const SCRIPTS = new Map<string, Station>([["gate", "checks"], ["hosted", "systems"]]);
 export const FIXES = new Set<Station>(["backend", "frontend", "docs"]), ASKS = new Set<Station>(["checks", "review", "use", "looks", "words", "systems"]);
+
+export const COLOUR = /\x1b\[[0-9;]{0,20}m/g; // as maskShown takes them out: after plainText their rest would stand inside a key
+/** A text at the length the page takes. What looks like a key is looked for before: half a key is not recognised. */
+export const cut = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s);
+/** A heading without the word "Task:" before it. */
+export const bareTitle = (h: string) => h.replace(/^task\s*[:—–-]\s*/i, "").trim();
+/** The heading a task file is named by, as the file has it: its first one that says something, outside of a code block; "" = none. */
+export function headingOf(file: string): string {
+  let fence = false;
+  for (const l of file.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) { if (/^\s{0,3}(```|~~~)/.test(l)) { fence = !fence; continue; } const h = fence ? null : /^#{1,6}\s+(.*)$/s.exec(l); if (h && bareTitle(h[1])) return h[1].trim(); }
+  return "";
+}
+/** The whole title of a task file, one line of plain text with nothing hidden or cut. */
+export const titleOf = (file: string) => bareTitle(plainText(headingOf(file).replace(COLOUR, "")));
 
 /** Lets other work of the server in between, whenever `most` ms went by. */
 export function breath(most = 3): () => Promise<void> | void {
@@ -113,16 +128,16 @@ export async function parseRecord(file: string, name: string, now: number, pause
 }
 
 /** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
-export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean; /** it runs: its last sign */ sign: number | null; /** a step without an end that another device, or another clone, works or worked on: which, in words */ on?: string }
-/** A run of another device: which device, and the last sign its copy names, null = it does not say that the run is open. */
-export interface Away { on: string; sign: number | null }
+export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean; /** it runs: its last sign */ sign: number | null; /** a step of another device, and one without an end of another clone here: which, in words */ on?: string }
+/** A run of another device: which device, and the last sign its copy names, null = it does not say that the run is open. `here`: another clone on this computer. */
+export interface Away { on: string; sign: number | null; here?: boolean }
 const ends = new WeakMap<Left, { of: Run; run: Run }>();
 /** A run with the end that only its live file knows; the same object each time, because its reason is looked through once. */
 function endedAs(r: Run, l: Left): Run { let k = ends.get(l); if (k?.of !== r) ends.set(l, k = { of: r, run: { ...r, end: l.at, sign: Math.max(r.sign, l.at), result: l.result, why: l.why } }); return k!.run; }
 /** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. `away`: the runs of other
  *  devices; that one of these is not found here says nothing, so it runs while its last sign is fresh and is not known after that, never stopped. */
 export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number, away: (run: string) => Away | null = () => null): Visit[] {
-  const far = new Map(runs.flatMap((r) => { const a = r.end === null ? away(r.run) : null; return a ? [[r, a] as const] : []; }));
+  const of = new Map(runs.flatMap((r) => { const a = away(r.run); return a ? [[r, a] as const] : []; })), far = new Map([...of].filter(([r]) => r.end === null)), on = (r: Run) => { const a = of.get(r); return a && (r.end === null || !a.here) ? { on: a.on } : {}; };
   let last: Visit | null = null; const asked = new Set(runs.filter((r) => r.end === null && !far.has(r)).slice(-OPEN_MAX)); // of older ones without an end nothing is known
   const here = pidSpace();
   return runs.map((noted) => {
@@ -136,7 +151,7 @@ export function look(runs: Run[], live: (run: string) => Live | null, alive_: Al
       result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
     }
     const at = r.start ?? r.first, worked = r.start === null || sign === null || sign < r.start || (r.end === null && result === null) ? null : Math.max(0, sign - r.start - r.silent);
-    const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, sign: result === "running" ? sign : null, minutes: worked === null ? null : round(worked), ...(far.has(noted) && { on: far.get(noted)!.on }), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
+    const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, sign: result === "running" ? sign : null, minutes: worked === null ? null : round(worked), ...on(noted), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
     return (last = v);
   });
 }

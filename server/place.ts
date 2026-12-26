@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { deviceId } from "./notes-devices";
 import { readSmallFile, replaceFile } from "./os";
 import { key, nameProblem, real, samePath } from "./paths";
-import { RECORD_MAX } from "./workrecord";
+import { cut, RECORD_MAX, titleOf } from "./workrecord";
 
 /** The git folder of a checkout: `.git` itself, or where a worktree's or submodule's `.git` file leads; null = none. */
 export function findGitDir(p: string): string | null {
@@ -68,7 +68,7 @@ function openRuns(live: string, tasks: Set<string>, now: number): Record<string,
   return Object.fromEntries(out.sort((a, b) => b[1] - a[1]).slice(0, OPEN_MAX).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([run, t]) => [run, new Date(t).toISOString()]));
 }
 // written in the notes' own `.git` first: a write that is cut off leaves nothing among the notes
-/** Lay copies of the project's record into its notes folder, each up to its last whole line and only when it differs.
+/** Lay copies of the project's record into its notes folder, each up to its last whole line, with the task's title behind it, and only when it differs.
  *  `holds`: does this text look as if it held a key? Such a line goes without its words. A file that another program holds open
  *  waits for the next time. Runs without a task stay here. Called with the notes folder's lock held. */
 export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now()): void {
@@ -82,11 +82,24 @@ export function layRecord(project: string, holds: (line: string) => boolean, now
   const open = openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now); // before the record: a run that ends meanwhile then has its end there
   for (const n of names) {
     const r = own(join(from, n), RECORD_MAX); if (!r) continue;
-    const whole = Buffer.from(r.bytes.subarray(0, r.bytes.lastIndexOf(10) + 1)), was = there(n); if (!whole.length || was?.equals(whole)) continue;
-    const fit = Buffer.from(whole.toString("latin1").split("\n").map((l) => (l && holds(Buffer.from(l, "latin1").toString("utf8")) ? bare(l, holds) : l)).filter((l, i, all) => l || i === all.length - 1).join("\n"), "latin1");
+    const whole = Buffer.from(r.bytes.subarray(0, r.bytes.lastIndexOf(10) + 1)), was = there(n); if (!whole.length) continue;
+    const title = titleLine(main, FILE.exec(n)![1], whole, was, holds, now); if (was?.equals(Buffer.concat([whole, title]))) continue;
+    const fit = Buffer.concat([Buffer.from(whole.toString("latin1").split("\n").map((l) => (l && holds(Buffer.from(l, "latin1").toString("utf8")) ? bare(l, holds) : l)).filter((l, i, all) => l || i === all.length - 1).join("\n"), "latin1"), title]);
     if (!was?.equals(fit)) put(n, fit);
   }
   const said = Buffer.from(`${JSON.stringify({ v: 1, device: deviceId(), runs: open })}\n`); if (!there("open.json")?.equals(said)) put("open.json", said);
+}
+const TASK_MAX = 256 * 1024, lines = (b: Buffer) => b.toString("utf8").split("\n").filter(Boolean).reverse();
+const saysTitle = (l = ""): { t: string; title: string } | null => { if (l.includes('"title"')) try { const e = JSON.parse(l); if (e.e === "title" && typeof e.title === "string") return e; } catch {} return null; };
+/** The line behind a copy that says the task's title as this device's Work page shows it, where the record itself does not say it: that of the
+ *  task file; once that file is gone, the one said last. Its time is when it was said first, so that no sync writes it anew.
+ *  Looked through for keys whole, before it is cut. Empty = there is none, or it stays here. */
+function titleLine(main: string, task: string, whole: Buffer, was: Buffer | null, holds: (l: string) => boolean, now: number): Buffer {
+  const none = Buffer.alloc(0), dir = join(main, "agent", "tasks"), before = saysTitle(was ? lines(was)[0] : ""), file = itself(dir) ? own(join(dir, `${task}.md`), TASK_MAX) : null;
+  const full = !file ? before?.title ?? "" : file.text.includes("\0") ? "" : titleOf(file.text), title = cut(full); if (!title || holds(full)) return none;
+  let noted: string | undefined; for (const l of lines(whole)) if ((noted = saysTitle(l)?.title) !== undefined) break; if (noted === title) return none;
+  const t = before?.title === title && Date.parse(before.t) <= now ? before.t : `${new Date(now).toISOString().slice(0, 19)}Z`, line = JSON.stringify({ v: 1, t, e: "title", task, title }), out = Buffer.from(`${line}\n`);
+  return holds(line) || whole.length + out.length > RECORD_MAX ? none : out;
 }
 /** A line without what somebody wrote in it; "" = nothing of it can go. */
 function bare(line: string, holds: (l: string) => boolean): string {

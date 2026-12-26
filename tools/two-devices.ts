@@ -5,7 +5,8 @@
 // one's sign-in address, project folder and log, then waits; Ctrl+C (or SIGTERM) stops all and deletes what it made.
 // <folder> must be empty or not there yet. While it runs, from another shell:
 //   --dir <folder> --step <laptop|phone> <task> <role> <pass|fail|open> ["<reason>"]   a step in that device's record, written by
-//         the playbook's bin/record (needs Python); <role>: a playbook role; open = it still runs and keeps no reason
+//         the playbook's bin/record (needs Python); <role>: a playbook role; open = it still runs and keeps no reason;
+//         pass or fail ends the open step of that role, the newest, or adds a whole one where none is open
 //   --dir <folder> --offline <laptop|phone> on|off   that device reaches GitHub no more (on), or again (off)
 //   --dir <folder> --files    what the stand-in GitHub's notes repository holds
 //   --dir <folder> --clock <minutes>   does nothing: the 15-minute wait has no test switch ("Sync now" ends it)
@@ -33,7 +34,7 @@ const deviceName = (v: string | undefined) => NAMES.find((n) => n.toLowerCase() 
 
 // bin/record's own functions write the lines, so they are what its hook would write
 const RECORD_PY = `
-import sys, time, types
+import os, sys, time, types
 sys.dont_write_bytecode = True
 tool, root, task, role, result, why = sys.argv[1:]
 record = types.ModuleType("record"); record.__file__ = tool
@@ -45,8 +46,11 @@ if result != "open" and record.clean(why) != why: no("bin/record would not keep 
 base = record.folder(root); run = record.run_of(None); now = time.time()
 who = {"run": run, "task": task, "stage": record.stage_of(role), "role": role}
 with record.turn(base):
-    record.begin(base, who, now, aid=run)
-    if result != "open": record.finish(base, who, now, result, why, aid=run)
+    live = os.path.join(base, "live"); runs = [record.object_of(os.path.join(live, n)) or {} for n in sorted(os.listdir(live), key=lambda n: os.stat(os.path.join(live, n)).st_mtime)] if os.path.isdir(live) else []
+    begun = [r for r in runs if r.get("task") == task and r.get("role") == role and r.get("run") and not r.get("left")] if result != "open" else []
+    if begun: who = record.base_of(begun[-1])
+    else: record.begin(base, who, now, aid=run)
+    if result != "open": record.finish(base, who, now, result, why, aid=who["run"])
 `;
 
 async function command(): Promise<void> {
