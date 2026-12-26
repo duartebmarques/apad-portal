@@ -3300,9 +3300,13 @@ async function migration() {
     writeAtomic(f, "one"); if (!WINS && (fs.statSync(f).mode & 0o777) !== 0o600) bad.push("a new file is not the owner's only"); fs.chmodSync(f, 0o644); writeAtomic(f, "two", 0o644);
     if (readFileSync(f, "utf8") !== "two" || (!WINS && (fs.statSync(f).mode & 0o777) !== 0o644)) bad.push("not replaced as told");
     let threw = false; try { writeAtomic(join(d, "folder"), "x"); } catch { threw = true; } if (!threw) bad.push("a folder in its place: no error");
-    if (WINS) { // held without sharing, let go once the write has begun (its new file lies beside the held one), never by the clock
-      const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); while (@(Get-ChildItem -LiteralPath (Split-Path $env:F)).Count -lt 3) { Start-Sleep -Milliseconds 20 }"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: f } }); spawnedPids.add(h.pid);
-      await Promise.race([h.stdout.getReader().read(), Bun.sleep(HANG_MS)]); try { writeAtomic(f, "three"); } catch (e) { bad.push(`held: ${(e as Error).message}`); } if (readFileSync(f, "utf8") !== "three") bad.push("held: not written");
+    if (WINS) { // held without sharing; the write's first pause is the event: the holder is told to let go then, and the pause ends when it has, so no slow computer uses up the tries
+      const go = join(tmp, "whole files let go"), h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); while (-not [System.IO.File]::Exists($env:GO)) { [System.Threading.Thread]::Sleep(20) }; $f.Close()"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: f, GO: go } }); spawnedPids.add(h.pid);
+      await Promise.race([h.stdout.getReader().read(), Bun.sleep(HANG_MS)]);
+      const wait = Atomics.wait; let pauses = 0;
+      (Atomics as any).wait = (a: Int32Array, at: number, v: number) => { pauses++; writeFileSync(go, ""); for (const end = Date.now() + HANG_MS; Date.now() < end;) try { fs.closeSync(fs.openSync(f, "r+")); break; } catch { wait(a, at, v, 20); } return "timed-out"; };
+      try { writeAtomic(f, "three"); if (readFileSync(f, "utf8") !== "three") bad.push("held: not written"); } catch (e) { bad.push(`held: ${(e as Error).message}`); } finally { Atomics.wait = wait; writeFileSync(go, ""); }
+      if (!pauses) bad.push("held: the write met no held file"); await Promise.race([h.exited, Bun.sleep(HANG_MS)]);
     }
     if (fs.readdirSync(d).sort().join() !== "a.json,folder") bad.push(`left behind: ${fs.readdirSync(d)}`);
     const own = fs.readdirSync(import.meta.dir).filter((n) => n.endsWith(".ts") && !["atomic.ts", "runtimes.ts", "selftest.ts"].includes(n)).filter((n) => /\brenameSync\((t|tmp),/.test(readFileSync(join(import.meta.dir, n), "utf8"))); // runtimes: a program that is running

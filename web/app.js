@@ -820,10 +820,11 @@
     return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
       { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
+  let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
-    const r = info.safety && info.safety.result; if (!r) return null;
-    const seen = async () => { info.safety = { ...info.safety, result: null }; setInfo(info); try { await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) }); } catch {} }, ok = { label: "OK", quiet: true, run: seen };
+    const r = info.safety && info.safety.result; if (!r || JSON.stringify(r) === safeRead) return null;
+    const seen = async () => { safeRead = JSON.stringify(r); setInfo(info); let now; try { now = (await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) })).safety; } catch {} safeRead = ""; setInfo({ ...info, safety: now || { ...info.safety, result: null } }); }, ok = { label: "OK", quiet: true, run: seen };
     const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
     const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
     if (r.kind === "signin") return ["Almost done: sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn"];
