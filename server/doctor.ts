@@ -67,7 +67,7 @@ line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runt
 { // D77: the folder starts on both systems (quiet when it does: one passed check)
   const R = await import("./runtimes"), st = R.runtimeState(), miss = (["linux", "windows"] as const).filter((x) => !st[x].present).map(R.SYS_NAME);
   if (!miss.length) line(true, "systems", "Ready for Linux and Windows: a copy of this folder starts on either, also without internet");
-  else line("warn", "systems", `Not ready for ${miss.join(" and ")} yet. APAD adds the files ${miss.join(" and ")} needs (about 55 MB) by itself the next time this computer is online`, miss.includes(R.SYS_NAME(R.OTHER)) ? "task:runtime-keep" : undefined, true);
+  else line("warn", "systems", `${miss.length * 55} MB still to fetch for ${miss.join(" and ")}, by itself when online`, undefined, true);
   runtimeReport = R.report();
   if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude", true);
 }
@@ -128,8 +128,9 @@ if (apadId && !gitLate) { // APAD's own commits (recording the playbook version)
 const fixCfg = pr.state === "ok" ? "helper" : "form:settings";
 if (cfg.errors.length) line(false, "config", `${cfgName}: ${cfg.errors.join("; ")}`, fixCfg);
 // a projects folder that is gone has a line and a button of its own; one APAD makes with the first new project is no fault
-const GONE = /: projects folder not found: (.+) — /, gone = cfg.warnings.flatMap((w) => GONE.exec(w)?.[1] ?? []), other = cfg.warnings.filter((w) => !GONE.test(w));
-if (!cfg.errors.length) line(other.length ? "warn" : true, "config", `${cfgName}${other.length ? ": " + other.join("; ") : " valid"}`, other.length ? fixCfg : undefined, other.every((w) => / does not exist yet — /.test(w)));
+const GONE = /: projects folder not found: (.+) — /, gone = cfg.warnings.flatMap((w) => GONE.exec(w)?.[1] ?? []), NO_CLAUDE = /: command `.*` not found — sessions cannot start/, // the line "claude" above says it, with its button: not a second fault
+  other = cfg.warnings.filter((w) => !GONE.test(w) && !(pr.state === "missing" && NO_CLAUDE.test(w)));
+if (!cfg.errors.length) line(other.length ? "warn" : true, "config", `${cfgName}${other.length ? ": " + other.join("; ") : other.length + gone.length < cfg.warnings.length ? " readable" : " valid"}`, other.length ? fixCfg : undefined, other.every((w) => / does not exist yet — /.test(w)));
 for (const f of gone) line("warn", "projects", `projects folder not found: ${f}`, `folder:${f}`);
 const roots = cfg.roots.map((r) => { try { const n = readdirSync(r).filter((x) => !x.startsWith(".")).length; return `${r.replace(process.env.HOME ?? "\0", "~")} (${n} project${n === 1 ? "" : "s"})`; } catch { return `${r} (missing)`; } });
 if (cfg.roots.length || !gone.length) line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable projects folder");

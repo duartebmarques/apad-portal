@@ -338,6 +338,7 @@ dialog#menu { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow:
 
 @media (max-width: 720px), (pointer: coarse) { #getstarted .fix, #getstarted > .act { min-height: 44px; } #getstarted > .act { min-width: 44px; top: 0; right: 0; } #getstarted > b { display: block; padding-right: 40px; } #getstarted ol { margin-top: 14px; } } /* a finger hits both, and neither lies on the other */
 #integ-list li.integ { margin: 8px 0; padding-bottom: 6px; list-style: none; }
+#integ-list .int-own { color: var(--dim); overflow-wrap: anywhere; }
 p.warn { color: var(--warn); }
 
 /* ---- D72 UX pass: rail header on one line, readable subtitles, the home panel ---- */
@@ -434,7 +435,7 @@ body.offline .u-limit, body.offline .m-lim { color: var(--dim); } /* offline num
 @media (max-width: 720px) { .u-limit > span + span { display: none; } }
 .u-steps { margin: 4px 0 0; padding-left: 20px; }
 /* ---- D76 APAD menu: one page per goal, a list on the left (a phone: list, then the page with Back) ---- */
-dialog#menu { width: min(920px, calc(100vw - 24px)); height: min(660px, calc(100vh - 24px)); max-height: none; padding: 0; overflow: hidden; }
+dialog#menu { width: min(920px, calc(100vw - 24px)); height: min(716px, calc(100vh - 24px)); max-height: none; padding: 0; overflow: hidden; }
 dialog#menu[open] { display: flex; flex-direction: column; }
 .m-top { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; flex: none; }
 #menu .m-top h2 { margin: 0; }
@@ -442,7 +443,7 @@ dialog#menu[open] { display: flex; flex-direction: column; }
 #menu .m-x { margin-left: auto; font-size: 22px; line-height: 1; width: 36px; height: 36px; padding: 0; color: var(--dim); }
 #menu .m-x:hover { color: var(--fg); background: var(--hover); }
 #menu .m-back { display: none; font-size: 14px; padding: 6px 8px; }
-.m-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px 1fr; }
+.m-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr; }
 .m-nav { overflow-y: auto; scroll-padding: 8px 0 64px; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
 #menu .m-go { display: block; width: 100%; text-align: left; padding: 8px 10px; font-size: 13.5px; color: var(--fg); }
 #menu .m-go small { display: block; font-size: 11.5px; color: var(--dim); margin-top: 1px; }
@@ -622,7 +623,7 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--fg); }
 #browse-list li { display: flex; } #browse-list li.empty { padding: 10px 12px; color: var(--dim); font-style: italic; }
 .b-row { flex: 1; text-align: left; padding: 8px 12px; min-height: 36px; overflow-wrap: anywhere; }
 .b-row:hover { background: var(--hover); } .b-row.b-up { color: var(--dim); } .b-row.b-dir::before { content: "📁\FE0E  "; font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif; color: var(--dim); }
-.with-browse { display: flex; gap: 6px; align-items: center; } .with-browse input { flex: 1; min-width: 0; }
+.with-browse { display: flex; gap: 6px; align-items: stretch; margin-top: 3px; } .with-browse input, #integ .with-browse input { flex: 1; min-width: 0; margin-top: 0; }
 .browse-btn { padding: 4px 10px; white-space: nowrap; }
 
 @media (max-width: 720px), (pointer: coarse) { .b-row, .browse-btn { min-height: 44px; } }
@@ -672,7 +673,7 @@ dialog#artview [hidden] { display: none !important; }
 
 .av-msg { margin: 24px auto; padding: 0 16px; max-width: 40em; font-size: 14px; color: var(--dim); }
 .av-msg p { margin: 0 0 12px; }
-dialog#artview .art-note { margin: 24px auto; width: calc(100% - 32px); }
+dialog#artview .art-note { margin: 0; }
 .av-note { margin: 0; padding: 4px 12px; font-size: 12px; color: var(--dim); flex: none; }
 /* light, whatever the portal's scheme: a page or text that follows the colour scheme would otherwise draw light text on the white frame */
 #artview-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; color-scheme: light; }
@@ -730,7 +731,7 @@ dialog#artview .art-note { margin: 24px auto; width: calc(100% - 32px); }
 /* a phone: the preview's actions stacked full width, kept in view at the bottom while the text scrolls (Send last) */
 @media (max-width: 720px) { #menu .rep-pv > .row.end { flex-direction: column; align-items: stretch; position: sticky; bottom: 0; background: var(--bg); padding-top: 8px; margin: 0 -10px -10px; padding: 8px 10px 10px; }
   #menu .rep-pv > .row.end button, #menu .rep-pv > .row.end a.rep-pv-issue { width: 100%; text-align: center; } }
-/* D124 rules files kept current: the row's chip and quiet line, the project dialog's line, the one dialog, the Playbook page */
+/* D124 rules files kept current: the row's chip and quiet line, the project dialog's line, the one dialog, the page Rules for Claude */
 #rail li.proj { flex-wrap: wrap; }
 #rail li.proj .rd-line { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; }
 #rail li.proj .rules-due { flex: 1 1 100%; text-align: left; padding: 2px 12px 5px 20px; font-size: 11.5px; color: var(--dim); line-height: 1.35; }
@@ -1158,3 +1159,38 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 /* ---- small print: only in the panel and the foot ---- */
 #rail :is(small, .br, .tag, .live, .rd-chip, .rules-due, .rules-done, .rules-done button, .rd-acts, .rd-now), #rail li.root, #rail li.more .item, #notice, #pb-notice, #pb-info, #usage, .meters, .u-item { font-size: 12px; } #rail :is(.n-fix, .banner-act) { font-size: 13px; }
 #current { font-size: 13px; } @media (max-width: 720px) { #current { font-size: 16px; } }
+/* ---- drawer step 5: the new homes of what leaves the side panel ---- */
+/* the menu's list: eleven pages, two lines each, in view at 1280x800 */
+.m-nav { gap: 1px; } #menu .m-go { padding-block: 6px; } #menu .m-go small::first-letter { text-transform: uppercase; }
+@media (max-width: 720px) { #menu .m-go { padding-block: 9px; } }
+/* Rules for Claude: the projects under their state, each with what the last update did */
+#menu .pbm-rules { display: block; margin: 16px 0 12px; } #menu .pbm-rules > li { display: block; padding: 0; margin: 0 0 16px; } #menu .pbm-rules .pr-n { font-size: 13px; line-height: 18px; color: var(--dim); }
+#menu .pbm-rules li.pr-choice .pr-n { color: var(--warn); } #menu .pbm-rules li.pr-error .pr-n { color: var(--bad); }
+#menu .pr-list { list-style: none; margin: 4px 0 0; padding: 0; } #menu .pbm-rules .pr-p { display: flex; gap: 4px 12px; align-items: center; padding: 0; min-height: 44px; }
+.pr-see { flex: 1 1 0; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; } #menu button.pr-see { text-align: left; background: none; box-shadow: none; border-radius: var(--r-s); font-weight: 400; margin-inline: -8px; padding-inline: 8px; } #menu button.pr-see:hover { background: var(--hover); } button.pr-see .pr-name { padding-right: 20px; } /* the arrow's room, which it takes back: it never wraps alone */ button.pr-see .pr-name::after { content: ""; display: inline-block; width: 16px; height: 16px; margin: 0 -20px 0 4px; vertical-align: -3px; background: var(--field); mask: var(--s-go) center / contain no-repeat; } /* its words open what changed */
+.pr-see > span { display: block; font-size: 13px; line-height: 18px; color: var(--fg2); } #menu .pr-see > .pr-name { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg); }
+.pr-acts { display: flex; flex-wrap: wrap; flex: none; max-width: 100%; gap: 8px; align-items: center; } .pr-acts .rd-word:empty { display: none; } #menu .pbm-rules .pr-p:has(button ~ button ~ button) { flex-wrap: wrap; padding-bottom: 8px; } .pr-p:has(button ~ button ~ button) > .pr-see { flex-basis: 100%; } /* three buttons take a line of their own */ .pr-acts .rd-word { font-size: 13px; color: var(--fg2); } #menu .pbm-rules .pr-who { display: block; margin: 4px 0 0; }
+#pbm-notices { display: grid; gap: 8px; margin: 4px 0 16px; } #pbm-notices[hidden] { display: none; } #pbm-notices > * { margin: 0; } #pbm-notices .row { margin-bottom: 0; } #pbm-notices .pb-item p { margin: 0; } #pbm-notices .pb-item .banner-act { margin-top: 8px; }
+#pbm-undone { margin: 12px 0 0; } #pbm-undone ul { margin: 6px 0 0; padding: 0; list-style: none; } #menu #pbm-undone li { display: block; min-height: 0; padding: 0; margin: 4px 0; overflow-wrap: anywhere; } #pbm-undone:focus { outline: none; } #pbm-undone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 720px) { #menu .pbm-rules .pr-p:has(.pr-acts) { flex-wrap: wrap; padding-bottom: 4px; } .pr-p:has(.pr-acts) > .pr-see { flex-basis: 100%; } } /* on a phone the buttons always stand below the words */
+@media (max-width: 720px) { .pr-p:has(> .pr-acts > .plain:only-child) { row-gap: 0 !important; } .pr-p:has(> .pr-acts > .plain:only-child) > .pr-see { padding-bottom: 0; } }
+#pbm-rules .pr-need ~ .pr-need .primary, #pbm-rules .pr-p ~ .pr-p .primary, #playbook-sec:has(#pbm-rules .primary) #pbm-notices .banner-act { background: var(--btn); color: var(--fg); } /* one leading button: the first that waits */
+@media (max-width: 720px), (pointer: coarse) { #menu .pr-acts button, #pbm-check, #pbm-undo { min-height: 44px; } }
+/* Usage: each limit in words, whole */
+dialog#usage-box { width: min(480px, calc(100vw - 24px)); } #usage-box ul { list-style: none; margin: 0; padding: 0; } #usage-box [hidden] { display: none !important; }
+#usage-box :is(li, #usage-session) > p { display: flex; gap: 12px; justify-content: space-between; margin: 0; font-size: 14px; line-height: 20px; } #usage-box .ul { margin: 0 0 16px; } #usage-box .ul b, #usage-session b { min-width: 0; overflow-wrap: anywhere; } .ul-n { flex: none; max-width: 60%; font-variant-numeric: tabular-nums; }
+#usage-box .m-bar { display: block; width: 100%; height: 6px; margin: 6px 0; border-radius: 3px; } #usage-box .m-bar i { border-radius: 3px; } .ul.warn .ul-n { color: var(--warn); } .ul.bad .ul-n { color: var(--bad); font-weight: 600; } .ul.warn .m-bar i { background: var(--warn); } .ul.bad .m-bar i { background: var(--bad); } #usage-box .ul.old .ul-n { color: var(--dim); } .ul.old .m-bar i { background: repeating-linear-gradient(135deg, var(--dim) 0 3px, transparent 3px 5px); }
+#usage-box small { display: block; } #usage-say { font-size: 14px; line-height: 20px; margin: 0 0 12px; } .usage-again { margin: 0 0 8px; } #usage-age { font-size: 13px; line-height: 18px; color: var(--fg2); flex: 1 1 12em; min-width: 0; }
+#usage-session { margin-top: 20px; } #usage-session small { margin-bottom: 8px; } #usage-fails { margin: 0; font-size: 13px; color: var(--fg2); } #usage-fails > span { flex: 1 0 100%; }
+#usage-box #usage-end { position: sticky; bottom: -20px; background: var(--panel); padding: 12px 0 4px; box-shadow: 0 -14px 12px -2px var(--panel); } /* Close stays in view */
+#u-all { flex: none; margin-left: auto; padding: 2px 8px; min-height: 24px; border-radius: var(--r-s); font-size: 12px; color: var(--fg2); } #u-all:hover { color: var(--fg); background: var(--hover); }
+@media (min-width: 721px) { #usage { padding-right: 84px; } #u-all { position: absolute; right: 10px; bottom: 4px; } } /* it never makes the strip a line higher */
+@media (max-width: 720px) { body:not(.usage-open) #u-all { display: none; } body.usage-open #u-all { grid-area: 2 / 1 / auto / -1; justify-self: start; position: relative; margin: 0; min-height: 22px; padding: 0; text-decoration: underline; text-underline-offset: 3px; } /* on the text's edge, clear of the two targets at the right */ #u-all::after { content: ""; position: absolute; inset: 50% -8px auto 0; min-width: 44px; height: 44px; transform: translateY(-50%); } body.usage-open #u-session { padding-left: 5em; } }
+/* New project: the way in for one that is there already */
+/* a quiet way beside the main one: a line, not a button to weigh */ dialog button.plain { background: none; box-shadow: none; font-weight: 400; color: var(--fg2); padding-inline: 0; text-decoration: underline; text-underline-offset: 3px; } dialog button.plain:hover { background: none; color: var(--fg); }
+/* private notes: one line, then a line for each thing that differs */
+#menu .notes-top { align-items: flex-start; } .notes-stands { flex: 1 1 16em; } .notes-stands p { margin: 0 0 2px; } #menu .notes-out { background: none; box-shadow: none; padding: 2px 0; margin: 0; font-weight: 400; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; text-align: left; } #menu .notes-out.notes-warn { color: var(--warn); } #menu .notes-out:hover { color: var(--fg); }
+@media (max-width: 720px), (pointer: coarse) { #menu .notes-out { min-height: 44px; } }
+/* a published page that cannot be opened: the card stands where the Work page's stands */
+dialog#artview .av-msg { box-sizing: border-box; flex: 1; margin: 0 8px 8px; width: auto; max-width: none; padding: 20px 26px; background: var(--page); border-radius: var(--r); }
+@media (max-width: 720px) { dialog#artview .av-msg { margin: 0; padding: 12px 8px; border-radius: 0; } }
