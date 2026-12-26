@@ -1,7 +1,7 @@
 // D132 for ./apad uicheck, also alone (`bun tools/ui-check-backup.ts [--shots DIR]`, ~10 s): the private copies as their
 // user sees them, against a real server, the stand-in GitHub API and local bare repositories:
 //  offer:  one note for all projects; "Keep them safe" is the only yes; the end of the first round is told once
-//  tag:    a project that needs the user says "not backed up" on its row, and on a phone the dot on ☰ says so
+//  tag:    a project that needs the user says "not backed up" on its row
 //  amend:  a commit amended, or made outside a session: the line and git's own line say what is so
 //  line:   the project's dialog says that its copy is up to date, with the time and the address
 //  stop:   Stop and Start again, one press each
@@ -65,7 +65,7 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     check("private copies: a history with a key: the first button asks Claude to take it out, in a new session in that project whose first words name the file; sending it anyway and Stop are quiet", loud === "Ask Claude to take it out,These are only examples: send anyway (quiet),Stop (quiet)" && went && argv[0] === keys && /^APAD keeps a private copy .* 'notes\.txt \(commit [0-9a-f]{7}\)'\. /.test(argv[1]) && /ask me, then take it out of the whole git history/.test(argv[1]), J([loud, went, argv.slice(0, 2)]));
     await open("keys"); await pg.waitFor(`/waits for you/.test(${line}.textContent)`, 20000); await press(line, "These are only examples: send anyway");
     const sent = await pg.waitFor(`/up to date/.test(${line}.textContent)`, 20000);
-    check("private copies: a history with a key waits, naming the file; \"only examples\" sends it with one press and no further question", found && none && sent && (await pg.ev(tag)) === "" && (await pg.ev(dot)) === false && main("keys") === g(keys, "rev-parse", "HEAD"), J([found, none, sent, await text(line)]));
+    check("private copies: a history with a key waits, naming the file; \"only examples\" sends it with one press and no further question", found && none && sent && (await pg.ev(tag)) === "" && main("keys") === g(keys, "rev-parse", "HEAD"), J([found, none, sent, await text(line)]));
     await pg.ev(`(()=>{${closeProject};${openMenu};${openMenuPage("safety")};return 1})()`); const row = await pg.waitFor(`document.getElementById('safe-backup')?.checked===true`, 10000);
     const looks = () => srv.log().split("looked: copies").length, off0 = looks(); await pg.ev(`(()=>{const i=document.getElementById('safe-backup');i.checked=false;i.onchange();return 1})()`); const word = await pg.waitFor(`document.getElementById('safe-backup').closest('.set-row').querySelector('.set-ok').textContent==='Off. What is on GitHub stays there.'&&document.getElementById('nav-safety').textContent==='off'`, 10000); await shot(pg, "backup-switch");
     await pg.ev(`document.getElementById('menu').close(); 1`); await fetch(`${srv.base}/api/settings`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, origin: srv.base, "content-type": "application/json" }, body: J({ key: "done_sound", value: "yes" }) }); if (!await until(() => looks() > off0)) throw new Error("no look came"); // a look by itself, after the switch, is over

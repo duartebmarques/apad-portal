@@ -854,8 +854,8 @@
     const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
     const holds = on.map(safeHold).filter(Boolean), need = holds.filter((h) => h[1]), away = hubAway();
     const c = hub ? accountChoice() : null; // the card then says it once; the menu only that it needs the user
-    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${c ? "needs you" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]}` : "");
-    nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length ? "notes-warn" : ""; nNavWord();
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${c ? "needs you" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]}` : heldBack() ? ", needs you" : "");
+    nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length || heldBack() ? "notes-warn" : ""; // the panel's Menu counts what is marked here nNavWord();
     const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
     const err = (why) => { if (!why) return; const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); };
     const again = async (parts) => { let why = ""; await safeLater(parts, (m) => { why = m; }); safeDrawn = ""; renderSafety(); err(why); };
@@ -4234,8 +4234,11 @@
   let goneAt = 0, lostSoon = null, lostWords = [];
   function sayLost() {
     if (!goneAt || stoppedOnPurpose) return;
-    lostWords = restarting || updating ? ["APAD is starting again", "This page goes on by itself."] : [`Not connected since ${clock(goneAt)}`, onComputer() ? "If APAD was closed, double-click it to start it again." : `Is this ${matchMedia("(max-width: 720px) and (pointer: coarse)").matches ? "phone" : "device"} online, and APAD running on the computer?`, "It tries again by itself."];
-    panel.lost(goneAt, lostWords); renderHome(); $("gone-say").textContent = /[.?]$/.test(lostWords[0]) ? lostWords.join(" ") : lostWords.join(". ").replace(/([.?])\./g, "$1");
+    // a restart or an update takes its time and comes back by itself; a quarter of an hour (an update: three minutes) without any server is a hang
+    const soon = (!!restarting && Date.now() - restarting < 900000) || (!!updating && Date.now() - updating < 180000); if (soon) lostSoon = setTimeout(sayLost, 5000); else if (restarting) topnote("");
+    lostWords = soon ? ["APAD is starting again", "This page goes on by itself."] : [`Not connected since ${clock(goneAt)}`, onComputer() ? "If APAD was closed, double-click it to start it again." : `Is this ${matchMedia("(max-width: 720px) and (pointer: coarse)").matches ? "phone" : "device"} online, and APAD running on the computer?`, "It tries again by itself."];
+    panel.lost(goneAt, lostWords); renderHome();
+    const heard = lostWords.join(". ").replace(/([.?])\./g, "$1"); if ($("gone-say").textContent !== heard) $("gone-say").textContent = heard;
   }
   // What is wrong outside the projects. A projects folder that is gone and a state that cannot be saved are cards above the
   // panel's foot (the first can be put away until it changes, the second stays); every other warning is in the menu's words
