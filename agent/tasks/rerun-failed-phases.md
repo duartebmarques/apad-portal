@@ -22,3 +22,5 @@ Constraints:
 
 ## Log
 - 2026-12-26 22:50: task written, base main after 1.4.2.
+- 2026-12-26: step 1 built (`selftest --failed`). Tested on Linux: gate-test, and the phases gate, release, rules, guards, ci-tools, leak, workflows, project-gate. Each refusal's check was seen failing without its rule. Open: the whole selftest, Windows, review.
+- Decided while building: the rerun is used up when it starts (a stopped one counts as failed), and a whole run that fails again gives no new one; the first run must be of the same system.

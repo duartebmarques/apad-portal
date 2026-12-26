@@ -24,7 +24,7 @@ if (!process.env.APAD_SELFTEST_TMP) {
   // folder is deleted under it keeps running without it: then the folder stays, and its path is printed
   if (p.signalCode || (code !== 0 && code !== 1 && code !== 2)) {
     let kept = ""; try { if (existsSync(join(import.meta.dir, "..", ".git"))) kept = (await import("../tools/commit-gate")).keepOutput(resolve(import.meta.dir, ".."), `stopped (${p.signalCode ?? `exit ${code}`})\n${readFileSync(join(runTmp, OUTPUT_NAME), "utf8")}`); } catch {} // nothing printed yet, or no git
-    console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); ${kept ? `its output is kept: ${kept}; ` : ""}its temp folder is left for programs that may still use it: ${runTmp}`);
+    console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); ${kept ? `its output is kept: ${kept}; ` : ""}${process.argv.includes("--failed") ? "the one rerun this code gets is used, only a whole run that passes clears it; " : ""}its temp folder is left for programs that may still use it: ${runTmp}`);
   } else rmSync(runTmp, { recursive: true, force: true });
   process.exit(code);
 }
@@ -46,7 +46,8 @@ const PB_ENV: Record<string, string> = PB_SRC === REAL_PB ? {} : { APAD_PLAYBOOK
 const suiteEnv = (): Record<string, string | undefined> => { const { APAD_PLAYBOOK_DIR: _, ...e } = process.env; return { ...e, APAD_TEST_WRITE_TRACE: "", ...PB_ENV }; };
 const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
- *  them); a partial run never writes the green record. Any other argument is refused, never ignored. */
+ *  them); a partial run never writes the green record. `--failed` (D126): the phases that failed in the newest whole run
+ *  on exactly these files, once; when they pass, that run is complete and the record green. Any other argument is refused, never ignored. */
 const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-record", "notes-starts", "notes-quick", "notes-waits", "notes-memory", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "work", "project-look", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "orphans", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 /** How long a phase takes, roughly: the longest start first. `--shard k/n` (hosted checks: n computers at once): every phase
  *  is in exactly one shard. The heaviest first, each to the lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. integrate, python and sweep run after the others (Windows), so they weigh more than their time. */
@@ -57,10 +58,11 @@ function shardOf(ids: string[], k: number, n: number): string[] {
   return bins[k - 1].ids;
 }
 const phaseId = (label: string) => label.toLowerCase().replace(/ \(.*\)$/, "").replace(/\s+/g, "-");
-const ONLY: Set<string> | null = (() => {
-  const a = process.argv.slice(2); let only: Set<string> | null = null;
+const FAILED = process.argv.slice(2).includes("--failed");
+let ONLY: Set<string> | null = (() => {
+  const a = process.argv.slice(2); if (FAILED && a.some((x) => x !== "--failed" && x !== "-v")) { console.log("apad selftest: --failed goes with -v only: the run that failed names the phases"); process.exit(2); } let only: Set<string> | null = null;
   for (let i = 0; i < a.length; i++) {
-    if (a[i] === "-v") continue;
+    if (a[i] === "-v" || a[i] === "--failed") continue;
     const sh = a[i] === "--shard" ? a[++i] : a[i].startsWith("--shard=") ? a[i].slice(8) : undefined;
     if (sh !== undefined) {
       const m = /^([1-9]\d?)\/([1-9]\d?)$/.exec(sh), k = Number(m?.[1]), n = Number(m?.[2]);
@@ -69,7 +71,7 @@ const ONLY: Set<string> | null = (() => {
     }
     if (a[i] === "--list") { console.log(PHASE_IDS.join("\n")); process.exit(0); }
     const v = a[i] === "--only" ? a[++i] : a[i].startsWith("--only=") ? a[i].slice(7) : undefined;
-    if (v === undefined) { console.log(`apad selftest: unknown argument ${JSON.stringify(a[i])} (use -v, --only <phase>[,<phase>…], --shard <k>/<n>, --list)`); process.exit(2); }
+    if (v === undefined) { console.log(`apad selftest: unknown argument ${JSON.stringify(a[i])} (use -v, --only <phase>[,<phase>…], --failed, --shard <k>/<n>, --list)`); process.exit(2); }
     const ids = v.split(",").map((x) => x.trim()).filter(Boolean), bad = ids.filter((x) => !PHASE_IDS.includes(x));
     if (!ids.length || bad.length) { console.log(`apad selftest: --only needs phase names from --list${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`); process.exit(2); }
     only = new Set([...(only ?? []), ...ids]);
@@ -100,6 +102,17 @@ const TREE0 = treeNow();
 /** why this run says nothing about the tree it runs on, as far as the playbook goes; "" = nothing in the way */
 const otherPlaybook = () => { try { return /^[0-9a-f]+$/.test(TREE0) ? GATE?.playbookProblem(APAD_DIR, TREE0) ?? "" : ""; } catch (e) { return (e as Error).message; } };
 const PLAYBOOK0 = otherPlaybook();
+/** `--failed`: the run this one completes. Taken here, before the first check: from now on this code has had its rerun. */
+const AGAIN = !FAILED ? null : (() => {
+  const r = ((): import("../tools/commit-gate").Rerun | { why: string } => {
+    if (!GATE) return { why: "only a development checkout with git keeps the runs that failed" };
+    if (!/^[0-9a-f]{40,64}$/.test(TREE0)) return { why: `git could not name the files under test: ${TREE0}` };
+    try { return GATE.beginRerun(APAD_DIR, TREE0); } catch (e) { return { why: (e as Error).message }; }
+  })();
+  if ("why" in r) { console.log(`apad selftest: --failed ran nothing: ${r.why}. Run the whole selftest`); process.exit(2); }
+  return r;
+})();
+if (AGAIN) { ONLY = new Set(AGAIN.first.phases!.failed); log(`only the phases that failed in the run of ${AGAIN.first.at}: ${[...ONLY].join(",")}`); }
 
 /** The stand-ins print `ARGV:<json>` and write the same JSON to a file named on an `ARGVFILE:` line: Windows' console
  *  layer (ConPTY) re-renders a line longer than the terminal is wide, so the long command line is read from the file. */
@@ -3355,14 +3368,15 @@ rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: tru
 
 const failed = results.filter((r) => !r.ok);
 const secs = ((performance.now() - t0) / 1000).toFixed(1);
-const onlyNote = ONLY ? ` (only ${[...ONLY].join(",")}; no green record)` : "";
+const onlyNote = AGAIN ? ` (only the phases that failed before: ${[...ONLY!].join(",")})` : ONLY ? ` (only ${[...ONLY].join(",")}; no green record)` : "";
 // D126 the record of this run on this code, pass or fail, for the commit gate (tools/commit-gate.ts); a failed run's
 // whole output is kept beside it. D60 the green record beside it (`.git/apad-green`, E8): the tree of the working files
 // the run passed on — "Create my daily APAD" and `apad release` accept only a clean checkout whose HEAD is exactly that
 // tree. A partial run (`--only`) proves nothing about the whole: its failed output is kept, and no record is written.
+// `--failed` completes the whole run it belongs to, on the same files, or leaves that run's failure as it is.
 const says = (s: string) => { toFile(s); console.log(s); };
-const tree1 = GATE && !ONLY ? treeNow() : "", pbWhy = GATE && !ONLY ? PLAYBOOK0 || otherPlaybook() : "", tree = /^[0-9a-f]{40,64}$/.test(TREE0) && tree1 === TREE0 && !pbWhy ? TREE0 : "";
-if (GATE && !ONLY && !tree) says(`apad selftest: no record of this run: ${/^[0-9a-f]+$/.test(TREE0 + tree1) ? tree1 === TREE0 ? pbWhy : "the files changed while it ran; run it again on the files as they are now" : `git could not name the files under test: ${[TREE0, tree1].find((t) => !/^[0-9a-f]+$/.test(t))}`}`);
+const counts = GATE && (!ONLY || AGAIN), tree1 = counts ? treeNow() : "", pbWhy = counts ? PLAYBOOK0 || otherPlaybook() : "", tree = /^[0-9a-f]{40,64}$/.test(TREE0) && tree1 === TREE0 && !pbWhy ? TREE0 : "";
+if (counts && !tree) says(`apad selftest: no record of this run: ${/^[0-9a-f]+$/.test(TREE0 + tree1) ? tree1 === TREE0 ? pbWhy : "the files changed while it ran; run it again on the files as they are now" : `git could not name the files under test: ${[TREE0, tree1].find((t) => !/^[0-9a-f]+$/.test(t))}`}`);
 if (fatal || failed.length) {
   says(`apad selftest: FAIL — ${results.length - failed.length}/${results.length} checks passed in ${secs}s${onlyNote}; failed: ${[...failed.map((f) => f.name + (f.detail ? ` (${f.detail})` : "")), ...(fatal ? ["fatal: " + fatal] : [])].join("; ")}`);
   // one line for a rerun: `--only` these; the whole run only when nothing but checks outside every phase failed (what a
@@ -3371,16 +3385,29 @@ if (fatal || failed.length) {
   if (!fatal && failed.some((f) => f.phase) && failed.some((f) => !f.phase)) says("apad selftest: a check outside these phases failed too: only a whole run shows whether they were its cause");
   // the failed checks' names, machine-readable (names may hold " — ", details "; "): tools/ci-ledger.ts reads this line
   says(`apad selftest: failed checks: ${JSON.stringify(failed.map((f) => f.name))}`);
+  let next = AGAIN ? "the rerun failed too: only a whole run that passes clears this code" : ""; // the last line
   if (GATE) try {
     const kept = GATE.keepOutput(APAD_DIR, readFileSync(OUTPUT, "utf8"), /^[0-9a-f]+$/.test(TREE0) ? TREE0 : undefined);
-    if (tree) GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept);
+    if (tree && !AGAIN) {
+      const outside = [...failed.filter((f) => !f.phase).map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], bad = [...new Set(failed.flatMap((f) => f.phase ? [f.phase] : []))];
+      GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept, { failed: bad, passed: [...new Set([...begun, ...results.flatMap((r) => r.phase ? [r.phase] : [])])].filter((p) => !bad.includes(p)), outside });
+      const r = GATE.rerunOf(APAD_DIR, tree);
+      if ("why" in r) next = `only a whole run clears this code: ${r.why}`;
+      else if (r.first.log === kept) next = `if the code is right and only the test slipped: \`${GATE.RUN} --failed\`, on these files as they are, runs just ${bad.join(",")} again, once, and completes this run`;
+    }
     console.log(`apad selftest: the whole output of this run is kept: ${kept}`);
   } catch (e) { console.log(`apad selftest: the output could not be kept: ${(e as Error).message}`); }
+  if (next) console.log(`apad selftest: ${next}`);
   process.exit(1);
 }
-if (GATE && tree) try { GATE.record(APAD_DIR, tree, "pass"); GATE.recordGreen(APAD_DIR, tree); } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
-console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}`);
-process.exit(0);
+let completes = "", exit = 0; // a `--failed` that completes nothing is no success, whatever its phases said
+if (AGAIN) {
+  const silent = [...ONLY!].filter((p) => !results.some((r) => r.phase === p)); let why = tree ? "" : "see the line above";
+  if (tree) try { why = silent.length ? `no check ran in ${silent.join(",")}` : GATE!.completeRerun(APAD_DIR, tree, AGAIN) ?? ""; } catch (e) { why = (e as Error).message; }
+  exit = why ? 1 : 0; completes = why ? `; the run that failed is not completed: ${why}. Run the whole selftest` : `; completes the whole run of ${AGAIN.first.at}, the record is green. Failed first: ${AGAIN.first.failed.join("; ")}${AGAIN.first.log ? ` (output: ${AGAIN.first.log})` : ""}`;
+} else if (GATE && tree) try { GATE.record(APAD_DIR, tree, "pass"); GATE.recordGreen(APAD_DIR, tree); } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
+console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}${completes}`);
+process.exit(exit);
 
 // ================= D95-D97: what happens when a session starts (Remote Control, git, other sessions) =================
 async function sessionStartPhase() {
