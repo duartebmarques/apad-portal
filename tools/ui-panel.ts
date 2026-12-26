@@ -197,3 +197,7 @@ export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[]
   for(const e of parts){for(const end of ['start','end']){e.scrollIntoView({block:end==='start'?'start':'end'});const l=[...e.getClientRects()].filter((r)=>r.width&&r.height),r=end==='start'?l[0]:l[l.length-1],x=r.left+Math.min(r.width/2,20),y=end==='start'?r.top+Math.min(8,r.height/2):r.bottom-Math.min(8,r.height/2),at=document.elementFromPoint(x,y);
     if(r.left<0||r.right>innerWidth+1||!at||!(e.contains(at)||at.contains(e)&&n.contains(at)))bad.push(end+' of '+e.textContent.trim().slice(0,40)+' under '+(at?at.id||at.className||at.tagName:'nothing')+' ('+[x,y,r.left,r.right,r.top,r.bottom].map(Math.round)+' of '+[innerWidth,innerHeight,visualViewport.width,visualViewport.height,visualViewport.offsetTop,visualViewport.pageTop,scrollY,document.documentElement.scrollHeight].map(Math.round)+')')}}
   n.scrollIntoView({block:'start'});return bad.join(' ; ')})()`;
+/** An init script for `page()`: keeps the page's live connection where `connected` finds it. */
+export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events'))window.__events=this}}})();`;
+/** What the server tells every page reaches this one: a page is open before that. A check that has the server say something waits for it. */
+export const connected = `(!!window.__events&&window.__events.readyState===1)`;

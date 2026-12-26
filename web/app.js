@@ -4168,10 +4168,18 @@
   }
 
   // ---- data + events channel ----
+  // D130 (d) a page asks at each connection which page the server gives now, so it need not have heard that APAD went: of
+  // another version it is loaded again, but never while a dialog holds something typed; of the same it stays as it is, with
+  // the session it shows. A restart or update this page knows of loads it by itself
+  let pageCode = "", codeWaits = false;
+  const typedIn = () => [...document.querySelectorAll("dialog[open] :is(input, textarea)")].some((e) => !/^(checkbox|radio)$/.test(e.type) && e.value !== e.defaultValue);
+  function otherCode(code) { pageCode = pageCode || code; if (!code || code === pageCode || restarting || updating) return false; codeWaits = typedIn(); return !codeWaits; }
+  document.addEventListener("close", () => { if (codeWaits && !typedIn()) location.reload(); }, true);
   async function refresh() {
     if (!token) { showLogin(); return; }
     try {
       const [pr, se, us, info] = await Promise.all([api("/api/projects"), api("/api/sessions"), api("/api/usage"), api("/api/info")]);
+      if (otherCode(info.pageCode)) { location.reload(); return; }
       setInfo(info);
       api("/api/playbook").then(setPlaybook).catch(() => {});
       loadRules(); // D124

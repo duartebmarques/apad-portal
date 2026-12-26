@@ -547,6 +547,8 @@ setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, N
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
 const SERVER_STARTED = new Date().toISOString();
+/** Which page this server gives: a page that was loaded from another version sees by it that it is not of this one (D130 d). */
+const PAGE_CODE = ((h) => { try { for (const f of readdirSync(WEB, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort()) h.update(`${f}\0`).update(readFileSync(join(WEB, f))); return h.digest("hex").slice(0, 16); } catch { return ""; } })(createHash("sha256")); // "" = cannot tell: no page is loaded again for it
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
@@ -621,7 +623,7 @@ async function safetyMore() {
 let releases: string | undefined; // the Releases page, for a page that cannot read the news (D122 g); asked once
 function configInfo() {
   const mig = migrationInfo();
-  return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
+  return { startedAt: SERVER_STARTED, pageCode: PAGE_CODE, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
     restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), notesMemory: sessions.memoryKnown && notes.memoryAsks(), notesMemoryOut: notes.memoryOut(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote(), releases };
 }
@@ -1800,7 +1802,7 @@ const serveOptions = {
       if (!tokenOk(headerToken(req) ?? url.searchParams.get("token"))) return new Response("unauthorized", { status: 401 });
       if (!originOk(req)) return new Response("forbidden origin", { status: 403 });
       const id = url.pathname.slice(4);
-      const kind = id === "events" ? "events" : "term";
+      const kind = id === "events" ? "events" : "term", late = kind === "events" && Number(testSwitch("APAD_TEST_EVENTS_LATE_MS")); if (late) await Bun.sleep(late); // tests: a page that is open well before the server can tell it anything
       if (kind === "term" && !sessions.sessions.has(id)) return new Response("no such session", { status: 404 });
       if (srv.upgrade(req, { data: { kind, sessionId: id, nudgePending: false } })) return undefined as unknown as Response;
       return new Response("upgrade failed", { status: 400 });

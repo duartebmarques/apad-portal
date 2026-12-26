@@ -20,7 +20,7 @@ import { notesFixture, type Dev } from "./notes-fixture";
 import { transcriptDirName } from "../server/projects";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage, IN_REACH, notesPlaced } from "./ui-panel";
+import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage, IN_REACH, notesPlaced, EVENTS_INIT, connected } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -30,7 +30,7 @@ export const OTHER = "With your yes, this goes to bea: the private notes of your
 const REPOS = "544 folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do.", SECRETS = "2 files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent.";
 
 // the page's event socket, so a check can push a new state as the server does
-const INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events'))window.__events=this}}})();`;
+const INIT = EVENTS_INIT;
 // what a user would trip over in the page on screen, as short sentences (none: "")
 const measure = (id: string) => `(()=>{const phone=innerWidth<=720,bad=[],sec=document.getElementById('${id}'),vis=(e)=>e.checkVisibility()&&e.id!=='notes-say';
   const name=(e)=>(e.getAttribute('aria-label')||e.textContent||(e.labels&&e.labels[0]?e.labels[0].textContent:'')||'').trim();
@@ -61,7 +61,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     if (s instanceof Error) { check("private notes page: the test server started", false, s.message); return; }
     base = s.base; tok = s.token;
     const pg = p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT);
-    await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
+    await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
     const js = async (x: string) => JSON.parse(String(await pg.ev(`JSON.stringify(${x})`)) || "null");
     const key = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`;
     const press = async (k: string) => { if (!(await pg.waitFor(`${key(k)} && ${key(k)}.getAttribute('aria-disabled') !== 'true'`))) return false; await pg.ev(`(()=>{const e=${key(k)};e.focus();e.click();return 1})()`); return true; };
@@ -304,7 +304,7 @@ export async function notesDevicesChecks(o: { b: Awaited<ReturnType<typeof launc
     /** a device's page, with the menu's Private notes open */
     const page = async (d: Dev, w: number, h: number, mobile: boolean) => {
       await d.start(); const pg = await b.page(`${d.s.base}/?token=${encodeURIComponent(d.s.token)}`, INIT); pages.push(pg); await pg.viewport(w, h, mobile ? 2 : 1, mobile);
-      await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
+      await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
       await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`);
       const nav = await pg.waitFor(`!document.getElementById('nav-notes-go').hidden && document.getElementById('nav-notes').textContent === 'off'`); await pg.ev(`(()=>{document.getElementById('nav-notes-go').click();return 1})()`);
       const key = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`, text = async () => String(await pg.ev(`document.getElementById('notes-body').innerText`)).replace(/\s+/g, " ");
