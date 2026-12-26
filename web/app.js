@@ -874,7 +874,7 @@
       if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
     }
-    if (off.length) { const r = document.createElement("div"); r.className = "row"; r.append(btn(held.length ? "" : "primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", () => again(off))); box.append(r); }
+    if (off.length) { const r = document.createElement("div"), b = btn(held.length ? "" : "primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", () => again(off)); b.id = "safe-rest"; r.className = "row"; r.append(b); box.append(r); }
     if (had && had.startsWith("safe-") && $(had)) $(had).focus();
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
@@ -910,7 +910,7 @@
   function setCurrentTitle() {
     if (!current || !current.running) showCode(""); // also where the last of its output came after its end
     renderChips(); renderParallel();
-    document.body.classList.toggle("has-session", !!current);
+    document.body.classList.toggle("has-session", !!current); $("term").inert = !current; // with no session it is not seen: Tab goes past it
     if (!current) { $("current").textContent = "no session"; $("current").title = ""; return; }
     const own = current.label && current.label !== current.name ? current.label : "";
     $("current").innerHTML = `<b class="c-nm">${esc(current.name)}</b>${own ? `<span class="c-sep"> — </span><span class="c-own">${esc(own)}</span>` : ""}`;
@@ -2989,7 +2989,7 @@
   let browseDone = null, browseAt = null;
   async function browseTo(path, drives) {
     const ul = $("browse-list"); $("browse-msg").textContent = "";
-    let r; try { r = await api("/api/browse?" + (drives ? "drives=1&path=" : "path=" + encodeURIComponent(path || ""))); } catch (e) { $("browse-msg").textContent = e.message; return; }
+    let r; try { r = await api("/api/browse?" + (drives ? "drives=1&path=" : "path=" + encodeURIComponent(path || ""))); } catch (e) { $("browse-msg").textContent = e.message; return false; }
     browseAt = r; ul.replaceChildren();
     // where you are: the folder names from the top down (the full path is the tooltip)
     const parts = r.path ? r.path.split(/[\\/]+/).filter(Boolean) : [];
@@ -3000,9 +3000,17 @@
     for (const d of r.dirs) row(d.name, "b-dir", () => browseTo(d.path));
     if (!r.dirs.length) { const l = document.createElement("li"); l.className = "empty"; l.textContent = "no folders in here"; ul.append(l); }
     if (r.more) $("browse-msg").textContent = `${r.more} more folders are not listed; type the folder's name into the field instead.`;
-    $("browse-ok").disabled = !r.path; ul.scrollTop = 0;
+    $("browse-ok").disabled = !r.path; ul.scrollTop = 0; return true;
   }
-  function browseFolder(start) { return new Promise((res) => { browseDone = res; const d = $("browse"); if (!d.open) d.showModal(); browseTo(start || ""); }); }
+  function browseFolder(start) { return new Promise((res) => { browseDone = res; const d = $("browse"); if (!d.open) d.showModal(); browseNear(start || ""); }); }
+  /** opens at `path`; where that is not there (any more), at the nearest folder above it that is */
+  async function browseNear(path) {
+    browseAt = null; $("browse-list").replaceChildren(); $("browse-where").textContent = ""; $("browse-ok").disabled = true;
+    for (let at = path; ; ) {
+      if (await browseTo(at)) { if (at !== path) $("browse-msg").textContent = "That folder cannot be opened. This is the nearest one that can."; return; }
+      const up = at.replace(/[\\/]+$/, "").replace(/[^\\/]+$/, ""); if (!up || up === at || !$("browse").open) { if (at) await browseTo(""); return; } at = up;
+    }
+  }
   $("browse-cancel").onclick = () => { $("browse").close(); };
   $("browse").addEventListener("close", () => { if (browseDone) { const f = browseDone; browseDone = null; f(null); } });
   $("browse-ok").onclick = () => { const f = browseDone, r = browseAt; browseDone = null; $("browse").close(); if (f) f(r && r.path ? r : null); };
