@@ -189,3 +189,9 @@ export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd
 export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);
 /** The Work page of a project, from the project's dialog, which is closed behind it. */
 export const openWork = (name: string) => `(()=>{${openProjectPage(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
+/** Page code: what keeps the start page's notice from being read or answered, "" = nothing: each line of it and each button, brought into view, lies within the screen and under nothing. */
+export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[];if(!n.checkVisibility())return 'not shown';
+  const parts=[...n.querySelectorAll('p,li,span,button')].filter((e)=>e.checkVisibility()&&e.textContent.trim());
+  for(const e of parts){for(const end of ['start','end']){e.scrollIntoView({block:end==='start'?'start':'end'});const l=[...e.getClientRects()],r=end==='start'?l[0]:l[l.length-1],x=r.left+Math.min(r.width/2,20),y=end==='start'?r.top+Math.min(8,r.height/2):r.bottom-Math.min(8,r.height/2),at=document.elementFromPoint(x,y);
+    if(r.left<0||r.right>innerWidth+1||!at||!(e.contains(at)||at.contains(e)&&n.contains(at)))bad.push(end+' of '+e.textContent.trim().slice(0,40)+' under '+(at?at.id||at.className||at.tagName:'nothing'))}}
+  n.scrollIntoView({block:'start'});return bad.join(' ; ')})()`;

@@ -1,6 +1,7 @@
 // D138 for ./apad uicheck, also alone (`bun tools/ui-check-safety.ts [--shots DIR]`, ~10 s): the one question "Keep my work
 // safe?" as its user sees it, against a real server and the stand-in GitHub:
 //  account: the card named one account and APAD uses another one now (409): the card stays, says so and names the new one
+//  memory:  the card and the page name Claude's memory among what goes, but not where the user left it out
 //  no:      after "No thanks" nothing asks again, also after a reload: no card, no words in a row, no dot
 //  back:    the quiet lines that stay, in a project's dialog and on the page Published pages, open the same card for their part alone
 //  choice:  on for one account, and another one signs in: each page has the same words, and one press is the yes
@@ -13,7 +14,7 @@ import { join } from "node:path";
 import { notesFixture } from "./notes-fixture";
 import { NO_AGENTS } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
-import { inProjects, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage } from "./ui-panel";
+import { inProjects, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage, panelAway, IN_REACH } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -42,6 +43,12 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
     await pg.ev(`window.apad.withInfo({safety:${J({ ...s, login: "ann" })}}); 1`); await card("ann"); await press(note, "No thanks"); const kept = await pg.waitFor(`/Your GitHub account changed from ann to bea\\./.test(${note}.textContent)`, 10000) && await card("bea", true).catch(() => false), unsaid = answers() === ",," && !portal().declined;
     check("keep my work safe: No thanks on a page that still names the account from before writes nothing: the question about the account it is now comes in its place", !!kept && unsaid, J({ kept, answers: answers(), portal: portal(), text: await text(note) }));
+
+    const MEM = "what Claude remembers about them,", cardSays = String(await text(note)), over: string[] = [];
+    for (const [w, h, mobile] of [[1280, 800, false], [390, 844, true], [360, 780, true]] as const) {
+      await pg.viewport(w, h, mobile ? 2 : 1, mobile); await pg.waitFor(`innerWidth===${w}${mobile ? `&&${panelAway}` : ""}`); const m = String(await pg.ev(IN_REACH)); if (m) over.push(`${w}: ${m}`); await shot(pg, `safety-card-memory-${w}`); }
+    await pg.viewport(1280, 800); await pg.ev(`window.apad.withInfo({notesMemoryOut:true}); 1`); const cardOut = String(await text(note)); await pg.ev(`window.apad.withInfo({notesMemoryOut:false}); 1`);
+    check("keep my work safe: the card names Claude's memory among what goes, whole and with its buttons in reach at each size; where the user left it out it is not named", cardSays.split(MEM).length === 2 && !cardOut.includes("remembers") && /of all your projects, and a record of their tasks/.test(cardOut) && !over.length, J({ cardSays, cardOut, over }));
 
     // ---- No thanks, and a reload ----
     await press(note, "No thanks"); const fine = await pg.waitFor(`${note}.textContent.startsWith('Fine. If you change your mind: APAD menu → Keep my work safe.')`, 10000), no = answers();

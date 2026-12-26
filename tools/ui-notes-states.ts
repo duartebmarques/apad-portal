@@ -11,7 +11,7 @@ export const project = (name: string, o: NotesState = {}): NotesState => ({ proj
 const waits = (name: string, o: NotesState = {}) => project(name, { state: "waiting", text: "waiting to be sent", ...o });
 const SYNCED = [project("apad", { notes: 6 }), project("data-tools", { notes: 3, sent: iso(2 * D) })];
 const OUT = [project("notes-app", { group: "out", state: "out", notes: 1, sent: null, received: null })];
-const base: NotesState = { available: true, on: true, want: false, why: null, cause: null, next: null, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), trouble: null, projects: [...SYNCED, ...OUT] };
+const base: NotesState = { available: true, on: true, want: false, why: null, cause: null, next: null, signin: "settings", account: "ann", repo: REPO, every: 15, me: { id: DESK.id, name: "Desk", system: "linux" }, suggest: "Desk", devices: [DESK, POCKET, TOWER], running: false, last: iso(20 * MIN), memory: true, trouble: null, projects: [...SYNCED, ...OUT] };
 const off: NotesState = { ...base, on: false, repo: null, me: { ...base.me, name: "" }, devices: [], last: null, projects: [] };
 const trouble = (kind: string, text: string): NotesState => ({ ...base, trouble: { kind, text } });
 /** private notes are on for ann, and `login` is signed in */
@@ -24,6 +24,7 @@ export const STATES = {
   stuck: { ...off, want: true, why: "Syncing is stopped for now: your notes repository ann/apad-private-notes is public now.", cause: "public" }, failed: { ...off, want: true, why: "A step on this computer (Desk) failed: error: unable to write new index file.", next: iso(-H) },
   offagain: { ...base, on: false },
   on: base,
+  memoryout: { ...base, memory: false },
   empty: { ...base, projects: [], devices: [DESK] },
   // a project without a note: only the record of its tasks goes
   record: { ...base, projects: [project("website", { notes: 0, bytes: 0, record: true }), ...SYNCED] },
