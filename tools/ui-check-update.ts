@@ -186,3 +186,13 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await until(async () => !started.running().length);
   }
 }
+
+if (import.meta.main) {
+  const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
+  const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uiupd-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
+  try {
+    await updatePageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
+  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  process.exit(bad ? 1 : 0);
+}
