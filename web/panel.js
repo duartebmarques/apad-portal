@@ -359,9 +359,12 @@ window.apadPanel = (app) => {
   const open = () => document.body.classList.contains("panel-open");
   narrow.addEventListener("change", () => bar());
   const settle = () => {
-    if (page) app.enter(narrow.matches && !open() ? null : page.path); // out of sight nothing is asked for it const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); app.trail(); };
+    if (page) app.enter(narrow.matches && !open() ? null : page.path); // out of sight nothing is asked for it
+    const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); app.trail();
+  };
   function show(on, focus = false) { shut(false); if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? first() : opener).focus({ preventScroll: true }); }
-  opener.onclick = () => { if (!open()) home(false); show(!open(), true); }; // the button leads to the list: what needs the person first $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
+  opener.onclick = () => { if (!open()) home(false); show(!open(), true); }; // the button leads to the list: what needs the person first
+  $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
   new MutationObserver(settle).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   // Escape acts only while the focus is in here: in the terminal it is Claude's
   panel.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (page) { e.preventDefault(); if (!lostSince) up(); } else if (finding !== null) { e.preventDefault(); if (!lostSince) find(false); } else if (narrow.matches && open()) { e.preventDefault(); show(false, true); } });
@@ -372,5 +375,4 @@ window.apadPanel = (app) => {
   const where = () => (narrow.matches && open() && page ? { path: page.path, past: page.past } : null), again = (w) => { if (!narrow.matches || !app.projects().some((p) => p.path === w.path)) return; project(w.path); if (w.past) earlier(true); };
 
   return { draw, foot, bar, lost, place: placeOf, needs, show, project, where, again, isLost: () => !!lostSince, depth, back };
-};
 };

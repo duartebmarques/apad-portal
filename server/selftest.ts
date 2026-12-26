@@ -2108,7 +2108,7 @@ async function leak() {
     for (const f of files) {
       const names = new Map<string, number>();
       readFileSync(join(APAD_DIR, f), "utf8").split(/\r?\n/).forEach((l, i) => {
-        if (/(^|\s)\/\/\s.*;\s*[\w$]+(\.[\w$]+)*\([^()]*\);\s*\}?\s*$/.test(l)) hidden.push(`${f}:${i + 1}`);
+        if (/(^|\s)\/\/\s.*;\s*[\w$]+(\.[\w$]+)*\([^()]*\);\s*\}?;?\s*$/.test(l)) hidden.push(`${f}:${i + 1}`);
         const m = l.match(/^(?:export )?(?:async )?(?:function\*?|class) ([A-Za-z_$][\w$]*)/); if (m) names.set(m[1], (names.get(m[1]) ?? 0) + 1);
       });
       for (const [n, c] of names) if (c > 1) twice.push(`${f}: ${n}`);
