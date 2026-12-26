@@ -104,7 +104,7 @@ try {
     try { unlinkSync(join(M, "s")); } catch { rmdirSync(join(M, "s")); } renameSync(out, join(M, "s")); const e = await synced(desk); if (!(row(e, "empty")?.state === "synced" && !leftIn(e).length && read(join(M, "s/edit.md")) === "pocket's 2\n")) wrong.push(`the link gone: ${show(e)} ${J(leftIn(e))}`); await synced(pocket);
     check("a folder this computer leaves out, by its list or by a link in its place, that another device changes: the project stays in sync both ways, and its row says once what is left out and that another device changed it, until it is left out no more", !wrong.length, wrong.join(" || ")); }
   { // a file this computer cannot send, and another device sends one of that name, or deletes the sent one: the whole project waits, the row says so and what frees it does
-    const wrong: string[] = [], M = notesOf(empty), E = notesOf(early), one = (r: any) => row(r, "empty"), words = "This project is not syncing. Another device changed or deleted \"big.md\", and your copy here is not sent. Nothing is lost.", BIG = "x".repeat(1_100_000);
+    const wrong: string[] = [], M = notesOf(empty), E = notesOf(early), one = (r: any) => row(r, "empty"), words = "Another device changed or deleted \"big.md\", and your copy here is not sent. Nothing is lost.", BIG = "x".repeat(1_100_000);
     for (const how of ["added", "deleted"]) {
       if (how === "deleted") { put(M, { "big.md": "small\n" }); await synced(desk); await synced(pocket); rmSync(join(E, "big.md")); } else put(E, { "big.md": "pocket's\n" });
       put(M, { "big.md": BIG, [`${how}-here.md`]: "h\n" }); put(E, { [`${how}-there.md`]: "t\n" }); await synced(pocket); const a = one(await synced(desk));
@@ -253,7 +253,7 @@ try {
         if (p.state === "out") q.s.projects[as] = { answer: "no", at: "", repo, addresses: [] };
         q.main.others[as] = p.others;
         q.s.results[p.project] = { id: as, state: "synced", unsent: p.state === "waiting", sent: p.sent, received: p.received, held: [], back: 0, why: "" };
-        const waits = p.stuck?.why.match(/^This project is not syncing\. Another device changed or deleted "(.+?)", and/), failed = p.stuck?.message && ["", p.stuck.message]; // as the engine ends such a sync
+        const waits = p.stuck?.why.match(/^Another device changed or deleted "(.+?)", and/), failed = p.stuck?.message && ["", p.stuck.message]; // as the engine ends such a sync
         if (waits || failed) { q.took(p.project, as, { state: waits ? "held" : "waiting", unsent: true, held: waits ? [waits[1]] : [], back: 0, sent: 0, received: 0, trouble: failed ? { kind: "git", text: failed[1] } : null }); }
       }
       return q;

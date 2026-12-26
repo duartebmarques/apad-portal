@@ -89,7 +89,7 @@ const elsewhere = (of: Left[]) => (of.length ? ` Another device has added, chang
 const WAS = "The message was: ", failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. ${WAS}${message}`, messageOf = (why: string) => why.split(WAS).slice(1).join(WAS) || why;
 const failedWhy = (alone: boolean) => alone ? "APAD tries again by itself." : "The next sync tries again.";
 /** Another device's version of something this machine has and does not send: the engine then moves nothing of the project. */
-const heldWords = (names: string[]) => { const one = names.length === 1; return `This project is not syncing. Another device changed or deleted ${quoted(names)}, and your ${one ? "copy here is" : "copies here are"} not sent. Nothing is lost.`; };
+const heldWords = (names: string[]) => { const one = names.length === 1; return `Another device changed or deleted ${quoted(names)}, and your ${one ? "copy here is" : "copies here are"} not sent. Nothing is lost.`; };
 /** The kinds that can be put right; the others are left out by choice, or are no notes. */
 const FIXED = new Set<LeftKind>(["secret", "name", "case", "big", "unreadable"]);
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
