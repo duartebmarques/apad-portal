@@ -14,6 +14,7 @@ What is new in APAD can be read at any time, and the Work page is easier to skim
 - **Seen once is seen everywhere.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
 
 ### Fixed
+- **The start page cut a short project name** when its session had a short name too. Both stand in full.
 - **A published page no longer misses its copy on Windows** when another program, such as a virus scanner, holds APAD's note about it for a moment: APAD makes the copy as soon as it can, and says so when it cannot.
 - **Restart APAD puts the previous version back** when an update was cut off half-way. Quitting and starting APAD is no longer needed for that.
 - **A task's path shows its last checks too**, also when they ran on a branch of their own, and a station no longer stays red once all is well. This holds for new runs.
