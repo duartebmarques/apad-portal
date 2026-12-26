@@ -17,7 +17,7 @@ import "./help";
 import { NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { CONTRAST } from "./contrast";
+import { CONTRAST, GROUNDS } from "./contrast";
 import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
@@ -467,16 +467,16 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
       const drawn=[...document.fonts].filter((f)=>f.family.replace(/"/g,'')==='Inter'&&f.status==='loaded').length,own=[...document.fonts].find((f)=>f.family.includes('until loaded'));let there=true;try{await own.load()}catch{there=false}
       const a=sizes();root.setProperty('--sans','"Inter until loaded", sans-serif');const b=sizes();root.removeProperty('--sans');return JSON.stringify({drawn,there,n:a.length,moved:a.filter((x,i)=>!b[i]||Math.abs(x[1]-b[i][1])>1||Math.abs(x[2]-b[i][2])>1).map((x)=>x.join())})})()`)));
     check(`typeface: the page draws with its own, and moves by no more than 1 px when it arrives${face.there ? "" : " (not measured: this computer has none of the common typefaces that stand in until then)"}`, face.drawn === 1 && face.n > 8 && (!face.there || !face.moved.length), J(face));
-    const dim: string[] = [], look = async (what: string) => { const x = await pg.ev(CONTRAST); dim.push(...(Array.isArray(x) ? x : [String(x)]).map((y) => `${what}: ${y}`)); };
+    const dim: string[] = [], look = async (what: string) => { for (const m of [CONTRAST, GROUNDS]) { const x = await pg.ev(m); dim.push(...(Array.isArray(x) ? x : [String(x)]).map((y) => `${what}: ${y}`)); } };
     await look("start page"); for (const e of ["health", "update", "copy", "settings", "signin", "safety", "reports"]) { await pg.ev(`${openMenu}; 1`).catch(() => {}); await pg.ev(`document.querySelector('#menu .m-go[data-page="${e}"]').click(); 1`); await pg.waitFor(`document.querySelector('#menu .m-page[data-page="${e}"]').checkVisibility()`, 5000); await look(e); }
     const planted = await pg.ev(`(()=>{const p=document.querySelector('#menu .m-page:not([hidden])'),t=document.createElement('p'),i=document.createElement('input');t.textContent='planted';t.style.color='#5a5f54';i.style.borderColor='#3a3f36';p.append(t,i);const x=${CONTRAST};t.remove();i.remove();return x})()`);
     check("colours: every text has 4.5:1 and the edge of every field and choice 3:1, on the start page and in the APAD menu; a planted grey text and a planted dark edge are both found", !dim.length && Array.isArray(planted) && planted.length === 2 && /^text /.test(planted[0]) && /^edge /.test(planted[1]), J([dim.slice(0, 12), planted]));
     await pg.ev(`document.getElementById('menu').close(); 1`);
     // ---- words ----
-    const pl = await b.page(`${srv.base}/`, `try{localStorage.removeItem('apad.token')}catch{}`); await pl.waitFor(`!document.getElementById('login').hidden`, 10000); const lock = String(await pl.ev(`document.getElementById('login').innerText+'|'+document.getElementById('login-token').placeholder`)); await shot(pl, "login");
+    const pl = await b.page(`${srv.base}/`, `try{localStorage.removeItem('apad.token')}catch{}`); await pl.waitFor(`!document.getElementById('login').hidden`, 10000); const lock = String(await pl.ev(`document.getElementById('login').innerText+'|'+document.getElementById('login-token').placeholder`)); await shot(pl, "login"); const lockGround = await pl.ev(GROUNDS);
     const away = []; for (const w of [390, 360]) { await pl.viewport(w, w === 390 ? 844 : 780, 2, true); await pl.reload(`innerWidth===${w}&&document.getElementById('login').checkVisibility()`); away.push(String(await pl.ev(`document.getElementById('login').innerText.replace(/\\s+/g,' ')`))); await shot(pl, `login-${w}`); }
     await pl.ev(`document.getElementById('login-token').value='wrong';document.getElementById('login-form').requestSubmit();1`); const wrong = await pl.waitFor(`/^That is not the password/.test(document.getElementById('login-error').textContent)&&document.body.classList.contains('locked')`, 10000); await pl.close();
-    check("the locked page on a phone: the password first, then where on the computer to make one; a wrong password stays outside as before", away.every((x) => /^APAD Type the password for this page to open it\. Open If you have none or forgot it, make one on the computer that runs APAD: double-click APAD there, then APAD menu → Sign-in & secrets → Password for this page\.$/.test(x)) && wrong, J([away, wrong]));
+    check("the locked page on a phone: the password first, then where on the computer to make one; a wrong password stays outside as before; no brown ground", J(lockGround) === "[]" && away.every((x) => /^APAD Type the password for this page to open it\. Open If you have none or forgot it, make one on the computer that runs APAD: double-click APAD there, then APAD menu → Sign-in & secrets → Password for this page\.$/.test(x)) && wrong, J([away, wrong, lockGround]));
     check("the locked page: double-click APAD, or the password for this page; nothing that lies behind the lock, no \"access token\"", /Double-click APAD in the APAD folder/.test(lock) && /\|password for this page$/.test(lock) && !/access token|APAD menu/.test(lock), lock);
     // a folder without git outside the project folders, added for real: what its entry and its task say
     const work = join(S, "mine", "oldwork"); mkdirSync(work, { recursive: true }); writeFileSync(join(work, "notes.txt"), "old\n");

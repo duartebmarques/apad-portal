@@ -18,7 +18,7 @@
 //           by touch and by keyboard; the browser's own Back leads back through each page
 import "./help";
 import { NO_AGENTS, testGit } from "./suite";
-import { CONTRAST, PATH } from "./contrast";
+import { CONTRAST, GROUNDS, PATH } from "./contrast";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { startTestServer } from "./test-server";
@@ -327,7 +327,7 @@ async function taskChecks({ close, pg, check, shot, open, press, size, every, se
   const task = async (t: object, fly = false) => { await back(); await stage(t); await press(card("watering-reminders")); if (!await pg.waitFor(`document.querySelector('.work-where')&&document.querySelector('.work-where').textContent`, 8000)) throw new Error("the task's page did not open"); if (!fly) await still(); return look(); };
   await size(0); await open("garden-planner"); await motion("reduce"); let T = workTasks();
   /** too little contrast on the page or in the drawing, smoke under a label or an arrow's head */
-  const faint: string[] = [], dim = async (at: string) => { for (const m of [CONTRAST, PATH]) { const x = await pg.ev(m); for (const y of Array.isArray(x) ? x : [`not measured: ${x}`]) faint.push(`${at}: ${y}`); } };
+  const faint: string[] = [], dim = async (at: string) => { for (const m of [CONTRAST, GROUNDS, PATH]) { const x = await pg.ev(m); for (const y of Array.isArray(x) ? x : [`not measured: ${x}`]) faint.push(`${at}: ${y}`); } };
   const wrong: string[] = [], fits = async (name: string) => { const bad = await every(name); for (const [i, [z]] of SIZES.entries()) { await size(i); await pg.waitFor(`document.getElementById('work-orbit')===null||document.getElementById('work-orbit').classList.contains('tall')===${i > 0}`, 3000); const l = JSON.parse(String(await pg.ev(LABELS))) as string[]; if (l.length) bad.push(`${z}: ${l.join("; ")}`); await dim(`${name} ${z}`); } await size(0); if (bad.length) wrong.push(`${name}: ${bad.join(" | ")}`); };
 
   const pick = async (k: string) => { await pg.ev(`document.querySelector('[data-n=${k}]').dispatchEvent(new MouseEvent('click',{bubbles:true})); 1`); return (await look()).say; };

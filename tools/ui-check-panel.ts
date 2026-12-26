@@ -6,6 +6,7 @@ import "./help";
 import { NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GROUNDS } from "./contrast";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
 import { asks, broke, done, HOMES, project, SCREEN, session, staged, STAGE_INIT, usage, works, type State } from "./ui-panel-states";
@@ -184,6 +185,14 @@ export async function panelPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await stand(); await p.ev(`document.getElementById('panel-toggle').click(); 1`); await p.waitFor(`${step}===1`, 3000); await p.ev(`${pressDots("Which disk")}; 1`); await p.waitFor(`${step}===2`, 3000); await stand(); await backwards(`!${smallMenuOpen}`); await backwards("!document.body.classList.contains('panel-open')");
     await p.ev(`document.getElementById('panel-toggle').click(); 1`); await p.waitFor(`${step}===1`, 3000); await p.ev(`${openWork("recipe-box")}; 1`); await p.waitFor(`document.getElementById('work').open&&${step}===2`, 5000); await stand(); await backwards("!document.getElementById('work').open"); await p.ev(`document.getElementById('panel-shut').click(); 1`); await p.waitFor(`${step}===0`, 3000); await stand();
     check("panel (6): Escape in the terminal goes to Claude; on a phone Back closes the menu, then the panel; the Work page opened from the panel first, then the panel; what is closed by hand leaves no step behind", esc && J(steps) === J([[0, false, false, false], [2, true, true, false], [1, true, false, false], [0, false, false, false], [2, true, false, true], [1, true, false, false], [0, false, false, false]]), J([esc, sentEsc, steps])); await wide();
+
+    // ---- the colours: no dark ground is brown, olive or muddy (D3a); each home state, each notice in its two colours, each dialog ----
+    { const found: string[] = [], seen = async (what: string) => { const x = await p.ev(GROUNDS); found.push(...(Array.isArray(x) ? x : [`not measured: ${x}`]).map((y) => `${what}: ${y}`)); };
+      for (const n of Object.keys(HOMES)) { await narrow(390); await at(n); await seen(`${n}, phone`); await wide(); await seen(n); }
+      const notes = Number(await p.ev(`(()=>{const l=['topnote','updnote','banner'].map((i)=>document.getElementById(i)).filter(Boolean);window.__was=l.map((e)=>[e,e.className,e.hidden]);for(const e of l)e.hidden=false;return l.length})()`)); for (const c of ["n-warn", "n-bad"]) { await p.ev(`(()=>{for(const [e] of window.__was){e.className=${J(c)};}return 1})()`); await seen(c); } await p.ev(`(()=>{for(const [e,c,h] of window.__was){e.className=c;e.hidden=h}return 1})()`);
+      const boxes = await json(`[...document.querySelectorAll('dialog[id]')].map((e)=>e.id)`) as string[]; for (const id of boxes) { await p.ev(`(()=>{const d=document.getElementById(${J(id)});d.showModal();return 1})()`); await seen(`dialog ${id}`); await p.ev(`document.getElementById(${J(id)}).close(); 1`); }
+      const planted = await json(`(()=>{const l=[['p','#3b2b10'],['p','#22261f'],['p','#0a0c09'],['p','#0c0b0a'],['button','#a3e635'],['p','#182234']].map(([t,c])=>{const e=document.createElement(t);e.textContent='planted';e.style.cssText='position:fixed;top:0;left:0;z-index:99;background:'+c;document.body.append(e);return e});const x=${GROUNDS};for(const e of l)e.remove();return x})()`) as string[];
+      check("colours: no dark ground of the panel, the pages with no session open, the notices and the dialogs is brown, olive or muddy (15 to 130 degrees), on a computer and a phone; a planted brown and two planted olives are found, a near-grey, the brand's green and a blue are not", !found.length && notes > 1 && boxes.length > 5 && planted.length === 3 && ["#3b2b10", "#22261f", "#0a0c09"].every((c, i) => planted[i].startsWith(`ground ${c} `)), J([[...new Set(found)].slice(0, 12), notes, boxes, planted])); }
 
     if (o.homes) for (const [size, w, h, dpr, mobile] of PANEL_SIZES) { await p.viewport(w, h, dpr, mobile); for (const n of Object.keys(HOMES)) { await at(n); if (HOMES[n]().focus) { await p.ev(`document.getElementById('new-project').focus();1`); await p.key("Tab", { vk: 9 }); } await Bun.sleep(400); await shot(p, `${n}-${size}`); } }
     await p.ev("window.apad.leave();1");

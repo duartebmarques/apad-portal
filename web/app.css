@@ -949,15 +949,15 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
    amber and dashed = stopped or no sign. Who works there has a colour of its own, never one of these */
-#work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #2b3a18; --st-back: #46162a; --way: #6e7b8e; --way-back: #c23a4b; overflow: visible; }
+#work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #4fa85c; --st-back: var(--bad); /* edges, on a blue ground */ --way: #6e7b8e; --way-back: #c23a4b; overflow: visible; }
 #work-orbit .back .note { fill: var(--bad); }
 #work-orbit .sh { fill: var(--st); stroke: none; stroke-width: 2.5; } #work-orbit .been .sh { fill: var(--st-been); stroke: none; } #work-orbit .past .sh { fill: var(--st-past); stroke: none; } #work-orbit .past text { opacity: 1; fill: var(--dim); }
-#work-orbit .ok .sh { fill: var(--st-ok); stroke: none; } #work-orbit .back .sh { fill: var(--st-back); stroke: none; }
+#work-orbit .ok .sh { fill: var(--st-been); stroke: var(--st-ok); stroke-width: 1.5; } #work-orbit .back .sh { fill: var(--st-been); stroke: var(--st-back); stroke-width: 2; }
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }
 #work-orbit :is(.next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 2; }
 #work-orbit :is(.ring, .gap) { display: none; fill: none; stroke: var(--fg); stroke-width: 10; pointer-events: none; } #work-orbit .gap { stroke: var(--page); stroke-width: 6; }
 #work-orbit .pick :is(.ring, .gap), #work.keys #work-orbit .node:focus-visible :is(.ring, .gap) { display: inline; } #work-orbit .pick .ring { stroke-width: 13; } /* the strongest edge of all, clear of the station's own, which goes on to say how it stands */ #work-orbit .node.pick .sh { fill: var(--picked); } #work-orbit .pick text:not(.who, .note) { fill: var(--fg); } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
-@media (hover: hover) { #work-orbit .node:hover:not(.cur, .need, .halt, .mute, .next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 1.5; } }
+@media (hover: hover) { #work-orbit .node:hover:not(.cur, .need, .halt, .mute, .next, .wait, .unsure, .ok, .back) .sh { stroke: var(--field); stroke-width: 1.5; } }
 #work-orbit .wire { stroke: var(--way); } #work-orbit .wire.bad { stroke: var(--way-back); } #work-orbit .tip { fill: var(--field); } #work-orbit .belt { stroke: var(--field); } #work-orbit .dusk { stroke: var(--bg); }
 #work-orbit .unknown { stroke: var(--dim); stroke-width: 2; } #work-orbit .unknown.bad { stroke: var(--bad); } #work-orbit .fin { fill: var(--bad); } #work-orbit .flame { fill: var(--warn); } #work-orbit .pulse { fill: var(--fg); }
 

@@ -9,8 +9,8 @@ import { key, samePath } from "./paths";
 import { cwdIn, transcriptDirName, TRANSCRIPT } from "./projects";
 
 export const COLOURS_FILE = "projects.json"; // in the state folder
-/** A project's colour is one of these, by its number; its hue in degrees, none near amber, which means "asks", nor of the hues that turn olive or brown on a dark ground (30 to 130). */
-export const HUES = Array.from({ length: 10 }, (_, i) => Math.round(135 + (i * 220) / 9));
+/** A project's colour is one of these, by its number; its hue in degrees, none near amber, which means "asks", nor of the hues that turn olive or brown on a dark ground (below 150 a dark ground of it is olive, above 0 it is brown). */
+export const HUES = Array.from({ length: 10 }, (_, i) => Math.round(160 + (i * 195) / 9));
 const KEPT = 500, TOGETHER = 2, HEAD = 64 * 1024, FIRST = 8 * 1024, TELL_MS = 2000;
 const apart = (a: number, b: number) => { const d = Math.abs(HUES[a] - HUES[b]); return Math.min(d, 360 - d); };
 /** The folder's name: the path differs between two systems that share a stick, the name does not. */

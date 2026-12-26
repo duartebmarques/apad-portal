@@ -56,7 +56,7 @@ window.apadPanel = (app) => {
   const SORT = { asks: (a, b) => a.at - b.at }; // who has waited longest stands first; elsewhere the newest
 
   const letters = (n) => { const w = String(n).split(/[-_.\s]+/).filter(Boolean); return (w.length > 1 ? [...w[0]][0] + [...w[1]][0] : [...(w[0] || n)].slice(0, 2).join("")).toUpperCase(); };
-  const HUE = (c) => Math.round(135 + (c * 220) / 9); // the server's HUES (projectlook.ts)
+  const HUE = (c) => Math.round(160 + (c * 195) / 9); // the server's HUES (projectlook.ts)
   function tile(e, n, p) { cls(e, `p-tile${p ? "" : " grey"}`); text(e, letters(n)); const h = p ? String(HUE(p.colour || 0)) : ""; if (e.style.getPropertyValue("--h") !== h) e.style.setProperty("--h", h); }
 
   // ---- one entry: a bold first line that tells it apart, then what it asks or does ----

@@ -14,6 +14,16 @@ export const CONTRAST = `(()=>{${MEASURE}
     if(field&&!e.disabled&&!(mark&&e.checked)){const b=ground(e.parentElement),ring=/^(rgba?\\([^)]*\\)|\\S+) .*inset/.exec(s.boxShadow),c=rgb(ring&&!parseFloat(s.borderTopWidth)?ring[1]:s.borderTopColor),q=!ring&&!parseFloat(s.borderTopWidth)?1:ratio(mix(c,b,c[3]*solid(e)),b);if(q<2.995)say('edge',q,e)}}
   return [...bad]})()`;
 
+/** The dark grounds of what is drawn (D3a): none is brown, olive or muddy, a hue of 15 to 130 degrees. Dark: a lightness (HSL) below 35 %,
+ *  so the brand's green on a button is none. A near-grey has no hue the eye sees: less than 3 of 255 between its strongest and its weakest
+ *  part (the old page #0a0c09 has 3 and counts). Measured as it is drawn: boxes, what stands before and after them, the shapes of a drawing. */
+export const GROUNDS = `(()=>{${MEASURE}
+  const see=(c,e,what)=>{const [r,g,b]=c.map(Math.round),x=Math.max(r,g,b),n=Math.min(r,g,b),d=x-n;if(d<3||(x+n)/510>=.35)return;const h=60*(x===r?((g-b)/d+6)%6:x===g?(b-r)/d+2:(r-g)/d+4);if(h>=15&&h<=130)bad.add('ground #'+[r,g,b].map((v)=>v.toString(16).padStart(2,'0')).join('')+' of '+h.toFixed(0)+' degrees: '+((e.closest('[id]')||{}).id||'')+' '+(e.getAttribute('class')||e.tagName)+what)};
+  for(const e of [document.documentElement,document.body,...(top||document.body).querySelectorAll('*')]){if(e.closest('.xterm,iframe')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e);
+    if(e instanceof SVGElement){if(e.matches('path,circle,rect,ellipse,polygon')&&s.fill!=='none'&&!e.closest('defs,symbol')){const c=rgb(s.fill);see(mix(c,ground(e.closest('svg').parentElement),c[3]*Number(s.fillOpacity)),e,'')}continue}
+    if(rgb(s.backgroundColor)[3])see(ground(e),e,'');for(const p of ['::before','::after']){const q=getComputedStyle(e,p),c=rgb(q.backgroundColor);if(q.content!=='none'&&c[3])see(mix(c,ground(e)),e,p)}}
+  return [...bad]})()`;
+
 /** The Work page's drawing (web/orbit.js), as it is drawn: its texts 4.5:1 on their station or the page; ways, heads of arrows, dashed
  *  lines and rings 3:1; the smoke quieter than any way, and never under a label or the head of an arrow; no role in a colour that is
  *  taken for a state's (40 degrees of hue from amber, red, green and lime). A rocket at rest stands on no label and no arrow's head;
