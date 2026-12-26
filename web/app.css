@@ -264,7 +264,7 @@ dialog#repoint, dialog#suggest { width: min(640px, calc(100vw - 24px)); }
 #suggest #suggest-msg.err { color: var(--bad); }
 
 /* ---- branches, offline dots, touch targets ---- */
-.br.unknown { font-style: italic; opacity: .7; }
+.br.unknown { font-style: italic; }
 body.offline .dot.live { background: var(--dim); box-shadow: 0 0 0 1px var(--dim) inset; } /* QB-09 */
 body.offline #sessions .dot.live::after { content: ""; }
 .u-final { color: var(--warn); font-style: italic; }

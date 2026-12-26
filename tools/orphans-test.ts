@@ -94,7 +94,7 @@ const d = process.argv[2], h = join(d, "home"); mkdirSync(h, { recursive: true }
     const t = place("around"), run = join(t, "apad-t-run"), prof = join(run, "ui-shot-profile-dddddd"), rec = join(run, OWN), old = join(base, "leave.ts"), idle = join(base, "stay.ts"), up = join(base, "up-around"); mkdirSync(prof, { recursive: true }); writeFileSync(rec, ""); writeFileSync(idle, STAY);
     writeFileSync(old, `require("node:child_process").spawn(process.execPath, process.argv.slice(3), { detached: true, stdio: "ignore", windowsHide: true }); require("node:fs").writeFileSync(process.argv[2], ""); ${STAY}`);
     const p = start(old, [up, idle, "--remote-debugging-port=1", `--user-data-dir=${prof}`], t); await until(() => existsSync(up)); kill(p); await p.exited; const there = await until(() => named(prof).length === 1);
-    await sweep(t); const kept = named(prof).length === 1 && existsSync(prof); rmSync(rec); await sweep(t); const swept = !named(prof).length && !existsSync(prof);
+    await sweep(t); const kept = named(prof).length === 1 && existsSync(prof); rmSync(rec); await sweep(t); const swept = await until(() => !named(prof).length && !existsSync(prof)); // Windows lets go of an ended program's files a moment later
     check("a sweep leaves alone what lies in the temp folder of a test that runs, and ends it once that is gone", there && kept && swept, J({ there, kept, swept }));
   }
   { // a number of the list that another program has got since then

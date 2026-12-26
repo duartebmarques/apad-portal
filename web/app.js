@@ -3989,7 +3989,7 @@
     const q = undo ? `${updBack(c.last)}? APAD restarts.`
       : !s ? "" // nothing is ready any more: the server says why, without a question first
       : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to go back to the older version?`
-      : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put its program files in again? That repairs them.`
+      : s.relation === "same" ? `Restart APAD now to put its program files in again? That repairs them. Version ${s.version} is the version this APAD already is.`
       : `Restart APAD now to update to ${to || "the new version"}?`;
     if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, undo ? updBack(c.last) : goLabel(s)))) return;
     await sendUpdate(what, undo ? c.last && c.last.at : s ? s.id : undefined, to);
