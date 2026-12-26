@@ -33,6 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
+import { PANEL_ID, thePanel, panelScroll, panelHeadings, PANEL_BUTTON, openPanel, closePanel, hidePanel, inSessions, sessionRows, firstSession, openFirstSession, openSessionRow, foldRow, foldButtons, PROJECT_LIST_ID, projectList, inProjects, projectRows, projectButtons, projectNames, firstProjectRow, firstProjectButton, NEW_PROJECT, ADD_PROJECT, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -105,7 +106,7 @@ try {
   // ---- QA-10: nothing before login; a rejected token is never stored ----
   const p0 = await b.page(`${srv.base}/?token=wrong-token`);
   await p0.waitFor("!document.getElementById('login').hidden", 8000);
-  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('rail')==='hidden'&&v('usage')==='hidden'&&v('login')!=='hidden'})()`);
+  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('${PANEL_ID}')==='hidden'&&v('usage')==='hidden'&&v('login')!=='hidden'})()`);
   const stored = await p0.ev(`localStorage.getItem('apad.token')`);
   check("login: app chrome hidden before login", locked === true);
   check("login: rejected ?token= not stored", stored === null, String(stored));
@@ -119,8 +120,8 @@ try {
   // every byte the page sends a terminal (not JSON control messages), with its time: a key check names what left the page
   const p1 = await b.page(url, `(()=>{const W=WebSocket,o=W.prototype.send;window.__sent=[];window.WebSocket=class extends W{constructor(...a){super(...a);const u=String(a[0]).replace(/\\?.*/,"").replace(/^.*\\/ws\\//,"");const n=(e)=>window.__sent.length<4000&&window.__sent.push([Math.round(performance.now()),e+" "+u]);n("new");this.addEventListener("open",()=>n("open"));this.addEventListener("close",(e)=>n("close "+e.code))}};WebSocket.prototype.send=function(d){try{if(typeof d!=="string"&&window.__sent.length<4000)window.__sent.push([Math.round(performance.now()),JSON.stringify(new TextDecoder().decode(d instanceof ArrayBuffer?new Uint8Array(d):d)).slice(1,-1)])}catch{}return o.call(this,d)}})()`);
   const openSession = async (p: Page) => {
-    await p.waitFor("document.querySelector('#sessions li.sess .item')", 8000);
-    await p.ev(`document.querySelector('#sessions li.sess .item').click()`);
+    await p.waitFor(firstSession, 8000);
+    await p.ev(`${openFirstSession}`);
     await p.waitFor("document.getElementById('term').querySelector('.xterm-screen')", 5000);
     await Bun.sleep(800);
   };
@@ -154,22 +155,22 @@ try {
     JSON.stringify({ infoLine, otherKept, adoptPrev, adoptUntouched, switched, infoGone, info: await p1.ev(`document.getElementById('pb-info').textContent`) }));
   const nNew = await p1.ev(`document.getElementById('pb-new').textContent`);
   check("playbook: rail shows projects with new learnings", /1 project$/.test(nNew ?? ""), String(nNew));
-  await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
+  await p1.ev(`${openProjectSettings("demo")}; 0`);
   const addBrain = await p1.waitFor(`!document.getElementById('launch-brain').hidden && !document.getElementById('launch-git-wrap').hidden`, 3000);
   await p1.click("#launch-addbrain");
   const stamped = await until(() => existsSync(join(proj, "agent", "STATUS.md")), 5000);
-  await p1.click("#launch-cancel");
+  await p1.click(PROJECT_CANCEL);
   check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
 
   // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (about half a minute; at once on focus) ----
-  const order0 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
+  const order0 = await p1.ev(`${projectNames}`);
   writeFileSync(join(oldProj, "wip.txt"), "x\n");
-  const dirtySeen = await p1.waitFor(`[...document.querySelectorAll('#projects li.proj')].some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.dataset.git==='changes')`, 35000);
+  const dirtySeen = await p1.waitFor(`${projectRows}.some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.dataset.git==='changes')`, 35000);
   check("git info: new uncommitted change shown by itself, no ↻", dirtySeen);
   { // an idle page costs little: its timer (here 150 times as fast) never makes the server look into the folders, and draws nothing that is the same
     const pi = await b.page(url, `(()=>{const f=window.fetch,s=window.setInterval;window.__asked=[];window.fetch=(u,o)=>{window.__asked.push(String(u));return f(u,o)};window.setInterval=(g,ms,...a)=>s(g,ms>=10000&&ms<=20000?100:ms,...a)})()`);
-    const drawn = await pi.waitFor(`document.querySelectorAll('#projects li.proj[data-git=changes]').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
-    await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['projects','pb-info','pb-state'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+    const drawn = await pi.waitFor(`document.querySelectorAll('${inProjects("li.proj[data-git=changes]")}').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
+    await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['${PROJECT_LIST_ID}','pb-info','pb-state'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
     // ten answers in a row without anything drawn: a change that really came (the checks before leave some) only makes the next ten count
     const n = (w: string) => `window.__asked.filter((u)=>u.startsWith('${w}')).length`; let idle = { fresh: -1, drawn: -1 }, enough = false;
     for (let i = 0; i < 20 && !(enough && idle.fresh === 0 && idle.drawn === 0); i++) {
@@ -181,7 +182,7 @@ try {
       const say = (a: object) => pi.ev(`(()=>{const f=window.__f0??=window.fetch;window.fetch=(u,o)=>String(u)==='/api/update'?Promise.resolve(new Response(${JSON.stringify(JSON.stringify(a))},{status:200,headers:{'content-type':'application/json'}})):f(u,o);document.getElementById('upd-check').click();return 1})()`);
       const line = () => pi.ev(`(()=>{const e=document.getElementById('upd-why');return [document.querySelector('#upd-say b').textContent,e.hidden?'':e.textContent].join('|')})()`);
       // the Update page as a person opens it: only then its news is there for the notes to stand on
-      await pi.ev(`document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`); await pi.waitFor(`!!document.querySelector('#upd-news h4')`, 15000);
+      await pi.ev(`${openMenu};${openMenuPage("update")};1`); await pi.waitFor(`!!document.querySelector('#upd-news h4')`, 15000);
       await say({ checkout: false, ok: true, release: { state: "available", version: "9", notes: "Fixed: a copy could not be made and failed offline" }, text: "Version 9 is available." }); const told = await pi.waitFor(`/failed offline/.test(document.querySelector('#upd-news .news-next')?.textContent??'')&&document.getElementById('upd-check').textContent==='Check for updates'`, 5000), good = await line();
       await say({ checkout: false, ok: false, release: { state: "error" }, text: "GitHub gave no answer." }); await pi.waitFor(`document.getElementById('upd-why').textContent.includes('no answer')`, 5000); const bad = await line();
       check("Check for updates: a version whose notes speak of failures is good news, a check that got no answer is not", told && good === "9 is out|" && bad === "9 is out|Could not check again. GitHub gave no answer.", JSON.stringify([told, good, bad]));
@@ -190,14 +191,14 @@ try {
     check("an idle page asks only for what the server already knows and draws nothing that did not change; coming back to it looks into the folders again", drawn && enough && idle.fresh === 0 && idle.drawn === 0 && back, JSON.stringify({ drawn, enough, idle, back }));
   }
   // ---- QB-02: launch dialog shows the exact command line; conflicting flags refused inline ----
-  await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].find(b=>b.getAttribute('aria-label')==='demo').click(); 0`);
-  await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--resume abc'; a.dispatchEvent(new Event('input'))})()`);
-  const refusedInline = await p1.waitFor(`document.getElementById('launch-err').textContent.includes('--resume') && document.getElementById('launch-new').disabled`, 4000);
-  await p1.ev(`(()=>{const a=document.getElementById('launch-args'); a.value='--model haiku hello'; a.dispatchEvent(new Event('input'))})()`);
-  const shownCmd = await p1.waitFor(`document.getElementById('launch-cmd').textContent.includes(" --model haiku hello --session-id '<new-session-id>'") && !document.getElementById('launch-new').disabled`, 4000);
+  await p1.ev(`${openProjectSettings("demo")}; 0`);
+  await p1.ev(`(()=>{const a=${startOptions}; a.value='--resume abc'; a.dispatchEvent(new Event('input'))})()`);
+  const refusedInline = await p1.waitFor(`document.getElementById('launch-err').textContent.includes('--resume') && ${startButton}.disabled`, 4000);
+  await p1.ev(`(()=>{const a=${startOptions}; a.value='--model haiku hello'; a.dispatchEvent(new Event('input'))})()`);
+  const shownCmd = await p1.waitFor(`${startCommand}.textContent.includes(" --model haiku hello --session-id '<new-session-id>'") && !${startButton}.disabled`, 4000);
   await shot(p1, "launch-preview");
-  const dlgDbg = JSON.stringify({ refusedInline, shownCmd, cmd: await p1.ev(`document.getElementById('launch-cmd').textContent.slice(-60)`), err: await p1.ev(`document.getElementById('launch-err').textContent`) });
-  await p1.click("#launch-cancel");
+  const dlgDbg = JSON.stringify({ refusedInline, shownCmd, cmd: await p1.ev(`${startCommand}.textContent.slice(-60)`), err: await p1.ev(`document.getElementById('launch-err').textContent`) });
+  await p1.click(PROJECT_CANCEL);
   check("launch dialog: conflicting flag refused inline, exact command line shown", refusedInline && shownCmd, dlgDbg);
   // ---- QB-07: usage strip — limit reached, passed reset (fake capture for the live session) ----
   const nowS = Math.floor(Date.now() / 1000);
@@ -215,7 +216,7 @@ try {
     check("usage strip (D74d): an unchanged push does not replace the strip's DOM (stable hover text)", muts === 0, String(muts));
   }
   // ---- D72 layout: rail header on one line, nothing wider than the screen, the home panel without a session ----
-  const layout = async (pg: Page) => pg.ev(`(()=>{const h=[...document.querySelectorAll('#rail h2')].find((e)=>/Projects/i.test(e.textContent));const r=h.getBoundingClientRect();
+  const layout = async (pg: Page) => pg.ev(`(()=>{const h=${panelHeadings}.find((e)=>/Projects/i.test(e.textContent));const r=h.getBoundingClientRect();
     const tops=[...h.querySelectorAll('button')].map((b)=>b.getBoundingClientRect().top);const u=document.getElementById('usage');
     return JSON.stringify({h:Math.round(r.height),oneLine:tops.every((t)=>Math.abs(t-tops[0])<3),docW:document.documentElement.scrollWidth,vw:innerWidth,uOver:u.scrollWidth-u.clientWidth,
     meterOut:[...document.querySelectorAll('#u-account .meter, #u-account .u-upd')].some((m)=>m.getBoundingClientRect().right>innerWidth+1)})})()`).then((t: any) => JSON.parse(t));
@@ -233,20 +234,20 @@ try {
   // D81: the sidebar's Tools (Playbook, APAD menu) stay on screen however long the lists above them and however
   // tall the bottom bar is — on the desktop and, with the sidebar open, on a phone; the lists above scroll instead
   const toolsOn = async (pg: Page) => {
-    await pg.ev(`(()=>{const sc=document.getElementById('rail-scroll');const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';sc.append(pad);
+    await pg.ev(`(()=>{const sc=${panelScroll};const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';sc.append(pad);
       const tall=document.createElement('div');tall.id='t-tall';tall.style.cssText='flex-basis:100%;height:150px';document.getElementById('usage').append(tall);return 0})()`);
     await Bun.sleep(400); // the page follows the bar's new height on its next frame
-    return pg.ev(`(()=>{const sc=document.getElementById('rail-scroll'),u=document.getElementById('usage');
-      const m=document.getElementById('apad-menu').getBoundingClientRect(),f=u.getBoundingClientRect(),r=document.getElementById('rail').getBoundingClientRect();
+    return pg.ev(`(()=>{const sc=${panelScroll},u=document.getElementById('usage');
+      const m=${menuButton}.getBoundingClientRect(),f=u.getBoundingClientRect(),r=${thePanel}.getBoundingClientRect();
       const top=document.elementFromPoint(m.left+10,m.top+m.height/2);
-      const out={menuBottom:Math.round(m.bottom),footTop:Math.round(f.top),vh:innerHeight,hit:!!(top&&top.closest('#apad-menu')),scrolls:sc.scrollHeight>sc.clientHeight+100,railBottom:Math.round(r.bottom)};
+      const out={menuBottom:Math.round(m.bottom),footTop:Math.round(f.top),vh:innerHeight,hit:!!(top&&top.closest('${MENU_BUTTON}')),scrolls:sc.scrollHeight>sc.clientHeight+100,railBottom:Math.round(r.bottom)};
       document.getElementById('t-pad').remove();document.getElementById('t-tall').remove();return JSON.stringify(out)})()`).then((t: any) => JSON.parse(t));
   };
   const tD = await toolsOn(pH);
   await pH.viewport(390, 844, 2, true); await Bun.sleep(400);
-  await pH.ev(`document.body.classList.contains('rail-open') || document.getElementById('rail-toggle').click(); 0`); await Bun.sleep(400);
+  await pH.ev(`${openPanel}; 0`); await Bun.sleep(400);
   const tP = await toolsOn(pH);
-  await pH.ev(`document.body.classList.contains('rail-open') && document.getElementById('rail-toggle').click(); 0`); await pH.viewport(1280, 800); await Bun.sleep(300);
+  await pH.ev(`${closePanel}; 0`); await pH.viewport(1280, 800); await Bun.sleep(300);
   check("sidebar (D81): Playbook and APAD menu stay visible and clickable above the bottom bar with long lists and a tall bar, on the desktop and on a phone; the lists scroll",
     tD.hit && tD.menuBottom <= tD.footTop + 1 && tD.scrolls && tP.hit && tP.menuBottom <= tP.footTop + 1 && tP.scrolls, JSON.stringify({ tD, tP }));
   await pH.close();
@@ -292,8 +293,8 @@ try {
   // loses the first key after a resize, before it reads it (agent/KNOWN_ISSUES.md)
   const keyH = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   const psr = await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: keyH, body: JSON.stringify({ path: proj, label: "paste-rec", args: "--bunrec" }) }), psj = await psr.json() as any, ps = psj.session ?? {};
-  await p1.waitFor(`[...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000);
-  await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('paste-rec')).querySelector('.item').click(); 0`);
+  await p1.waitFor(`${sessionRows}.some((l) => l.textContent.includes('paste-rec'))`, 8000);
+  await p1.ev(`${openSessionRow("paste-rec")}; 0`);
   const moded = await p1.waitFor(`window.apad.term.modes.bracketedPasteMode === true`, 8000);
   const r2 = () => { try { return readFileSync(rec2, "utf8"); } catch { return ""; } };
   await p1.ev(`window.apad.term.focus(); 0`);
@@ -349,8 +350,8 @@ try {
     for (const x of [...pImg, ...pDrop, ...pAtt]) try { rmSync(dirname(x), { recursive: true, force: true }); } catch {}
   }
   await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: keyH });
-  await p1.ev(`[...document.querySelectorAll('#sessions li.sess')].find((l) => l.textContent.includes('qa')).querySelector('.item').click(); 0`);
-  await p1.waitFor(`![...document.querySelectorAll('#sessions li.sess')].some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
+  await p1.ev(`${openSessionRow("qa")}; 0`);
+  await p1.waitFor(`!${sessionRows}.some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
   await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
   const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";
   await p1.click("#keys-toggle"); await Bun.sleep(300);
@@ -536,15 +537,15 @@ try {
 
   // ---- D96: the project against its git server — the launch dialog's line, the chip, Get newer code ----
   {
-    await p1.waitFor(`[...document.querySelectorAll('#projects button.item')].some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
-    await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='gitproj').click(); 0`);
-    const line = await p1.waitFor(`document.getElementById('launch').open && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
+    await p1.waitFor(`${projectButtons}.some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
+    await p1.ev(`${openProjectSettings("gitproj")}; 0`);
+    const line = await p1.waitFor(`${projectDialogOpen} && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
     await shot(p1, "launch-git-behind");
     await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
     const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
     check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get newer code fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
       JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
-    await p1.ev(`document.getElementById('launch').close(); 0`);
+    await p1.ev(`${closeProject}; 0`);
     pushOther("second from the other device");
     const gs = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: gitProj, label: "git" }) })).json() as any).session;
     await p1.waitFor(`window.apad.attachId(${JSON.stringify(gs.id)})`, 5000);
@@ -576,10 +577,10 @@ try {
     const note = await p1.waitFor(`/Another session in this APAD/.test(document.getElementById('topnote').textContent) && /did not start/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Open it')`, 5000);
     await p1.ev(`document.querySelector('#topnote button.quiet, #topnote button:last-child')?.click(); 0`);
     // the project's dialog says it before a third session starts
-    await p1.ev(`[...document.querySelectorAll('#projects button.item')].find((e)=>e.querySelector('.nm')?.textContent==='demo').click(); 0`);
-    const dlg = await p1.waitFor(`document.getElementById('launch').open && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
+    await p1.ev(`${openProjectSettings("demo")}; 0`);
+    const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
     await shot(p1, "launch-parallel");
-    await p1.ev(`document.getElementById('launch').close(); 0`);
+    await p1.ev(`${closeProject}; 0`);
     check("parallel: a second session of this APAD in the project and a Claude Code session on this computer that APAD did not start → the chip ⚠ 2 says both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
       parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(`document.getElementById('par-chip').title`) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
@@ -596,7 +597,7 @@ try {
   await stopServer(srv);
   await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
   const down = await p1.ev(`document.getElementById('banner').innerText`);
-  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('#sessions .dot.live')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(163, 230, 53)')`, 6000);
+  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('${inSessions(".dot.live")}')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(163, 230, 53)')`, 6000);
   check("server down: no green live dots in the rail", offDots);
   check("restart: while down the terminal is dimmed and says so", /APAD is not answering/.test(down ?? ""), String(down));
   srv = await startServer();
@@ -611,16 +612,16 @@ try {
   // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
   const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
-  await p1.waitFor(`/2[01]/.test(document.querySelector('#sessions li.more')?.textContent ?? '')`, 5000); // the folded list says how many there are
-  const reach = await p1.ev(`(()=>{const r=document.querySelector('#projects li.proj').getBoundingClientRect();return r.bottom < innerHeight - 40})()`);
-  check("rail: projects reachable with 21 sessions (collapsed list, one scroll container)", reach === true && (await p1.ev(`!!document.querySelector('#sessions li.more')`)) === true);
-  const order1 = await p1.ev(`[...document.querySelectorAll('#projects li.proj .item')].map(b=>b.getAttribute('aria-label')).join(',')`);
+  await p1.waitFor(`/2[01]/.test(${foldRow}?.textContent ?? '')`, 5000); // the folded list says how many there are
+  const reach = await p1.ev(`(()=>{const r=${firstProjectRow}.getBoundingClientRect();return r.bottom < innerHeight - 40})()`);
+  check("rail: projects reachable with 21 sessions (collapsed list, one scroll container)", reach === true && (await p1.ev(`!!${foldRow}`)) === true);
+  const order1 = await p1.ev(`${projectNames}`);
   check("rail: project order stable when sessions start", order1 === order0, `${order0} → ${order1}`);
-  check("rail: project button accessible name = project name", (await p1.ev(`document.querySelector('#projects li.proj .item').getAttribute('aria-label')`)) === "demo");
+  check("rail: project button accessible name = project name", (await p1.ev(`${firstProjectButton}.getAttribute('aria-label')`)) === "demo");
   await shot(p1, "many-sessions");
 
   // ---- M5: new project from the rail dialog → stamped + session opened ----
-  await p1.click("#new-project"); await Bun.sleep(300);
+  await p1.click(NEW_PROJECT); await Bun.sleep(300);
   // QC-14: rules stated + checked as you type (trailing dot, slash), create disabled until valid
   await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='trail.'; n.dispatchEvent(new Event('input'))})()`);
   const liveDot = await p1.ev(`document.getElementById('newproj-error').textContent.includes("must not end with '.'") && document.getElementById('newproj-create').disabled`);
@@ -638,7 +639,7 @@ try {
 
   // ---- R15: Integrate a project… — a link checked as you type; a folder elsewhere is asked about first ----
   mkdirSync(join(tmp, "elsewhere", "theirs"), { recursive: true });
-  await p1.click("#integrate-project"); await Bun.sleep(300);
+  await p1.click(ADD_PROJECT); await Bun.sleep(300);
   await p1.ev(`(()=>{document.getElementById('integ-src-github').click(); const n=document.getElementById('integ-link'); n.value='https://gitlab.com/a/b'; n.dispatchEvent(new Event('input'))})()`);
   const linkBad = await until(async () => /Only GitHub/.test((await p1.ev(`document.getElementById('integ-error').textContent`)) ?? ""), 4000);
   await p1.ev(`(()=>{const n=document.getElementById('integ-link'); n.value='https://github.com/octo/hello'; n.dispatchEvent(new Event('input'))})()`);
@@ -670,9 +671,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
     try {
       const p = await b.page(one.url);
       const up = await p.waitFor(`!document.getElementById('home-first').hidden && document.querySelectorAll('#u-account .meter').length === 3`, 10000);
-      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('projects').textContent})`)));
+      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:${projectList}.textContent})`)));
       const wide = await strip(p); await shot(p, "home-first-desktop");
-      await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`, 5000);
+      await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`, 5000);
       const phone = await strip(p); await shot(p, "home-first-phone");
       await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
       await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
@@ -714,7 +715,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
           return {name:t.textContent.trim(),title:n.title,spoken:r.getAttribute('aria-label'),cut:[n,t].some((e)=>getComputedStyle(e).display!=='inline'&&(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)),
             lines:Math.round(t.getBoundingClientRect().height/parseFloat(getComputedStyle(t).lineHeight)),state:s.getBoundingClientRect().right<=box.right+1&&s.getBoundingClientRect().width>0,
             under:b.every((x)=>x.getBoundingClientRect().top>=box.bottom),beside:b.every((x)=>x.getBoundingClientRect().left>=box.right),tall:Math.min(...b.map((x)=>x.getBoundingClientRect().height)),labels:b.map((x)=>x.textContent)}})})`).then((x: any) => JSON.parse(x));
-      const desk = await measure(); await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && document.getElementById('rail').getBoundingClientRect().right <= 0`);
+      const desk = await measure(); await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`);
       const m = await measure(), of = (n: string) => m.rows.find((r: any) => r.name.startsWith(`demo ${n.slice(0, 10)}`)) ?? {}; await shot(p, "home-names-phone");
       check("home on a phone: the name of a closed session that can be resumed is not cut at 10 and at 40 letters, its state beside it and both buttons under it, 44 px high; a longer one is cut after two lines, whole in the title and the spoken name; nothing wider than the screen; the desktop keeps one line, its state in view",
         !m.wide && m.rows.length === 3 && names.slice(0, 2).every((n) => of(n).cut === false) && of(names[2]).cut === true && of(names[2]).lines === 2 && names.every((n) => [of(n).title, of(n).spoken].every((x) => x === `demo — ${n}, closed by you`))
@@ -783,8 +784,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
-    await p5.waitFor(`document.querySelector('#sessions li.sess .item')`, 5000);
-    await p5.ev(`document.querySelector('#sessions li.sess .item').click(); 0`);
+    await p5.waitFor(`${firstSession}`, 5000);
+    await p5.ev(`${openFirstSession}; 0`);
     const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000);
     check("old Claude Code: reduced-mode notice + usage strip says why; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
     await p5.close();
@@ -799,8 +800,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p6.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
     const tok6 = decodeURIComponent(u6.match(/token=([^&]+)/)![1]), base6 = u6.split("/?")[0];
     await fetch(`${base6}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok6}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) });
-    await p6.waitFor(`document.querySelector('#sessions li.sess .item')`, 5000);
-    await p6.ev(`document.querySelector('#sessions li.sess .item').click(); 0`);
+    await p6.waitFor(`${firstSession}`, 5000);
+    await p6.ev(`${openFirstSession}; 0`);
     const folded = await p6.waitFor(`(()=>{const t=document.getElementById('term').getBoundingClientRect(), g=document.getElementById('getstarted'), c=document.getElementById('gs-chip');
       const over=(e)=>{if(!e||e.hidden||!e.offsetParent)return false;const r=e.getBoundingClientRect();return r.width>0&&r.left<t.right&&r.right>t.left&&r.top<t.bottom&&r.bottom>t.top;};
       const bf=window.apad.term.buffer.active;let tx='';for(let i=0;i<bf.length;i++){const l=bf.getLine(i);tx+=l?l.translateToString(true):'';}
@@ -830,7 +831,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
 
   // ---- R10: APAD menu — health with fixes, task session, machine integration toggle, stop ----
   await p1.viewport(1280, 800); await Bun.sleep(300);
-  await p1.click("#apad-menu");
+  await p1.click(MENU_BUTTON);
   // the test program is not a working Claude Code → the claude line carries a (re)install fix
   const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Health runs PowerShell checks (drive type, ACL)
   await shot(p1, "menu-health");
@@ -850,7 +851,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.ev(`document.querySelector('#menu [data-task="doctor"]').click(); 0`);
   const confirmLine = await p1.ev(`document.getElementById('task-line').textContent`);
   await p1.click("#task-run");
-  const taskSeen = await p1.waitFor(`/Health check/.test(document.getElementById('current').textContent) && [...document.querySelectorAll('#sessions li.sess')].some(l=>/Health check/.test(l.textContent))`, 5000);
+  const taskSeen = await p1.waitFor(`/Health check/.test(document.getElementById('current').textContent) && ${sessionRows}.some(l=>/Health check/.test(l.textContent))`, 5000);
   // the task ran to its verdict: doctor exits 1 here (the test program is not a working Claude Code) — read from the API, not the screen
   const doctorTask = async () => (((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions as any[]).find((x) => x.taskId === "doctor");
   const taskOut = await until(async () => (await doctorTask())?.exitCode === 1, process.platform === "win32" ? 40000 : 15000);
@@ -858,27 +859,27 @@ echo HELPER-STANDIN; exec cat > /dev/null
   check("APAD menu: health list with Fix buttons (the install fix shows its exact command), task confirm shows the exact command, runs as a visible session", healthOk && formShown === true && /cli\.ts doctor$/.test(confirmLine ?? "") && taskSeen && taskOut, JSON.stringify({ healthOk, formShown, confirmLine, taskSeen, taskOut, task: taskOut ? undefined : await doctorTask().then((t) => t && [t.state, t.exitCode, t.endReason]), healthText }));
   // D76: the menu is one page per goal; no page shows a command line or a full path (only under "Show details");
   // a task's confirmation is a focused modal of its own; on a phone the list comes first, a page has Back
-  await p1.click("#apad-menu");
+  await p1.click(MENU_BUTTON);
   await p1.waitFor(`document.getElementById('menu').open && !/Checking/.test(document.getElementById('health-sum').textContent)`, process.platform === "win32" ? 45000 : 15000);
-  const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('#menu .m-go:not([hidden])')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
+  const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('${MENU_ENTRIES}:not([hidden])')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
   const leaky = Object.entries(menuPages).filter(([, v]: any) => /cli\.ts|runtime[\\/]bun|(^|[\s(])(\/(home|tmp|Users|root)\/|[A-Z]:\\)/m.test(v.text)).map(([k]) => k);
   const oneEach = Object.entries(menuPages).every(([k, v]: any) => v.shown.length === 1 && v.shown[0] === k);
-  await p1.ev(`document.querySelector('#menu .m-go[data-page="playbook"]').click(); document.querySelector('#playbook-sec [data-task="playbook-status"]').click(); 0`);
+  await p1.ev(`${openMenuPage("playbook")}; document.querySelector('#playbook-sec [data-task="playbook-status"]').click(); 0`);
   const modal = await p1.waitFor(`document.getElementById('task-confirm').open && !document.getElementById('task-confirm').querySelector('details').open && document.activeElement && document.activeElement.id === 'task-run' && document.getElementById('task-run').textContent === 'Show the report'`, 4000);
   const detailsHide = await p1.ev(`!document.getElementById('task-confirm').innerText.includes('cli.ts')`);
   await p1.click("#task-cancel");
   // D77: no system choice anywhere and no Claude Code bundling; the share page says how to move APAD yourself in one line
   const d77 = await p1.ev(`(()=>{const m=document.getElementById('menu');const t=m.textContent;return !m.querySelector('input[type=radio][name=copy-os], input[name=copy-kind], #copy-claude, #copy-bun') && !/What does the other computer run|Bring Claude Code|Put Claude Code in this folder|start on Windows too|start on Linux too/.test(t) && /To move APAD with your settings, just copy the folder\./.test(document.getElementById('copy-sec').textContent) && /Share APAD without my data/.test(document.getElementById('copy-sec').textContent) && !!document.querySelector('#secrets-sec #token-new')})()`);
   await p1.viewport(390, 844, 2, true); await Bun.sleep(300);
-  await p1.ev(`document.getElementById('menu').close(); document.getElementById('apad-menu').click(); 0`); await Bun.sleep(300);
+  await p1.ev(`document.getElementById('menu').close(); ${openMenu}; 0`); await Bun.sleep(300);
   const phoneList = await p1.ev(`getComputedStyle(document.querySelector('#menu .m-nav')).display !== 'none' && getComputedStyle(document.querySelector('#menu .m-pages')).display === 'none'`);
-  await p1.ev(`document.querySelector('#menu .m-go[data-page="update"]').click(); 0`); await Bun.sleep(200);
+  await p1.ev(`${openMenuPage("update")}; 0`); await Bun.sleep(200);
   const phonePage = await p1.ev(`getComputedStyle(document.querySelector('#menu .m-nav')).display === 'none' && getComputedStyle(document.getElementById('menu-back')).display !== 'none' && !document.getElementById('update-sec').hidden`);
   await p1.ev(`document.getElementById('menu').close(); 0`); await p1.viewport(1280, 800); await Bun.sleep(300);
   check("APAD menu (D76, D77): one page per goal; no system choice or Claude Code bundling; no command line or full path on any page; a task asks in a focused modal (command only under Show details); phone: list first, then the page with Back",
     leaky.length === 0 && oneEach && modal && detailsHide === true && d77 === true && phoneList === true && phonePage === true, JSON.stringify({ leaky, oneEach, modal, d77, detailsHide, phoneList, phonePage, sample: leaky.length ? (menuPages as any)[leaky[0]].text.slice(0, 300) : "" }));
   // machine integration toggle → only the redirected home is touched
-  await p1.click("#apad-menu");
+  await p1.click(MENU_BUTTON);
   await p1.waitFor(`document.getElementById('int-kind').textContent.length > 0`, 5000);
   await p1.ev(`(()=>{const c=document.getElementById('int-autostart'); c.checked=true; c.dispatchEvent(new Event('change'))})()`);
   const WINU = process.platform === "win32"; // Windows: a Startup-folder shortcut instead of a systemd user service
@@ -893,7 +894,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
   check("task end: worded as a task with a Check again action, no Claude-session wording (QE-05/14)", taskBanner, String(await p1.ev(`document.getElementById('banner').textContent`)));
   await p1.ev(`document.getElementById('settings-form').replaceChildren(); 0`); // the rows waited for are those of this opening, not of an earlier one about to be drawn anew
-  await p1.click("#apad-menu");
+  await p1.click(MENU_BUTTON);
   // Settings form: refused value shows the check-config reason; a valid one saves in place
   await p1.waitFor(`document.querySelectorAll('#settings-form .set-row').length >= 10`, 5000);
   // a switch is saved as it is changed, a text by its Save; the word that says so stands in the row
@@ -953,9 +954,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // for the browser's own) only while the user is elsewhere, and a finished turn that counts until its session was seen
   { const live = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.find((x: any) => x.state === "live" && x.mode !== "task");
     const mark = (m: Record<string, unknown>) => writeFileSync(join(state, "usage", `${live.id}.turn`), JSON.stringify({ ...m, at: Date.now() }));
-    const row = `[...document.querySelectorAll('#sessions li.sess')].map(l=>l.textContent).join('|')`, says = (w: string, title: string) => p1.waitFor(`${row}.includes(${JSON.stringify(w)}) && document.title === ${JSON.stringify(title)}`, 5000);
+    const row = `${sessionRows}.map(l=>l.textContent).join('|')`, says = (w: string, title: string) => p1.waitFor(`${row}.includes(${JSON.stringify(w)}) && document.title === ${JSON.stringify(title)}`, 5000);
     await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
-    const fold = (word: string) => p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.more .item')].find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
+    const fold = (word: string) => p1.ev(`(()=>{const x=${foldButtons}.find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
     await fold("show all"); // a session at work may be folded away; one that waits never is
     const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return !i?'none':i.checked?'yes':'no'})()`);
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.checked=true;i.onchange();return 0})()`);
@@ -966,7 +967,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const p5 = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`), other = (e: string) => p5.waitFor(e, 5000); // a second page of the same APAD
     mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("finished", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
     const words = await p1.ev(`document.documentElement.outerHTML.includes('Zebrafish')`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
-    await p1.ev(`(()=>{const x=[...document.querySelectorAll('#sessions li.sess')].find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
+    await p1.ev(`(()=>{const x=${sessionRows}.find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
     const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
     const seen5 = await other(`document.title === 'APAD' && !${row}.includes('finished')`); await p5.close();
     check("Sessions: a finished turn opened on one page is seen on every page of this APAD (D131)", d5 && seen5, JSON.stringify([d5, seen5]));
@@ -979,7 +980,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await fold("show fewer");
     // the offer beside Sessions fits the sidebar with "clear ended" next to it, and a refusal is said in a note that closes
     await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
-    mark({ s: "work" }); const offer = await p1.waitFor(`!document.getElementById('tell-me').hidden`, 5000), fits = await p1.ev(`(()=>{const c=document.getElementById('clear-ended'),h=c.hidden;c.hidden=false;const ok=c.getBoundingClientRect().right<=document.getElementById('rail').getBoundingClientRect().right-4;c.hidden=h;return ok})()`);
+    mark({ s: "work" }); const offer = await p1.waitFor(`!document.getElementById('tell-me').hidden`, 5000), fits = await p1.ev(`(()=>{const c=document.getElementById('clear-ended'),h=c.hidden;c.hidden=false;const ok=c.getBoundingClientRect().right<=${thePanel}.getBoundingClientRect().right-4;c.hidden=h;return ok})()`);
     await p1.ev(`document.getElementById('tell-me').click(); 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(document.getElementById('topnote').textContent)`, 5000);
     await p1.ev(`(()=>{const b=document.querySelector('#topnote .banner-act');if(b)b.click();return 0})()`); const closed = await p1.ev(`document.getElementById('topnote').hidden`), gone = await p1.ev(`document.getElementById('tell-me').hidden`);
     check("Notify me: offered beside Sessions within the sidebar's width; a refusal by the browser is said once in a note that closes (D131)", offer && fits === true && refused && closed === true && gone === true, JSON.stringify([offer, fits, refused, closed, gone]));
@@ -993,7 +994,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // D82: the folder chooser beside a folder field — folders only (no files, no hidden ones), into a folder and back up,
   // never above the stand-in "computer"; the choice lands in the field (Share adds the folder name APAD)
   { const names = `[...document.querySelectorAll('#browse-list .b-row')].map((b)=>b.textContent)`;
-    await p1.ev(`document.querySelector('#menu .m-go[data-page=copy]').click(); document.querySelector('[data-browse=copy-target]').click(); 0`);
+    await p1.ev(`${openMenuPage("copy")}; document.querySelector('[data-browse=copy-target]').click(); 0`);
     const opened = await p1.waitFor(`document.getElementById('browse').open && ${names}.includes('USB STICK')`, 6000);
     const top = JSON.parse(await p1.ev(`JSON.stringify(${names})`) as string) as string[];
     await p1.ev(`[...document.querySelectorAll('#browse-list .b-row')].find((b)=>b.textContent==='USB STICK').click(); 0`);
@@ -1029,9 +1030,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // ---- Artifacts: the list in the APAD menu, the rendered view, the #artifact= link after login, and the isolation
   // probe (a page served through /v/ tries every door into the portal and reports by postMessage) ----
   {
-    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`);
     await p1.waitFor(`document.getElementById('menu').open`, 4000);
-    await p1.ev(`document.querySelector('#menu .m-go[data-page=artifacts]').click(); 1`);
+    await p1.ev(`${openMenuPage("artifacts")}; 1`);
     const emptySaid = await p1.waitFor(`/No copies yet/.test(document.getElementById('art-list').textContent)`, 5000);
     // the copies, recorded as the server records a publish (this computer only: no GitHub in a test run)
     const { Artifacts } = await import("../server/artifacts");
@@ -1068,7 +1069,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     for (const [n, c] of Object.entries(probeFiles)) writeFileSync(join(pd, n), c);
     const probe = store.record({ kind: "files", id: "a1b2c3d4-0000-4000-8000-000000000001", title: "Isolation probe", url: null, versions: 1, files: Object.keys(probeFiles).map((n) => ({ as: n, path: join(pd, n) })) });
     const page = store.record({ kind: "version", id: "b2c3d4e5-0000-4000-8000-000000000002", title: "Release notes for the team", url: null, versions: 3, content: "<!doctype html><title>notes</title><h1>Release notes</h1>\n" });
-    await p1.ev(`document.querySelector('#menu .m-go[data-page=health]').click(); document.querySelector('#menu .m-go[data-page=artifacts]').click(); 1`);
+    await p1.ev(`${openMenuPage("health")}; ${openMenuPage("artifacts")}; 1`);
     const listed = await p1.waitFor(`document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
     const rows = String(await p1.ev(`[...document.querySelectorAll('#art-list .art-row')].map((b)=>b.textContent).join(' | ')`));
     check("artifacts: APAD menu → Artifacts lists the copies (title, kind, version count, date; newest first), says so when there are none", emptySaid && listed && probe.ok && page.ok
@@ -1083,11 +1084,11 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
       };
       const seen: Record<string, unknown> = {};
       for (const [size, w, h, dpr, mob] of [["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as const) {
-        await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.body.classList.remove('rail-open');return 1})()`);
+        await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${hidePanel};return 1})()`);
         await p1.viewport(w, h, dpr, mob); await Bun.sleep(400);
-        const rail = size === "phone" ? await pointer("#rail-toggle") : true; await Bun.sleep(400);
-        const menu = await pointer("#apad-menu") && await p1.waitFor(`document.getElementById('menu').open`, 4000); await Bun.sleep(300);
-        const go = await pointer("#menu .m-go[data-page=artifacts]");
+        const rail = size === "phone" ? await pointer(PANEL_BUTTON) : true; await Bun.sleep(400);
+        const menu = await pointer(MENU_BUTTON) && await p1.waitFor(`document.getElementById('menu').open`, 4000); await Bun.sleep(300);
+        const go = await pointer(`${MENU_ENTRIES}[data-page=artifacts]`);
         const open = await p1.waitFor(`!document.getElementById('artifacts-sec').hidden && document.getElementById('artifacts-sec').getClientRects().length > 0 && document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
         const short = size === "phone" ? await p1.ev(`JSON.stringify([...document.querySelectorAll('#art-list .art-row, #menu-back, #menu-close')].filter((e)=>e.getClientRects().length).map((e)=>e.getBoundingClientRect().height).filter((x)=>x<44))`) : "[]";
         const why = open ? null : await p1.ev(`JSON.stringify({hidden:document.getElementById('artifacts-sec').hidden, rows:document.querySelectorAll('#art-list .art-row').length, paged:document.getElementById('menu').classList.contains('m-paged'), page:[...document.querySelectorAll('#menu .m-page')].filter((x)=>!x.hidden).map((x)=>x.dataset.page), list:document.getElementById('art-list').textContent.slice(0,60), msg:document.getElementById('art-msg').textContent, open:[...document.querySelectorAll('dialog[open]')].map((d)=>d.id)})`);
@@ -1136,8 +1137,8 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     await pL.close();
     check("artifacts: Back returns to the list; the #artifact= link opens the view after login (link used once), its Back leads to APAD menu → Artifacts", backOk && loginFirst && linkView && frameText && linkBack,
       JSON.stringify({ backOk, loginFirst, linkView, frameText, linkBack, t: await p1.ev(`document.getElementById('artview-title').textContent`) }));
-    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
-    await p1.ev(`document.querySelector('#menu .m-go[data-page=signin]').click(); 1`);
+    await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`);
+    await p1.ev(`${openMenuPage("signin")}; 1`);
   }
 
   // Sign-in & secrets (write-only) + "Create a portable sign-in token" (fake claude: the test program)
@@ -1185,7 +1186,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the
   // password field, the Stop confirmation names the computer and this system's start item)
-  await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+  await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`);
   await p1.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, 30000);
   const busyOff = await p1.ev(`(()=>{const b=document.getElementById('health-recheck');b.click();return b.disabled})()`);
   await p1.waitFor(`!/Checking/.test(document.getElementById('health-sum').textContent)`, 30000);

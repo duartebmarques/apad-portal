@@ -18,6 +18,7 @@ import { LONG, otherAccount, project, safetyFor, stage, STATES, unstage, type No
 import { notesFixture, type Dev } from "./notes-fixture";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
+import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -58,7 +59,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     if (s instanceof Error) { check("private notes page: the test server started", false, s.message); return; }
     base = s.base; tok = s.token;
     const pg = p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT);
-    await pg.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
+    await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
     const js = async (x: string) => JSON.parse(String(await pg.ev(`JSON.stringify(${x})`)) || "null");
     const key = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`;
     const press = async (k: string) => { if (!(await pg.waitFor(`${key(k)} && ${key(k)}.getAttribute('aria-disabled') !== 'true'`))) return false; await pg.ev(`(()=>{const e=${key(k)};e.focus();e.click();return 1})()`); return true; };
@@ -69,7 +70,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const push = (st: NotesState) => pg.ev(`(()=>{window.__notes.state=${J(st)};window.__events.onmessage({data:${J(J({ type: "notes", notes: st }))}});return 1})()`);
     const open = async (st: NotesState, x: Parameters<typeof stage>[1] = {}) => {
       await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();return 1})()`);
-      await pg.ev(stage(st, x)); await pg.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`);
+      await pg.ev(stage(st, x)); await pg.ev(`(()=>{${openMenu};return 1})()`);
       if (st.available) { await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await pg.ev(`(()=>{document.getElementById('nav-notes-go').click();return 1})()`); }
       await pg.waitFor(`window.__notes.calls.length >= ${st.available ? 2 : 1}`); if (st.available) { await push(st); await pg.waitFor(`document.querySelector('#notes-body [data-k]')`); }
     };
@@ -78,7 +79,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const askYes = async () => { await pg.waitFor(`document.getElementById('ask').open`); const t = String(await pg.ev(`document.getElementById('ask-text').textContent`)); await pg.click("#ask-yes"); return t; };
 
     // ---- hidden until the server offers it ----
-    await pg.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); // the server's own answer first
+    await pg.ev(`(()=>{${openMenu};return 1})()`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); // the server's own answer first
     await open(STATES.unavailable); await pg.waitFor(`document.getElementById('nav-notes-go').hidden`);
     const hid = await js(`[document.getElementById('nav-notes-go').getClientRects().length, document.getElementById('notes-sec').getClientRects().length]`);
     check("private notes page: no entry in the APAD menu while the server says it is not available", J(hid) === "[0,0]", J(hid));
@@ -228,7 +229,7 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const goes = await focusIs("top"), syncs = (await posts("sync")).length;
     check("private notes page: how often (never, 5, 15 minutes, 1 hour) is sent as minutes; Try again shows that it works, a second press adds no call, and the page says that syncing goes on", J(every) === J([{ minutes: 0 }]) && options.length === 4 && goes && syncs === 1 && /goes on/.test(String(await pg.ev(`document.getElementById('notes-say').textContent`))), J({ every, options, goes, syncs }));
     await open(STATES.on); await pg.ev(`(()=>{window.__notes.fail=true;return 1})()`); await press("sync"); const failed = await pg.waitFor(`/APAD may have stopped/.test(document.getElementById('notes-body').innerText)`);
-    await pg.ev(`(()=>{document.querySelector('#menu .m-go[data-page=health]').click();document.getElementById('nav-notes-go').click();return 1})()`); const lostLine = await pg.waitFor(`!document.getElementById('notes-err').hidden`);
+    await pg.ev(`(()=>{${openMenuPage("health")};document.getElementById('nav-notes-go').click();return 1})()`); const lostLine = await pg.waitFor(`!document.getElementById('notes-err').hidden`);
     await pg.ev(`(()=>{window.__notes.fail=false;document.getElementById('notes-retry').click();return 1})()`); const healed = await pg.waitFor(`document.getElementById('notes-err').hidden`);
     const again_ = [await line(), await menu()]; await loadFails(); const bare = await js(`[document.getElementById('notes-body').childElementCount, document.getElementById('nav-notes').textContent, document.getElementById('notes-err').innerText.replace(/\\s+/g,' ')]`);
     await push(STATES.on); const pushed = [await line(), await menu(), await pg.ev(`document.getElementById('notes-err').hidden`)];
@@ -272,8 +273,8 @@ export async function notesDevicesChecks(o: { b: Awaited<ReturnType<typeof launc
     /** a device's page, with the menu's Private notes open */
     const page = async (d: Dev, w: number, h: number, mobile: boolean) => {
       await d.start(); const pg = await b.page(`${d.s.base}/?token=${encodeURIComponent(d.s.token)}`, INIT); pages.push(pg); await pg.viewport(w, h, mobile ? 2 : 1, mobile);
-      await pg.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
-      await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();document.getElementById('apad-menu').click();return 1})()`);
+      await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && window.__events && window.__events.readyState === 1`);
+      await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`);
       const nav = await pg.waitFor(`!document.getElementById('nav-notes-go').hidden && document.getElementById('nav-notes').textContent === 'off'`); await pg.ev(`(()=>{document.getElementById('nav-notes-go').click();return 1})()`);
       const key = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`, text = async () => String(await pg.ev(`document.getElementById('notes-body').innerText`)).replace(/\s+/g, " ");
       const look = async (at: string) => { const t = await text(), m = String(await pg.ev(MEASURE)), n = own[d.name].exec(t); if (m || n) bad.push(`${d.name}, ${at}: ${m} ${n ? n[0] : ""}`); return t; };
@@ -305,11 +306,11 @@ export async function notesDevicesChecks(o: { b: Awaited<ReturnType<typeof launc
       await desk.start(); const pg = await b.page(`${desk.s.base}/?token=${encodeURIComponent(desk.s.token)}`, `${INIT}Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.__seen||'hidden'});`); pages.push(pg);
       await pg.waitFor(`/^Done: private notes are on/.test(document.getElementById('topnote').textContent)`, 20000); await pg.ev(`[...document.querySelectorAll('#topnote button')].find((x)=>x.textContent==='OK').click();1`); // how the yes went comes first
       const shown = `!!document.getElementById('record-line')&&document.getElementById('record-line').checkVisibility()`, line = await pg.waitFor(shown, 20000), words = String(await pg.ev(`document.getElementById('topnote').querySelector('span').textContent`)); await F.synced(desk); const unseen = [kept().recordTold ?? false, laid()];
-      for (const [size, w, h, mobile] of [["desktop", 1280, 800, false], ["phone360", 360, 780, true], ["phone", 390, 844, true]] as const) { await pg.viewport(w, h, mobile ? 2 : 1, mobile); await pg.waitFor(`innerWidth===${w}${mobile ? "&&document.getElementById('rail').getBoundingClientRect().right<=0" : ""}`); const m = String(await pg.ev(measure("topnote"))); if (m) bad.push(`the line about the record, ${size}: ${m}`); await shot(pg, `notes-record-line-${size}`); }
+      for (const [size, w, h, mobile] of [["desktop", 1280, 800, false], ["phone360", 360, 780, true], ["phone", 390, 844, true]] as const) { await pg.viewport(w, h, mobile ? 2 : 1, mobile); await pg.waitFor(`innerWidth===${w}${mobile ? "&&${panelAway}" : ""}`); const m = String(await pg.ev(measure("topnote"))); if (m) bad.push(`the line about the record, ${size}: ${m}`); await shot(pg, `notes-record-line-${size}`); }
       // a phone's list of projects lies over it: still not seen
-      await pg.ev(`document.body.classList.add('rail-open');1`); await pg.waitFor(`document.getElementById('rail').getBoundingClientRect().left>=0`, 5000); await pg.ev(`window.__seen='visible';document.dispatchEvent(new Event('visibilitychange'));new Promise((go)=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>go(1)))))`); await desk.call(""); const under = kept().recordTold ?? false;
-      await pg.ev(`document.body.classList.remove('rail-open');1`); const told = await until(() => kept().recordTold === true), notYet = !laid() && kept().recordFrom > Date.now(); await F.synced(desk); const goes = laid(), stays = await pg.ev(shown); await pg.ev(`[...document.querySelectorAll('#topnote button')].find((x)=>x.textContent==='OK').click();1`); const gone = await pg.waitFor(`!document.getElementById('record-line')`, 5000);
-      await pg.ev(`window.__old=1;location.reload();1`); await pg.waitFor(`!window.__old&&document.querySelectorAll('#projects .item').length>0`, 20000); await pg.ev(`window.__seen='visible';1`); const again = await pg.ev(shown);
+      await pg.ev(`${showPanel};1`); await pg.waitFor(`${panelInView}`, 5000); await pg.ev(`window.__seen='visible';document.dispatchEvent(new Event('visibilitychange'));new Promise((go)=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>go(1)))))`); await desk.call(""); const under = kept().recordTold ?? false;
+      await pg.ev(`${hidePanel};1`); const told = await until(() => kept().recordTold === true), notYet = !laid() && kept().recordFrom > Date.now(); await F.synced(desk); const goes = laid(), stays = await pg.ev(shown); await pg.ev(`[...document.querySelectorAll('#topnote button')].find((x)=>x.textContent==='OK').click();1`); const gone = await pg.waitFor(`!document.getElementById('record-line')`, 5000);
+      await pg.ev(`window.__old=1;location.reload();1`); await pg.waitFor(`!window.__old&&document.querySelectorAll('${inProjects(".item")}').length>0`, 20000); await pg.ev(`window.__seen='visible';1`); const again = await pg.ev(shown);
       check("private notes, two devices: who said yes before the notes carried the record of tasks is told in one line with the way to stop it; until that is on the screen no record is copied, and not at that moment either; Sync now copies it; the line stays until OK and does not come back. A yes to the card, which names the record, needs no such line",
         J(byCard) === "[true,true]" && line && words === "Private notes now also carry a record of your projects' tasks: titles, which steps ran, how each ended, one line on why. It goes to your private GitHub repository, which only you and people you add can open. None of it is sent until 15 minutes after this line appeared, unless you press Sync now. To stop a project or turn private notes off (notes and record together): APAD menu → Private notes. What was sent stays on GitHub until you delete it there." && J(unseen) === "[false,false]" && under === false && told && notYet && goes && stays === true && gone && again === false && /and a record of their tasks \(titles, which steps ran, how each ended, and one line on why\)/.test(a.t), J({ byCard, line, words, unseen, under, told, notYet, goes, stays, gone, again })); }
   } catch (e) { check("private notes, two devices: ran to the end", false, (e as Error).stack ?? String(e)); }

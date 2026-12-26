@@ -22,6 +22,7 @@ import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { pythonArgv } from "../server/os";
 import { startTestServer } from "./test-server";
+import { thePanel, projectRow, addProjectButton, projectDialog, closeProject, menuButton, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -75,8 +76,8 @@ setInterval(() => {}, 1000);
     const settled = await until(async () => { const a = await entry(alpha), bt = await entry(beta), d = await entry(delta); return a?.state === "up-to-date" && !!a.last && bt?.state === "needs-you" && d?.state === "waiting" && (await entry(gamma))?.state === "needs-you" && (await entry(eps))?.state === "needs-you" && (await Promise.all([lambda, mu, nu].map(entry))).every((e) => e?.cause === "unsaved") && (await entry(theta))?.state === "error"; }, 90_000);
     check("rules files: at start the server updates what is safe by itself and lists the rest (alpha updated; beta, gamma, eps need a choice; delta waits)", settled, J((await call("GET", "/api/project-update")).j?.projects?.map((e: any) => [e.name, e.state])));
     const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`); pages.push(p);
-    await p.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked')`, 10000);
-    const row = (n: string) => `[...document.querySelectorAll('#projects li.proj')].find((l)=>l.querySelector('.nm')&&l.querySelector('.nm').textContent===${J(n)})`;
+    await p.waitFor(`${menuButton} && !document.body.classList.contains('locked')`, 10000);
+    const row = projectRow;
     const rulesText = `document.getElementById('rules').textContent`;
 
     // automatic: the quiet line, its Undo
@@ -158,7 +159,7 @@ setInterval(() => {}, 1000);
     const rl = `document.getElementById('launch-rules')`, okTag = await p.ev(`(()=>{const r=${row("gamma")};if(r.querySelector('.tag, .rd-chip, .rd-now'))return false;r.querySelector('.item').click();const b=${rl}.querySelector('.lr-check');if(!b||!/^Rules files: up to date/.test(${rl}.textContent))return false;b.focus();b.click();return true})()`);
     const okSaid = await p.waitFor(`${rl}.querySelector('.lr-word')?.textContent==='Up to date'&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000), at1 = (await entry(gamma))?.checkedAt;
     await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${rl}.querySelector('.lr-check').click();return 1})()`);
-    const notSaid = await p.waitFor(`/APAD is not answering/.test(${rl}.querySelector('.lr-word')?.textContent??'')`, 10000); await p.ev(`document.getElementById('launch').close(); 1`);
+    const notSaid = await p.waitFor(`/APAD is not answering/.test(${rl}.querySelector('.lr-word')?.textContent??'')`, 10000); await p.ev(`${closeProject}; 1`);
     // a wait the user has no choice in: a merge in progress (the marker git writes), gone before the commit below
     const merging = join(lambda, ".git", "MERGE_HEAD"), saves = await p.ev(`${row("lambda")}.querySelector('.rd-now').textContent`);
     writeFileSync(merging, g(lambda, "rev-parse", "HEAD") + "\n"); await call("POST", "/api/project-update/check", { path: lambda }); await p.ev(`window.dispatchEvent(new Event('focus'))`);
@@ -214,14 +215,14 @@ setInterval(() => {}, 1000);
     const unticked = await p.ev(`!document.getElementById('gitid').hidden && !document.getElementById('gitid-global').checked && /this repository only, unless you tick the box/.test(document.getElementById('gitid-scope').textContent)`);
     check("\"Set name and e-mail…\" from a waiting project ticks \"every git repository\"; the playbook's own form opened later has the box empty again", ticked && unticked === true, J({ ticked, unticked }));
     check("the sidebar's Playbook tag says how many projects wait, not \"up to date\"", tagW, J({ tag: await p.ev(`document.getElementById('pb-state').textContent`) }));
-    await fake2(`(w)=>{w.projects=[]}`); await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=playbook]').click();return 1})()`);
+    await fake2(`(w)=>{w.projects=[]}`); await p.ev(`(()=>{${openMenuPage("playbook")};return 1})()`);
     const none = await p.waitFor(`/^None of the projects in the list follows the playbook yet/.test(document.getElementById('pbm-rules').textContent) && !document.getElementById('pbm-check').classList.contains('primary')`, 15000);
     check("the Playbook page with no project to keep current: says so and what the list's \"set up\" means, Check all now is not the main button", none, J({ t: await p.ev(`document.getElementById('pbm-rules').textContent`) }));
     await p.ev(`(()=>{${closeAll}return 1})()`); await real(); await p.waitFor(`/needs your choice/.test((${row("eps")}.querySelector('.rd-chip')||{}).textContent||'')`, 15000);
 
     // the switch off: nothing written by Check all now
-    await p.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`); await Bun.sleep(400);
-    await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=playbook]').click();return 1})()`);
+    await p.ev(`(()=>{${openMenu};return 1})()`); await Bun.sleep(400);
+    await p.ev(`(()=>{${openMenuPage("playbook")};return 1})()`);
     const lines = await p.waitFor(`/Need your choice: 1 project/.test(document.getElementById('pbm-rules').textContent) && /Up to date: \\d projects?/.test(document.getElementById('pbm-rules').textContent) && document.getElementById('pbm-auto').checked`, 10000);
     await p.ev(`(()=>{document.getElementById('pbm-auto').click();return 1})()`);
     const off = await until(async () => /- update_rules: no/.test(txt(cfg)) && (await call("GET", "/api/project-update")).j?.auto === false, 10000);
@@ -232,7 +233,7 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-playbook-page");
     check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now brings the page's lines up to date and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
       J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent+' | '+document.getElementById('pbm-rules').textContent`), z: (await entry(zeta))?.state }));
-    const fresh = await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=health]').click();document.querySelector('#menu .m-go[data-page=playbook]').click();return document.getElementById('pbm-check-msg').textContent===''})()`);
+    const fresh = await p.ev(`(()=>{${openMenuPage("health")};${openMenuPage("playbook")};return document.getElementById('pbm-check-msg').textContent===''})()`);
     check("the Playbook page opened again does not show the answer of an earlier Check all now", fresh === true);
     // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
     // follow-up on the Playbook page itself, not under the menu's backdrop
@@ -249,7 +250,7 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('menu').close();return 1})()`);
 
     // the words: renamed labels; the phone's start screen names the project
-    const words = await p.ev(`(()=>({add:document.getElementById('integrate-project').textContent, np:/It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(document.getElementById('rail').textContent+document.getElementById('launch').textContent)}))()`) as any;
+    const words = await p.ev(`(()=>({add:${addProjectButton}.textContent, np:/It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(${thePanel}.textContent+${projectDialog}.textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
     const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^⚠ (1 project needs|2 projects need) (you|a choice): show me$/.test(h.textContent)})()`, 10000);
     await shot(p, "rules-home-phone");
