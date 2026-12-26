@@ -3423,7 +3423,7 @@
     const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [...nStuck(p), inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
+      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), ...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
         nAct(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`, "notes-stop")])));
     return l;
   }
