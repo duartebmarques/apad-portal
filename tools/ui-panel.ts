@@ -125,7 +125,8 @@ export const undoAllRules = click(undoAllButton);
 /** What the page answers after an Undo: a line for each project. "" while there is none. */
 export const undoneSays = `(document.getElementById('pbm-undone').hidden?'':document.getElementById('pbm-undone').innerText)`;
 export const rulesNotices = byId("pbm-notices");
-export const USAGE_BUTTON = "#u-all";
+/** What opens the dialog Usage: the foot's row, or the card near a limit. */
+export const USAGE_BUTTON = "#panel-low > :is(#panel-limit, #panel-foot):not([hidden]) :is(#u-all:not([hidden])), #panel-limit:not([hidden])";
 export const openUsage = click(byId("u-all"));
 export const usageDialog = byId("usage-box");
 export const askUsageAgain = byId("usage-again");

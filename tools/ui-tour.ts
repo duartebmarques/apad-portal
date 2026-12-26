@@ -17,9 +17,10 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
+import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { PANEL_SCROLL, toolButtons, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, showPanelIf, refreshPanel, sessionList, inSessions, sessionRows, sessionButtons, FOLD_BUTTON, inProjects, projectRow, pressNewProject, pressAddProject, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, pressHaveOne, openUsage, ruleOf, seeRuleOf, undoRuleOf, undoAllRules, undoneSays, rulesNotices } from "./ui-panel";
+import { pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -129,10 +130,9 @@ let failed = "";
 const sizes: [string, number, number, number, boolean][] = ([["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true], ["small", 360, 780, 2, true]] as [string, number, number, number, boolean][]).filter(([n]) => (only ? n === only : n !== "small")); // small: a narrow phone, only when it is asked for
 // the Get started list (here: only "Claude HUD is not installed", which the stand-in lacks) closed, as a user who has it never sees it
 const hideGetStarted = async (p: Page) => { await Bun.sleep(1500); await p.ev(`(()=>{const g=document.getElementById('getstarted');const x=g&&!g.hidden&&g.querySelector('button[title^="Hide"]');if(x)x.click();return !!x})()`); };
-const OVER_SEL = "'#usage *, #home *, #strip > *, dialog[open] *'";
+const OVER_SEL = "'#panel *:not(svg *), #home *, #strip > *, dialog[open] *'";
 // a shot of the screen; with `scroller` (a selector, or one per size) the scrolling part is shot from its top to its end,
 // one picture per screenful (`-part1of3`), so a critic sees every dialog completely (D76: every dialog is shown completely)
-const helpBad: string[] = [];
 /** The page has done what it was told to: no request of it is open (COUNT_INIT; at most 30 s), and it has not changed for
  *  150 ms with no animation running (at most 1 s, as a page may count seconds for ever). Every step of the tour waits for
  *  this, not for a fixed time. */
@@ -392,7 +392,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await shoot(p, "update-refused-other", "another version was made ready while the question was open: nothing was changed, and one button goes on with the one that is ready now", answer(`Promise.resolve(new Response(JSON.stringify(${J({ error: U.OTHER_STAGED, staged: ready })}),{status:409,headers:{'content-type':'application/json'}}))`));
     const closeNote = `(()=>{const x=[...document.querySelectorAll('#updnote button')].pop();if(x)x.click();return 1})()`; await p.ev(closeNote);
     const info = await s.api("/api/info"), APADAT = WIN ? "C:\\Users\\sample\\Desktop\\APAD" : "/home/sample/Desktop/APAD", sep = WIN ? "\\" : "/";
-    const withResult = (update: object, claude: object = {}) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(fake({ "/api/info": { ...info, update: { at: new Date().toISOString(), ...update }, claude: { ...info.claude, ...claude } } })); await pg.ev(`${refreshPanel}; 1`); await pg.waitFor(`!document.getElementById('updnote').hidden`, 5000); await still(pg); };
+    const withResult = (update: object, claude: object = {}) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(fake({ "/api/info": { ...info, update: { at: new Date().toISOString(), ...update }, claude: { ...info.claude, ...claude } } })); await pg.ev(`${askAgain}; 1`); await pg.waitFor(`!document.getElementById('updnote').hidden`, 5000); await still(pg); };
     const back = { kind: "update", state: "rolledback", version: "2026-12-02 1a2b3c4", fromVersion: V, file: "web/index.html", retry: true }, others = { usable: false, signIn: { state: "none" }, hud: { ...(info.claude?.hud ?? {}), state: "ok", running: false, reasons: [], text: "installed", installedNote: true } };
     const failedBy = (e: unknown, more: object = {}) => withResult({ ...back, error: whyNot(V, e) }, more);
     await shoot(p, "update-failed-readonly", "right after an update that could not be put in place, its folder read-only; another notice and the Get started list wait behind it", failedBy(new Unwritable("web/index.html", `${APADAT}${sep}web`, "folder"), others));
@@ -405,13 +405,13 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await shoot(p, "update-unfinished", "an update that was cut off: Restart APAD puts the previous version back; the same sentence as on the Update page", withResult({ kind: "update", state: "swapping", version: "2026-12-02 1a2b3c4", fromVersion: V, stuck: true, error: U.INTERRUPTED }));
     await shoot(p, "update-done", "right after a finished update; another notice and the Get started list wait behind it", withResult({ kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true }, others));
     await shoot(p, "update-done-paused", "the same when the restart paused sessions", async (pg) => { const list = await s.api("/api/sessions"); list.sessions = list.sessions.map((x: any) => (x.running ? { ...x, running: false, state: "interrupted", canResume: true, endedAt: new Date(Date.now() + 60000).toISOString() } : x)); const at = { at: new Date().toISOString() };
-      await pg.ev(closeAll); await pg.ev(fake({ "/api/sessions": list, "/api/info": { ...info, update: { ...at, kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true } } })); await pg.ev(`${refreshPanel}; 1`); await pg.waitFor(`/paused/.test(document.getElementById('updnote').textContent)`, 5000); });
+      await pg.ev(closeAll); await pg.ev(fake({ "/api/sessions": list, "/api/info": { ...info, update: { ...at, kind: "update", state: "done", version: "2026-12-02 1a2b3c4", fromVersion: V, canUndo: true } } })); await pg.ev(`${askAgain}; 1`); await pg.waitFor(`/paused/.test(document.getElementById('updnote').textContent)`, 5000); });
     await shoot(p, "update-undone", "right after going back to the previous version", withResult({ kind: "undo", state: "undone", version: V, fromVersion: "2026-12-02 1a2b3c4" }));
     await p.ev(unfake); await p.ev(closeNote);
     await shoot(p, "update-waiting", "between the question and the result: APAD restarts, the page waits and comes back by itself", answer("Promise.resolve(new Response('{\"ok\":true}',{status:200,headers:{'content-type':'application/json'}}))"));
   }
   await p.ev(closeAll); await p.ev(unfake); await p.reload(`!document.body.classList.contains('locked') && ${menuButton}`, 10000); await hideGetStarted(p);
-  await p.ev(`${refreshPanel}; 1`); await p.waitFor(`document.getElementById('updnote').hidden && document.getElementById('topnote').hidden`, 8000); await hideGetStarted(p);
+  await p.ev(`${askAgain}; 1`); await p.waitFor(`document.getElementById('updnote').hidden && document.getElementById('topnote').hidden`, 8000); await hideGetStarted(p);
   await p.ev(unfake);
   await shoot(p, "menu-health-log", "APAD menu → Health → Advanced → Show the log", async (pg) => { await menuAt("health", true)(pg); await pg.ev(`document.getElementById('menu-log').click(); 1`); await pg.waitFor(`!document.getElementById('log-box').hidden`, 8000); await pg.ev(`document.getElementById('log-box').scrollIntoView({block:'end'}); 1`); }, PAGES);
   // every kind of fix Health can offer, on sample rows (the real failures are shot on their own: menu-health-broken)
@@ -460,18 +460,6 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Health → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health-sec li[data-check="claude hud"] button.fix`)(q); await still(q); }, "#hud");
   // the other dialogs
   const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`${openProjectPage("data-tools")}; 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
-  // D131: the list of sessions with one of each state, as their hooks would have said it, and the offer of notifications
-  { const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what); }, all = (await s.api("/api/sessions")).sessions as any[], live = all.find((x) => x.running), at = Date.now(), row = (id: string, name: string, label: string, turn: unknown) => ({ ...live, id, name, label, turn, startedAt: new Date(at - 600_000).toISOString() });
-    if (live) await shoot(p, "session-states", "the sidebar with one session of each state: a question, a permission, finished, working; two with names of their own, two without; beside Sessions the offer to be notified", async (q) => {
-      await q.ev(closeAll); await q.ev(`Object.defineProperty(window,'Notification',{configurable:true,value:class{static permission='default'}}); 1`);
-      const us = await s.api("/api/usage"), nums = (ctxPct: number, costUsd: number) => ({ ...us.sessions[live.id], ctxPct, costUsd });
-      await q.ev(fake({ "/api/usage": { ...us, sessions: { ...us.sessions, "turn-1": nums(23, 1.84), "turn-2": nums(61, 12.3), "turn-3": nums(8, 0.42), "turn-4": nums(35, 3.07) } }, "/api/sessions": { sessions: [row("turn-1", "garden-planner", "sign-up page", { s: "ask", at, what: "question" }), row("turn-2", "recipes", "", { s: "ask", at, what: "permission" }), row("turn-3", "garden-planner", "", { s: "done", at, what: null }), row("turn-4", "recipes", "fix the tests", { s: "work", at, what: null })] } }));
-      await q.ev(`${refreshPanel}; ${showPanelIf("innerWidth<720")}; 1`); need(await q.waitFor(`/has a question for you/.test(${sessionList}.textContent)`, 5000), "the session states are not shown"); await still(q);
-      const rows = await q.ev(`${sessionRows}.map((l)=>l.querySelector('.nm').textContent+'/'+(l.querySelector('.own')?.textContent??'')+'/'+(l.querySelector('.mini')?.textContent??'')).join(', ')+' '+${toolButtons}.map((x)=>x.id).join()`);
-      need(await q.ev(`new Set(${sessionRows}.map((x)=>x.offsetHeight)).size===1&&[...document.querySelectorAll('${inSessions(".s-state", ".s-nums")}')].every((x)=>x.scrollWidth<=x.clientWidth)`), "the sidebar's rows differ in height, or a state or the numbers are cut");
-      need(rows === "garden-planner/sign-up page/23% context · $1.84, recipes//61% context · $12.30, garden-planner//8% context · $0.42, recipes/fix the tests/35% context · $3.07 pb-open,apad-menu", `the sidebar's rows are not project, name and numbers, or its Tools are others: ${rows}`);
-    }, PANEL_SCROLL);
-    need(await p.reload(`!document.body.classList.contains('locked') && document.querySelector('${inProjects(".item")}')`, 15000), "the page did not come back"); }
   await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), PROJECT_DIALOG);
   await shoot(p, "project-dialog-older", "the end of its list of past conversations: Show older brings the next ones", async (q) => { await proj(q); await q.waitFor(`!!document.querySelector('${EARLIER_MORE}')`, 8000); await q.ev(`document.querySelector('${EARLIER_MORE}').scrollIntoView({block:'end'}); 1`); });
   await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('${PROJECT_DIALOG} details'))d.open=true;return 1})()`), PROJECT_DIALOG);
@@ -500,15 +488,15 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "project-dialog-gate-off", "the same with the guardrails switched off: Turn on", gateLine({ state: "off" }), PROJECT_DIALOG);
   await shoot(p, "browse-dialog", "APAD menu → Share APAD → Browse… beside the folder field, the field holding a folder on the USB stick: the folder chooser there (the same one opens beside every folder field)", async (q) => { await menuAt("copy")(q); mkdirSync(join(tmp, "drives", "USB STICK", "Photos"), { recursive: true }); mkdirSync(join(tmp, "drives", "USB STICK", "Backups"), { recursive: true });
     await q.ev(`(()=>{document.getElementById('copy-target').value=${J(join(tmp, "drives", "USB STICK"))};document.querySelector('[data-browse=copy-target]').click();return 1})()`); await q.waitFor(`document.getElementById('browse').open && document.querySelectorAll('#browse-list li').length > 0`, 8000); }, "#browse-list");
-  await shoot(p, "newproject-dialog", "the sidebar's + new: New project", async (q) => { await q.ev(closeAll); await q.ev(`${pressNewProject}; 1`); await still(q); }, "#newproj");
+  await shoot(p, "newproject-dialog", "the panel's New project", async (q) => { await q.ev(closeAll); await q.ev(`${pressNewProject}; 1`); await still(q); }, "#newproj");
   await shoot(p, "newproject-have-one", "New project → Add a project you already have: that dialog, with the way back to a new project", async (q) => { await q.ev(closeAll); await q.ev(`${pressNewProject}; 1`); await still(q); await q.ev(`${pressHaveOne}; 1`); await still(q); }, "#integ");
   await shoot(p, "newproject-dialog-named", "New project with a name typed: where it will be made, Create enabled", async (q) => { await q.ev(closeAll); await q.ev(`${pressNewProject}; 1`); await still(q); await q.ev(`(()=>{const i=document.getElementById('newproj-name');i.value='sample-project';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`); await still(q); }, "#newproj");
   await shoot(p, "integrate-dialog-github", "Add a project with \"A GitHub link\" chosen", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); await q.ev(`(()=>{const r=document.getElementById('integ-src-github');r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`); await still(q); }, "#integ");
-  await shoot(p, "integrate-dialog", "the sidebar's Add a project: a project you already have, set up with the playbook", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); }, "#integ");
-  await shoot(p, "confirm-close-session", "the sidebar's × on the running session: the confirmation", async (q) => {
-    await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) { await q.ev(`${pressPanelButton}; 1`); await still(q); }
-    await q.ev(`(()=>{const l=${sessionRows}.find((x)=>x.querySelector('.dot.live'));const b=l&&l.querySelector('.act[aria-label^="Kill"]');if(b)b.click();return !!b})()`); await still(q);
-  });
+  await shoot(p, "integrate-dialog", "New project's other way in: a project you already have, set up with the playbook", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); }, "#integ");
+  const dots = async (q: Page, act = "") => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) { await q.ev(`${openPanel}; 1`); await still(q); } await q.ev(`document.querySelector('#panel-list .p-now:not(.stopped) .p-dots').click(); 1`); await still(q); if (act) { await q.ev(`${pressAct(act)}; 1`); await still(q); } };
+  await shoot(p, "session-acts", "the dots of the running session: what can be done with it (a dialog until the menus of step 6b)", (q) => dots(q), "#entry");
+  await shoot(p, "session-acts-stopped", "the dots of a session that stopped", async (q) => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) await q.ev(`${openPanel}; 1`); await q.ev(`document.querySelector('#panel-list .p-now.stopped .p-dots').click(); 1`); await still(q); }, "#entry");
+  await shoot(p, "confirm-close-session", "End session of the running session: the confirmation", (q) => dots(q, "End session"));
   await p.ev(closeAll);
 }
 
@@ -543,7 +531,7 @@ async function healthyTour() {
   const p = await b.page(s.url, `{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?Promise.resolve(new Response(${J(J({ ...h, problems: 0, results }))},{status:200,headers:{'content-type':'application/json'}})):f(u,o)}`);
   must(await p.waitFor(`document.body && !document.body.classList.contains('locked')`), "the page did not open");
   await p.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${J(s.token)}}})`);
-  must(await p.waitFor(`/41/.test(document.getElementById('u-account').textContent)`), "no usage numbers");
+  must(await p.waitFor(`/^5-hour limit: |^Weekly limit: /.test(${usageFoot}) && !/not known/.test(${usageFoot})`), "no usage numbers");
   // what the page says, judged before anyone looks at the picture
   const judge = async (name: string) => {
     const r = JSON.parse(await p.ev(`(()=>{const on=(e)=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
@@ -589,8 +577,8 @@ async function fullTour() {
   await p.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000);
   await p.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${JSON.stringify(s.token)}}})`);
   await hideGetStarted(p);
-  await p.waitFor(`/62/.test(document.getElementById('u-account').textContent)`, 8000);
-  await shoot(p, "home-normal", "no session open; usage fresh (5h 34%, week 62%, Fable week 81%); 3 sessions (1 live; 2 closed by the user, of which data-tools can be resumed); a configured project folder that does not exist (sidebar warning)");
+  await p.waitFor(`/81 % used/.test(${usageFoot})`, 8000);
+  await shoot(p, "home-normal", "no session open; usage fresh (5h 34%, week 62%, Fable week 81%); 3 sessions (1 live; 2 closed by the user, of which data-tools can be resumed); a configured project folder that does not exist (the panel's card)");
   rmSync(join(tmp, "state1", "remote-control-notice-seen"), { force: true }); await p.reload();
   await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
   await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
@@ -637,21 +625,21 @@ async function fullTour() {
     await shoot(p, "home-safety-card-account", "the one question, answered for an account that is no longer the one in use: nothing was done, the card says so and names the account it is now (D138)", async (q) => { await q.ev(closeAll); await q.ev(stage(STATES.off, { safety: s2, on: { safety: other } })); await q.ev(withSafety({})); await q.waitFor(note("/GitHub account ann/"), 5000); await q.ev(`[...document.querySelectorAll('#topnote button')].find((b)=>b.textContent==='Yes, keep it safe').click(); 0`); await q.waitFor(note("/changed from ann to bea.*GitHub account bea/"), 5000); });
     await p.ev(closeAll); await p.ev(unstage); await p.ev(`window.apad.withInfo({safety:null}); 0`); }
   { const failing = (on: boolean) => `window.apad.setFails(${J(P("website"))},${on}); 1`, rail = (open: boolean) => `${panelIsOpen}!==${open}&&${pressPanelButton}; 1`;
-    await shoot(p, "rail-self-test-fails", "the sidebar with the tag \"self-test fails\" on a project whose last self-test failed (D134)", async (q, size) => { await q.ev(failing(true)); if (size === "phone") await q.ev(rail(true)); await q.waitFor(`!!document.querySelector('.gate-due')`, 5000); await q.ev(`document.querySelector('.gate-due').scrollIntoView({block:'center'}); 1`); });
+    await shoot(p, "panel-self-test-fails", "the panel: a project whose last self-test failed says so in its row (D134)", async (q, size) => { await q.ev(failing(true)); if (size === "phone") await q.ev(rail(true)); await q.waitFor(`!!document.querySelector('#panel small.care:not([hidden])')`, 5000); await q.ev(`document.querySelector('#panel small.care:not([hidden])').scrollIntoView({block:'center'}); 1`); });
     await p.ev(rail(false)); await p.ev(failing(false)); }
   { const held = (on: boolean) => `(()=>{const p=${J(P("website"))};window.apad.setCopy(p,${on ? `{path:p,state:'found',needs:true,why:'The history holds what looks like a key.'}` : "null"});window.apad.withInfo({safety:${on ? `{ask:[],parts:{gate:{on:true},backup:{on:true},pages:{on:true},notes:{on:true}},login:'ann',sign:'ok',result:{kind:'held',copied:2,on:['backup'],held:[{name:'website',path:p}]}}` : "null"}});return 1})()`;
-    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the sidebar has the tag, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/projects have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
+    await shoot(p, "home-private-copies-first", "after Keep them safe: the first round is over, one project waits for the user (its row in the panel says so, on a phone ☰ has the dot)", async (q) => { await q.ev(held(true)); await q.waitFor(`/projects have a private copy/.test(document.getElementById('topnote').textContent)`, 5000); });
     const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
-    if (sizes.length) { await shoot(p, "rail-private-copy-tag", "phone: the sidebar with the tag \"not backed up\" on that project", async (q) => { await q.ev(held(true)); await q.ev(`${openPanel}; document.querySelector('.copy-due').scrollIntoView({block:'center'}); 1`); }); await p.ev(`${closePanel}`); }
+    if (sizes.length) { await shoot(p, "panel-not-backed-up", "phone: the panel with \"Not backed up\" in that project's row", async (q) => { await q.ev(held(true)); await q.ev(`${openPanel}; document.querySelector('#panel small.care:not([hidden])').scrollIntoView({block:'center'}); 1`); }); await p.ev(`${closePanel}`); }
     sizes.splice(0, sizes.length, ...wide); await p.ev(held(false)); }
   if (sizes.some(([n]) => n === "phone")) { const keep = sizes.splice(0); sizes.push(...keep.filter(([n]) => n === "phone"));
-    await shoot(p, "rail-open", "phone: the sidebar opened from ☰", async (pg) => { await pg.ev(`${openPanel}`); });
+    await shoot(p, "panel-open", "phone: the panel opened from ☰", async (pg) => { await pg.ev(`${openPanel}`); });
     sizes.splice(0, sizes.length, ...keep); }
   await p.ev(`${closePanel}`);
   await dialogTour(p, s);
-  await p.ev(`${sessionButtons}.find((e) => e.textContent.includes('apad')).click()`);
+  await p.ev(openSessionRow("apad"));
   await p.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
-  await shoot(p, "usage-normal", "Usage (Details in the bottom bar) with a session open: each limit in words, when it resets, how old the numbers are, Ask again, and the session's model, context and cost", usageOpen, USAGE);
+  await shoot(p, "usage-normal", "Usage (a press on the panel's foot) with a session open: each limit in words, when it resets, how old the numbers are, Ask again, and the session's model, context and cost", usageOpen, USAGE);
   await p.ev(closeAll);
   await shoot(p, "session-normal", "a live session open (Claude Code's screen in the terminal area); top bar: the Remote Control chip, asked for and not connected yet (D95)");
   await shoot(p, "session-github-code", "Sign in to GitHub while it waits (staged over this session): the code from the GitHub CLI, one button that copies it and opens GitHub, what to do then", async (q) => { await q.ev(`window.apad.showCode("W7KD-93QX"); 1`); });
@@ -681,14 +669,13 @@ async function fullTour() {
   await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
   // 2) near the limits
   writeFileSync(scen, usageText(92, 97, 100));
-  await p.ev(`document.getElementById('u-account').click()`);
-  await p.waitFor(`/97/.test(document.getElementById('u-account').textContent)`, 8000);
+  await p.ev(`(()=>{${openUsage};${askUsageAgain}.click();${usageDialog}.close();return 1})()`);
+  await p.waitFor(usageNear, 8000);
   await shoot(p, "session-nearlimit", "a session open; 5h 92%, week 97%, Fable week 100% (limit reached)");
   { const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
-    if (sizes.length) { await shoot(p, "session-chips-open", "phone: the one chip tapped: every chip of the session", async (q) => { await q.ev(`document.body.classList.contains('chips-open') || document.getElementById('all-chip').click(); 1`); }); await p.ev(`document.body.click(); 1`);
-      await shoot(p, "session-usage-folded", "phone: the usage folded to the tightest limit with its button", async (q) => { await q.ev(`document.body.classList.contains('usage-open') && document.getElementById('u-more').click(); 1`); }); await p.ev(`document.getElementById('u-more').click(); 1`); }
+    if (sizes.length) { await shoot(p, "session-chips-open", "phone: the one chip tapped: every chip of the session", async (q) => { await q.ev(`document.body.classList.contains('chips-open') || document.getElementById('all-chip').click(); 1`); }); await p.ev(`document.body.click(); 1`); }
     sizes.splice(0, sizes.length, ...wide); }
-  await shoot(p, "usage-limits", "Usage (Details in the bottom bar): the 5-hour limit at 92%, the week at 97%, one model's week reached, and the open session's numbers", usageOpen, USAGE);
+  await shoot(p, "usage-limits", "Usage (a press on the panel's foot): the 5-hour limit at 92%, the week at 97%, one model's week reached, and the open session's numbers", usageOpen, USAGE);
   await p.ev(closeAll);
   // offline: the server is gone (killed, not stopped from the menu) while the page stays open
   s.proc.kill("SIGKILL"); await s.proc.exited;
@@ -749,7 +736,7 @@ async function fullTour() {
       await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) });
       await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500); await hideGetStarted(pL);
       await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project (shop-api) set up with an older playbook whose rules update waits", async (pg) => { await pg.ev(closeAll); });
-      await shoot(pL, "home-playbook-sidebar", "the same state with the sidebar open (a phone: from ☰): shop-api's row says what it needs; the playbook's own upkeep is not here but on the page Rules for Claude", railOpen);
+      await shoot(pL, "home-playbook-panel", "the same state with the panel open (a phone: from ☰): Menu counts what waits; which project and why stands on the page Rules for Claude", railOpen);
       await shoot(pL, "menu-playbook-upkeep", "APAD menu → Rules for Claude in that state: the projects' rules, then the playbook itself with its upkeep (bring in the newer version, suggest to its maintainers)", pbPage, PAGES);
       await shoot(pL, "suggest-dialog", "after a click on \"Suggest to the playbook's maintainers…\" (on the page Rules for Claude): what would be sent, before anything is; unsaved work keeps Send off", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
       await shoot(pL, "menu-playbook-combine-failed", "Get the newer playbook when the local work clashes (the answer staged): the reason and Combine them in a session… on the page itself", async (pg) => { await pbPage(pg);
@@ -789,9 +776,8 @@ async function fullTour() {
       const of = async (n: string) => ((await sU.api("/api/project-update")).projects ?? []).find((e: any) => e.name === n);
       for (let i = 0; i < 240; i++) { const a = await of("alpha"), d = await of("delta"), z = await of("zeta"), n = await of("nogit"); if (a?.state === "up-to-date" && a.last && n?.last && d?.state === "waiting" && z?.state === "needs-you") break; await Bun.sleep(250); }
       const pU = await b.page(sU.url);
-      await pU.waitFor(`document.body && !document.body.classList.contains('locked') && !!document.querySelector('${inProjects(".rules-done")}')`, 20000); await hideGetStarted(pU);
-      const rail = async (pg: Page, size: string) => { await pg.ev(closeAll); if (size === "phone") { await pg.ev(`${pressPanelButton}; 1`); await still(pg); } };
-      const row = projectRow;
+      await pU.waitFor(`document.body && !document.body.classList.contains('locked') && ${ruleState("alpha")}==='ok'`, 20000); await hideGetStarted(pU);
+      const rail = async (pg: Page, _size: string) => menuAt("playbook")(pg); // the projects' rules stand on their page
       const unfake = `(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`;
       // the list's answer changed in the page (a staged state), then shown as if it came from the server
       const stage = (patch: string) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);const q=String(u).split('?')[0];if(q==='/api/project-update/plan'){const j=await r.clone().json();if(j.entry){const w={projects:[j.entry]};(${patch})(w);}return new Response(JSON.stringify(j),{status:r.status,headers:{'content-type':'application/json'}})}if(q!=='/api/project-update')return r;const j=await r.clone().json();(${patch})(j);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`;
@@ -815,38 +801,37 @@ async function fullTour() {
       await shoot(pU, "menu-rules-undone-one", "after Undo of one project (the answer staged): one line, and its row says it", async (pg) => { await manyRules(pg); await pg.ev(undoAnswers("")); await pg.ev(`${undoRuleOf("film-export")}; 1`); await still(pg); await pg.ev(`document.getElementById('ask-yes').click(); 1`); await pg.waitFor(`!!${undoneSays}`, 20000); }, PAGES);
       await shoot(pU, "menu-rules-notices", "the page with the playbook's notices on top (staged): files that point to an old place, and the playbook's own update", async (pg) => { await manyRules(pg);
         await pg.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/playbook')return r;const j=await r.clone().json();j.stale=[{project:'beta',file:'agent/TOOLS.md'},{project:'eps',file:'agent/TOOLS.md'}];j.updated={to:'2026-12-20',at:Date.now()-2*3600e3};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`); await pg.waitFor(`!${rulesNotices}.hidden`, 10000); }, PAGES);
-      await pU.ev(closeAll); await pU.ev(unfake); await pU.reload(`!document.body.classList.contains('locked') && !!document.querySelector('${inProjects(".rules-done")}')`, 20000); await hideGetStarted(pU);
-      await shoot(pU, "rules-rows", "the sidebar's projects with their rules state: alpha updated by itself (the quiet line Rules updated · Undo · ×), beta, eps and zeta needing a choice (amber chip, Choose…), delta waiting for a change the user has not saved (a grey chip, Save…), nogit updated without git", rail);
-      await shoot(pU, "rules-waiting-turn", "delta waiting while one of its sessions is in the middle of a turn (staged): one sentence, nothing to do, Check now only", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A session in delta (Session 1) is in the middle of a turn. APAD updates this project by itself once it has finished. Nothing to do here.", "", "turn")); await pg.ev(`${row("delta")}.querySelector('.rules-due').click(); 1`); await still(pg); }, "#rules");
-      await shoot(pU, "rules-waiting-merge", "delta waiting while a merge is in progress in it (staged): one sentence, nothing to do", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A merge is in progress in delta. APAD updates this project by itself once it is finished or cancelled.", "", "git")); await pg.ev(`${row("delta")}.querySelector('.rules-due').click(); 1`); await still(pg); }, "#rules");
-      await shoot(pU, "rules-auto-failed", "eps after an automatic update that failed because the disk is full (staged): the row in red and its dialog say the cause in one sentence, with Check now", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("eps", "error", "APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now.", "", "update")); await pg.ev(`${row("eps")}.querySelector('.rules-due').click(); 1`); await still(pg); }, "#rules");
-      const openRow = async (pg: Page, size: string, n: string, patch: string) => { await rail(pg, size); await staged(pg, patch); await pg.ev(`${row(n)}.querySelector('.rules-due').click(); 1`); await still(pg); };
-      await shoot(pU, "rules-check-failed", "eps whose check failed (staged): the cause in one sentence, Open folder, and Check now", (pg, size) => openRow(pg, size, "eps", errPatch), "#rules");
-      await shoot(pU, "rules-waiting-identity", "delta waiting because git has no name and e-mail (staged): the sentence and Set name and e-mail…, which opens Health's form", (pg, size) => openRow(pg, size, "delta", sayPatch("delta", "waiting", "Git has no name and e-mail on this computer yet, so APAD cannot record the update in the project's history. Set them once in Health (Set name and e-mail…). APAD tries again by itself once they are set.", "", "identity")), "#rules");
-      await shoot(pU, "rules-switch-off-rows", "automatic updating switched off (staged): zeta's row says so, with Update rules in its dialog", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); });
+      await pU.ev(closeAll); await pU.ev(unfake); await pU.reload(`!document.body.classList.contains('locked') && ${ruleState("alpha")}==='ok'`, 20000); await hideGetStarted(pU);
+      await shoot(pU, "rules-rows", "the page Rules for Claude: beta, eps and zeta need a choice (Choose…), delta waits for a change the user has not saved (Save…), alpha and nogit updated by themselves (Undo)", rail, PAGES);
+      await shoot(pU, "rules-waiting-turn", "delta waiting while one of its sessions is in the middle of a turn (staged): one sentence, nothing to do, Check now only", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A session in delta (Session 1) is in the middle of a turn. APAD updates this project by itself once it has finished. Nothing to do here.", "", "turn")); }, PAGES);
+      await shoot(pU, "rules-waiting-merge", "delta waiting while a merge is in progress in it (staged): one sentence, nothing to do", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("delta", "waiting", "A merge is in progress in delta. APAD updates this project by itself once it is finished or cancelled.", "", "git")); }, PAGES);
+      await shoot(pU, "rules-auto-failed", "eps after an automatic update that failed because the disk is full (staged): its row says the cause in one sentence, with Check now", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("eps", "error", "APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now.", "", "update")); }, PAGES);
+      const openRow = async (pg: Page, size: string, _n: string, patch: string) => { await rail(pg, size); await staged(pg, patch);}; // a failure and a wait have no dialog of their own: the row says all
+      await shoot(pU, "rules-check-failed", "eps whose check failed (staged): the cause in one sentence, Open folder, and Check now", (pg, size) => openRow(pg, size, "eps", errPatch), PAGES);
+      await shoot(pU, "rules-waiting-identity", "delta waiting because git has no name and e-mail (staged): the sentence and Set name and e-mail…, which opens Health's form", (pg, size) => openRow(pg, size, "delta", sayPatch("delta", "waiting", "Git has no name and e-mail on this computer yet, so APAD cannot record the update in the project's history. Set them once in Health (Set name and e-mail…). APAD tries again by itself once they are set.", "", "identity")), PAGES);
+      await shoot(pU, "rules-switch-off-rows", "automatic updating switched off (staged): zeta's row says so, with Update rules…", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); }, PAGES);
       await shoot(pU, "menu-playbook-switch-off", "APAD menu → Rules for Claude with automatic updating off (staged): the switch off and the line Ready, automatic updating is off", async (pg) => { await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); await menuAt("playbook")(pg); }, PAGES);
       await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;window.dispatchEvent(new Event('focus'));return 1})()`); await still(pU);
-      await shoot(pU, "project-dialog-rules-checking", "Check now in alpha's dialog while the check runs (the answer held): Checking…", async (pg) => { await pg.ev(closeAll); await pg.ev(`${row("alpha")}.querySelector('.item').click(); 1`); await still(pg);
+      await shoot(pU, "project-dialog-rules-checking", "Check now in alpha's dialog while the check runs (the answer held): Checking…", async (pg) => { await pg.ev(closeAll); await pg.ev(`${openProjectPage("alpha")}; 1`); await still(pg);
         await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).split('?')[0]==='/api/project-update/check'?new Promise(()=>{}):f(u,o);[...document.querySelectorAll('#launch-rules button')].find((x)=>x.textContent==='Check now').click();return 1})()`); await still(pg); }, PROJECT_DIALOG);
       await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`);
       await shoot(pU, "menu-playbook-check-error", "Check all now when one project could not be checked (the answer staged): the answer and the lines agree", async (pg) => { await menuAt("playbook")(pg);
         await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(!/^\\/api\\/project-update(\\/check)?$/.test(String(u).split('?')[0]))return r;const j=await r.clone().json();(${errPatch})(j);return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};document.getElementById('pbm-check').click();return 1})()`);
         await pg.waitFor(`/^Checked/.test(document.getElementById('pbm-check-msg').textContent)`, 30000); }, PAGES);
       await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;window.dispatchEvent(new Event('focus'));return 1})()`); await still(pU);
-      await shoot(pU, "rules-nogit-result", "nogit (no history: git) after its automatic update: the result card says there is no commit and Undo uses the restore point", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("nogit")}.querySelector('.rd-what').click(); 1`); await still(pg); }, "#rules");
-      await shoot(pU, "rules-rows-error", "the same with eps's check failing (staged): the red chip \"could not check\" with its cause and Check now", async (pg, size) => { await rail(pg, size); await staged(pg, errPatch); });
+      await shoot(pU, "rules-nogit-result", "nogit (no history: git) after its automatic update: the result card says there is no commit and Undo uses the restore point", async (pg, size) => { await rail(pg, size); await pg.ev(`${seeRuleOf("nogit")}; 1`); await still(pg); }, "#rules");
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
-      await shoot(pU, "rules-home-notice", "the start screen: the sidebar's rows say what needs the user; on a phone, where the sidebar is closed, a line on the start screen counts the projects", async (pg) => { await pg.ev(closeAll); });
-      const launch = (n: string) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(`${row(n)}.querySelector('.item').click(); 1`); await still(pg); };
+      await shoot(pU, "rules-home-notice", "the start screen: the panel's Menu says that something waits; on a phone, where the panel is closed, a line on the start screen counts the projects", async (pg) => { await pg.ev(closeAll); });
+      const launch = (n: string) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(`${openProjectPage(n)}; 1`); await still(pg); };
       await shoot(pU, "project-dialog-rules-due", "beta's project dialog: its rules line (needs your choice, Choose…, Check now)", launch("beta"), PROJECT_DIALOG);
       await shoot(pU, "project-dialog-rules-updated", "alpha's project dialog after its automatic update: up to date, Rules updated (N files, by itself) with See what changed and Undo", launch("alpha"), PROJECT_DIALOG);
       await shoot(pU, "project-dialog-rules-checked", "alpha's dialog after Check now: the answer in a word", async (pg) => { await launch("alpha")(pg); await pg.ev(`[...document.querySelectorAll('#launch-rules button')].find((x)=>x.textContent==='Check now').click(); 1`); await pg.waitFor(`/Up to date|Updated/.test(document.querySelector('#launch-rules .lr-word').textContent)`, 15000); }, PROJECT_DIALOG);
       await shoot(pU, "project-dialog-rules-error", "eps's project dialog when its check fails (staged): the sentence and Check now", async (pg) => { await pg.ev(closeAll); await staged(pg, errPatch); await launch("eps")(pg); }, PROJECT_DIALOG);
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       const dlg = (n: string, sub = "") => async (pg: Page, size: string) => { await rail(pg, size); await pg.ev(`window.dispatchEvent(new Event('focus')); 1`); // the server's state again (a staged result of the size before may still stand)
-        if (!(await pg.waitFor(`!!${row(n)}.querySelector('.rules-due')`, 10000))) throw new Error(`${n}'s row has no rules chip to open`);
-        await pg.ev(`${row(n)}.querySelector('.rules-due').click(); 1`); if (!(await pg.waitFor(`document.getElementById('rules').open && !/Reading what/.test(document.getElementById('rules-body').textContent)`, 15000))) throw new Error(`the rules dialog of ${n} did not open`); if (sub) { await pg.ev(sub); await still(pg); } };
-      await shoot(pU, "rules-dialog", "Update rules for beta (a click on its chip): Needs your choice (your line and the new text; Keep mine / Use the new text, each with what it does under it) and Kept as you wrote it, then Not now / Update rules", dlg("beta"), "#rules");
+        if (!(await pg.waitFor(`!!${ruleButton(n)}`, 10000))) throw new Error(`${n}'s row has no button that opens its rules`);
+        await pg.ev(`${openRuleOf(n)}; 1`); if (!(await pg.waitFor(`document.getElementById('rules').open && !/Reading what/.test(document.getElementById('rules-body').textContent)`, 15000))) throw new Error(`the rules dialog of ${n} did not open`); if (sub) { await pg.ev(sub); await still(pg); } };
+      await shoot(pU, "rules-dialog", "Update rules for beta (Choose… in its row): Needs your choice (your line and the new text; Keep mine / Use the new text, each with what it does under it) and Kept as you wrote it, then Not now / Update rules", dlg("beta"), "#rules");
       await shoot(pU, "rules-waiting", "Update rules for delta: it waits for a file with uncommitted changes: the sentence, what Save my change does, then Not now / Check now / Save my change", dlg("delta"), "#rules");
       await shoot(pU, "project-dialog-rules-unsaved", "delta's project dialog: waiting for a change the user has not saved, with Save my change… and Check now", launch("delta"), PROJECT_DIALOG);
       const seen = async (pg: Page, js: string, what: string) => { if (!(await pg.waitFor(js, 10000))) throw new Error(`the tour could not show ${what}`); };
@@ -860,23 +845,23 @@ async function fullTour() {
       await shoot(pU, "rules-save-result", "Save my change done (the answer staged): what was saved and where, then the update that followed, with the sentence on the playbook's folder path (a project with a git server)", async (pg, size) => { await dlg("delta")(pg, size); await pg.ev(save(`${cur};const p='/home/sample/APAD/agentic-pipeline-playbook';Object.assign(e,{state:'up-to-date',cause:null,sentence:null,unsaved:[],last:{at:new Date().toISOString(),how:'automatic',backup:'x',commit:'0'.repeat(40),branch:'main',note:null,planHash:'x',pathNote:'CLAUDE.md names the playbook’s folder on this computer ('+p+'). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.',files:[{path:'CLAUDE.md',action:'update',reason:'the \`Playbook state:\` line is missing from CLAUDE.md',changes:4,taken:0,existed:true,before:'a',after:'b'}]}});${reply(200, `{saved:{files:['CLAUDE.md'],branch:'main'},project:e}`)}`)); await seen(pg, `!document.getElementById('rules-result').hidden`, "the result of Save my change"); }, "#rules");
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       const merging = join(delta, ".git", "MERGE_HEAD"); writeFileSync(merging, "0".repeat(40) + "\n"); await sU.api("/api/project-update/check", { method: "POST", body: J({ path: delta }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
-      await shoot(pU, "rules-row-checked", "Check now on a row: while a merge is in progress in it, delta's \"Checked just now.\" for a few seconds", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("delta")}.querySelector('.rd-now').click(); 1`); await pg.waitFor(`/Checked/.test((${row("delta")}.querySelector('.rd-word')||{}).textContent||'')`, 15000); });
+      await shoot(pU, "rules-row-checked", "Check now on a row: while a merge is in progress in it, delta's \"Checked just now.\" for a few seconds", async (pg, size) => { await rail(pg, size); await pg.ev(`${openRuleOf("delta")}; 1`); await pg.waitFor(`/Checked/.test((${ruleOf("delta")}.querySelector('.rd-word')||{}).textContent||'')`, 15000); });
       rmSync(merging, { force: true }); await sU.api("/api/project-update/check", { method: "POST", body: J({ path: delta }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       await shoot(pU, "rules-path-note", "eps's plan (staged) when the project has a git server: the sentence on the playbook's folder path under Will change", async (pg, size) => { await rail(pg, size);
-        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.json();j.groups.change=[{id:'a',path:'CLAUDE.md',kind:'block-line',action:'add',reason:'the \`Playbook missing:\` line is missing from CLAUDE.md',safe:true,new:'Playbook missing: …'}];j.pathNote='CLAUDE.md will name the playbook’s folder on this computer (/home/sample/APAD/agentic-pipeline-playbook). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.';return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};${row("eps")}.querySelector('.rules-due').click();return 1})()`); await seen(pg, `!!document.querySelector('#rules .rg-path')`, "the path sentence"); }, "#rules");
+        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.json();j.groups.change=[{id:'a',path:'CLAUDE.md',kind:'block-line',action:'add',reason:'the \`Playbook missing:\` line is missing from CLAUDE.md',safe:true,new:'Playbook missing: …'}];j.pathNote='CLAUDE.md will name the playbook’s folder on this computer (/home/sample/APAD/agentic-pipeline-playbook). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.';return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};${openRuleOf("eps")};return 1})()`); await seen(pg, `!!document.querySelector('#rules .rg-path')`, "the path sentence"); }, "#rules");
       await shoot(pU, "rules-stale-path", "eps's choice when its own line names a folder that holds no playbook any more (staged): what Keep mine does without is said in full", async (pg, size) => { await pg.ev(unfake); await rail(pg, size);
-        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.json(),i=j.groups.choice[0];Object.assign(i,{id:'CLAUDE.md#playbook-defaults',stalePath:'/old/playbook',yours:'Playbook (defaults): /old/playbook — our words',new:'Playbook (defaults): /home/sample/APAD/agentic-pipeline-playbook',reason:'You changed this line, and the folder it names (/old/playbook) holds no playbook any more; the new text names the right folder',loses:"the playbook's core rules: your line names the folder /old/playbook, which holds no playbook any more, so sessions here cannot load them"});return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};${row("eps")}.querySelector('.rules-due').click();return 1})()`); await seen(pg, `/old.playbook/.test(document.getElementById('rules-body').textContent)`, "the gone folder's choice"); }, "#rules");
+        await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.json(),i=j.groups.choice[0];Object.assign(i,{id:'CLAUDE.md#playbook-defaults',stalePath:'/old/playbook',yours:'Playbook (defaults): /old/playbook — our words',new:'Playbook (defaults): /home/sample/APAD/agentic-pipeline-playbook',reason:'You changed this line, and the folder it names (/old/playbook) holds no playbook any more; the new text names the right folder',loses:"the playbook's core rules: your line names the folder /old/playbook, which holds no playbook any more, so sessions here cannot load them"});return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};${openRuleOf("eps")};return 1})()`); await seen(pg, `/old.playbook/.test(document.getElementById('rules-body').textContent)`, "the gone folder's choice"); }, "#rules");
       await shoot(pU, "menu-playbook-none", "APAD menu → Rules for Claude when no project of the list follows the playbook (staged)", async (pg) => { await pg.ev(unfake); await staged(pg, `(j)=>{j.projects=[]}`); await menuAt("playbook")(pg); }, PAGES);
-      await shoot(pU, "rules-rows-waiting-only", "no project needs the user, one waits (staged): the sidebar's Playbook tag says \"1 waiting for you\"", async (pg, size) => { await pg.ev(unfake); await rail(pg, size); await staged(pg, `(j)=>{for(const e of j.projects)if(e.name!=='delta'){e.state='up-to-date';e.sentence=null;e.cause=null}}`); });
+      await shoot(pU, "rules-rows-waiting-only", "no project needs the user, one waits (staged): the menu's line says \"1 waiting for you\"", async (pg, size) => { await pg.ev(unfake); await rail(pg, size); await staged(pg, `(j)=>{for(const e of j.projects)if(e.name!=='delta'){e.state='up-to-date';e.sentence=null;e.cause=null}}`); }, PAGES);
       await pU.ev(unfake); await pU.ev(closeAll); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
-      await shoot(pU, "rules-quiet-what", "a click on alpha's quiet line: the result card of its automatic update (Updated …: N files · See what changed · Undo), See what changed open with one file's Show change open", async (pg, size) => {
-        await rail(pg, size); await pg.ev(`${row("alpha")}.querySelector('.rd-what').click(); 1`); await still(pg);
+      await shoot(pU, "rules-quiet-what", "a click on alpha's words on the page: the result card of its automatic update (Updated …: N files · See what changed · Undo), See what changed open with one file's Show change open", async (pg, size) => {
+        await rail(pg, size); await pg.ev(`${seeRuleOf("alpha")}; 1`); await still(pg);
         await pg.ev(`(()=>{const b=[...document.querySelectorAll('#rules-result button')].find((x)=>x.textContent==='See what changed');b.click();const d=document.querySelector('#rules .rr-files details');d.open=true;return 1})()`); await still(pg); }, "#rules");
-      await shoot(pU, "rules-undo-confirm", "the quiet line's Undo: it asks once and says what it puts back", async (pg, size) => { await rail(pg, size); await pg.ev(`${row("alpha")}.querySelector('.rd-undo').click(); 1`); await still(pg); });
+      await shoot(pU, "rules-undo-confirm", "the Undo in alpha's row: it asks once and says what it puts back", async (pg, size) => { await rail(pg, size); await pg.ev(`${undoRuleOf("alpha")}; 1`); await still(pg); });
       await pU.ev(`document.getElementById('ask-no').click(); 1`);
       // Undo for real: alpha is offered again (held), its plan shows what will change
       await sU.api("/api/project-update/undo", { method: "POST", body: J({ path: join(rootU, "alpha") }) }); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
-      await shoot(pU, "rules-rows-undone", "the sidebar after alpha's update was undone: its calm chip says it is not redone after the Undo, with Update rules…", rail);
+      await shoot(pU, "rules-rows-undone", "the page after alpha's update was undone: it says it is not redone after the Undo, with Update rules…", rail, PAGES);
       await shoot(pU, "rules-dialog-change", "alpha after Undo (offered again, not made by itself): Will change, by file, one Show change open", async (pg, size) => { await dlg("alpha")(pg, size); await pg.ev(`(()=>{const d=[...document.querySelectorAll('#rules .rg-change details')];if(d[0])d[0].open=true;if(d[1])d[1].open=true;return 1})()`); await still(pg); }, "#rules");
       // staged: the plan changed after it was shown (409), a failing step, the result of Update
       const routes = (mode: string) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const p=String(u).split('?')[0];
@@ -903,10 +888,6 @@ async function fullTour() {
   await p3.ev(`fetch('/api/usage/refresh',{method:'POST',headers:{authorization:'Bearer '+${JSON.stringify(s3.token)}}})`);
   await hideGetStarted(p3); await Bun.sleep(1000);
   await shoot(p3, "home-unavailable", "first use: no usage numbers yet and Claude Code's answer was not understood");
-  await shoot(p3, "usagehelp-open", "first use as above, after a click on \"Still failing?\" in the bottom bar", async (pg, size) => { await pg.ev(`document.getElementById('usage-help').hidden && document.querySelector('[data-help]').click()`); await still(pg);
-    // D81: the help sits right above the bar its button is in, on screen, and never over the page's heading
-    const hp = JSON.parse(await pg.ev(`(()=>{const h=document.getElementById('usage-help').getBoundingClientRect(),u=document.getElementById('usage').getBoundingClientRect(),t=document.querySelector('#home h2').getBoundingClientRect();return JSON.stringify({gap:Math.round(u.top-h.bottom),overHeading:!(h.bottom<=t.top||h.top>=t.bottom||h.right<=t.left||h.left>=t.right),on:h.left>=0&&h.right<=innerWidth+1&&h.top>=0})})()`) as string);
-    if (hp.gap < 0 || hp.gap > 16 || hp.overHeading || !hp.on) helpBad.push(`${size}: ${JSON.stringify(hp)}`); });
   await shoot(p3, "usage-none", "Usage before the first numbers: why there are none, Ask again, what to do when it keeps failing", usageOpen, USAGE);
   await p3.close(); await stop(s3);
   // 5) D99: Health with real failures — Claude Code's command leads nowhere, its login folder does not exist
@@ -925,7 +906,7 @@ async function fullTour() {
     await pG.waitFor(`document.body && !document.body.classList.contains('locked') && !document.getElementById('getstarted').hidden`, 15000);
     await shoot(pG, "home-getstarted", "the Get started list (Claude Code's login folder is missing), before it is hidden with ×");
     const g = (await sG.api("/api/sessions", { method: "POST", body: J({ path: P("notes-app") }) })).session;
-    await pG.waitFor(`document.querySelectorAll('${inSessions("li.sess")}').length > 0`, 8000); await pG.ev(`window.apad.attachId(${J(g.id)}); 0`); await pG.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
+    await pG.waitFor(`${sessionRows}.length > 0`, 8000); await pG.ev(`window.apad.attachId(${J(g.id)}); 0`); await pG.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
     await pG.waitFor(`!document.getElementById('gs-chip').hidden`, 8000);
     await shoot(pG, "session-getstarted-chip", "the same with a session open: the Get started list folded into a chip in the top bar");
     await pG.close(); await stop(sG); }
@@ -939,10 +920,17 @@ async function fullTour() {
   { const sF = await startServer(join(tmp, "stateF"));
     for (let i = 0; i < 10; i++) { const x = (await sF.api("/api/sessions", { method: "POST", body: J({ path: P(["apad", "data-tools", "notes-app", "website"][i % 4]), label: `sample session ${i + 1}` }) })).session; await Bun.sleep(150); await sF.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); }
     const pF = await b.page(sF.url); await pF.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pF);
-    await shoot(pF, "home-full", "ten sessions closed by the user: one line in the sidebar");
-    await shoot(pF, "home-full-expanded", "the same after \"10 ended\" was pressed (a phone: in the opened sidebar)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};const b=document.querySelector('${FOLD_BUTTON}');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
+    await shoot(pF, "home-full", "ten sessions closed by the user: three stand in the panel");
+    await shoot(pF, "home-full-expanded", "the same after \"Show all 10\" was pressed (a phone: in the opened panel)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};const b=document.querySelector('${MORE_STOPPED}');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
-  await workTour();
+  await workTour(); await panelTour();
+}
+/** D141: the side panel in each of its homes, staged with the mockup's sample (ui-panel-states.ts); its clock is that of the sample. */
+async function panelTour() {
+  if (match && !Object.keys(HOMES).some((n) => match.test(`home-${n}`))) return;
+  const s = await startServer(join(tmp, "stateP")), p = await b.page(s.url, STAGE_INIT); await p.waitFor(`window.apad&&window.apad.refresh&&!document.body.classList.contains('locked')`, 15000); await p.send("Emulation.setLocaleOverride", { locale: "en-GB" }); await p.reload(`window.apad&&!document.body.classList.contains('locked')`); await p.ev(SCREEN);
+  for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
+  await p.close(); await stop(s);
 }
 /** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */
 async function workTour() {
@@ -951,10 +939,9 @@ async function workTour() {
   const s = await startServer(st, { APAD_TEST_TURNS: "on" }, cfgW), min = 60e3;
   for (const [name, label, m, ago] of [["garden-planner", "sign-up page", { s: "ask", what: "question" }, 5], ["garden-planner", "rain and watering", { s: "work" }, 12], ["garden-planner", "", { s: "idle" }, 120], ["recipes", "bigger pictures", { s: "work" }, 3]] as [string, string, object, number][]) {
     const id = (await s.api("/api/sessions", { method: "POST", body: J({ path: join(wRoot, name), label }) })).session.id; mkdirSync(join(st, "usage"), { recursive: true }); writeFileSync(join(st, "usage", `${id}.turn`), J({ ...m, at: Date.now() - ago * min })); }
-  const p = await b.page(s.url); await p.waitFor(`document.querySelectorAll('${inSessions(".dot.turn-work")}').length===2&&document.querySelector('${inSessions(".turn-ask")}')`, 20000); await hideGetStarted(p);
-  const row = projectRow, body = "#work-scroll";
-  const open = (n: string, then = "") => async (q: Page) => { await q.ev(closeAll); await q.ev(`${row(n)}.querySelector('.work-go').click(); 1`); if (!await q.waitFor(`document.getElementById('work').open&&(document.querySelector('#work-body').childElementCount>0||!document.getElementById('work-err').hidden)`, 15000)) throw new Error(`the Work page of ${n} did not open`); if (then) { await q.ev(then); await still(q); } };
-  await shoot(p, "work-entry", "the sidebar with Work beside each project (a phone: opened from ☰)", async (q) => { await q.ev(closeAll); await q.ev(`${showPanelIf("innerWidth<720")};${row("garden-planner")}.scrollIntoView({block:'center'}); 1`); });
+  const p = await b.page(s.url); await p.waitFor(`${under("Claude is working")}.length===2&&${under("Needs your answer")}.length===1`, 20000); await hideGetStarted(p);
+  const body = "#work-scroll";
+  const open = (n: string, then = "") => async (q: Page) => { await q.ev(closeAll); await q.ev(`${openWork(n)}; 1`); if (!await q.waitFor(`document.getElementById('work').open&&(document.querySelector('#work-body').childElementCount>0||!document.getElementById('work-err').hidden)`, 15000)) throw new Error(`the Work page of ${n} did not open`); if (then) { await q.ev(then); await still(q); } };
   await shoot(p, "work-dialog-entry", "a project's dialog with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${row("garden-planner")}.querySelector('.item').click(); 1`); });
   await shoot(p, "work-full", "a project's Work page: a session and a task wait for the user on top, then Planned, In progress, Done, Dropped", open("garden-planner"), body);
   await shoot(p, "work-smaller-waits", "a task whose smaller one waits: one card for the whole task, with the smaller one's question", open("balcony"), body);
@@ -975,7 +962,7 @@ async function workTour() {
   for (const [name, what, then] of [["task-smaller-at-station", "the task with Frontend chosen: one line leads to its smaller tasks", click("[data-n=frontend]")], ["moves", "How a task moves, opened from a task", click("[data-wk=how]")], ["moves-station", "How a task moves, Backend opened: the smaller steps inside it", click("[data-wk=how]") + click("[data-n=backend]")],
     ["moves-deeper", "the same, a level deeper: a smaller task inside Backend, its checks opened", click("[data-wk=how]") + click("[data-n=backend]") + click("[data-wk=deeper]") + click("[data-n=checks]")]]) await shoot(p, `work-${name}`, what, task(T.twice, `${then} 1`), body);
   await p.ev(`window.__task=null; 1`);
-  await shoot(p, "work-loading", "the page while APAD reads the project (its answer held back)", async (q) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith('/api/work')?new Promise(()=>{}):f(u,o);${row("garden-planner")}.querySelector('.work-go').click();window.fetch=f;return 1})()`); });
+  await shoot(p, "work-loading", "the page while APAD reads the project (its answer held back)", async (q) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>String(u).startsWith('/api/work')?new Promise(()=>{}):f(u,o);${openWork("garden-planner")};window.fetch=f;return 1})()`); });
   await shoot(p, "work-error", "a project whose folder is gone since the page was opened (the server's answer, staged)", async (q) => { await q.ev(`(()=>{const f=window.__f||window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).startsWith('/api/work')?Promise.resolve(new Response(JSON.stringify({error:'This folder is not one of the projects in your projects folders (APAD menu → Settings).'}),{status:403,headers:{'content-type':'application/json'}})):f(u,o);return 1})()`); await open("old-shop")(q); }, body); await p.ev(`window.fetch=window.__f; 1`); // staged until the pictures are taken: the page asks again as soon as something changes
   await open("garden-planner")(p); s.proc.kill("SIGKILL"); await s.proc.exited; await p.waitFor(`document.body.classList.contains('offline')`, 8000);
   await shoot(p, "work-server-gone", "the page after APAD stopped answering: since when it is old", undefined, body);
@@ -989,7 +976,6 @@ try {
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
   else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
-  if (helpBad.length) failed = `the usage help is not right above its bar: ${helpBad.join("; ")}`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
 finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
 writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");

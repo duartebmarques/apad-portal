@@ -1,4 +1,4 @@
-// ./apad uicheck [-v] [--shots DIR] — browser-level checks the headless selftest cannot see
+// ./apad uicheck [-v] [--own] [--shots DIR] — browser-level checks the headless selftest cannot see
 // (real xterm.js in a headless Chromium-family browser via tools/ui-shot.ts). Spawns its own server on a free
 // port with temp state + a bash "program" that records every byte it receives; no claude, no tokens.
 // Covers: QA-01 (query replies once per query: reload replays, two tabs), QA-02 (server restart →
@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { PANEL_ID, thePanel, panelScroll, panelHeadings, PANEL_BUTTON, openPanel, closePanel, hidePanel, inSessions, sessionRows, firstSession, openFirstSession, openSessionRow, foldRow, foldButtons, PROJECT_LIST_ID, projectList, inProjects, projectRows, projectButtons, projectNames, firstProjectRow, firstProjectButton, NEW_PROJECT, ADD_PROJECT, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage } from "./ui-panel";
+import { PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -106,7 +106,7 @@ try {
   // ---- QA-10: nothing before login; a rejected token is never stored ----
   const p0 = await b.page(`${srv.base}/?token=wrong-token`);
   await p0.waitFor("!document.getElementById('login').hidden", 8000);
-  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('${PANEL_ID}')==='hidden'&&v('usage')==='hidden'&&v('login')!=='hidden'})()`);
+  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('${PANEL_ID}')==='hidden'&&v('login')!=='hidden'})()`);
   const stored = await p0.ev(`localStorage.getItem('apad.token')`);
   check("login: app chrome hidden before login", locked === true);
   check("login: rejected ?token= not stored", stored === null, String(stored));
@@ -129,8 +129,8 @@ try {
   check("login: good token stored once accepted", (await p1.ev(`localStorage.getItem('apad.token')`)) === srv.token);
 
   // ---- M6: Playbook entry, stale-pointer notice, repoint preview → repoint ----
-  const pbShown = await p1.waitFor(`document.getElementById('pb-state').textContent === 'read-only' && !document.getElementById('pb-notice').hidden`, 6000);
-  await p1.click("#pb-notice button");
+  const pbShown = await p1.waitFor(`/^Read-only: /.test(document.getElementById('pbm-state').textContent) && /old place/.test(${rulesNotices}.textContent)`, 6000);
+  await p1.ev(`${openMenu};${openRulesPage};[...${rulesNotices}.querySelectorAll('button')].find((b)=>/^Show/.test(b.textContent)).click();1`);
   const preview = await p1.waitFor(`document.getElementById('repoint-list').innerText.includes('oldptr/CLAUDE.md') && !document.getElementById('repoint-go').disabled`, 6000);
   const untouched = /[\\/]gone[\\/]/.test(readFileSync(join(oldProj, "CLAUDE.md"), "utf8"));
   await shot(p1, "repoint-preview");
@@ -140,21 +140,20 @@ try {
   check("repoint dialog shows the real per-file result after the run (QC-04)", /changed: oldptr\/CLAUDE\.md/.test(resultList ?? "") && /committed: oldptr/.test(resultList ?? ""), String(resultList).slice(0, 200));
   await p1.click("#repoint-cancel");
   const fixed = readFileSync(join(oldProj, "CLAUDE.md"), "utf8").includes(fakePb);
-  const noticeGone = await p1.waitFor(`document.getElementById('pb-notice').hidden`, 6000);
-  check("playbook: rail state (plain copy = not a git repo) + stale notice → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
-  const infoLine = await p1.waitFor(`!document.getElementById('pb-info').hidden && /1 project uses the rules of another APAD folder/.test(document.getElementById('pb-info').textContent) && document.getElementById('pb-notice').hidden`, 6000);
+  const noticeGone = await p1.waitFor(`!/old place/.test(${rulesNotices}.textContent)`, 6000);
+  check("playbook: the page Rules for Claude says its state (plain copy = not a git repo) and that a project looks in an old place → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
+  const infoLine = await p1.waitFor(`/1 project uses the rules of another APAD folder/.test(${rulesNotices}.textContent)`, 6000);
   const otherKept = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
-  await p1.click("#pb-info button");
+  await p1.ev(`[...${rulesNotices}.querySelectorAll('button')].find((b)=>/^Switch/.test(b.textContent)).click();1`);
   const adoptPrev = await p1.waitFor(`document.getElementById('repoint-list').innerText.includes('will change: otherptr/CLAUDE.md') && /another APAD folder/.test(document.getElementById('repoint-why').textContent) && !document.getElementById('repoint-go').disabled`, 6000);
   const adoptUntouched = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
   await p1.click("#repoint-go");
   await p1.waitFor(`/Done/.test(document.getElementById('repoint-msg').innerText)`, 6000);
   await p1.click("#repoint-cancel");
-  const switched = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(fakePb), infoGone = await p1.waitFor(`document.getElementById('pb-info').hidden`, 6000);
+  const switched = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(fakePb), infoGone = await p1.waitFor(`!/another APAD folder/.test(${rulesNotices}.textContent)`, 6000);
   check("another APAD folder's playbook: calm info line, no warning, untouched by repoint; opt-in switch lists the file first, then switches (QH-02)", infoLine && otherKept && adoptPrev && adoptUntouched && switched && infoGone,
-    JSON.stringify({ infoLine, otherKept, adoptPrev, adoptUntouched, switched, infoGone, info: await p1.ev(`document.getElementById('pb-info').textContent`) }));
-  const nNew = await p1.ev(`document.getElementById('pb-new').textContent`);
-  check("playbook: rail shows projects with new learnings", /1 project$/.test(nNew ?? ""), String(nNew));
+    JSON.stringify({ infoLine, otherKept, adoptPrev, adoptUntouched, switched, infoGone, info: await p1.ev(`${rulesNotices}.textContent`) }));
+  const nNew = await p1.ev(`document.getElementById('pbm-sync').textContent`); check("playbook: its page says which projects have new lessons to collect", /^Collect 1 project's new lessons$/.test(String(nNew)) || await p1.ev(`document.getElementById('pbm-sync').hidden`) === true, String(nNew)); await p1.ev(`document.getElementById('menu').close(); 1`);
   await p1.ev(`${openProjectSettings("demo")}; 0`);
   const addBrain = await p1.waitFor(`!document.getElementById('launch-brain').hidden && !document.getElementById('launch-git-wrap').hidden`, 3000);
   await p1.click("#launch-addbrain");
@@ -162,15 +161,12 @@ try {
   await p1.click(PROJECT_CANCEL);
   check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
 
-  // ---- QB-01: a change in a repo shows up on a visible page without pressing ↻ (about half a minute; at once on focus) ----
-  const order0 = await p1.ev(`${projectNames}`);
-  writeFileSync(join(oldProj, "wip.txt"), "x\n");
-  const dirtySeen = await p1.waitFor(`${projectRows}.some(l=>l.querySelector('.item')?.getAttribute('aria-label')==='oldptr' && l.dataset.git==='changes')`, 35000);
-  check("git info: new uncommitted change shown by itself, no ↻", dirtySeen);
+  // ---- QB-01: a project made outside shows up on a visible page by itself ----
+  mkdirSync(join(root, "made-outside"), { recursive: true }); check("panel: a new project folder is there by itself, with nothing pressed", await p1.waitFor(projectKnown("made-outside"), 35000)); rmSync(join(root, "made-outside"), { recursive: true, force: true });
   { // an idle page costs little: its timer (here 150 times as fast) never makes the server look into the folders, and draws nothing that is the same
     const pi = await b.page(url, `(()=>{const f=window.fetch,s=window.setInterval;window.__asked=[];window.fetch=(u,o)=>{window.__asked.push(String(u));return f(u,o)};window.setInterval=(g,ms,...a)=>s(g,ms>=10000&&ms<=20000?100:ms,...a)})()`);
-    const drawn = await pi.waitFor(`document.querySelectorAll('${inProjects("li.proj[data-git=changes]")}').length>0&&!/checking/.test(document.getElementById('pb-state').textContent)`, 20000); await Bun.sleep(1500);
-    await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['${PROJECT_LIST_ID}','pb-info','pb-state'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+    const drawn = await pi.waitFor(`${projectRows}.length>0&&!/checking/.test(document.getElementById('nav-playbook').textContent)`, 20000); await Bun.sleep(1500);
+    await pi.ev(`(()=>{window.__drawn=0;const o=new MutationObserver((l)=>{window.__drawn+=l.length});for(const i of ['${PANEL_ID}','pbm-notices','nav-playbook'])o.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
     // ten answers in a row without anything drawn: a change that really came (the checks before leave some) only makes the next ten count
     const n = (w: string) => `window.__asked.filter((u)=>u.startsWith('${w}')).length`; let idle = { fresh: -1, drawn: -1 }, enough = false;
     for (let i = 0; i < 20 && !(enough && idle.fresh === 0 && idle.drawn === 0); i++) {
@@ -204,22 +200,19 @@ try {
   const nowS = Math.floor(Date.now() / 1000);
   writeFileSync(join(state, "usage", `${sess.id}.json`), JSON.stringify({ session_id: sess.claudeSessionId, model: { display_name: "Fake" }, context_window: { used_percentage: 3 }, cost: { total_cost_usd: 1234.5 },
     rate_limits: { five_hour: { used_percentage: 104, resets_at: nowS + 3000 }, seven_day: { used_percentage: 40, resets_at: nowS - 60 } } }));
-  const strip = await p1.waitFor(`(()=>{const m=[...document.querySelectorAll('#u-account .meter')];return m.length===2&&m[0].classList.contains('bad')&&/limit · back in/.test(m[0].textContent)&&/window reset/.test(m[1].textContent)&&document.getElementById('u-session').textContent.includes('$' + '1.2k')})()`, 5000);
-  check("usage meters (D72): at 100 % a red meter with \"limit · back in\", a passed reset says \"window reset\" (no number), big cost compact", strip, String(await p1.ev(`document.getElementById("usage").innerHTML`)));
-  { // D74d the strip's DOM is not replaced while nothing changed (the element under the mouse keeps its tooltip):
-    // the same capture pushed again (new mtime, same numbers) → no mutation of the strip
-    await p1.ev(`(()=>{window.__stripMut=0;window.__stripObs=new MutationObserver((l)=>{window.__stripMut+=l.length});window.__stripObs.observe(document.getElementById('u-account'),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+  const strip = await p1.waitFor(`${usageNear} && /^5-hour limit reached \\| Claude can work again from .*\\d.*\\. Your sessions stay as they are\\.$/.test(${usageFoot})`, 5000); await p1.ev(`${openUsage}; 1`);
+  const box = await p1.waitFor(`/5-hour limit\\s*!?limit reached/.test(${usageWords}) && /Weekly limit, all models\\s*reset/.test(${usageWords}) && ${usageWords}.includes('$' + '1.2k')`, 5000), boxText = await p1.ev(usageWords); await p1.ev(`${usageDialog}.close(); 1`);
+  check("usage: a limit that is reached is a card at the panel's foot that says from when Claude works again; in the dialog Usage a passed reset gives no number, and a big cost is compact", strip && box, String(await p1.ev(usageFoot)) + " / " + String(boxText));
+  { // D74d the same numbers pushed again (new mtime) change nothing on the page
+    await p1.ev(`(()=>{window.__stripMut=0;window.__stripObs=new MutationObserver((l)=>{window.__stripMut+=l.length});window.__stripObs.observe(document.getElementById('panel-low'),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
     const capF = join(state, "usage", `${sess.id}.json`), capT = readFileSync(capF, "utf8");
     for (let i = 0; i < 3; i++) { await Bun.sleep(700); writeFileSync(capF, capT); }
     await Bun.sleep(1500);
-    const muts = Number(await p1.ev(`window.__stripMut`));
-    check("usage strip (D74d): an unchanged push does not replace the strip's DOM (stable hover text)", muts === 0, String(muts));
+    const muts = Number(await p1.ev(`window.__stripMut`)); await p1.ev("window.__stripObs.disconnect();1");
+    check("usage (D74d): an unchanged push does not change the panel's foot", muts === 0, String(muts));
   }
-  // ---- D72 layout: rail header on one line, nothing wider than the screen, the home panel without a session ----
-  const layout = async (pg: Page) => pg.ev(`(()=>{const h=${panelHeadings}.find((e)=>/Projects/i.test(e.textContent));const r=h.getBoundingClientRect();
-    const tops=[...h.querySelectorAll('button')].map((b)=>b.getBoundingClientRect().top);const u=document.getElementById('usage');
-    return JSON.stringify({h:Math.round(r.height),oneLine:tops.every((t)=>Math.abs(t-tops[0])<3),docW:document.documentElement.scrollWidth,vw:innerWidth,uOver:u.scrollWidth-u.clientWidth,
-    meterOut:[...document.querySelectorAll('#u-account .meter, #u-account .u-upd')].some((m)=>m.getBoundingClientRect().right>innerWidth+1)})})()`).then((t: any) => JSON.parse(t));
+  // ---- D72 layout: nothing wider than the screen, the home panel without a session ----
+  const layout = async (pg: Page) => pg.ev(`JSON.stringify({docW:document.documentElement.scrollWidth,vw:innerWidth,over:[...${thePanel}.querySelectorAll('*')].filter((e)=>e.getClientRects().length&&!e.closest('svg')&&e.getBoundingClientRect().right>${thePanel}.getBoundingClientRect().right+.5).map((e)=>e.className||e.id)})`).then((t: any) => JSON.parse(t));
   const pH = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`);
   await pH.waitFor(`document.querySelectorAll('#home-projects .home-chip').length > 0 && !document.getElementById('placeholder').hidden`, 8000);
   const dL = await layout(pH);
@@ -229,27 +222,20 @@ try {
   await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
   const cut = await pH.ev(`JSON.stringify([...(document.querySelector('#home-sessions .own')?.clientWidth>0?[]:['no session name is shown']),...[...document.querySelectorAll('#home-sessions .nm, #home-sessions .own')].filter((e)=>e.scrollWidth>e.clientWidth).map((e)=>e.textContent+' '+e.clientWidth+' of '+e.scrollWidth+' px')])`);
   check("start page: a short project name with a short session name stands in full, on the desktop", cut === "[]", String(cut));
-  check("layout (D72): Projects header on one line, no horizontal overflow on desktop and phone, every meter on screen; home panel lists sessions and projects",
-    dL.oneLine && dL.h < 26 && dL.docW <= dL.vw && dL.uOver <= 0 && !dL.meterOut && pL.docW <= pL.vw && pL.uOver <= 0 && !pL.meterOut && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
-  // D81: the sidebar's Tools (Playbook, APAD menu) stay on screen however long the lists above them and however
-  // tall the bottom bar is — on the desktop and, with the sidebar open, on a phone; the lists above scroll instead
+  check("layout (D72): no horizontal overflow on desktop and phone, nothing passes the panel's edge; home panel lists sessions and projects",
+    dL.docW <= dL.vw && !dL.over.length && pL.docW <= pL.vw && !pL.over.length && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
+  // D81: Menu and the usage at the panel's foot stay on screen however long the list above them; the list scrolls instead
   const toolsOn = async (pg: Page) => {
-    await pg.ev(`(()=>{const sc=${panelScroll};const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';sc.append(pad);
-      const tall=document.createElement('div');tall.id='t-tall';tall.style.cssText='flex-basis:100%;height:150px';document.getElementById('usage').append(tall);return 0})()`);
-    await Bun.sleep(400); // the page follows the bar's new height on its next frame
-    return pg.ev(`(()=>{const sc=${panelScroll},u=document.getElementById('usage');
-      const m=${menuButton}.getBoundingClientRect(),f=u.getBoundingClientRect(),r=${thePanel}.getBoundingClientRect();
-      const top=document.elementFromPoint(m.left+10,m.top+m.height/2);
-      const out={menuBottom:Math.round(m.bottom),footTop:Math.round(f.top),vh:innerHeight,hit:!!(top&&top.closest('${MENU_BUTTON}')),scrolls:sc.scrollHeight>sc.clientHeight+100,railBottom:Math.round(r.bottom)};
-      document.getElementById('t-pad').remove();document.getElementById('t-tall').remove();return JSON.stringify(out)})()`).then((t: any) => JSON.parse(t));
+    await pg.ev(`(()=>{const pad=document.createElement('div');pad.id='t-pad';pad.style.height='1400px';${panelScroll}.append(pad);return 0})()`); await Bun.sleep(400);
+    return pg.ev(`(()=>{const sc=${panelScroll},m=${menuButton}.getBoundingClientRect(),top=document.elementFromPoint(m.left+10,m.top+m.height/2);
+      const out={menuBottom:Math.round(m.bottom),vh:innerHeight,hit:!!(top&&top.closest('${MENU_BUTTON}')),scrolls:sc.scrollHeight>sc.clientHeight+100};document.getElementById('t-pad').remove();return JSON.stringify(out)})()`).then((t: any) => JSON.parse(t));
   };
   const tD = await toolsOn(pH);
   await pH.viewport(390, 844, 2, true); await Bun.sleep(400);
   await pH.ev(`${openPanel}; 0`); await Bun.sleep(400);
   const tP = await toolsOn(pH);
   await pH.ev(`${closePanel}; 0`); await pH.viewport(1280, 800); await Bun.sleep(300);
-  check("sidebar (D81): Playbook and APAD menu stay visible and clickable above the bottom bar with long lists and a tall bar, on the desktop and on a phone; the lists scroll",
-    tD.hit && tD.menuBottom <= tD.footTop + 1 && tD.scrolls && tP.hit && tP.menuBottom <= tP.footTop + 1 && tP.scrolls, JSON.stringify({ tD, tP }));
+  check("panel (D81): Menu stays visible and clickable below a long list, on the desktop and on a phone; the list scrolls", [tD, tP].every((t) => t.hit && t.menuBottom <= t.vh && t.scrolls), JSON.stringify({ tD, tP }));
   await pH.close();
 
   // ---- QA-01: one reply per query ----
@@ -537,7 +523,7 @@ try {
 
   // ---- D96: the project against its git server — the launch dialog's line, the chip, Get newer code ----
   {
-    await p1.waitFor(`${projectButtons}.some((e)=>e.querySelector('.nm')?.textContent==='gitproj')`, 15000);
+    await p1.waitFor(projectKnown("gitproj"), 15000);
     await p1.ev(`${openProjectSettings("gitproj")}; 0`);
     const line = await p1.waitFor(`${projectDialogOpen} && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
     await shot(p1, "launch-git-behind");
@@ -597,8 +583,7 @@ try {
   await stopServer(srv);
   await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
   const said = await p1.waitFor(`/^APAD is not answering\\s+This page keeps trying\\./.test(document.getElementById('topnote').innerText) && !document.getElementById('banner').checkVisibility()`, 8000), down = await p1.ev(`document.getElementById('topnote').innerText`);
-  const offDots = await p1.waitFor(`document.body.classList.contains('offline') && [...document.querySelectorAll('${inSessions(".dot.live")}')].every(d=>getComputedStyle(d).backgroundColor!=='rgb(180, 186, 171)')`, 6000);
-  check("server down: no green live dots in the rail", offDots);
+  const isLost = await p1.waitFor(`${panelLost} && /^Not connected since /.test(document.getElementById('panel-lost').textContent)`, 8000); check("server down: the panel says since when it is not connected", isLost);
   check("restart: while down the terminal is dimmed and one notice says so", said, String(down));
   srv = await startServer();
   const back = await until(async () => /interrupted/.test((await p1.ev(`document.getElementById('banner').innerText`)) ?? ""), 8000);
@@ -612,15 +597,13 @@ try {
   // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
   const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
-  await p1.waitFor(`/2[01]/.test(${foldRow}?.textContent ?? '')`, 5000); // the folded list says how many there are
-  const reach = await p1.ev(`(()=>{const r=${firstProjectRow}.getBoundingClientRect();return r.bottom < innerHeight - 40})()`);
-  check("rail: projects reachable with 21 sessions (collapsed list, one scroll container)", reach === true && (await p1.ev(`!!${foldRow}`)) === true);
-  const order1 = await p1.ev(`${projectNames}`);
-  check("rail: project order stable when sessions start", order1 === order0, `${order0} → ${order1}`);
-  check("rail: project button accessible name = project name", (await p1.ev(`${firstProjectButton}.getAttribute('aria-label')`)) === "demo");
+  await p1.waitFor(`${sessionRows}.length >= 21`, 8000);
+  const reach = await p1.ev(`(()=>{const r=${firstProjectRow};r.scrollIntoView({block:'nearest'});const q=r.getBoundingClientRect(),m=${menuButton}.getBoundingClientRect();return q.bottom<=m.top&&document.elementFromPoint(q.left+80,q.top+q.height/2)?.closest('li')===r&&document.elementFromPoint(m.left+10,m.top+m.height/2)?.closest('button')===${menuButton}})()`);
+  check("panel: with 21 sessions the projects are one scroll away, and Menu stays in view", reach === true, String(reach));
+  check("panel: a project's row is spoken by its name", String(await p1.ev(`${firstProjectRow}.querySelector('button').getAttribute('aria-label').startsWith(${firstProjectRow}.dataset.project)`)) === "true");
   await shot(p1, "many-sessions");
 
-  // ---- M5: new project from the rail dialog → stamped + session opened ----
+  // ---- M5: new project from the panel's dialog → stamped + session opened ----
   await p1.click(NEW_PROJECT); await Bun.sleep(300);
   // QC-14: rules stated + checked as you type (trailing dot, slash), create disabled until valid
   await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='trail.'; n.dispatchEvent(new Event('input'))})()`);
@@ -639,7 +622,7 @@ try {
 
   // ---- R15: Integrate a project… — a link checked as you type; a folder elsewhere is asked about first ----
   mkdirSync(join(tmp, "elsewhere", "theirs"), { recursive: true });
-  await p1.click(ADD_PROJECT); await Bun.sleep(300);
+  await p1.ev(`${pressAddProject};1`); await Bun.sleep(300);
   await p1.ev(`(()=>{document.getElementById('integ-src-github').click(); const n=document.getElementById('integ-link'); n.value='https://gitlab.com/a/b'; n.dispatchEvent(new Event('input'))})()`);
   const linkBad = await until(async () => /Only GitHub/.test((await p1.ev(`document.getElementById('integ-error').textContent`)) ?? ""), 4000);
   await p1.ev(`(()=>{const n=document.getElementById('integ-link'); n.value='https://github.com/octo/hello'; n.dispatchEvent(new Event('input'))})()`);
@@ -665,30 +648,28 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const start = (name: string, w5: object, w7: object) => { const st = join(tmp, name); mkdirSync(st, { recursive: true });
       writeFileSync(join(st, "usage-account.json"), JSON.stringify({ at, from: "native", fiveHour: { pct: 34, resetsAt: at + 3.25 * 3600e3, ...w5 }, sevenDay: { pct: 62, resetsAt: at + 5.4 * 86400e3, ...w7 }, models: [{ name: "Fable", pct: 81, resetsAt: at + 1.1 * 86400e3 }], modelsAt: at }));
       return startTestServer({ config: cfgH, state: st, args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_NATIVE_USAGE: "off" } }); };
-    const strip = (pg: Page) => pg.ev(`JSON.stringify({into:[...document.querySelectorAll('#u-account .m-into')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),labels:[...document.querySelectorAll('#u-account .meter')].map((e)=>e.getAttribute('aria-label')||''),
-      wide:document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)})`).then((t: any) => JSON.parse(t));
+    const says = async (pg: Page) => { await pg.ev(`${openUsage}; 1`); await pg.waitFor(`/34% used/.test(${usageWords})`, 10000); const t = String(await pg.ev(`${usageWords}.replace(/\\s+/g,' ')`)), wide = await pg.ev(`document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage-box *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)`); await pg.ev(`${usageDialog}.close(); 1`); return { t, wide }; };
     const one = await start("state-first", into("1h 45m of 5h"), into("day 2 of 7"));
     try {
       const p = await b.page(one.url);
-      const up = await p.waitFor(`!document.getElementById('home-first').hidden && document.querySelectorAll('#u-account .meter').length === 3`, 10000);
-      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:${projectList}.textContent})`)));
-      const wide = await strip(p); await shot(p, "home-first-desktop");
+      const up = await p.waitFor(`!document.getElementById('home-first').hidden && /^Fable limit: 81 % used/.test(${usageFoot})`, 10000);
+      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('panel-calm').textContent})`)));
+      const wide = await says(p); await shot(p, "home-first-desktop");
       await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`, 5000);
-      const phone = await strip(p); await shot(p, "home-first-phone");
+      const phone = await says(p); await shot(p, "home-first-phone");
       await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
       await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
-      check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the sidebar says \"projects folder\"",
-        up && home.main.join() === "Create your first project" && home.title === "Start with your first project" && home.rail === "no projects yet in your projects folder" && opens && adds, JSON.stringify({ up, home, opens, adds }));
-      const ok = (x: any) => x.into.join("|") === "1h 45m of 5h|day 2 of 7" && /34% used, time into the window: 1h 45m of 5h, resets /.test(x.labels[0]) && /time into the window: day 2 of 7, resets /.test(x.labels[1]) && !/time into/.test(x.labels[2]) && !x.wide;
-      check("usage strip (D71): the time into the window as Claude Code said it, seen and in the meter's spoken name, nothing wider than the screen on desktop and at 390 px", ok(wide) && ok(phone), JSON.stringify({ wide, phone }));
+      check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the panel says there are none yet",
+        up && home.main.join() === "Create your first project" && home.title === "Start with your first project" && home.rail === "No projects yet." && opens && adds, JSON.stringify({ up, home, opens, adds }));
+      const ok = (x: { t: string; wide: unknown }) => /5-hour limit 34% used .*Now at 1h 45m of 5h\./.test(x.t) && /all models 62% used .*Now at day 2 of 7\./.test(x.t) && !/Now at.*Now at.*Now at/.test(x.t) && x.wide === false;
+      check("usage (D71): the time into the window as Claude Code said it, nothing wider than the screen on desktop and at 390 px", ok(wide) && ok(phone), JSON.stringify({ wide, phone }));
       await p.close();
     } finally { one.proc.kill("SIGTERM"); await one.proc.exited; }
     conf(`bash ${prog}`); // not a working Claude Code
     const two = await start("state-first-old", {}, { into: { text: "day 2 of 7", at: at - 20 * 60e3 } });
     try {
       const p = await b.page(two.url);
-      const up = await p.waitFor(`document.querySelectorAll('#u-account .meter').length === 3`, 10000), s = await strip(p);
-      check("usage strip (D71): without that part (an older Claude Code), or once it is over 15 minutes old, the strip is as before", up && !s.into.length && /^5-hour window: 34% used, resets /.test(s.labels[0]) && /^This week, all models: 62% used, resets /.test(s.labels[1]), JSON.stringify(s));
+      const s = await says(p); check("usage (D71): without that part (an older Claude Code), or once it is over 15 minutes old, it is not said", !/Now at/.test(s.t) && /5-hour limit 34% used/.test(s.t) && /all models 62% used/.test(s.t), JSON.stringify(s));
       const below = `document.getElementById('home-title').getBoundingClientRect().top >= document.getElementById('getstarted').getBoundingClientRect().bottom`;
       const after = await p.waitFor(`!document.getElementById('getstarted').hidden && !document.getElementById('home-first').hidden && !document.querySelector('#home button.primary') && ${below}`, 10000);
       await shot(p, "home-first-no-claude");
@@ -780,7 +761,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
-    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && /Plan usage unavailable/.test(document.getElementById('u-account').textContent)`, 10000);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}==='5-hour limit: not known | Sessions work as usual'`, 10000);
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
@@ -954,36 +935,32 @@ echo HELPER-STANDIN; exec cat > /dev/null
   // for the browser's own) only while the user is elsewhere, and a finished turn that counts until its session was seen
   { const live = ((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions.find((x: any) => x.state === "live" && x.mode !== "task");
     const mark = (m: Record<string, unknown>) => writeFileSync(join(state, "usage", `${live.id}.turn`), JSON.stringify({ ...m, at: Date.now() }));
-    const row = `${sessionRows}.map(l=>l.textContent).join('|')`, says = (w: string, title: string) => p1.waitFor(`${row}.includes(${JSON.stringify(w)}) && document.title === ${JSON.stringify(title)}`, 5000);
+    const row = `${sessionRows}.map(l=>l.textContent).join('|')`, heading = `(${sessionById(live.id)}?.closest('.p-g').querySelector('h2').textContent??'')`, says = (w: string, title: string) => p1.waitFor(`${heading}===${JSON.stringify(w)} && document.title === ${JSON.stringify(title)}`, 5000);
     await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
-    const fold = (word: string) => p1.ev(`(()=>{const x=${foldButtons}.find(e=>e.textContent.includes(${JSON.stringify(word)}));if(x)x.click();return 0})()`);
-    await fold("show all"); // a session at work may be folded away; one that waits never is
     const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return !i?'none':i.checked?'yes':'no'})()`);
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.checked=true;i.onchange();return 0})()`);
-    mark({ s: "work" }); const w = await says("working", "APAD");
-    mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("needs your permission", "(1) APAD"); await shot(p1, "turn-ask");
+    mark({ s: "work" }); const w = await says("Claude is working", "APAD");
+    mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("Needs your answer", "(1) APAD"); await shot(p1, "turn-ask");
     await p1.ev(`(()=>{window.__focus=false;return 0})()`);
-    mark({ s: "ask", what: "question", text: ["Shall the Zebrafish <b>go</b>?"], choices: [["Zebrafish"]] }); const aq = await says("has a question for you", "(1) APAD");
+    mark({ s: "ask", what: "question", text: ["Shall the Zebrafish <b>go</b>?"], choices: [["Zebrafish"]] }); const aq = await says("Needs your answer", "(1) APAD") && await p1.waitFor(`/Shall the Zebrafish <b>go<\\/b>\\?/.test(${row})`, 5000);
     const p5 = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`), other = (e: string) => p5.waitFor(e, 5000); // a second page of the same APAD
-    mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("finished", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
-    const words = await p1.ev(`document.documentElement.outerHTML.includes('Zebrafish')`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
-    await p1.ev(`(()=>{const x=${sessionRows}.find(l=>l.textContent.includes('finished'));window.__focus=true;x.querySelector('.item').click();return 0})()`);
-    const seen = await p1.waitFor(`!${row}.includes('finished') && document.title === 'APAD'`, 5000);
-    const seen5 = await other(`document.title === 'APAD' && !${row}.includes('finished')`); await p5.close();
+    mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("New result", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
+    const words = await p1.ev(`!document.querySelector('#panel b:not(#panel-low b)') && /Shall the Zebrafish go on\\?/.test(${row})`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
+    await p1.ev(`(()=>{window.__focus=true;${sessionById(live.id)}.querySelector('.p-main').click();return 0})()`);
+    const seen = await p1.waitFor(`${heading}==='Also open' && document.title === 'APAD'`, 5000);
+    const seen5 = await other(`document.title === 'APAD' && ${heading}==='Also open'`); await p5.close();
     check("Sessions: a finished turn opened on one page is seen on every page of this APAD (D131)", d5 && seen5, JSON.stringify([d5, seen5]));
-    check("Sessions: what a session asks is in no notification of the browser, which a locked screen shows, and not yet on the page (D131)", aq && told.some((x) => /question/.test(x)) && !JSON.stringify(told).includes("Zebrafish") && words === false, JSON.stringify([aq, told, words]));
-    check("Sessions: the list says working, needs your permission, finished; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
+    check("Sessions: what a session asks is in no notification of the browser, which a locked screen shows; in the panel it stands in full, as text (D131)", aq && told.some((x) => /question/.test(x)) && !JSON.stringify(told).includes("Zebrafish") && words === true, JSON.stringify([aq, told, words]));
+    check("Sessions: the one that works, asks or has finished stands under that heading; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.checked=false;i.onchange();window.__focus=false;return 0})()`);
-    mark({ s: "work" }); await says("working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("has a plan to approve", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
+    mark({ s: "work" }); await says("Claude is working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("Needs your answer", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
     mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
     check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
-    await fold("show fewer");
-    // the offer beside Sessions fits the sidebar with "clear ended" next to it, and a refusal is said in a note that closes
     await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
-    mark({ s: "work" }); const offer = await p1.waitFor(`!document.getElementById('tell-me').hidden`, 5000), fits = await p1.ev(`(()=>{const c=document.getElementById('clear-ended'),h=c.hidden;c.hidden=false;const ok=c.getBoundingClientRect().right<=${thePanel}.getBoundingClientRect().right-4;c.hidden=h;return ok})()`);
-    await p1.ev(`document.getElementById('tell-me').click(); 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(document.getElementById('topnote').textContent)`, 5000);
-    await p1.ev(`(()=>{const b=document.querySelector('#topnote .banner-act');if(b)b.click();return 0})()`); const closed = await p1.ev(`document.getElementById('topnote').hidden`), gone = await p1.ev(`document.getElementById('tell-me').hidden`);
-    check("Notify me: offered beside Sessions within the sidebar's width; a refusal by the browser is said once in a note that closes (D131)", offer && fits === true && refused && closed === true && gone === true, JSON.stringify([offer, fits, refused, closed, gone]));
+    mark({ s: "idle" }); await says("Also open", "APAD"); await p1.ev(`document.querySelectorAll('#topnote button').forEach((b)=>b.click()); 0`); await p1.waitFor(`document.getElementById('topnote').hidden`, 5000);
+    const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`!${note}.hidden && /can show a notification on this computer when a session waits for you/.test(${note}.textContent) && [...${note}.querySelectorAll('button')].map((b)=>b.textContent).join()==='Notify me,Not now'`, 5000);
+    await press("Notify me"); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Also open", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden`);
+    check("Notify me: offered once, in a note, when a session first tells what it does; a refusal by the browser is said once in a note that closes (D131)", offer && refused && closed === true && gone === true, JSON.stringify([offer, refused, closed, gone]));
     await p1.ev(`document.getElementById('menu').showModal(); 0`);
     await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;delete document.hidden;return 0})()`);
   }
@@ -1169,6 +1146,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     JSON.stringify({ explained, tokSession, current: await p1.ev(`document.getElementById('current').textContent.slice(0, 120)`), note: await p1.ev(`document.getElementById('topnote').textContent.slice(0, 160)`) }));
 
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
+  if (!process.argv.includes("--own")) { // `--own`: only the checks of this file; each part runs alone too
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
@@ -1184,6 +1162,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   await (await import("./ui-check-update")).updatePageChecks({ b, tmp, check, shot });
+  }
 
   // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the
   // password field, the Stop confirmation names the computer and this system's start item)
