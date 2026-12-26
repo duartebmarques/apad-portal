@@ -189,6 +189,8 @@ export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd
 export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);
 /** The Work page of a project, from the project's dialog, which is closed behind it. */
 export const openWork = (name: string) => `(()=>{${openProjectPage(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
+/** The notes on the start page stand one under the other: the page moves the lower ones a frame after one above them grew. */
+export const notesPlaced = `(()=>{let y=0;for(const id of ["updnote","topnote","getstarted"]){const n=document.getElementById(id);if(!n.checkVisibility())continue;const r=n.getBoundingClientRect();if(r.top<y)return false;y=r.bottom}return true})()`;
 /** Page code: what keeps the start page's notice from being read or answered, "" = nothing: each line of it and each button, brought into view, lies within the screen and under nothing. */
 export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[];if(!n.checkVisibility())return 'not shown';
   const parts=[...n.querySelectorAll('p,li,span,button')].filter((e)=>e.checkVisibility()&&e.textContent.trim());
