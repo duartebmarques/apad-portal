@@ -151,6 +151,9 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   check("test server: every test tool starts server/main.ts through startTestServer (an address is there, or a named error), none by hand", hand.length === 0 && JSON.stringify(planted) === JSON.stringify(["x.ts:2", "y.ts:1"]), JSON.stringify([hand, planted]));
   const again = (files: Record<string, string>) => Object.entries(files).filter(([n, src]) => n !== "ui-shot.ts" && /location\s*\.\s*reload\s*\(|["']Page\.reload["']/.test(src)).map(([n]) => n), RE = "reload()";
   check("test pages: a page is loaded anew through Page.reload (tools/ui-shot.ts), which never takes the old page for the new one", !again(tools).length && JSON.stringify(again({ "x.ts": `ev("location.${RE}")`, "ui-shot.ts": `location.${RE}` })) === '["x.ts"]', JSON.stringify(again(tools)));
+  // a comment put into the middle of a line takes the rest of it along: the page then lacks that step without a word
+  const lost = (src: string) => src.split("\n").flatMap((l, i) => (/\/\/ .*\$\("[a-z0-9-]+"\)\.[a-zA-Z.]+(\(.*\)| = .*);/.test(l) ? [i + 1] : [])), web = readdirSync(join(APAD_DIR, "web")).filter((n) => n.endsWith(".js")).flatMap((n) => lost(readFileSync(join(APAD_DIR, "web", n), "utf8")).map((i) => `${n}:${i}`));
+  check("the page's code: no comment holds a step that was meant to run", !web.length && lost('a = 1; // why $("x-y").hidden = b;\n$("x").hidden = b; // why\n// say $("x") = the box').join() === "1", web.join(", "));
   const A = join(base, "stand-in apad"); mkdirSync(join(A, "server"), { recursive: true });
   writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1], how = process.env.HOW; console.log("how " + how);
 if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); }

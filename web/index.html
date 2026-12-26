@@ -76,6 +76,7 @@
   <span id="u-account"></span>
   <span id="u-session"></span>
   <button id="u-more" type="button" aria-label="All usage numbers" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></button>
+  <button id="u-all" type="button" aria-label="Details: every limit, when it resets, and this session">Details</button>
 </footer>
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title"></h2>
@@ -110,12 +111,21 @@
 </dialog>
 <dialog id="rules" aria-labelledby="rules-title">
   <h2 id="rules-title">Update rules</h2>
-  <p class="dim" id="rules-what">The playbook: APAD's working rules for a project. This project's rules files came from an older version of it.</p>
+  <p class="dim" id="rules-what">APAD's working rules for a project. This project's rules files came from an older version of it.</p>
   <p id="rules-state"></p>
   <div id="rules-body"></div>
   <div id="rules-result" hidden></div>
   <div id="rules-fail" hidden><p id="rules-err" class="err"></p></div>
   <div class="row end" id="rules-btns"><button id="rules-close" type="button">Not now</button> <button id="rules-check" type="button" hidden>Check now</button> <button id="rules-go" type="button" class="primary">Update rules</button></div>
+</dialog>
+<dialog id="usage-box" aria-labelledby="usage-title">
+  <h2 id="usage-title">Usage</h2>
+  <p id="usage-say" role="status" hidden></p>
+  <ul id="usage-limits"></ul>
+  <div class="row usage-again"><button type="button" id="usage-again" class="primary">Ask again</button> <span id="usage-age" role="status"></span></div>
+  <div id="usage-fails" class="row" hidden></div>
+  <div id="usage-session" hidden></div>
+  <div class="row end" id="usage-end"><button type="button" id="usage-close">Close</button></div>
 </dialog>
 <dialog id="newproj" aria-labelledby="newproj-title">
   <form method="dialog" id="newproj-form">
@@ -124,7 +134,8 @@
     <p class="dim" id="newproj-hint">One word: letters, digits, dots, dashes or underscores (no spaces).</p>
     <label id="newproj-root-wrap">Create in <select id="newproj-root" data-cov-except="only with two or more folders for new projects (the sample has one)"></select></label>
     <p class="dim where-line" id="newproj-where"></p>
-    <p class="dim">APAD makes the folder, sets it up with the playbook (APAD's working rules for a project), starts a history of its changes, and opens a Claude Code session in it. It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours.</p>
+    <p class="dim">APAD makes the folder with its newest rules for Claude, starts a history of its changes, and opens a Claude Code session in it. APAD keeps the rules current and tells you only when a choice is yours.</p>
+    <button id="newproj-have" class="plain" type="button">Add a project you already have</button>
     <p id="newproj-error" class="err"></p>
     <div class="row end"><button id="newproj-cancel" type="button">Cancel</button> <button id="newproj-create" type="submit" class="primary">Create</button></div>
   </form>
@@ -132,12 +143,11 @@
 <dialog id="integ" aria-labelledby="integ-title">
   <form method="dialog" id="integ-form">
     <h2 id="integ-title">Add a project you already have</h2>
-    <p class="dim" id="integ-intro">Sets up a project you already have to follow the playbook:</p>
-    <ol class="steps"><li id="integ-step1">APAD brings the project here and leaves your own work as it is.</li><li>Then a Claude Code session sets it up with the playbook together with you; nothing changes until you agree.</li></ol>
+    <ol class="steps"><li id="integ-step1">APAD brings the project here and leaves your own work as it is.</li><li>Then a Claude Code session sets it up with APAD's rules, together with you; nothing changes until you agree.</li></ol>
     <div class="row" id="integ-src-row"><label class="inline"><input type="radio" name="integ-src" id="integ-src-local" value="local" checked> A folder on this computer</label> <label class="inline"><input type="radio" name="integ-src" id="integ-src-github" value="github"> A GitHub link</label></div>
     <p id="integ-folder" class="where-line" hidden></p>
     <div id="integ-local">
-      <label>Folder <span class="with-browse"><input id="integ-path" type="text" list="integ-projects" autocomplete="off" spellcheck="false" placeholder="pick a project, or choose a folder"> <button type="button" class="browse-btn" data-browse="integ-path">Browse…</button></span></label>
+      <label>Folder <span class="with-browse"><input id="integ-path" type="text" list="integ-projects" autocomplete="off" spellcheck="false" placeholder="Choose a folder"> <button type="button" class="browse-btn" data-browse="integ-path">Browse…</button></span></label>
       <datalist id="integ-projects"></datalist>
       <label class="choice"><input id="integ-untrusted" type="checkbox"> <span>Someone else wrote this project<br><small>Its own Claude settings and tools stay switched off, for safety.</small></span></label>
     </div>
@@ -147,9 +157,10 @@
       <p id="integ-dest" class="dim"></p>
       <p class="dim">A private project needs your GitHub sign-in (APAD menu → Sign-in &amp; secrets). A project of someone else is handled with care, and your copy does not send changes back to it.</p>
     </div>
+    <button id="integ-new" class="plain" type="button" hidden>Make a new project</button>
     <p id="integ-ask" class="warn" hidden></p>
     <p id="integ-error" class="err"></p>
-    <div class="row end"><button id="integ-cancel" type="button">Close</button> <button id="integ-go" type="submit" class="primary">Add project</button></div>
+    <div class="row end"><button id="integ-cancel" type="button">Cancel</button> <button id="integ-go" type="submit" class="primary">Add project</button></div>
   </form>
   <h3 id="integ-list-h" hidden>Projects set up this way</h3>
   <ul id="integ-list" hidden></ul>
@@ -163,8 +174,8 @@
   <div class="row end"><button id="hud-close" type="button">Close</button> <button id="hud-undo" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Undo the last Claude HUD change</button> <button id="hud-leave" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Leave it</button> <button id="hud-go" type="button" class="primary" hidden>Adjust now</button></div>
 </dialog>
 <dialog id="repoint" aria-labelledby="repoint-title">
-  <h2 id="repoint-title">Projects and this playbook</h2>
-  <p class="dim"><span id="repoint-why">These files point at an old playbook location.</span> <span id="repoint-note">APAD rewrites them to point to <code id="repoint-target"></code> (a project with history gets a commit of only these files). Nothing is written before you press the button below.</span></p>
+  <h2 id="repoint-title">Where projects find the rules</h2>
+  <p class="dim"><span id="repoint-why">These files look for the rules in an old place.</span> <span id="repoint-note">APAD rewrites them to point to <code id="repoint-target"></code> (a project with history gets a commit of only these files). Nothing is written before you press the button below.</span></p>
   <ul id="repoint-list"></ul>
   <p id="repoint-msg" class="dim"></p>
   <div class="row end"><button id="repoint-cancel" type="button">Close</button> <button id="repoint-go" type="button" class="primary" data-cov-except="only when project files point to an old playbook location that APAD can change">Repoint</button></div>
@@ -196,16 +207,16 @@
   <div class="m-body">
   <nav class="m-nav" aria-label="APAD menu sections">
     <button type="button" class="m-go" data-page="health"><span class="m-n">Health</span><small id="nav-health">checking…</small></button>
-    <button type="button" class="m-go" data-page="update"><span class="m-n">Update</span><small id="nav-update">get the newest APAD</small></button>
-    <button type="button" class="m-go" data-page="computer"><span class="m-n">This computer</span><small>start with it, menu and desktop</small></button>
-    <button type="button" class="m-go" data-page="copy"><span class="m-n">Share APAD</span><small>a clean copy, without your data</small></button>
-    <button type="button" class="m-go" data-page="playbook"><span class="m-n">Playbook</span><small id="nav-playbook">…</small></button>
-    <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Artifacts</span><small>copies of the pages Claude published</small></button>
+    <button type="button" class="m-go" data-page="update"><span class="m-n">Update</span><small id="nav-update">not checked yet</small></button>
+    <button type="button" class="m-go" data-page="computer"><span class="m-n">This computer</span><small>start with the computer, shortcuts</small></button>
+    <button type="button" class="m-go" data-page="copy"><span class="m-n">Share APAD</span><small>a clean copy for others</small></button>
+    <button type="button" class="m-go" data-page="playbook"><span class="m-n">Rules for Claude</span><small id="nav-playbook">…</small></button>
+    <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Published pages</span><small>copies of Claude's pages</small></button>
     <button type="button" class="m-go" data-page="notes" id="nav-notes-go" hidden><span class="m-n">Private notes</span><small id="nav-notes">off</small></button>
     <button type="button" class="m-go" data-page="safety" id="nav-safety-go" hidden><span class="m-n">Keep my work safe</span><small id="nav-safety">off</small></button>
-    <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small>tell APAD's developer what keeps failing</small></button>
-    <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small>project folders and more</small></button>
-    <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">GitHub, Claude, password for this page</small></button>
+    <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small>problems seen, reports sent</small></button>
+    <button type="button" class="m-go" data-page="settings"><span class="m-n">Settings</span><small id="nav-settings">project folders and more</small></button>
+    <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">GitHub, Claude, password</small></button>
     <div class="m-power"><button type="button" id="menu-restart">Restart APAD</button><button type="button" id="menu-stop">Stop APAD</button></div>
   </nav>
   <div class="m-pages">
@@ -269,11 +280,12 @@
     </div>
     <details class="m-more"><summary>What a copy of this whole folder carries</summary><p id="personal-statement" class="dim"></p></details>
   </section>
-  <section class="m-page" data-page="playbook" id="playbook-sec" hidden><h3>Playbook</h3>
-    <p class="m-lead">The playbook: APAD's working rules for a project, and the lessons sessions add to it. Each project keeps a few rules files of its own (its CLAUDE.md and its agent/ notes); APAD keeps them current.</p>
-    <h4>Projects' rules files</h4>
+  <section class="m-page" data-page="playbook" id="playbook-sec" hidden><h3>Rules for Claude</h3>
+    <div id="pbm-notices" hidden></div>
+    <p class="m-lead">How Claude works in your projects. APAD keeps these rules current in each one.</p>
+    <div id="pbm-undone" role="status" tabindex="-1" hidden></div>
     <ul id="pbm-rules" class="pbm-rules"><li class="empty">checking…</li></ul>
-    <div class="row"><button type="button" id="pbm-check">Check all now</button> <span id="pbm-check-msg" class="dim" role="status"></span></div>
+    <div class="row" id="pbm-all"><button type="button" id="pbm-check">Check all now</button> <button type="button" id="pbm-undo" hidden>Undo all…</button> <span id="pbm-check-msg" class="dim" role="status"></span></div>
     <label class="choice"><input id="pbm-auto" type="checkbox"> <span>Update rules files by themselves<br><small id="pbm-auto-text">On: APAD makes the changes that cannot touch your own text, saves them in the project's history and offers Undo. What needs your choice waits for you. Off: APAD only tells you.</small></span></label>
     <p id="pbm-auto-msg" class="dim" role="status"></p>
     <details class="adv" id="pbm-maint-fold"><summary>For the playbook's maintainers</summary>
@@ -287,7 +299,7 @@
     </details>
   </details>
   </section>
-  <section class="m-page" data-page="artifacts" id="artifacts-sec" hidden><h3>Artifacts</h3>
+  <section class="m-page" data-page="artifacts" id="artifacts-sec" hidden><h3>Published pages</h3>
     <p class="m-lead" id="art-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy. Open one to see it here.</p>
     <p class="art-note art-bad" id="art-offline"><b class="un-h">APAD is not answering</b> This page keeps trying. The list may be out of date.</p>
     <div class="art-note" id="art-nosend" hidden><p>APAD has no GitHub sign-in, so copies stay on this computer. With one, APAD sends them to your private GitHub repository.</p><div class="row"><button type="button" id="art-signin">Sign in to GitHub…</button></div></div>
@@ -365,10 +377,10 @@
   </div>
 </dialog>
 <dialog id="artview" aria-labelledby="artview-title">
-  <div class="av-top"><button type="button" id="artview-back" class="av-back back" aria-label="Back to the artifacts"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="artview-title"></h2>
+  <div class="av-top"><button type="button" id="artview-back" class="av-back back" aria-label="Back to the published pages"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="artview-title"></h2>
     <span class="av-links"><a id="artview-gh" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open on GitHub</a> <a id="artview-tab" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open in its own tab</a></span></div>
   <p id="artview-note" class="av-note" hidden></p>
-  <div id="artview-msg" role="status" hidden><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button><button type="button" id="artview-again" hidden>Try again</button><button type="button" id="artview-list" hidden>See all copies</button></div></div>
+  <div id="artview-msg" class="av-msg" role="status" hidden><div id="artview-card"><p id="artview-msg-text"></p><div class="row" id="artview-msg-act" hidden><button type="button" id="artview-signin">Open Sign-in &amp; secrets</button><button type="button" id="artview-again" hidden>Try again</button><button type="button" id="artview-list" hidden>See all copies</button><a id="artview-claude" class="s-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open it on claude.ai</a></div></div></div>
   <iframe id="artview-frame" title="The rendered copy" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
 </dialog>
 <dialog id="work" aria-labelledby="work-title" closedby="none">

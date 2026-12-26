@@ -490,7 +490,7 @@ export class Artifacts {
    *  GitHub (the folder is the same in GitHub's tip as here); `github` = its file in GitHub's version, pinned to the
    *  newest commit of GitHub's branch that changed its folder (checked: that commit's tree holds the folder as GitHub's
    *  tip does, else GitHub's tip), null when GitHub has no version of it (kept on this computer only). */
-  list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null; sent: boolean }[] {
+  list(): { id: string; title: string; kind: string; folder: string; versions: number | null; updated: string; url: string | null; commit: string; entry: string; github: string | null; sent: boolean; /** the copy is still here or on GitHub */ kept: boolean }[] {
     const tip = this.tip(); if (!tip) return [];
     const there = this.remoteTip(), repo = there ? this.knownRepo() : null, here = this.folderTrees(tip), up = there === tip ? here : this.folderTrees(there);
     const changed = repo ? this.lastChanged(there) : new Map<string, string>();
@@ -501,7 +501,7 @@ export class Artifacts {
       const entry = this.entry(tip, e.folder), onGh = !!repo && up.has(e.folder);
       return { id, title: cleanTitle(e.title), kind: e.kind === "doc" ? "doc" : "artifact", folder: e.folder,
         versions: Number.isInteger(e.versions) && (e.versions as number) >= 0 ? e.versions : null, updated: typeof e.updated === "string" && !isNaN(Date.parse(e.updated)) ? e.updated : "",
-        url: claudeUrl(e.url), commit: tip, entry, github: onGh ? blobLink(repo!, pin(e.folder), e.folder, this.entry(there, e.folder)) : null, sent: onGh && up.get(e.folder) === here.get(e.folder) };
+        url: claudeUrl(e.url), commit: tip, entry, github: onGh ? blobLink(repo!, pin(e.folder), e.folder, this.entry(there, e.folder)) : null, sent: onGh && up.get(e.folder) === here.get(e.folder), kept: here.has(e.folder) || up.has(e.folder) };
     }).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
   }
   /** Is this folder of this commit here? A commit this computer lacks (another computer's copy): one fetch of the

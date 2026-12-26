@@ -221,7 +221,7 @@ async function rulesUpdate(updates: ProjectUpdates, dir: string): Promise<{ ok: 
   for (const t = Date.now(); busy(e) && Date.now() - t < 60_000; e = await updates.updateNow(p)) await Bun.sleep(500);
   const last = e.last && !e.last.undone && Date.now() - Date.parse(e.last.at) < 600_000 ? e.last : null;
   const out = last ? last.files.map((f) => `${f.action === "add" ? "new  " : "update"} ${f.path}`).join("\n") : "";
-  const say = e.state === "up-to-date" ? "Its rules files are up to date." : e.state === "needs-you" ? `${e.sentence} APAD shows the choice on the Playbook page.` : e.sentence ?? "";
+  const say = e.state === "up-to-date" ? "Its rules files are up to date." : e.state === "needs-you" ? `${e.sentence} APAD shows the choice in APAD menu → Rules for Claude.` : e.sentence ?? "";
   return { ok: e.state !== "error", out, committed: !!last?.commit, note: [`Already set up with the playbook: ${last ? `APAD updated ${last.files.length} of its rules file${last.files.length === 1 ? "" : "s"}${last.commit ? " in one commit on its current branch" : ""}` : e.state === "waiting" ? "its rules files are not updated yet" : "nothing needed updating"}.`, say, last?.note ?? ""].filter(Boolean).join(" ") };
 }
 
@@ -323,7 +323,7 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
   const c = await adoptionCheck(pb, r.workDir, checkArgs(r));
   r.steps.check = verdictStep(c);
   r.state = "ready"; delete r.error; saveRec(state, r);
-  say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " Start the integration helper from the Integrate dialog in the portal."}\n`);
+  say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " To go on, open \"Add a project\" and press \"Start the set-up helper\" there."}\n`);
   return r;
 }
 

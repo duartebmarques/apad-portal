@@ -111,7 +111,7 @@ try {
   const r6 = await run(D1, fixture("doc-export")); keepTip();
   check("a Claude Doc's Markdown export → docs/<title>--<id8>/doc.md", r6.sent && show(`${FC}/doc.md`) === "Test." && r6.text.includes(`/${FC}/doc.md`), r6.text);
   const list = D1.list();
-  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list));
+  check("the list: every copy, newest first, with its title, entry file and GitHub link", list.length === 3 && list[0].folder === FC && list.find((x) => x.folder === FB)?.entry === "index.html" && list.every((x) => x.commit === remote() && x.sent === true && x.kept === true && x.github?.startsWith("https://github.com/test-owner/apad-private-notes/blob/")), JSON.stringify(list));
   { // two copies, each sent: each GitHub link pins a commit whose tree holds that copy's folder at its newest version,
     // the commit that last changed the folder (the first copy's link does not move to the second copy's commit)
     gh.setLogin("o3-owner"); const D11 = device("dev11"), pB = fixture("publish_version-create");
@@ -192,6 +192,13 @@ try {
   tokenNow = ""; const D3 = device("dev3"), r11 = await run(D3, fixture("publish_version-create")); tokenNow = TOKEN;
   check("no sign-in → recorded on this computer only; the answer names APAD menu → Sign-in & secrets", r11.ok && !r11.sent && !!D3.tip() && r11.text.startsWith("No copy was sent to GitHub: APAD has no GitHub sign-in. Add a GitHub token in the APAD portal (APAD menu → Sign-in & secrets)"), r11.text);
   { const l3 = D3.list(); check("the list of a computer that never sent: each copy kept here only (no GitHub link, not sent)", l3.length === 1 && l3[0].github === null && l3[0].sent === false, JSON.stringify(l3)); }
+  { // the index names it, the commit holds no folder of it (and nothing is on GitHub): the list says the copy is gone
+    const dir = join(base, "dev3", "notes", "artifacts"), env = { ...process.env, GIT_INDEX_FILE: join(base, "gone.idx"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@invalid" };
+    const git = (...a: string[]) => Bun.spawnSync(["git", "--git-dir", dir, "-c", "core.hooksPath=", ...a], { env, stdout: "pipe" }).stdout.toString().trim();
+    git("update-index", "--add", "--cacheinfo", `100644,${git("rev-parse", "artifacts:index.json")},index.json`);
+    git("update-ref", "refs/heads/artifacts", git("commit-tree", git("write-tree"), "-p", "artifacts", "-m", "gone"));
+    const l = D3.list(); check("the list: a copy neither this computer nor GitHub holds is not kept", l.length === 1 && l[0].kept === false, JSON.stringify(l));
+  }
   await D1.retry(); // what 401/403 left unsent goes now
 
   // ---- git steps that fail: no copy, and the answer never says one was made ----

@@ -498,7 +498,7 @@ const VIEW_EXPIRED = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"
 html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0c09;color:#f2f5ec;font:14px/20px Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:30em;margin:20px;padding:24px;background:#131611;border-radius:24px}h1{margin:0 0 8px;font-size:18px;line-height:24px}p{margin:8px 0;color:#b4baab}
 a{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 24px;border-radius:14px;background:#a3e635;color:#141c05;font-weight:600;text-decoration:none}a:hover{background:#b3ef4d}a:focus-visible{outline:2px solid #f2f5ec;outline-offset:2px}</style></head>
-<body><main><h1>This view has expired</h1><p>A view of an artifact copy works for one hour, and ends when APAD restarts.</p><p>Open APAD, then the copy again from APAD menu → Artifacts.</p><a href="/">Open APAD</a></main></body></html>\n`;
+<body><main><h1>This view has expired</h1><p>A view of an artifact copy works for one hour, and ends when APAD restarts.</p><p>Open APAD, then the copy again from APAD menu → Published pages.</p><a href="/">Open APAD</a></main></body></html>\n`;
 function serveView(req: Request, url: URL): Response {
   const VIEW_HEADERS = viewHeaders(url);
   const none = () => new Response("not found", { status: 404, headers: { ...VIEW_HEADERS, "content-type": "text/plain; charset=utf-8" } });
@@ -922,7 +922,8 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
   }
   if (p === "/api/project-update/undo") {
     const pr = puProject(b?.path); if (pr instanceof Response) return pr;
-    const r = await pu.undo(pr);
+    if (b.at !== undefined && typeof b.at !== "string") return json({ error: "at must be the time of the update to undo, as the project's last update gives it" }, 400);
+    const r = await pu.undo(pr, b.at);
     return "error" in r ? json({ error: r.error }, r.status) : json(r);
   }
   if (p === "/api/project-update/auto") {
