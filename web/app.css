@@ -701,7 +701,7 @@ dialog#artview [hidden] { display: none !important; }
 #rep-noteligible, #rep-paused { margin: 8px 0; font-size: 13px; } #rep-noteligible p { margin: 0 0 6px; }
 #menu .rep-lists li.rep-row { display: block; padding: 10px 0; font-size: 13px; }
 #menu .rep-lists li.empty { color: var(--dim); font-style: italic; padding: 8px 0; font-size: 13px; }
-#reports-sec.rep-stale .rep-lists { opacity: .55; }
+#reports-sec.rep-stale .rep-lists, #reports-sec.rep-stale .rep-lists * { color: var(--dim) !important; } /* old: grey, never fainter than can be read */
 .rep-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
 @media (max-width: 720px) { .rep-h { flex-direction: column; align-items: flex-start; } }
 .rep-t { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
@@ -1063,7 +1063,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 @media (min-width: 721px) { .u-upd { padding: 2px 8px; min-height: 24px; } }
 #usage-help { background: var(--float); border-radius: 20px; padding: 14px 16px; box-shadow: var(--lift); }
 /* APAD does not answer: what stands beside the notice is old, and looks it */
-body.offline :is(#rail, #usage) { --fg: var(--dim); --fg2: var(--dim); --warn: var(--dim); --bad: var(--dim); --warn-bg: var(--hover); --bad-bg: var(--hover); --sel: var(--hover); --raised: var(--hover); --btn: var(--hover); color: var(--dim); }
+body.offline :is(#rail, #usage) { --fg: var(--dim); --fg2: var(--dim); --warn: var(--dim); --bad: var(--dim); --warn-bg: var(--hover); --bad-bg: var(--hover); --sel: var(--hover); --raised: var(--hover); --btn: var(--hover); color: var(--dim); } body.offline #rail :is(#notice, #pb-notice) { --btn: #30352b; --btn2: #30352b; }
 body.offline #banner { display: none; } /* the one notice says it */
 
 /* ---- notices: the ground says how serious, the heading what it is, the buttons stand under the words ---- */
