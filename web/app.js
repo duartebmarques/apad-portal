@@ -1236,16 +1236,16 @@
   }
   const rename = (s, name) => { if (name !== (s.title || "")) entryDo(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label: name }) }); };
   function entryActs(id) {
-    const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped"), title = s.title || ""; // `over`: what stands under Stopped, not what an error stopped unseen
+    const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped"), title = s.title || ""; // `over`: what stands under History, not what an error stopped unseen
     const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it."
       : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's earlier sessions${s.label ? ", which have Claude's own title for it, not your name" : ""}.`
-      : `Claude stops working on it. It stays in this list under Stopped, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
+      : `Claude stops working on it. It moves to History, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
       { label: "Rename", form: { key: `name ${id}`, title: "Name of this session", value: title, no: "Cancel", yes: "Save", run: (name) => rename(s, name) } },
       ...(p ? [{ label: "Open the project", run: () => openLaunch(p) }, { label: "New session in this project", wait: true, run: () => startSession(p) }] : []),
       ...(s.running ? [{ label: "End session", last: true, end: true, form: { key: `end ${id}`, title: "End this session?", who: [s.name, title === s.name ? "" : title || (p ? "New session" : "")], text: ends, no: "Keep it", yes: "End it", end: true, run: () => endSession(s) } }]
-        : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 && over.includes(s) ? [{ id: "all", label: `Hide all ${over.length} stopped`, run: async () => { for (const x of over) if (lastSessions.some((y) => y.id === x.id)) await hideSession(x); } }] : [])]) ] };
+        : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 && over.includes(s) ? [{ id: "all", label: `Hide all ${over.length} past sessions`, run: async () => { for (const x of over) if (lastSessions.some((y) => y.id === x.id)) await hideSession(x); } }] : [])]) ] };
   }
   // the panel's Menu: the four pages that are used most, each with its state in the words of the whole list, and More with the rest
   const MENU_FIRST = ["playbook", "settings", "update", "health"], MENU_REST = "computer";
@@ -1280,7 +1280,7 @@
     const own = lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path) && (s.running || s.canResume)).sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.localeCompare(a.startedAt))[0];
     if (!own) askTalk(p); const talk = own || (lastTalk.id && lastTalk.key.startsWith(`${p.path} `) ? lastTalk : null), was = `Last time you were in ${p.name}`, title = talk && talk.title;
     if (!talk) return { head: "Nothing needs you", say: p.last ? `${was}.` : `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
-    return { head: "Nothing needs you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: "Continue there", go: () => (!own ? startSession(p, { mode: "resume", resumeId: talk.id }) : own.running ? attach(own) : resumeSession(own)) };
+    return { head: "Nothing needs you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: own && own.running ? "Open" : "Open project", go: () => (own && own.running ? attach(own) : openLaunch(p)) }; // never resumed by itself: a new session costs less than an old conversation read again
   }
   /** the last conversation of the project one was in last, asked for once for each time it changed */
   async function askTalk(p) {

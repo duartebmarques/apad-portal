@@ -1,6 +1,20 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+The side panel shows what is open first, then all your projects, then past sessions.
+
+### Changed
+- **Past sessions moved:** sessions that ended are now under *History*, below your projects. Press it when you need one again.
+- **Simpler start page:** its button opens the project you used last, instead of continuing the old conversation. A new session uses less of your plan.
+- **New names:** *Also open* is now *Open sessions*, *Stopped* is *History*.
+
+### Fixed
+- **Fixed project list:** a project with sessions was missing from it. Every project is now under *Projects*, the last used first.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.0 (2026-12-26)
 A new look: the side panel shows what needs you first, the menu moved, and three pages have new names.
 

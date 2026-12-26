@@ -85,12 +85,15 @@ export function pressAct(label: string) { return click(`${all("#p-menu [role=men
 /** A button of the step: Save, Cancel, End it, Keep it. */
 export const pressStep = (label: string) => click(`${all("#p-menu .p-btn")}.find((b)=>b.textContent===${J(label)})`);
 export const nameField = byId("p-name");
-/** "Show all N" under Stopped (from four on) and Also open (from six on). */
-export const MORE_STOPPED = "#panel-list .p-more";
-export const moreStopped = `document.querySelector('${MORE_STOPPED}')`;
+/** "Show all N" under Open sessions (from six on). */
+export const moreOpen = `document.querySelector('#panel-list .p-more')`;
+/** Closes it again. */
+export const hidePast = `(()=>{const b=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent==='History')?.querySelector('.p-more');if(b&&b.getAttribute('aria-expanded')==='true')b.click();return 1})()`;
+/** Opens History, the sessions that ended, where it is closed; it stays open on that page. */
+export const showPast = `(()=>{const b=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent==='History')?.querySelector('.p-more');if(b&&b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
 export const moreUnder = (heading: string) => `${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)})?.querySelector('.p-more')`;
 
-// ---- projects: those without a session stand under Projects / Other projects ----
+// ---- projects: every one stands under Projects, also one with sessions above ----
 export const inProjects = (what: string) => `#panel-list ${what}`;
 export const projectRows = all("#panel-list li[data-project]");
 export const projectButtons = all("#panel-list .p-row");
