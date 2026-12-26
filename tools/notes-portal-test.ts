@@ -28,7 +28,7 @@ if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([proces
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
 const check = checker("notes-portal", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-notes-portal-"))), J = JSON.stringify;
-const { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, answers, device, project, notesOf, row, show, synced, answer, close } = notesFixture(base);
+const { gh, GB, TOKEN, read, put, G, REPO, NB, branches, there, tip, procs, answers, device, project, notesOf, row, show, synced, answer, close } = notesFixture(base);
 process.env.APAD_TEST_GITHUB_API = gh.url; process.env.APAD_TEST_GITHUB_BASE = GB; delete process.env.APAD_NO_FETCH;
 const { NotesPortal, due, judge, leftGroups } = await import("../server/notes-portal");
 const N = await import("../server/notes"), D = await import("../server/notes-devices");
@@ -480,12 +480,37 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       both(false); const idle = await counted(() => go(60, undefined, [L])); put(L.M, { "work/idle.md": "x\n" }); const idle2 = await counted(() => go(60, undefined, [L])); L.use.paths = [lp[0].path]; await go(60, undefined, [L]); await go(60, undefined, [L]); const quiet = await counted(() => go(60, undefined, [L]));
       put(L.M, { "work/one.md": "x\n" }); const change = await counted(() => go(60, undefined, [L])); L.use.paths = []; if (verbose) console.log(`     ${J({ idle, idle2, quiet, change })}`);
       check("nothing in use: a minute starts no program, whatever changed; a quiet minute of a session: two questions to GitHub, one worker with one git each, and no sync; a change: one sync more", J([idle, idle2]) === J([{ workers: 0, git: 0, below: 0 }, { workers: 0, git: 0, below: 0 }]) && quiet.workers === 2 && quiet.git === 2 && change.workers === 3 && change.git > 10 && change.git <= 45 && there("ann--p1", "work/idle.md") === "x", J({ idle, idle2, quiet, change })); }
-    { // both write in the same second, and both step at the same moment (one computer's name for both: the environment is one)
-      both(true); await go(60); process.env.APAD_TEST_MACHINE = LAPTOP; const wrong: string[] = [], all: string[] = []; put(L.M, { "work/x.log.md": "0\n" }); await go(60); if (!read(join(P.M, "work", "x.log.md"))) wrong.push("no start");
-      const add = (s: Side, x: string) => { const f = join(s.M, "work", "x.log.md"); writeFileSync(f, `${read(f)}${x}\n`); all.push(x); }, step2 = async () => { t += STEP * 1000; await Promise.all([L.q.step(), P.q.step()]); }, lines = (x: string) => x.split("\n").filter(Boolean);
-      for (let i = 1; i <= 20; i++) { add(L, `laptop ${i}`); add(P, `phone ${i}`); for (let k = 0; k < 2 + (i % 5); k++) await step2(); } const full = () => [read(join(L.M, "work", "x.log.md")), read(join(P.M, "work", "x.log.md")), there("ann--p1", "work/x.log.md")].map(lines), even = () => full().every((l) => all.every((x) => l.includes(x)));
-      for (let k = 0; k < 24 && !even(); k++) await step2(); process.env.APAD_TEST_MACHINE = desk.machine;
-      check("both devices write in the same second, 20 times, and sync at the same moment: every line is on both and on GitHub, once, and nothing became a second file", !wrong.length && full().every((l) => l.length === 41 && new Set(l).size === 41 && all.every((x) => l.includes(x))) && ![L, P].some((s) => readdirSync(join(s.M, "work")).some((f) => f.includes("(from"))), J([wrong, full().map((l) => l.length)])); }
+    { // both write in the same second, and both step at the same moment: each device is a process with a machine id of its own
+      both(true); await go(60);
+      const script = join(base, "quick-device.ts"), server = join(import.meta.dir, "..", "server");
+      writeFileSync(script, `import { appendFileSync } from "node:fs"; import { join } from "node:path";
+const { NotesPortal } = await import(${J(join(server, "notes-portal.ts"))}), { deviceId } = await import(${J(join(server, "notes-devices.ts"))});
+const [name, path] = process.argv.slice(2), of = [{ path, name: "p3" }]; let t = 0;
+const q = new NotesPortal({ may: async () => ({ login: "ann" }), yes: () => {}, apad: ${J(base)}, store: join(${J(base)}, "store-" + name), token: () => ${J(TOKEN)}, gh: null, git: undefined, projects: () => of, resolve: (x) => of.find((y) => y.path === x) ?? null, deviceName: () => name, exclusive: (f) => f(), push: () => {}, available: true, use: () => ({ page: true, paths: [] }), now: () => t });
+process.on("message", async (m) => { t = m.t; let status = 0;
+  if (m.do === "on") { status = (await q.call("on", { on: true, name, account: "ann" })).status; await q.round(); }
+  else if (m.do === "add") appendFileSync(join(path, "agent", "private", "work", "x.log.md"), m.line + "\\n");
+  else if (m.do === "step") await q.step();
+  else if (m.do === "end") { await q.stop(); await q.end(); }
+  process.send({ status, id: deviceId() }); });
+`);
+      const peer = (name: string) => { const p = mk(name, "p3").path, M = notesOf(p), waits: ((r: any) => void)[] = []; mkdirSync(join(M, "work"), { recursive: true });
+        const proc = spawn([process.execPath, script, name, p], { env: { ...process.env, APAD_TEST_MACHINE: `raw-${name}-${randomBytes(8).toString("hex")}` }, ipc: (m: any) => waits.shift()?.(m), stdout: "inherit", stderr: "inherit", windowsHide: true } as any); procs.push(proc);
+        /** one thing done there; it answers when it is done */
+        const ask = (m: object) => Promise.race([new Promise<any>((r) => { waits.push(r); proc.send({ t, ...m }); }), proc.exited.then((c) => { throw new Error(`device ${name} ended: ${c}`); })]);
+        return { M, ask, proc }; };
+      const E = peer("East"), W = peer("West"), two = [E, W], all: string[] = [], log = (s: typeof E) => read(join(s.M, "work", "x.log.md"));
+      const step2 = async () => { t += STEP * 1000; await Promise.all(two.map((s) => s.ask({ do: "step" }))); }, lines = (x: string) => x.split("\n").filter(Boolean);
+      const full = () => [log(E), log(W), there("ann--p3", "work/x.log.md")].map(lines), even = () => full().every((l) => all.every((x) => l.includes(x)));
+      /** both step until it is so; the number only ends a run in which it never comes */
+      const stepUntil = async (f: () => boolean) => { for (let k = 0; k < 24 && !f(); k++) await step2(); return f(); };
+      put(E.M, { "work/x.log.md": "0\n" }); const joined = [await E.ask({ do: "on" }), await W.ask({ do: "on" })];
+      const start = await stepUntil(() => log(W) === "0\n");
+      for (let i = 1; i <= 20; i++) { all.push(`east ${i}`, `west ${i}`); await Promise.all([E.ask({ do: "add", line: `east ${i}` }), W.ask({ do: "add", line: `west ${i}` })]); for (let k = 0; k < 2 + (i % 5); k++) await step2(); }
+      await stepUntil(even);
+      const ids = joined.map((j) => j.id as string), entries = ids.map((id) => G(NB, "show", `main:devices/${id}.json`).out !== "");
+      check("two devices, each with a process and a machine id of its own, write in the same second, 20 times, and sync at the same moment: every line is on both and on GitHub, once, and nothing became a second file", J(joined.map((j) => j.status)) === "[200,200]" && ids[0] !== ids[1] && entries.every(Boolean) && start && full().every((l) => l.length === 41 && new Set(l).size === 41 && all.every((x) => l.includes(x))) && !two.some((s) => readdirSync(join(s.M, "work")).some((f) => f.includes("(from"))), J([joined, entries, start, full().map((l) => l.length)]));
+      for (const s of two) { await s.ask({ do: "end" }); s.proc.kill(); await s.proc.exited; } }
     { // what a round would not send, a step does not either
       const sees = async (f: string) => { put(L.M, { [f]: "never\n" }); await go(60, undefined, [L]); return there("ann--p1", f); }, saw: any[] = [];
       L.login = "bea"; saw.push(await sees("work/other.md")); saw.push(L.q.state().trouble?.kind); L.login = "ann"; await as(L, () => L.q.round()); const back = there("ann--p1", "work/other.md");
