@@ -67,7 +67,7 @@ window.apadOrbit = (() => {
     RING.forEach((k, i) => {
       const u = at((i + 0.5) / RING.length), end = k === "idea" || k === "done";
       if (k === "build") { n.backend = { ...u, x: u.x - (tall ? 0 : 6), y: u.y - (tall ? 32 : 44), w, h }; n.frontend = { ...u, x: u.x - (tall ? 0 : 22), y: u.y + (tall ? 46 : 50), w, h }; }
-      else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 6 : 8) : w, h: end ? 18 : h };
+      else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 6 : 8) : w, h: end ? 18 : ASK.includes(k) ? h + 4 : h }; // a question's station holds four lines
     });
     if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; n.backend.w = 66; n.backend.x += 8; n.frontend.x -= 28; for (const k of ["checks", "review", "use"]) n[k].x -= 3; } else n.backend.w = 78; // clear of their neighbours, and room for letters a tenth wider than here
     n.hub = { x: cx, y: cy + (tall ? 30 : 22), w: tall ? 52 : 72, h: tall ? 52 : 72, round: true }; n.you = { x: tall ? 140 : cx - 182, y: tall ? cy - 158 : cy - 34, w: 27, h: 27, round: true };
@@ -101,16 +101,16 @@ window.apadOrbit = (() => {
     for (const k of ASK) { const p = ways[`${k}>hub`].pts, s = []; for (let i = 0; i < p.length; i++) for (const dx of tall ? [0, -12, 12] : [12, -12, 0]) s.push([p[i][0] + dx, p[i][1] + 4]); label("no", "no", 16, s); }
     const along = (q) => { const p = ways[q].pts, s = []; for (let i = 0; i < 40; i++) for (const dy of [4, -9, 17]) s.push([p[Math.round(p.length * (0.5 + (i % 2 ? -1 : 1) * i * 0.008))][0], p[Math.round(p.length * (0.5 + (i % 2 ? -1 : 1) * i * 0.008))][1] + dy]); return s; };
     if (!tall) { label("no new screen", "hint", 84, along("design>frontend")); label("no screen changed", "hint", 108, along("use>systems")); label("only what is yours to decide", "hint", 172, [[n.you.x - 8, n.you.y + 47], [n.you.x - 40, n.you.y + 47]]); }
-    const size = tall ? 1.3 : 1.6, spots = {}, parked = [];
+    for (const q in ways) { const { pts, cut } = ways[q], v = pts[Math.max(0, cut - 3)]; ways[q].head = [v[0], v[1], 8]; } // its arrow's head lies in this circle
+    const size = tall ? 1.3 : 1.6, spots = {}, parked = [], tips = drawn.map((q) => ways[q].head), bare = (b) => !tips.some(([x, y, r]) => x + r > b[0] && x - r < b[2] && y + r > b[1] && y - r < b[3]);
     for (const k in n) {
       if (k === "idea" || k === "hub") continue;
       const s = n[k], up = k === "done", [l, r, t, b] = up ? [10.5, 10.5, 15, 11] : [23, 15, 10.5, 10.5], c = [];
-      for (const dx of [0, s.w * 0.4, -s.w * 0.4]) c.push([s.x + dx + (l - r) / 2 * size, s.y - s.h - b * size - 3], [s.x + dx + (l - r) / 2 * size, s.y + s.h + t * size + 3]);
+      for (const y of [s.y - s.h - b * size - 3, s.y + s.h + t * size + 3]) for (const dx of [0, 0.6, -0.6, ...(s.round ? [-0.9] : [])].map((f) => f * s.w)) c.push([s.x + dx + (l - r) / 2 * size, y]);
       for (const dy of [0, s.h * 0.6, -s.h * 0.6]) c.push([s.x - s.w - r * size - 3, s.y + dy], [s.x + s.w + l * size + 3, s.y + dy]);
-      const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], best = c.find((p) => free(box(p), k === "frontend" ? parked : [])) || c[0];
+      const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], open = c.filter((p) => free(box(p), k === "frontend" ? parked : [])), best = open.find((p) => bare(box(p))) || open[0] || c[0]; // on the head of an arrow only where no other place is
       spots[k] = { x: best[0], y: best[1], deg: up ? -90 : 0 }; if (k === "backend") parked.push(box(best));
     }
-    for (const q in ways) { const { pts, cut } = ways[q], v = pts[Math.max(0, cut - 3)]; ways[q].head = [v[0], v[1], 8]; } // its arrow's head lies in this circle
     return { n, ways, drawn, labels, spots, size, W, H, pad: tall ? 4 : 0 }; // pad: room for the ring round a chosen station at the edge
   }
   const forms = {}, form = (tall) => forms[tall] ||= layout(tall), one = (v) => +v.toFixed(1);
@@ -150,13 +150,14 @@ window.apadOrbit = (() => {
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
   /** Puffs along a way up to `d`: their shade, their body, their light. `step`: the size that sets their places, so that a
    *  growing cloud swells where it is; while it flies the newest puffs are still small. `clear`: how far a point is from what
-   *  must stay readable, labels and heads of arrows; a puff beside one is smaller, one on it is left out. */
+   *  must stay readable, labels and heads of arrows; a puff beside one is smaller, one that would be a crumb is left out. */
   function puffs({ q, pts }, d, R, step, flying, clear) {
-    const seed = q.length * 7 + q.charCodeAt(0) + q.charCodeAt(q.length - 1) * 3, rnd = (i) => { const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5; return v - Math.floor(v); }; let a = "", b = "", c = "";
+    const seed = q.length * 7 + q.charCodeAt(0) + q.charCodeAt(q.length - 1) * 3, rnd = (i) => { const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5; return v - Math.floor(v); }; const l = []; let a = "", b = "", c = "";
     for (let i = 0, t = step * 0.2; t <= d; i++, t += step * 0.52) {
-      const u = pts[Math.min(pts.length - 1, Math.round(t / 2))], g = flying ? Math.min(1, 0.3 + (d - t) / 90) : 1, k = rnd(i), x = u[0] + (rnd(i + 50) - 0.5) * R * 0.95, y = u[1] + (rnd(i + 90) - 0.5) * R * 0.95, room = (clear(x, y) - 1) / 1.42, z = Math.min(R * (0.62 + 0.62 * k * k) * g, room); if (room < Math.max(1, R * 0.25)) continue;
-      a += ring(x, y + z * 0.1, z * 1.32); b += ring(x, y, z); if (i % 2) c += ring(x - z * 0.14, y - z * 0.24, z * 0.62);
+      const u = pts[Math.min(pts.length - 1, Math.round(t / 2))], g = flying ? Math.min(1, 0.3 + (d - t) / 90) : 1, k = rnd(i), x = u[0] + (rnd(i + 50) - 0.5) * R * 0.95, y = u[1] + (rnd(i + 90) - 0.5) * R * 0.95, room = (clear(x, y) - 1) / 1.42, z = Math.min(R * (0.62 + 0.62 * k * k) * g, room); if (room < Math.max(1, R * 0.5)) continue;
+      l.push([i, x, y, z]);
     }
+    l.forEach(([i, x, y, z], j) => { if (l.length > 1 && l[j - 1]?.[0] !== i - 1 && l[j + 1]?.[0] !== i + 1) return; a += ring(x, y + z * 0.1, z * 1.32); b += ring(x, y, z); if (i % 2) c += ring(x - z * 0.14, y - z * 0.24, z * 0.62); }); // one alone between two gaps is no smoke
     return [a, b, c];
   }
   const line = ({ pts }, d) => { let s = ""; for (let i = 0; i * 2 <= d && i < pts.length; i += 4) s += `${s ? "L" : "M"}${one(pts[i][0])} ${one(pts[i][1])}`; return s; };
@@ -231,7 +232,7 @@ window.apadOrbit = (() => {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
       const hush = !!last && last.result === "running" && !!task.now && task.now.state === "running" && mute(k), times = hush ? [] : here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often || hush ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
       const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
-      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
+      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign" }[state] || ""], shown = texts.filter(Boolean).length, high = shown < 4 ? 18 : s.h > 36 ? 16 : 15; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
       for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + (shown > 3 ? 5.5 : 4.5) + (i++ - (shown - 1) / 2) * high)); } rows[0].classList.toggle("tight", tall && texts[0].length > 15); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); rows[3].classList.toggle("tight", tall && texts[3].length > 13); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
       const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : hush ? "" : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" || cls === "mute" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];

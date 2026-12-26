@@ -1127,8 +1127,10 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 :is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
 .work-map { background: none; border-radius: 0; } @media (max-width: 720px) { .work-map { margin-inline: -8px; } }
-.work-say.chosen { background: var(--raised); border-radius: var(--r); padding: 10px var(--out) 12px; } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
+.work-say.chosen { bottom: 8px; background: var(--raised); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
 #work :is(.work-where, .work-small) { font-size: 14px; } #work .work-key { font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
+/* lines of like length instead of one word left over */ #work :is(.work-line, .work-where, .work-small > span, .work-key, .work-more) { text-wrap: balance; }
+#work .work-more { margin-top: 8px; max-width: 96ch; } .work-parts .work-rows { max-width: 640px; } .work-wait .work-rows { align-items: start; }
 #work .now { color: var(--fg); font-weight: 600; } #work .need:not(.node) { color: var(--warn); font-weight: 600; } .work-steps li > span { font-weight: 600; }
 
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
