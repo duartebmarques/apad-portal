@@ -632,8 +632,8 @@ async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untruste
   const pr = claudeProbe;
   const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
   const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (Playbook entry in the rail)"
-    : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Health to get the helper";
-  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Health.`;
+    : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Check APAD to get the helper";
+  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Check APAD.`;
   const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
     ...(kind !== "sync" ? [[pr.caps.disallowedTools, "its list of denied commands (--disallowedTools), which keeps your secrets out of reach"] as [boolean, string]] : []),
     // R15: a project from someone else: its own Claude settings, hooks and MCP servers must stay off
@@ -775,7 +775,7 @@ function startError(e: unknown): Response {
   if ((e as any)?.status && (e as any).status < 500) return json({ error: msg }, (e as any).status); // a plain, specific reason (QG-02/11/17)
   console.error("session start failed:", msg);
   const why = /ENOENT|not found|No such file/i.test(msg) ? "command not found" : /EACCES|permission/i.test(msg) ? "permission denied" : "it failed to start";
-  return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Health can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
+  return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Check APAD can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
 }
 
 // ---- new project (M5, D25): stamp with the playbook's bin/new-project, then open a session ----
@@ -1094,7 +1094,7 @@ async function openSync(cols?: unknown, rows?: unknown) {
   const behindNote = st.behind && (st.ahead || st.dirty) ? ` GitHub has ${st.behind} newer version(s) that could not be combined with them by APAD: combine them first as the prompt says.` : "";
   const pushNote = right === "yes" ? " This computer may push to the playbook's GitHub repository." : right === "no" ? " This computer may NOT push to the playbook's GitHub repository: commit, never push; APAD then offers the user to send the local commits as one suggestion (a pull request)." : " Whether this computer may push is not known: push once; if GitHub refuses, leave the commits and say that APAD offers to send them as a suggestion.";
   const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
-    + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Health (Set name + e-mail).` : "");
+    + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Check APAD (Set name + e-mail).` : "");
   // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
   const abs = permPath;
   const tools = [...cfg.roots.map((r) => `Read(${abs(r)}/**)`), `Read(${abs(pb)}/**)`, `Read(${abs(runDir)}/**)`, `Edit(${abs(pb)}/**)`,
@@ -1309,7 +1309,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     await reprobe();
     return json({ ok: true });
   }
-  const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill)?$/);
+  const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill|\/end)?$/);
+  if (m && m[2] === "/end" && req.method === "POST") return (await sessions.end(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && m[2] === "/kill" && req.method === "POST") return (await sessions.kill(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "DELETE") return (await sessions.remove(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "PATCH") {
@@ -1641,7 +1642,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
   if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
     // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
-    if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Health, Update) instead." }, 409);
+    if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Check APAD, Update) instead." }, 409);
     const b = (await body(req)) ?? {};
     try { const [s, created] = sessions.special("apaddir", APAD_DIR, "APAD folder", null, b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
     catch (e) { return startError(e); }

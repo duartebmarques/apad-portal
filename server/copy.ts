@@ -94,7 +94,7 @@ export function makeCopy(target: string, o: CopyOpts = {}, dir = APAD_DIR): Copy
     for (const hold = testSwitch("APAD_TEST_COPY_HOLD"); hold && existsSync(hold);) Bun.sleepSync(50); // tests: a slow drive
     // the program part (exactly the manifest) must be clean before anything else is added and the copy counts as made
     const lc = Bun.spawnSync([process.execPath, join(dir, "tools", "leak-check.ts"), "--tree", target], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
-    if (lc.exitCode !== 0) return fail(`The copy was not made: the leak check found something that must not travel (${lc.stdout.toString().trim().split("\n").filter((l) => /RULE|P\d|R\d/.test(l)).slice(0, 3).join("; ") || "see Health"}).`);
+    if (lc.exitCode !== 0) return fail(`The copy was not made: the leak check found something that must not travel (${lc.stdout.toString().trim().split("\n").filter((l) => /RULE|P\d|R\d/.test(l)).slice(0, 3).join("; ") || "see Check APAD"}).`);
     let n = files.length;
     if (o.bun) { // D77: both systems' runtimes as this folder has them (this system's from the running Bun when missing)
       const R = require("./runtimes") as typeof import("./runtimes"), rt = join(dir, "runtime");

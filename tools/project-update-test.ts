@@ -83,7 +83,7 @@ try {
   if (!py) {
     process.env.APAD_TEST_NO_PYTHON = "1";
     const e = await mk().refresh(proj(fixture(AGES[0])), { auto: true });
-    check("no Python on this computer: a plain state that names Python and Health, nothing written", e.state === "error" && /needs Python 3/.test(e.sentence ?? "") && plain(e), e);
+    check("no Python on this computer: a plain state that names Python and Check APAD, nothing written", e.state === "error" && /needs Python 3/.test(e.sentence ?? "") && plain(e), e);
     check("Python 3 is needed for the rest of this test", false, "not found");
     throw "done";
   }
@@ -221,7 +221,7 @@ try {
       /A merge is in progress/, "a merge in progress: waiting; nothing written");
     const d9 = fixture(AGES[0]);
     process.env.GIT_CONFIG_GLOBAL = EMPTY;
-    await wait(d9, () => {}, /no name and e-mail .*Health \(Set name and e-mail…\)/, "friction 12: git has no name and e-mail: waiting with that reason (not a raw git error), nothing written");
+    await wait(d9, () => {}, /no name and e-mail .*Check APAD \(Set name and e-mail…\)/, "friction 12: git has no name and e-mail: waiting with that reason (not a raw git error), nothing written");
     process.env.GIT_CONFIG_GLOBAL = GCFG;
     const d10 = fixture(AGES[0]); busyFor = d10;
     await wait(d10, () => {}, /in the middle of a turn/, "a session of the project in the middle of a turn: waiting; nothing written");
@@ -521,7 +521,7 @@ try {
     await refused("during a cherry-pick", base0((d) => { twoSides(d); g(d, "cherry-pick", "side"); }), /a cherry-pick is in progress/);
     await refused("on no branch", base0((d) => g(d, "switch", "-q", "--detach")), /is on no branch at the moment .* Switch it to a branch first/);
     const t = base0(); busyFor = t; await refused("while a session is in the middle of a turn", t, /a session in .* is in the middle of a turn/); busyFor = "";
-    const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; const ri = await refused("without a name and e-mail in git", i, /Health \(Set name and e-mail…\), then save your change/) as any; process.env.GIT_CONFIG_GLOBAL = GCFG;
+    const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; const ri = await refused("without a name and e-mail in git", i, /Check APAD \(Set name and e-mail…\), then save your change/) as any; process.env.GIT_CONFIG_GLOBAL = GCFG;
     check("Save my change refused for git's missing name and e-mail says so as its cause (the page offers the form)", ri.cause === "identity", ri);
     const c = base0(), hc = head(c), ch = await pu.save(proj(c), ["CLAUDE.md", "a.txt"]);
     check("Save my change with other files than the ones it waits for: shown again, nothing saved", "changed" in ch && ch.entry.unsaved.join() === "CLAUDE.md" && head(c) === hc, ch);
@@ -557,7 +557,7 @@ try {
     check("two projects at once: both updated, each in its own commit", ex.state === "up-to-date" && ey.state === "up-to-date" && !!ex.last?.commit && !!ey.last?.commit && g(x, "status", "--porcelain").out === "" && g(y, "status", "--porcelain").out === "", { ex, ey });
     const nop = mk(); process.env.APAD_TEST_NO_PYTHON = "1";
     const ep = await nop.refresh(proj(fixture(AGES[0])), { auto: true }); delete process.env.APAD_TEST_NO_PYTHON;
-    check("no Python: a plain state that names Python and Health, nothing written", ep.state === "error" && /needs Python 3/.test(ep.sentence ?? "") && plain(ep), ep);
+    check("no Python: a plain state that names Python and Check APAD, nothing written", ep.state === "error" && /needs Python 3/.test(ep.sentence ?? "") && plain(ep), ep);
     const ns = join(base, "p", "never-set-up"); mkdirSync(ns, { recursive: true }); writeFileSync(join(ns, "main.c"), "int main(){}\n");
     const ns2 = join(base, "p", "own-claude"); mkdirSync(ns2, { recursive: true }); writeFileSync(join(ns2, "CLAUDE.md"), "# mine\nBuild with make.\n");
     const [en, en2] = [await pu.refresh(proj(ns), { auto: true }), await pu.refresh(proj(ns2), { auto: true })];

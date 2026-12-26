@@ -247,7 +247,7 @@ export function loadConfig(file?: string | null): Config {
   const command = splitCommand(ce?.v ?? "claude");
   if (!command.length) errors.push(`${ce ? at(ce) : name}: command is empty`);
   // QB-11: the command must be Claude Code (or a wrapper accepting its flags: --settings, --session-id, …)
-  else if (!(command[0].includes("/") ? existsSync(resolvePath(command[0])) : Bun.which(command[0]))) warnings.push(`${ce ? at(ce) : name}: command \`${command[0]}\` not found — sessions cannot start (APAD menu → Health can install Claude Code; the command itself is in APAD menu → Settings)`);
+  else if (!(command[0].includes("/") ? existsSync(resolvePath(command[0])) : Bun.which(command[0]))) warnings.push(`${ce ? at(ce) : name}: command \`${command[0]}\` not found — sessions cannot start (APAD menu → Check APAD can install Claude Code; the command itself is in APAD menu → Settings)`);
   // new_projects_root may repeat; each must be one of the roots or new projects would not be listed
   const newProjectsRoots: string[] = [];
   const samePathHere = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);

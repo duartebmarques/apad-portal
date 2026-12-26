@@ -59,7 +59,7 @@ export function personalDeny(dirs: string[]): string[] {
   return [...new Set(out)];
 }
 /** The one text when the guard cannot be passed to Claude Code. */
-export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Health shows what to do.";
+export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Check APAD shows what to do.";
 /** The owner's own `--append-system-prompt[-file] <value>` (or `=value`) options in the extra options, taken out to be
  *  merged with APAD's into one (Claude Code's Remote Control refuses two append options); `args` = as given. */
 export interface OwnAppend { kind: "text" | "file"; value: string; args: string[] }
@@ -535,7 +535,7 @@ export class Session {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
     if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — open a new one from the rail";
-    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Health
+    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
@@ -972,7 +972,7 @@ export class SessionManager {
     if (!old || old.running) throw Object.assign(new Error("only a session that has ended can be retried"), { status: 409 });
     const m = old.meta;
     // QG-14: one retry only, enforced here (not just in the portal)
-    if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Health"), { status: 409 });
+    if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Check APAD"), { status: 409 });
     const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
     let s: Session;
     if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
@@ -1051,7 +1051,7 @@ export class SessionManager {
     const known = Object.keys(this.caps).length > 0;
     const no = (msg: string) => Object.assign(new Error(msg), { status: 409 });
     const wrap = (opt: string) => this.rejected.includes(opt) ? `the configured Claude command does not accept ${opt}` : `this Claude Code has no ${opt} option`;
-    const fix = (opt: string) => this.rejected.includes(opt) ? "change the command in APAD menu → Settings" : "Health shows how to update Claude Code";
+    const fix = (opt: string) => this.rejected.includes(opt) ? "change the command in APAD menu → Settings" : "Check APAD shows how to update Claude Code";
     if (known && o.mode === "continue" && this.caps.continue === false) throw no(`${wrap("--continue")}, so "continue the last conversation" is not available — start a new session (${fix("--continue")})`);
     if (known && o.mode === "pick" && this.caps.resume === false) throw no(`${wrap("--resume")}, so "pick a past conversation" is not available — start a new session (${fix("--resume")})`);
     if (this.rejectsFlags && (o.extra ?? []).some((a) => /^--(settings|session-id|append-system-prompt-file|allowed-?tools|disallowed-?tools)\b/i.test(a)))
@@ -1081,7 +1081,7 @@ export class SessionManager {
   private makeMeta(o: LaunchOpts): Meta {
     const mode: Mode = o.mode ?? "new";
     if (mode === "resume" && !UUID.test(o.resumeId ?? "")) throw new Error("resumeId must be a session UUID");
-    const why = (opt: string) => this.rejected.includes(opt) ? `(the configured Claude command does not accept ${opt}) — change the command in APAD menu → Settings` : "(it is too old) — APAD menu → Health can update it";
+    const why = (opt: string) => this.rejected.includes(opt) ? `(the configured Claude command does not accept ${opt}) — change the command in APAD menu → Settings` : "(it is too old) — APAD menu → Check APAD can update it";
     if ((mode === "resume" || mode === "pick") && this.caps.resume === false) throw Object.assign(new Error(`This Claude Code cannot resume conversations ${why("--resume")}`), { status: 409 });
     if (mode === "continue" && this.caps.continue === false) throw Object.assign(new Error(`This Claude Code cannot continue conversations ${why("--continue")}`), { status: 409 });
     let extra = o.extra ?? [];
@@ -1195,6 +1195,14 @@ export class SessionManager {
     if (!s) return false;
     if (s.running) s.meta.closedByUser = true; // QC-13: the rail says "closed by you", not a signal exit code
     await s.kill();
+    return true;
+  }
+
+  /** "End session" in the panel: one whose conversation can be continued leaves the list, as it stands under the project's
+   *  earlier sessions; without a conversation its last screen is all there is, so it stays until it is dismissed. */
+  async end(id: string): Promise<boolean> {
+    if (!(await this.kill(id))) return false;
+    if (this.sessions.get(id)?.canResume()) await this.remove(id);
     return true;
   }
 

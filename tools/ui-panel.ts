@@ -47,15 +47,23 @@ export const firstSession = `document.querySelector('${FIRST_SESSION}')`;
 export const openFirstSession = click(firstSession);
 export const openSessionRow = (text: string) => click(`${sessionRow(text)}.querySelector('.p-main')`);
 export const sessionById = (id: string) => `document.querySelector('#panel-list li[data-sid="${id}"]')`;
-/** The dots of an entry, and what they offer (a dialog until step 6b). */
+/** The dots of an entry, and the small menu they open: a list, or a step of it (a name to change, a question). */
 export const SESSION_DOTS = "#panel-list .p-dots";
 export const pressDots = (text: string) => click(`${sessionRow(text)}.querySelector('.p-dots')`);
-export const actsDialog = byId("entry");
-export const actNames = `${all("#entry-acts button")}.map((b)=>b.textContent)`;
-export const pressAct = (label: string) => click(`${all("#entry-acts button")}.find((b)=>b.textContent===${J(label)})`);
-/** "Show all N" under Stopped. */
+export const SMALL_MENU = "#p-menu";
+export const smallMenu = byId("p-menu");
+export const smallMenuOpen = `!${smallMenu}.hidden`;
+export const actNames = `${all("#p-menu [role=menuitem]")}.map((b)=>b.firstChild.textContent)`;
+/** The second line of an item: a state in words. */
+export const actSays = (label: string) => `(${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})?.querySelector('small')?.textContent??'')`;
+export const pressAct = (label: string) => click(`${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})`);
+/** A button of the step: Save, Cancel, End it, Keep it. */
+export const pressStep = (label: string) => click(`${all("#p-menu .p-btn")}.find((b)=>b.textContent===${J(label)})`);
+export const nameField = byId("p-name");
+/** "Show all N" under Stopped (from four on) and Also open (from six on). */
 export const MORE_STOPPED = "#panel-list .p-more";
 export const moreStopped = `document.querySelector('${MORE_STOPPED}')`;
+export const moreUnder = (heading: string) => `${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)})?.querySelector('.p-more')`;
 
 // ---- projects: those without a session stand under Projects / Other projects ----
 export const inProjects = (what: string) => `#panel-list ${what}`;
@@ -107,7 +115,9 @@ export const inEarlier = (what: string) => `#launch-convs ${what}`;
 // ---- the APAD menu ----
 export const MENU_BUTTON = "#apad-menu";
 export const menuButton = byId("apad-menu");
-export const openMenu = click(menuButton);
+/** Menu at the panel's foot opens the small menu; More in it the whole list. */
+export const openSmallMenu = `(()=>{if(${smallMenu}.hidden)${click(menuButton)};return 1})()`;
+export const openMenu = `(()=>{${openSmallMenu};${pressAct("More")};return 1})()`;
 export const MENU_ENTRIES = "#menu .m-go";
 export const menuEntry = (page: string) => `document.querySelector('${MENU_ENTRIES}[data-page="${page}"]')`;
 export const openMenuPage = (page: string) => click(menuEntry(page));

@@ -27,10 +27,10 @@ export const TASKS: Task[] = [
   // without --git-protocol it writes its own sign-in alone: no git protocol, no git settings of the user's, no SSH key
   { id: "gh-login", title: "Sign in to GitHub", description: "One sign-in for everything APAD does on GitHub: private copies of your projects, private notes, copies of published pages, and private projects you add. APAD shows a code to type on GitHub's page.", action: "Sign in to GitHub", argv: () => ["gh", "auth", "login", "--hostname", "github.com", "--web", "--scopes", "workflow"], env: { GH_PROMPT_DISABLED: "1" } },
   { id: "playbook-fetch", title: "Download the playbook", description: "Downloads the playbook that belongs to this APAD.", action: "Download it", argv: apad("playbook", "fetch") },
-  { id: "doctor", title: "Health check (full report)", description: "The same checks as the Health list, with every detail, as text you can copy.", action: "Show the report", argv: apad("doctor") },
+  { id: "doctor", title: "Health check (full report)", description: "The same checks as the Check APAD list, with every detail, as text you can copy.", action: "Show the report", argv: apad("doctor") },
   // D77: both systems' runtime is filled in by itself; this is the "now" button of its Health line
   { id: "runtime-keep", title: WIN ? "Get the Linux files now" : "Get the Windows files now", description: `Downloads what APAD needs to start on ${WIN ? "Linux" : "Windows"} (about 55 MB, checked) into this APAD folder, so a copy of it also starts there. Needs internet; APAD also does this by itself whenever this computer is online.`, action: "Get it now", argv: () => [process.execPath, join(APAD_DIR, "server", "runtimes.ts"), "keep"] },
-  { id: "remove-old-claude", title: "Remove the old Claude Code copy", description: "Deletes the copy of Claude Code that an older APAD put into this folder and frees its space (Health shows how much). APAD no longer uses it: Claude Code comes from Anthropic's installer and updates itself. Your sign-in and sessions stay.", action: "Remove it", argv: () => [process.execPath, join(APAD_DIR, "server", "runtimes.ts"), "remove-claude"] },
+  { id: "remove-old-claude", title: "Remove the old Claude Code copy", description: "Deletes the copy of Claude Code that an older APAD put into this folder and frees its space (Check APAD shows how much). APAD no longer uses it: Claude Code comes from Anthropic's installer and updates itself. Your sign-in and sessions stay.", action: "Remove it", argv: () => [process.execPath, join(APAD_DIR, "server", "runtimes.ts"), "remove-claude"] },
   { id: "selftest", title: "Run APAD's own tests", description: "Checks this version of APAD (about half a minute, uses no Claude messages). Create my daily APAD needs it first.", action: "Run the tests", argv: apad("selftest") },
   { id: "playbook-status", title: "Playbook report", description: "Where the playbook is, whether its lessons are saved and shared, and which projects use it.", action: "Show the report", argv: apad("playbook", "status") },
   { id: "playbook-repoint-dry", title: "Find project files that point to an old playbook", description: "Lists them; changes nothing.", action: "List them", argv: apad("playbook", "repoint", "--dry-run") },
@@ -48,6 +48,6 @@ export const shellLine = (argv: string[]) => WIN
 export function taskList(cfg: Config) {
   // the removal says how much space it frees, not "Health shows how much"
   let mb = 0; try { mb = (require("./runtimes") as typeof import("./runtimes")).runtimeState().oldClaudeMB; } catch {}
-  const desc = (t: Task) => (t.id === "remove-old-claude" ? t.description.replace(" (Health shows how much)", mb ? ` (about ${mb} MB)` : "") : t.description);
+  const desc = (t: Task) => (t.id === "remove-old-claude" ? t.description.replace(" (Check APAD shows how much)", mb ? ` (about ${mb} MB)` : "") : t.description);
   return TASKS.map((t) => ({ id: t.id, title: t.title, description: desc(t), action: t.action, line: shellLine(t.argv(cfg)) }));
 }

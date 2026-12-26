@@ -1,6 +1,6 @@
 // D141: the side panel (a drawer on a phone): what needs the person first, then what Claude does, then the projects, the
-// latest first. app.js gives the state and does what is pressed; this file only draws:
-//   apadPanel(app) → { draw(), foot(), lost(since), asking(), show(on), open(), find(on) }
+// latest first; the bar above the page and the small menus. app.js gives the state and does what is pressed; this file only draws:
+//   apadPanel(app) → { draw(), foot(), lost(since, words), place(s), show(on), isLost(), depth(), back() }
 // Every text here comes from sessions, conversations and folders and may be anything: it reaches the page as text only.
 // Nothing is made anew when nothing changed: a row keeps its element by its id, a text is set only where it differs, so
 // the focus, a press under way and a screen reader's place stay.
@@ -12,6 +12,7 @@ window.apadPanel = (app) => {
   const drawn = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstChild; }; // our own signs, never a text from outside
   const GO = `<svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg>`, DOTS = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`;
   const RING = `<svg class="p-ring" viewBox="0 0 26 26" aria-hidden="true"><circle class="bg" cx="13" cy="13" r="11"/><circle class="on" cx="13" cy="13" r="11" pathLength="100"/></svg>`;
+  const narrow = matchMedia("(max-width: 720px)"), opener = $("panel-toggle");
   // ---- set only what differs ----
   const text = (e, t) => { if (e.textContent !== t) e.textContent = t; };
   const attr = (e, n, v) => { if (v === null || v === undefined) { if (e.hasAttribute(n)) e.removeAttribute(n); } else if (e.getAttribute(n) !== String(v)) e.setAttribute(n, v); };
@@ -61,8 +62,8 @@ window.apadPanel = (app) => {
   function entry(s) {
     let l = entries.get(s.id); if (l) return l;
     const when = mk("span", "p-when"), first = mk("span", "p-name"), line = mk("span", "p-one", when, first), tx = mk("span", "p-tx", line), t = mk("span", "p-tile"), main = button("p-main", t, tx), dots = button("p-dots", drawn(DOTS));
-    t.setAttribute("aria-hidden", "true"); dots.setAttribute("aria-haspopup", "dialog");
-    main.onclick = () => app.open(s.id); dots.onclick = () => app.more(s.id);
+    t.setAttribute("aria-hidden", "true"); dots.setAttribute("aria-haspopup", "menu"); dots.setAttribute("aria-expanded", "false");
+    main.onclick = () => app.open(s.id); dots.onclick = () => menuAt(dots, `s ${s.id}`, () => app.acts(s.id), l);
     l = mk("li", "", main, dots, mk("div", "p-answer")); l.dataset.sid = s.id; l._p = { when, first, line, tx, t, main, dots }; // .p-answer: the place where the choices of a question can be offered later
     entries.set(s.id, l); return l;
   }
@@ -70,7 +71,7 @@ window.apadPanel = (app) => {
     const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = many || !proj, on = app.current() === s.id;
     // the first line is the project's name; where that does not tell it apart (several of one project, none in the list), what it says or its title
     const says = at.says || (title ? [title] : []), lead = own ? says[0] || s.name : s.name, rest = own ? [...says.slice(1), ...(lead === s.name ? [] : [s.name])] : says, short = !at.says; // a title may end after two lines; a question never does
-    cls(l, `p-now ${at.is}${on ? " on" : ""}`); tile(p.t, s.name, proj);
+    cls(l, `p-now ${at.is}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj);
     cls(p.line, `p-one${own && short ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
@@ -105,7 +106,7 @@ window.apadPanel = (app) => {
   const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
 
   // ---- the whole ----
-  let finding = null, allStopped = false, asked = null;
+  let finding = null, asked = null; const whole = new Set(), FOLDS = { stopped: 4, idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
   const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
   function draw() {
     const had = document.activeElement, mine = scroll.contains(had);
@@ -127,7 +128,7 @@ window.apadPanel = (app) => {
         const mine = ses.filter((x) => x.at.is === is).sort((a, b) => (SORT[is] || ((c, d) => d.at - c.at))(a.at, b.at) || a.s.id.localeCompare(b.s.id)); if (!mine.length) continue;
         const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, ses.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)), more));
         if (is === "held") for (const u of [...new Set(mine.map((x) => x.at.until))].sort((a, b) => a - b)) put(`held ${u}`, `Paused until ${until(u)}`, mine.filter((x) => x.at.until === u));
-        else if (is === "stopped" && mine.length > 3) put(is, HEAD[is], allStopped ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [allStopped ? "Show fewer" : `Show all ${mine.length}`, allStopped, () => { allStopped = !allStopped; draw(); }]);
+        else if (mine.length >= FOLDS[is]) { const on = whole.has(is); put(is, HEAD[is], on ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [on ? "Show fewer" : `Show all ${mine.length}`, on, () => { if (!whole.delete(is)) whole.add(is); draw(); }]); }
         else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
       }
       const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
@@ -136,15 +137,13 @@ window.apadPanel = (app) => {
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
     if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
-    below();
+    below(); menuStill(); bar();
   }
   /** a new question is read out once, and nothing else */
   function say(ses) {
     const asks = ses.filter((x) => x.at.is === "asks"), ids = new Map(asks.map((x) => [x.s.id, x.at.at])), fresh = asked && asks.filter((x) => asked.get(x.s.id) !== x.at.at && x.s.id !== app.current()); asked = ids;
     if (fresh && fresh.length) { const n = [...new Set(fresh.map((x) => x.s.name))], e = $("panel-live"), t = `${n.length > 2 ? `${n.length} projects` : n.join(" and ")} ${n.length > 1 ? "need" : "needs"} your answer`; e.textContent = ""; e.textContent = t; }
   }
-  /** the names of the projects that ask, but for the session on the screen */
-  const asking = () => [...new Set(app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks").map((s) => s.name))];
   // the lower edge fades only while there is more below
   function below() { const e = scroll, more = e.scrollHeight - e.clientHeight - e.scrollTop > 2; if (e.classList.contains("more-below") !== more) e.classList.toggle("more-below", more); const up = e.scrollTop > 2; if (e.classList.contains("more-above") !== up) e.classList.toggle("more-above", up); }
   scroll.addEventListener("scroll", below, { passive: true }); if (window.ResizeObserver) new ResizeObserver(below).observe(scroll);
@@ -155,14 +154,81 @@ window.apadPanel = (app) => {
   function foot() {
     const { main, sub, pct, near } = app.usage(), more = app.news();
     hide(card, !near); hide(use, near); const box = near ? card : use; text(box.querySelector("b"), main); text(box.querySelector("small"), sub); hide(box.querySelector("small"), !sub); ring(box, pct);
-    attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more);
+    attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more); menuStill(); bar();
   }
-  use.onclick = card.onclick = () => app.openUsage(); menu.onclick = () => app.openMenu();
+  use.onclick = card.onclick = () => app.openUsage(); menu.onclick = () => { app.askMenu(); menuAt(menu, "apad", app.menu, menu); };
+
+  // ---- the small menus: what can be done with an entry, APAD's own, the open session's. `get` gives what stands in it:
+  // { label, items: [{ label, sub, tone, last, end, wait, run, form }] }, or null when there is nothing left to do it with.
+  // `wait`: the item stays and says "Opening…" until it is done; `form`: another step in the same place ----
+  const box = $("p-menu"), under = $("p-menu-under"), panel = $("panel"); let popped = null; // { opener, key, get, hold, form, drawn }
+  function menuAt(opener, key, get, hold) {
+    if (popped && popped.key === key) { shut(); return; } shut(false); if (!get()) return;
+    popped = { opener, key, get, hold, form: null, drawn: "" }; attr(opener, "aria-expanded", "true"); if (panel.contains(opener)) { panel.classList.add("behind"); hold.classList.add("hold"); }
+    hide(under, false); hide(box, false); menuDraw(); (box.querySelector("button") || box).focus({ preventScroll: true }); app.trail();
+  }
+  /** `back`: the focus returns to what opened it, or, where that is gone, to the first button of the panel */
+  function shut(back = true) {
+    if (!popped) return; const { opener, hold } = popped, mine = box.contains(document.activeElement); popped = null; hide(box, true); hide(under, true); box.replaceChildren(); panel.classList.remove("behind"); hold.classList.remove("hold"); attr(opener, "aria-expanded", "false");
+    if (back && mine) (opener.isConnected && !opener.hidden ? opener : panel.querySelector("#panel-top button:not([hidden])")).focus({ preventScroll: true }); app.trail();
+  }
+  function menuDraw() {
+    const m = popped.get(), what = popped.form ? popped.form.key : JSON.stringify(m.items.map(({ run, form, ...x }) => x)); if (what === popped.drawn) { menuPlace(); return; }
+    const had = [...box.children].indexOf(document.activeElement); popped.drawn = what; cls(box, m.items.some((x) => x.sub !== undefined) && !popped.form ? "big" : ""); attr(box, "role", popped.form ? "dialog" : "menu"); attr(box, "aria-label", m.label);
+    if (popped.form) box.replaceChildren(popped.form.box);
+    else box.replaceChildren(...m.items.map((x) => {
+      const b = button([x.last ? "last" : "", x.end ? "end" : ""].filter(Boolean).join(" "), mk("span", "", x.label), ...(x.sub === undefined ? [] : [mk("small", x.tone || "", x.sub)])); b.setAttribute("role", "menuitem");
+      b.onclick = async () => {
+        if (b.getAttribute("aria-disabled")) return; if (x.form) { step(x.form); return; } if (!x.wait) { shut(); x.run(); return; }
+        const mine = popped; for (const e of box.children) e.setAttribute("aria-disabled", "true"); b.firstChild.textContent = "Opening…"; await x.run(); if (popped === mine) shut();
+      };
+      return b;
+    }));
+    if (had >= 0) (box.children[had] || box.children[0]).focus({ preventScroll: true }); menuPlace();
+  }
+  /** the menu's place is taken by a question or a field: { key, title, text, value, no, yes, end, run(value) } */
+  function step(f) {
+    const no = button("p-btn", f.no), yes = button(`p-btn ${f.end ? "stop" : "go"}`, f.yes), form = mk("form", "p-ask"), title = mk(f.value === undefined ? "b" : "label", "", f.title), kids = [title]; let field = null;
+    if (f.text) kids.push(mk("p", "", f.text));
+    if (f.value !== undefined) { field = mk("textarea"); field.id = "p-name"; field.rows = 1; field.maxLength = 80; field.value = f.value; title.htmlFor = field.id; kids.push(field); if (!CSS.supports("field-sizing", "content")) field.addEventListener("input", () => grow(field)); }
+    form.append(...kids, mk("div", "p-pair", no, yes)); yes.type = "submit"; no.onclick = () => shut();
+    form.onsubmit = (e) => { e.preventDefault(); const v = field && field.value.replace(/\s+/g, " ").trim(); shut(); f.run(v); };
+    if (field) field.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+    popped.form = { key: f.key, box: form }; menuDraw(); if (field) { if (!CSS.supports("field-sizing", "content")) grow(field); field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); menuPlace(); } else no.focus({ preventScroll: true });
+  }
+  const grow = (e) => { e.style.height = "0"; e.style.height = `${e.scrollHeight}px`; };
+  /** below what opened it, above it where there is no room */
+  function menuPlace() {
+    const inPanel = panel.contains(popped.opener), o = popped.hold.getBoundingClientRect(), p = inPanel ? panel.getBoundingClientRect() : { left: 0, right: innerWidth }, h = box.offsetHeight, y = o.bottom + 4, foot = popped.opener === menu;
+    const left = foot ? p.left + 8 : (inPanel ? p.right - 16 : o.right) - box.offsetWidth, top = y + h > innerHeight - 8 ? Math.max(8, o.top - h - 4) : y;
+    if (box.style.left !== `${left}px`) box.style.left = `${left}px`; if (box.style.top !== `${top}px`) box.style.top = `${top}px`;
+  }
+  /** after a push: what stands in it may have changed; an entry that is gone, or that stopped meanwhile, closes it */
+  function menuStill() { if (!popped) return; const m = popped.get(); if (!m || !popped.opener.isConnected || (popped.form && !m.items.some((x) => x.form && x.form.key === popped.form.key))) { shut(); return; } menuDraw(); }
+  under.onclick = () => shut(); addEventListener("resize", () => { if (popped) menuPlace(); }); scroll.addEventListener("scroll", () => { if (popped) menuPlace(); }, { passive: true });
+  box.addEventListener("keydown", (e) => {
+    if (!popped) return; // the field has taken it
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); return; } if (popped.form) { if (e.key === "Tab") { const l = [...box.querySelectorAll("textarea, button")], i = l.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1); e.preventDefault(); l.at(i % l.length).focus(); } return; }
+    if (e.key === "Tab") { e.preventDefault(); shut(); return; }
+    const l = [...box.children], i = l.indexOf(document.activeElement), k = { ArrowDown: i + 1, ArrowUp: i - 1 + l.length, Home: 0, End: l.length - 1 }[e.key]; if (k !== undefined) { e.preventDefault(); l[k % l.length].focus(); }
+  });
+
+  // ---- the bar above the page: the open session's project, below it its title or what needs a word; on a phone also how many
+  // sessions ask and a limit near its end, as the panel is out of sight there ----
+  const who = $("bar-who"), line = $("bar-say"), more = $("bar-more"), count = $("bar-asks"); let lostSays = "";
+  function bar() {
+    const p = app.page(), asks = app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks"), n = lostSince ? 0 : asks.length, u = narrow.matches && !lostSince ? app.usage() : {}, warn = p && !lostSince ? p.warn : [], says = lostSince ? lostSays : u.near ? (p ? u.main : u.sub) : warn[0] || (p ? p.title : "");
+    text(count, String(n)); hide(count, !n); attr(opener, "aria-label", `Open the side panel${n ? `; ${n === 1 ? `${asks[0].name} needs` : `${n} sessions need`} your answer` : ""}`);
+    hide(who, !p && !u.near); hide(more, !p); text(who.querySelector(".b-one"), p ? p.name : u.main || ""); text(line, says); cls(line, lostSince ? "" : u.near ? "near" : warn.length ? "warn" : ""); hide(who.querySelector(".p-go"), !!p && !p.project);
+    const off = !!lostSince || (!!p && !p.project); attr(who, "aria-disabled", off ? "true" : null); attr(who, "aria-label", p ? `${p.project ? `Open the project ${p.name}. ` : `${p.name}. `}${p.title ? `This session: ${p.title}` : ""}${says && says !== p.title ? `. ${says}` : ""}` : `Usage: ${u.main}. ${u.sub}`);
+    const rest = warn.length > (u.near || !warn.length ? 0 : 1); more.classList.toggle("mark", rest); attr(more, "aria-label", `More about this session${rest ? "; something there needs a look" : ""}`); for (const b of [more, $("attach")]) attr(b, "aria-disabled", lostSince ? "true" : null);
+  }
+  who.onclick = () => { if (who.getAttribute("aria-disabled")) return; if (app.page()) app.openPage(); else app.openUsage(); };
+  more.append(drawn(DOTS)); more.onclick = () => { if (!lostSince) menuAt(more, "page", app.pageMenu, more); };
 
   // ---- not connected: what stands here is old, nothing here can be pressed (the focus stays where it is) ----
-  const panel = $("panel");
   function lost(since, words = []) {
-    if (!!since !== !!lostSince) { panel.classList.toggle("lost", !!since); lostSince = since; for (const b of panel.querySelectorAll("button, input")) attr(b, "aria-disabled", since ? "true" : null); draw(); foot(); }
+    lostSays = words[0] || ""; if (since) shut(); if (!!since !== !!lostSince) { panel.classList.toggle("lost", !!since); lostSince = since; for (const b of panel.querySelectorAll("button, input")) attr(b, "aria-disabled", since ? "true" : null); draw(); foot(); }
     hide(note, !since); if (since) { const l = words.map((t, i) => [i ? "p" : "b", t]); if (note.textContent !== words.join("")) note.replaceChildren(...l.map(([tag, t]) => mk(tag, "", t))); }
   }
   for (const ev of ["click", "beforeinput"]) panel.addEventListener(ev, (e) => { if (lostSince) { e.preventDefault(); e.stopPropagation(); } }, true);
@@ -173,14 +239,18 @@ window.apadPanel = (app) => {
   $("new-project").onclick = () => app.newProject();
 
   // ---- a phone: the panel is a drawer over the page, which cannot be reached meanwhile ----
-  const narrow = matchMedia("(max-width: 720px)"), opener = $("panel-toggle"), behind = ["strip", "main", "keys"].map($);
+  const behind = ["bar", "main", "keys"].map($);
   const open = () => document.body.classList.contains("panel-open");
-  const settle = () => { const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); };
-  function show(on, focus = false) { if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? panel.querySelector("button:not([hidden])") : opener).focus({ preventScroll: true }); }
+  narrow.addEventListener("change", () => bar());
+  const settle = () => { const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); app.trail(); };
+  function show(on, focus = false) { shut(false); if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? panel.querySelector("button:not([hidden])") : opener).focus({ preventScroll: true }); }
   opener.onclick = () => show(!open(), true); $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
   new MutationObserver(settle).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   // Escape acts only while the focus is in here: in the terminal it is Claude's
   panel.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (finding !== null) { e.preventDefault(); if (!lostSince) find(false); } else if (narrow.matches && open()) { e.preventDefault(); show(false, true); } });
 
-  return { draw, foot, lost, asking, show, open, find, isLost: () => !!lostSince };
+  // the browser's Back on a phone: what lies over the page here, and the way out of the uppermost (app.js keeps the one trail)
+  const depth = () => (narrow.matches ? Number(open()) + Number(!!popped) : 0), back = () => { if (popped) shut(); else show(false, true); };
+
+  return { draw, foot, bar, lost, place: placeOf, show, isLost: () => !!lostSince, depth, back };
 };

@@ -54,7 +54,7 @@ export const systemSearchPath = (): string | undefined => {
 
 const plain = (e: unknown, site: string) => {
   const m = (e as Error).message;
-  return new Error(`APAD could not install Python here (${/fetch|network|timed out|connect|HTTP|Unable to/i.test(m) ? `${site} could not be reached` : m}). Nothing was changed; APAD menu → Health → Install Python tries again.`);
+  return new Error(`APAD could not install Python here (${/fetch|network|timed out|connect|HTTP|Unable to/i.test(m) ? `${site} could not be reached` : m}). Nothing was changed; APAD menu → Check APAD → Install Python tries again.`);
 };
 const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
 /** The most a Python download may be (the builds are 10-60 MB); a bigger one is refused while it arrives. */

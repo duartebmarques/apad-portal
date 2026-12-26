@@ -77,7 +77,7 @@ export const SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${N
 export type CloneFailure = "not-found" | "no-access" | "offline" | "no-git" | "other";
 /** git's error text → one plain reason (the user never sees git's words alone). */
 export function cloneError(stderr: string, hadToken: boolean, spawnFailed = false): { kind: CloneFailure; message: string } {
-  if (spawnFailed) return { kind: "no-git", message: `Git is not installed on this computer, so APAD cannot download the repository. ${WIN ? "APAD menu → Health → Install Git for Windows, then try again." : "Install Git (APAD menu → Health shows it), then try again."}` };
+  if (spawnFailed) return { kind: "no-git", message: `Git is not installed on this computer, so APAD cannot download the repository. ${WIN ? "APAD menu → Check APAD → Install Git for Windows, then try again." : "Install Git (APAD menu → Check APAD shows it), then try again."}` };
   const s = stderr;
   const last = s.split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
   if (/\b(401|403)\b|Authentication failed|could not read (Username|Password)|terminal prompts disabled|Invalid username or password|Permission to .* denied/i.test(s))
@@ -207,7 +207,7 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean, update
   if (c.code !== 0) {
     await git(dir, "reset", "-q", "--", ...paths);
     const id = /user\.(name|email)|identity|Please tell me who you are/i.test(c.err + c.out);
-    return { ok: true, out: r.out, committed: false, note: id ? "The stamped files are not committed: git has no name and e-mail yet (APAD menu → Health → Set name + e-mail)." : "The stamped files are not committed." };
+    return { ok: true, out: r.out, committed: false, note: id ? "The stamped files are not committed: git has no name and e-mail yet (APAD menu → Check APAD → Set name + e-mail)." : "The stamped files are not committed." };
   }
   return { ok: true, out: r.out, committed: true, note: "" };
 }
@@ -230,7 +230,7 @@ export async function adoptionCheck(pb: string, dir: string, extra: string[] = [
   const tool = join(pb, "bin", "adoption-check");
   if (!existsSync(tool)) return { line: null, code: 2, why: "The playbook in the APAD folder has no adoption check." };
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
-  if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Health → Install Python does it now)" : " (install it with your system's own installer)"}.` };
+  if (!py) return { line: null, code: 2, why: `The playbook's adoption check needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD installs it by itself; APAD menu → Check APAD → Install Python does it now)" : " (install it with your system's own installer)"}.` };
   const args = await repoGuard(dir, undefined, undefined, undefined, "status"), guard = guardEnv(args); // the check runs `git status` in the folder itself (R10-11)
   if (!guard) return { line: null, code: 2, why: `The playbook's adoption check was not run: APAD does not use git in this project (${refusal(args)}).` };
   const r = await run([...py, tool, dir, ...extra], { cwd: dir, env: { ...gitEnv(), ...guard }, timeout: limit(120_000) });

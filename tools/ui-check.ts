@@ -814,15 +814,15 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.viewport(1280, 800); await Bun.sleep(300);
   await p1.click(MENU_BUTTON);
   // the test program is not a working Claude Code → the claude line carries a (re)install fix
-  const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Health runs PowerShell checks (drive type, ACL)
+  const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Check APAD runs PowerShell checks (drive type, ACL)
   await shot(p1, "menu-health");
   // every Health row shows its name and what was found (a row with only its fix button says nothing)
   const hRows = JSON.parse(String(await p1.ev(`JSON.stringify([...document.querySelectorAll('#health li, #health-opt li, #health-ok li')].map((l)=>({ c: l.dataset.check, b: (l.querySelector('b')||{}).textContent||'', d: (l.querySelector('.h-d')||{}).textContent||'' })))`))) as { c: string; b: string; d: string }[];
   const hBad = hRows.filter((r) => r.b.trim().length < 3 || !r.d.trim());
-  check("Health: every row shows its name and its detail text", hRows.length > 3 && hBad.length === 0, JSON.stringify(hBad.slice(0, 4)));
+  check("Check APAD: every row shows its name and its detail text", hRows.length > 3 && hBad.length === 0, JSON.stringify(hBad.slice(0, 4)));
   // D79: Health → Advanced names the runtime's versions (what runs, what the folder carries)
   const rtLine = await p1.ev(`(() => { const e = document.getElementById('health-rt'); return e.hidden ? '' : e.textContent; })()`) as string;
-  check("Health → Advanced (D79): the runtime's versions are shown — the one running and what the folder carries", rtLine.includes(`version ${Bun.version} is running`) && /This folder carries/.test(rtLine) && !/[\\/]runtime[\\/]|\.json|undefined|null/.test(rtLine), rtLine);
+  check("Check APAD → Advanced (D79): the runtime's versions are shown — the one running and what the folder carries", rtLine.includes(`version ${Bun.version} is running`) && /This folder carries/.test(rtLine) && !/[\\/]runtime[\\/]|\.json|undefined|null/.test(rtLine), rtLine);
   // git identity form from the Health list (fake playbook repo is not a repo here → use the form on any "git id" line if present)
   // the login line's Fix opens the confirm with the exact sign-in command (not run here)
   await p1.ev(`[...document.querySelectorAll('#health li')].find(l=>l.dataset.check === 'claude').querySelector('button.fix').click(); 0`);

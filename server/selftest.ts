@@ -1127,7 +1127,7 @@ async function m4m5() {
   const i0 = await get("/api/info");
   check("first launch: no config file → firstLaunch", i0.firstLaunch === true && i0.playbook === false);
   const mp = await post("/api/projects", { name: "x1" });
-  check("new project: missing playbook → how to fetch it (a clone: Health → Fix; a plain copy: copy the folder)", mp.status === 409 && (existsSync(join(APAD_DIR, ".git")) ? /Health → Fix/ : /agentic-pipeline-playbook folder/).test(mp.j.error), mp.j.error);
+  check("new project: missing playbook → how to fetch it (a clone: Check APAD → Fix; a plain copy: copy the folder)", mp.status === 409 && (existsSync(join(APAD_DIR, ".git")) ? /Check APAD → Fix/ : /agentic-pipeline-playbook folder/).test(mp.j.error), mp.j.error);
   const hh = await post("/api/helper");
   await post("/api/setup/skip");
   const i1 = await get("/api/info");
@@ -2619,7 +2619,7 @@ console.log("stand-in installer: claude placed");`);
   check("probe: a command wrapper that rejects APAD's options is detected (R12)", eat.state === "rejects-flags" && /does not accept APAD's options/.test(eat.detail), eat.detail);
   const eatL = await P(cfgWith(fake("eater-launch", { eatLaunch: true })));
   const fl = [CL.featuresLine(eat, ["my-wrapper"]), CL.featuresLine(eatL, ["my-wrapper"])];
-  check("probe: a wrapper rejecting --continue/--resume is probed (no conversation); Health's features row names the options, not \"too old\" (QH-05)", eatL.caps.continue === false && eatL.caps.resume === false && eatL.rejected.join(",") === "--continue,--resume"
+  check("probe: a wrapper rejecting --continue/--resume is probed (no conversation); Check APAD's features row names the options, not \"too old\" (QH-05)", eatL.caps.continue === false && eatL.caps.resume === false && eatL.rejected.join(",") === "--continue,--resume"
     && fl.every((x: string) => /does not accept APAD's options \(--/.test(x) && !/too old|Update Claude/i.test(x)) && /--settings/.test(fl[0]) && /--continue, --resume/.test(fl[1]) && good.rejected.length === 0, JSON.stringify([eatL.state, eatL.rejected, fl]));
   const none = await P(cfgWith(fake("signedout", { auth: '{"loggedIn":false,"authMethod":"none"}' })));
   const exp = await P(cfgWith(fake("expired", { auth: '{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2020-01-01T00:00:00Z"}' })));
@@ -2631,7 +2631,7 @@ console.log("stand-in installer: claude placed");`);
   const nd = await P(cfgWith(fake("good3"), `- config_dir: ${join(base, "no-such-dir")}\n`));
   writeFileSync(join(base, "cfgdir-file"), "x");
   const fd8 = await P(cfgWith(fake("good5"), `- config_dir: ${join(base, "cfgdir-file")}\n`));
-  check("config_dir that is a file is a Health issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
+  check("config_dir that is a file is a Check APAD issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
   const homeBin = join(env.HOME, ".local", "bin"), CN = WINS ? "claude.exe" : "claude"; mkdirSync(homeBin, { recursive: true }); fs.copyFileSync(fake("x"), join(homeBin, CN)); fs.chmodSync(join(homeBin, CN), 0o755); if (WINS) fs.copyFileSync(join(base, "x.json"), join(homeBin, "claude.json")); // the compiled fake's knobs
   const off = await CL.probeClaude(cfgWith("claude"), { ...env, PATH: WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin" });
   { // slow is only the program the configured command reaches: one at a usual place that never answers leaves it missing, and is not offered
@@ -2697,7 +2697,7 @@ console.log("stand-in installer: claude placed");`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
   const listed = /<h3>Resume a past conversation<\/h3>\s*<ul id="launch-convs">/.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's dialog lists its past conversations/;
-  check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
+  check("no --session-id: Check APAD's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
     JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
   // QG-04: the Settings helper never starts without its safeguards
   const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
@@ -3081,7 +3081,7 @@ console.log(JSON.stringify(r));`;
     let res: any[] = []; try { res = JSON.parse(doc.stdout.toString().trim().split("\n").pop()!).results ?? []; } catch {}
     const cl = res.find((x) => x.name === "claude"), old = res.find((x) => x.name === "old claude"), sys = res.find((x) => x.name === "systems");
     const rm = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), "remove-claude"], { stdout: "pipe", stderr: "pipe" });
-    check("old runtime/claude (D77): not used (Claude Code counts as missing here, the official installer is offered), Health names it with Remove it; the removal deletes only it; Health says \"Ready for Linux and Windows\"",
+    check("old runtime/claude (D77): not used (Claude Code counts as missing here, the official installer is offered), Check APAD names it with Remove it; the removal deletes only it; Check APAD says \"Ready for Linux and Windows\"",
       !!cl && cl.ok === false && !/runtime|9\.9\.9/.test(JSON.stringify(cl)) && cl.fix === "task:install-claude" && old?.ok === "warn" && old.fix === "task:remove-old-claude" && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail)
       && rm.exitCode === 0 && !existsSync(oc) && existsSync(join(rt, mine)) && existsSync(join(rt, other)), JSON.stringify({ cl, old, sys, rm: rm.stdout.toString(), err: doc.stderr.toString().slice(0, 300) }));
   });

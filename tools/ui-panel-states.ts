@@ -8,6 +8,7 @@ const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getT
 
 export const STAGE_INIT = `(() => {
   const st = window.__stage = { projects: [], sessions: [], usage: {}, down: false, sent: [], posts: [] }, Real = window.WebSocket, live = new Set();
+  addEventListener("error", (e) => (st.errors = st.errors || []).push(String(e.error && e.error.stack || e.message))); addEventListener("unhandledrejection", (e) => (st.errors = st.errors || []).push(String(e.reason && e.reason.stack || e.reason)));
   class Fake extends EventTarget { constructor(url) { super(); this.url = url; this.readyState = 0; live.add(this);
       setTimeout(() => { if (st.down) return this.end(); this.readyState = 1; this.say("open", {}); if (url.includes("/ws/events")) this.data({ type: "hello", usage: st.usage, sessions: st.sessions, git: [], copies: [], jobs: [], foreign: [] });
         else { const s = st.sessions.find((x) => url.includes("/ws/" + x.id)); this.data({ type: "attached", running: !!s && s.running, responder: true, cols: 80, rows: 24 }); this.raw(st.screen ? st.screen(s) : ""); this.data({ type: "replayed" }); } }, 0); }
@@ -21,7 +22,7 @@ export const STAGE_INIT = `(() => {
   const f = window.fetch; window.fetch = async (u, o) => { const q = String(u).split("?")[0], put = o && o.method && o.method !== "GET", ok = (j) => new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
     if (st.down) throw new TypeError("Failed to fetch"); if (put) st.posts.push([o.method, q, o.body || ""]);
     if (q === "/api/projects") return ok({ roots: ["/home/anna/Projects"], projects: st.projects }); if (q === "/api/sessions" && !put) return ok({ sessions: st.sessions }); if (q === "/api/usage") return ok(st.usage);
-    if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
+    if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill|end)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
     return f(u, o); };
 })()`;
 
@@ -85,7 +86,7 @@ export function staged(name: string | State): string {
     if (${J(on)}) { document.querySelector('#panel [data-sid="${on}"] .p-main').click(); await wait(() => document.getElementById("placeholder").hidden); } else window.apad.leave();
     document.body.classList.add("panel-open"); const sc = document.getElementById("panel-scroll"); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur();
     if (s.find !== undefined) { document.getElementById("find-open").click(); const f = document.getElementById("find"); f.value = s.find; f.dispatchEvent(new Event("input")); }
-    if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; return 1; })()`;
+    if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; return 1; })().catch((e) => [String(e && e.stack), ...(window.__stage.errors || [])].join(" | "))`;
 }
 /** what the mockup's terminal shows, near enough */
 export const SCREEN = `window.__stage.screen = (s) => ["> " + (s && s.title || ""), "", "● I'll read how the export writes its tracks first.", "", "● Read export/tracks.ts", "  ⎿ 184 lines", "", "● Update export/subtitles.ts", "  ⎿ 46 lines added, 3 removed", "", "● Both languages are written to the file now.", "  Next I check that the player lists them."].join("\\r\\n"); 1`;
