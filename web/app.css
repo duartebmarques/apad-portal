@@ -43,7 +43,7 @@ li.active .item { background: var(--sel); }
 small { color: var(--dim); }
 
 #main { grid-area: main; position: relative; min-width: 0; min-height: 0; background: var(--bg); }
-#term { position: absolute; inset: 4px 0 0 6px; touch-action: pinch-zoom; /* D89: a drag scrolls the terminal (app.js), not the page */ }
+#term { position: absolute; inset: 4px 0 0 6px; touch-action: pinch-zoom; /* D89: a drag scrolls the terminal (app.js), not the page */ isolation: isolate; overflow: clip; /* nothing of xterm (its scrollbar has z-index 11) stands above or outside this box */ }
 #placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--dim); padding: 20px; text-align: center; }
 #banner { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); box-sizing: border-box; background: var(--sel); border: 1px solid var(--line3);

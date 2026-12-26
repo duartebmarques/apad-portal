@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.3.0 (2026-12-26)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
 
 ### Added
@@ -16,6 +16,7 @@ A session now says "finished" only when Claude really is, and with private notes
 - **Planned work is quicker to skim.** On the Work page a long plan shows only its first words; *See the whole list* has the rest.
 
 ### Fixed
+- **The terminal stays in its place.** For a moment after a change of size its scrollbar could lie over the key bar or the usage numbers, and take a tap meant for them.
 - **On Windows, the Update page no longer stays on "Updating APAD…"** after the new version has already started.
 - **After an update that was cut off half-way, Restart APAD is now enough:** it puts the previous version back, without quitting and starting APAD.
 - **A task's way shows its last checks too,** and a step no longer stays red after the problem is solved. This holds for work done from now on.
