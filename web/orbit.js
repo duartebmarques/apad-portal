@@ -34,7 +34,7 @@ window.apadOrbit = (() => {
     hub: [["Is it real?", "Coordinator"], ["Who can fix it?", "Coordinator"], ["Send it there", "Coordinator"]], you: [["Only what is yours to decide", "You"]],
   };
   // from teal over blue to pink: amber, red and green say how a task stands, never who works
-  const HUE = { Product: "#7fd6f5", Architect: "#8fb8ff", Designer: "#ff9fdf", Backend: "#b5a8ff", Frontend: "#eca4ff", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#6fdccb", UX: "#f7c6ee", Release: "#c0eff0" };
+  const HUE = { Product: "#7fd6f5", Architect: "#8fb8ff", Designer: "#ffa0e6", Backend: "#b5a8ff", Frontend: "#eca4ff", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#6fdccb", UX: "#f7c6ee", Release: "#c0eff0" };
   const RING = ["idea", "outcome", "design", "mockup", "build", "docs", "checks", "review", "use", "looks", "words", "systems", "release", "done"], ASK = ["checks", "review", "use", "looks", "words", "systems"];
   const ROUND = ["idea>outcome", "outcome>design", "design>mockup", "mockup>backend", "mockup>frontend", "backend>docs", "frontend>docs", "docs>checks", "checks>review", "review>use", "use>looks", "looks>words", "words>systems", "systems>release", "release>done", "done>idea"];
   const SHORT = ["backend>frontend", "outcome>backend", "outcome>frontend", "design>backend", "design>frontend", "use>systems"], FAINT = new Set([...SHORT, "done>idea", "mockup>you", "you>hub", "hub>you"]);
@@ -151,7 +151,7 @@ window.apadOrbit = (() => {
   // ---- smoke ----
   const ROCKETS = 6; // side by side at most
   const size = (m) => 3 + 13 * Math.min(1, Math.log(1 + m) / Math.log(301)), radius = (m) => 1.5 + size(m) * 0.9;
-  const WHITE = ["#1a2535", "#41536d", "#6e7b8e"], RED = ["#3a1526", "#7d2136", "#a62b40"], OVER = ["#26142a", "#451b33", "#58223c"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
+  const WHITE = ["#1a2535", "#34465f", "#4f5e75"], RED = ["#3a1526", "#7d2136", "#a62b40"], OVER = ["#26142a", "#451b33", "#58223c"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
   /** Puffs along a way up to `d`: their shade, their body, their light. `step`: the size that sets their places, so that a
    *  growing cloud swells where it is; while it flies the newest puffs are still small. `clear`: how far a point is from what

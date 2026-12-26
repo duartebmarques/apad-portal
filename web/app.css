@@ -9,7 +9,7 @@
   --bg: #070b12; --panel: #0f1622; --page: var(--panel); --raised: #141d2b; --float: #1f2a3b; --hover: #111827; --sel: #182234; --picked: #2c3a50;
   --fg: #eef2f7; --fg2: #c5ceda; --dim: #9aa6b6; --picked-fg2: #c5ceda; --field: #6e7b8e; --track: #34465f;
   /* lime: the one leading button, APAD's block, the focus ring; amber: the person is needed; red: it failed */
-  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #0a0f05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #182234; --warn-bg2: #1f2a3b; --bad: #ff5257; --bad-bg: #182234; /* amber and red are edges and words, never mixed into a ground: that makes brown */
+  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #0a0f05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #182234; --warn-bg2: #1f2a3b; --bad: #ff5257; --picked-bad: #ff7a7e; --bad-bg: #182234; /* amber and red are edges and words, never mixed into a ground: that makes brown */
   --warn-edge: inset 0 0 0 1.5px var(--warn); --bad-edge: inset 0 0 0 1.5px var(--bad);
   --danger: #d92d3a; --danger2: #c3202e; --on-danger: #fff; --btn: #141d2b; --btn2: #1f2a3b; --off: #182234;
   --r-l: 24px; --r: 18px; --r-m: 14px; --r-s: 10px; --behind: rgba(7, 11, 18, .75); --lift: 0 16px 48px #000b;
@@ -936,7 +936,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 :is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); box-shadow: var(--warn-edge); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
 .work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0; } .work-say:not(.chosen) { margin: 0; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
-.work-say.chosen { --btn: #141d2b; --btn2: #1f2a3b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa6b6; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
+.work-say.chosen { --bad: var(--picked-bad); --btn: #141d2b; --btn2: #1f2a3b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa6b6; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
 #work .work-role { color: var(--role, inherit); } #work .work-say.chosen .work-role { color: color-mix(in srgb, var(--role) 80%, #fff); } #work-orbit .who { fill: var(--role); } #work-orbit .pick .who { fill: color-mix(in srgb, var(--role) 80%, #fff); } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
 #work :is(.work-where, .work-small) { font-size: 14px; } .work-signs { margin-top: 0; } #work .work-key { margin: 0; max-width: 96ch; font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
 #work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } #work-offline { margin: 0 0 24px; }
@@ -950,7 +950,7 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
    amber and dashed = stopped or no sign. Who works there has a colour of its own, never one of these */
 #work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #4fa85c; --st-back: var(--bad); /* edges, on a blue ground */ --way: #6e7b8e; --way-back: #c23a4b; overflow: visible; }
-#work-orbit .back .note { fill: var(--bad); }
+#work-orbit .back .note { fill: var(--bad); } #work-orbit .back.pick .note { fill: var(--picked-bad); } /* 4.5:1 on the lighter ground */
 #work-orbit .sh { fill: var(--st); stroke: none; stroke-width: 2.5; } #work-orbit .been .sh { fill: var(--st-been); stroke: none; } #work-orbit .past .sh { fill: var(--st-past); stroke: none; } #work-orbit .past text { opacity: 1; fill: var(--dim); }
 #work-orbit .ok .sh { fill: var(--st-been); stroke: var(--st-ok); stroke-width: 1.5; } #work-orbit .back .sh { fill: var(--st-been); stroke: var(--st-back); stroke-width: 2; }
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }
