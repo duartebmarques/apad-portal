@@ -149,6 +149,8 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   const tools = Object.fromEntries(readdirSync(join(APAD_DIR, "tools")).filter((n) => n.endsWith(".ts")).map((n) => [n, readFileSync(join(APAD_DIR, "tools", n), "utf8")])), hand = handMadeServerStarts(tools);
   const SP = "spawn", planted = handMadeServerStarts({ "x.ts": `a;\nconst p = Bun.${SP}([process.execPath, join(D, "server", "main.ts"), "--state", st], {});`, "y.ts": `${SP}Sync([bun, join(D, "server/main.ts")])`, "test-server.ts": `Bun.${SP}([b, "main.ts"])` });
   check("test server: every test tool starts server/main.ts through startTestServer (an address is there, or a named error), none by hand", hand.length === 0 && JSON.stringify(planted) === JSON.stringify(["x.ts:2", "y.ts:1"]), JSON.stringify([hand, planted]));
+  const again = (files: Record<string, string>) => Object.entries(files).filter(([n, src]) => n !== "ui-shot.ts" && /location\s*\.\s*reload\s*\(|["']Page\.reload["']/.test(src)).map(([n]) => n), RE = "reload()";
+  check("test pages: a page is loaded anew through Page.reload (tools/ui-shot.ts), which never takes the old page for the new one", !again(tools).length && JSON.stringify(again({ "x.ts": `ev("location.${RE}")`, "ui-shot.ts": `location.${RE}` })) === '["x.ts"]', JSON.stringify(again(tools)));
   const A = join(base, "stand-in apad"); mkdirSync(join(A, "server"), { recursive: true });
   writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1], how = process.env.HOW; console.log("how " + how);
 if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); }
