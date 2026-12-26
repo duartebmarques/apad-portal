@@ -225,6 +225,7 @@ if (dry) {
   const wc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "workflow-check.ts"), "--release"], { stdout: "pipe", stderr: "pipe", timeout: 180000 });
   const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
+  for (const l of said.split("\n")) if (l.startsWith("workflow-check: WARNING")) console.error(`release: ${l.slice(16)}`);
 }
 { // the packaging took its time: asked again right before publishing
   const now = await usedTags(); if (used.unread || now.unread) die(uncertain(used.unread || now.unread));
