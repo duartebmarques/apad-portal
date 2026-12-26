@@ -191,7 +191,7 @@ setInterval(() => {}, 1000);
     // colours and causes (staged states): amber only for a choice, a failure red with its cause and Check now, an update ready plain
     const fake2 = (patch: string) => p.ev(`(()=>{const f=window.__rf||window.fetch;window.__rf=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0],r=await f(u,o);if(q!=='/api/project-update'&&q!=='/api/project-update/plan')return r;const j=await r.clone().json(),w=j.entry?{projects:[j.entry]}:j;(${patch})(w);return new Response(JSON.stringify(j),{status:r.status,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`);
     const real = () => p.ev(`(()=>{if(window.__rf)window.fetch=window.__rf;window.dispatchEvent(new Event('focus'));return 1})()`);
-    const AMBER = "rgb(255, 184, 77)", RED = "rgb(255, 154, 122)";
+    const AMBER = "rgb(255, 184, 77)", RED = "rgb(255, 82, 87)";
     const headCol = (n: string) => `getComputedStyle(${ruleOf(n)}?.closest('#pbm-rules > li').querySelector('.pr-n')??document.body).color`;
     const amberChoice = await p.ev(`${headCol("eps")}===${J(AMBER)}`);
     await fake2(`(w)=>{for(const e of w.projects){if(e.name==='eps'){e.state='error';e.cause='update';e.sentence="APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now."}if(e.name==='gamma')e.state='can-update'}w.auto=false}`);

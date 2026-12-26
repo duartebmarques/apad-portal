@@ -5,13 +5,25 @@ const MEASURE = `const bad=new Set(),px=document.createElement('canvas').getCont
   const rgb=(s)=>{const m=/^rgba?\\(([^)]+)\\)$/.exec(s);if(m){const v=m[1].split(/[ ,/]+/).map(Number);return [v[0],v[1],v[2],v.length>3?v[3]:1]}px.clearRect(0,0,1,1);px.fillStyle=s;px.fillRect(0,0,1,1);const d=px.getImageData(0,0,1,1).data;return [d[0],d[1],d[2],d[3]/255]};
   const mix=(f,b,a=f[3])=>[0,1,2].map((i)=>f[i]*a+b[i]*(1-a)).concat(1),lum=(c)=>{const f=(v)=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)};return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])},ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
   const ground=(e)=>{const l=[];for(let a=e;a;a=a.parentElement){const c=rgb(getComputedStyle(a).backgroundColor);if(c[3]>0){l.push(c);if(c[3]===1)break}if(a.matches('dialog'))break}return l.reverse().reduce((b,c)=>mix(c,b),rgb(getComputedStyle(document.documentElement).backgroundColor))};
-  const solid=(e)=>{let o=1;for(let a=e;a;a=a.parentElement)o*=Number(getComputedStyle(a).opacity);return o},top=[...document.querySelectorAll('dialog[open]')].pop();`;
+  const solid=(e)=>{let o=1;for(let a=e;a;a=a.parentElement)o*=Number(getComputedStyle(a).opacity);return o},top=[...document.querySelectorAll('dialog[open]:not([data-under])')].pop();`;
 export const CONTRAST = `(()=>{${MEASURE}
   const say=(what,q,e)=>bad.add(what+' '+q.toFixed(2)+': '+((e.closest('[id]')||{}).id||'')+' '+(e.className&&e.className.baseVal===undefined?e.className:e.tagName)+' "'+(e.textContent||e.placeholder||'').trim().slice(0,30)+'"');
   for(const e of (top||document.body).querySelectorAll('*')){if(e.closest('.xterm,svg,iframe,#panel.behind')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e),r=e.getBoundingClientRect();if(!r.width||!r.height)continue;
     const field=e.matches('input,select,textarea'),mark=e.matches('[type=checkbox],[type=radio]');
     if(field?!mark:[...e.childNodes].some((n)=>n.nodeType===3&&n.data.trim())){const b=ground(e),hint=field&&!e.value&&e.placeholder,c=rgb(hint?getComputedStyle(e,'::placeholder').color:s.color),q=ratio(mix(c,b,c[3]*solid(e)),b);if(q<4.495)say('text',q,e)}
     if(field&&!e.disabled&&!(mark&&e.checked)){const b=ground(e.parentElement),ring=/^(rgba?\\([^)]*\\)|\\S+) .*inset/.exec(s.boxShadow),c=rgb(ring&&!parseFloat(s.borderTopWidth)?ring[1]:s.borderTopColor),q=!ring&&!parseFloat(s.borderTopWidth)?1:ratio(mix(c,b,c[3]*solid(e)),b);if(q<2.995)say('edge',q,e)}}
+  return [...bad]})()`;
+
+/** The dark grounds of what is drawn (D3a): none is brown, olive or muddy, a hue of 15 to 130 degrees. Dark: a lightness (HSL) below 35 %,
+ *  so the brand's green on a button is none. A near-grey has no hue the eye sees: less than 3 of 255 between its strongest and its weakest
+ *  part (the old page #0a0c09 has 3 and counts). What lies behind an open menu or question is measured as it is dimmed: its words, edges and marks too. Measured as it is drawn: boxes, what stands before and after them, the shapes of a drawing. */
+export const GROUNDS = `(()=>{${MEASURE}
+  const under=rgb(getComputedStyle(document.documentElement).getPropertyValue('--behind').trim()),hid=(e)=>top&&!top.contains(e),dimmed=(e)=>hid(e)||!!e.closest('#panel.behind'),dim=(c,e)=>{const x=mix(c,ground(e),c[3]*solid(e));return hid(e)?mix(under,x):x};
+  const see=(c,e,what)=>{const [r,g,b]=c.map(Math.round),x=Math.max(r,g,b),n=Math.min(r,g,b),d=x-n;if(d<3||(x+n)/510>=.35)return;const h=60*(x===r?((g-b)/d+6)%6:x===g?(b-r)/d+2:(r-g)/d+4);if(h>=15&&h<=130)bad.add('ground #'+[r,g,b].map((v)=>v.toString(16).padStart(2,'0')).join('')+' of '+h.toFixed(0)+' degrees: '+((e.closest('[id]')||{}).id||'')+' '+(e.getAttribute('class')||e.tagName)+what)};
+  for(const e of [document.documentElement,document.body,...document.body.querySelectorAll('*')]){if(e.closest('.xterm,iframe')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e);
+    if(dimmed(e)&&!(e instanceof SVGElement)){if([...e.childNodes].some((n)=>n.nodeType===3&&n.data.trim()))see(dim(rgb(s.color),e),e,' (its words, dimmed)');const g=/^(rgba?\\([^)]*\\)|\\S+) .*inset/.exec(s.boxShadow);if(g)see(dim(rgb(g[1]),e),e,' (its edge, dimmed)');if(rgb(s.backgroundColor)[3])see(dim(rgb(s.backgroundColor),e),e,' (dimmed)');for(const p of ['::before','::after']){const q=getComputedStyle(e,p);if(q.content!=='none'&&rgb(q.backgroundColor)[3])see(dim(rgb(q.backgroundColor),e),e,p+' (dimmed)')}continue}
+    if(e instanceof SVGElement){if(e.matches('path,circle,rect,ellipse,polygon')&&s.fill!=='none'&&!e.closest('defs,symbol')){const c=rgb(s.fill);see(mix(c,ground(e.closest('svg').parentElement),c[3]*Number(s.fillOpacity)),e,'')}continue}
+    if(rgb(s.backgroundColor)[3])see(ground(e),e,'');for(const p of ['::before','::after']){const q=getComputedStyle(e,p),c=rgb(q.backgroundColor);if(q.content!=='none'&&c[3])see(mix(c,ground(e)),e,p)}}
   return [...bad]})()`;
 
 /** The Work page's drawing (web/orbit.js), as it is drawn: its texts 4.5:1 on their station or the page; ways, heads of arrows, dashed

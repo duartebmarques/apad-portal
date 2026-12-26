@@ -3,6 +3,9 @@
 "use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
+  // Dialogs over dialogs, in the order they were opened: each one that another lies over is marked, for its look (app.css data-under)
+  { const show = HTMLDialogElement.prototype.showModal, line = [], mark = () => { for (let i = line.length; i--; ) if (!line[i].open || !line[i].isConnected) { delete line[i].dataset.under; line.splice(i, 1); } line.forEach((d, i) => { if (i < line.length - 1) d.dataset.under = ""; else delete d.dataset.under; }); };
+    HTMLDialogElement.prototype.showModal = function () { show.call(this); if (line.includes(this)) line.splice(line.indexOf(this), 1); line.push(this); mark(); }; document.addEventListener("close", mark, true); }
   // The browser says "closed" of a dialog only with its next frame. One that is open again by then is a new question: the late word is not about it
   document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && e.target.open) e.stopImmediatePropagation(); }, true);
   const enc = new TextEncoder();
@@ -104,10 +107,10 @@
     scrollback: 10000,
     theme: {
       ...pageGround(), foreground: "#d6dde6", cursor: "#d6dde6", // D3a: the page it lies on; content colours unchanged but brightBlack, which was too dark to read
-      selectionBackground: "#41473b", selectionForeground: "#f2f5ec",
+      selectionBackground: "#2c3a50", selectionForeground: "#eef2f7",
       black: "#1c2128", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff",
       magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
-      brightBlack: "#858c7c", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
+      brightBlack: "#8a97a8", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
       brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
     },
   });

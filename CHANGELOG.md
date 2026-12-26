@@ -10,6 +10,15 @@ A private note that cannot be sent no longer leaves you stuck.
 ### After updating
 Nothing to do.
 
+## APAD 1.4.2 (2026-12-26)
+New colours: dark blue in place of dark green and brown.
+
+### Changed
+- **New colours:** the page is dark blue, and what waits for you or failed has a clear amber or red edge.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.1 (2026-12-26)
 The side panel shows what is open first, then all your projects, then past sessions.
 

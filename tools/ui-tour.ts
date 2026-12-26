@@ -10,7 +10,7 @@ import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { CONTRAST } from "./contrast";
+import { CONTRAST, GROUNDS } from "./contrast";
 import { launchBrowser, type Page } from "./ui-shot";
 import { shownOf } from "../server/news";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
@@ -152,7 +152,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
     let f = "";
     for (let i = 0; i < parts; i++) {
       if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await still(p); }
-      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); const dim = await p.ev(CONTRAST); if (!Array.isArray(dim)) faint.set(`not measured: ${dim}`, f); else for (const x of dim) if (!faint.has(x)) faint.set(x, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
+      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); for (const m of [CONTRAST, GROUNDS]) { const dim = await p.ev(m); if (!Array.isArray(dim)) faint.set(`not measured: ${dim}`, f); else for (const x of dim) if (!faint.has(x)) faint.set(x, f); } notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
     }
     if (geo) await p.ev(`(()=>{const e=${find};if(e)e.scrollTop=0;return 1})()`);
     await p.ev(`window.__vr = (e) => { let r = e.getBoundingClientRect().right; for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { if (getComputedStyle(a).overflowX !== "visible") r = Math.min(r, a.getBoundingClientRect().right); } return r; }; 1`); // the visible right edge (a clipping parent hides the rest)
@@ -977,7 +977,7 @@ async function workTour() {
 try {
   if (part) await workTour(); else { await healthyTour(); if (!pictures) await fullTour(); }
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
-  if (faint.size) { failed = [failed, `too little contrast (text 4.5:1, the edge of a field 3:1), ${faint.size}: ${[...faint].slice(0, 40).map(([x, f]) => `${x} in ${f}`).join("; ")}`].filter(Boolean).join("; "); }
+  if (faint.size) { failed = [failed, `too little contrast (text 4.5:1, the edge of a field 3:1) or a brown ground, ${faint.size}: ${[...faint].slice(0, 40).map(([x, f]) => `${x} in ${f}`).join("; ")}`].filter(Boolean).join("; "); }
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
   else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
