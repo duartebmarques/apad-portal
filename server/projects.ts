@@ -14,6 +14,7 @@ import { findGitDir } from "./place";
 import { run } from "./os";
 import { lastRun } from "./projectgate";
 import type { Colours, ProjectLooks } from "./projectlook";
+import { shownTitle, type Mask } from "./hide";
 
 export interface Project {
   name: string; path: string; root: string;
@@ -162,7 +163,7 @@ export class Projects {
   /** Past Claude Code conversations of a project (best effort: reads Claude's transcript folder;
    *  undocumented layout, so any failure just yields fewer entries). Newest first; `from` = where to go on (`next` of the
    *  answer before, null = that was all). */
-  conversations(projectDir: string, from = 0, limit = 25): { conversations: { id: string; title: string | null; mtime: number; size: number }[]; next: number | null } {
+  conversations(projectDir: string, from: number, hide: Mask, limit = 25): { conversations: { id: string; title: string | null; mtime: number; size: number }[]; next: number | null } {
     const dir = join(claudeDir(this.cfg), "projects", transcriptDirName(projectDir));
     let files: { id: string; f: string; mtime: number; size: number }[] = [];
     try {
@@ -183,7 +184,7 @@ export class Projects {
       if (out.length >= limit) break;
       at++;
       if (transcriptCwd(f, size) !== projectDir) continue;
-      out.push({ id, title: transcriptTitle(f, size), mtime: Math.round(mtime), size });
+      out.push({ id, title: transcriptTitle(f, size, hide), mtime: Math.round(mtime), size });
     }
     return { conversations: out, next: at < files.length ? at : null };
   }
@@ -198,6 +199,12 @@ export function mainBranch(gitDir: string, now: string): string {
 
 /** A conversation's file at Claude Code, and its id. */
 export const TRANSCRIPT = /^([0-9a-f-]{36})\.jsonl$/;
+
+/** Does the list of the project's earlier sessions offer this conversation? By its rules: a regular file of Claude's that records this folder. */
+export function isEarlierSession(cfg: Config, projectDir: string, id: string): boolean {
+  const f = transcriptPath(cfg, projectDir, id);
+  try { const st = lstatSync(f); return TRANSCRIPT.test(basename(f)) && st.isFile() && transcriptCwd(f, st.size) === projectDir; } catch { return false; }
+}
 
 /** Claude Code names a project's transcript folder after its path with non-alphanumerics → '-'. */
 export function transcriptDirName(p: string) { return p.replace(/[^a-zA-Z0-9]/g, "-"); }
@@ -223,11 +230,12 @@ export function cwdIn(text: string): string | null {
 
 /** Where a conversation's title stands: in its last part. */
 export const TITLE_TAIL = 256 * 1024;
-function transcriptTitle(f: string, size: number): string | null {
+function transcriptTitle(f: string, size: number, hide: Mask): string | null {
   const n = Math.min(size, TITLE_TAIL);
   const buf = Buffer.alloc(n);
   try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, size - n); closeSync(fd); } catch { return null; }
-  return titleIn(buf.toString("utf8"))?.text.replace(/\s+/g, " ").slice(0, 120) || null;
+  const t = titleIn(buf.toString("utf8"));
+  return t ? shownTitle(t.text, hide) : null;
 }
 /** Title from the tail of a transcript, whole as it stands there: custom title > AI title > last prompt (`prompt`: only that). */
 export function titleIn(text: string): { text: string; prompt: boolean } | null {

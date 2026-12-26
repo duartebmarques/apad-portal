@@ -286,6 +286,7 @@ gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
 const work = new Work(logSecrets, (id) => notes.called(id), (path, id) => looks.has(path, id));
 sessions.hide = (t) => hider(savedForms(logSecrets()))(t); // D131: what a session asks, as every text on the Work page
+sessions.listed = () => projects.names();
 /** The sessions that live on this computer, and whether these are all (D139 a). */
 function livesHere(): Pick<Who, "alive" | "sure"> {
   const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, startedAt: Date.parse(s.startedAt) })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
@@ -631,7 +632,7 @@ async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untruste
   if (!claudeProbe) await reprobe();
   const pr = claudeProbe;
   const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
-  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (Playbook entry in the rail)"
+  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (APAD menu → Rules for Claude)"
     : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Check APAD to get the helper";
   if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Check APAD.`;
   const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
@@ -1204,8 +1205,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    const r = projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0)));
-    return json({ ...r, conversations: r.conversations.map((c) => ({ ...c, title: c.title && sessions.hide(c.title) })) }); // a last prompt can hold a key (D131 f)
+    const r = projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0)), (t) => sessions.hide(t)); // a last prompt can hold a key (D131 f)
+    return json(r);
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
   if (p.startsWith("/api/notes/") && req.method === "POST") { const told = notes.untold(), r = await notes.call(p.slice(11), await body(req)); if (told !== notes.untold()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
@@ -1310,7 +1311,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ ok: true });
   }
   const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill|\/end)?$/);
-  if (m && m[2] === "/end" && req.method === "POST") return (await sessions.end(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
+  if (m && m[2] === "/end" && req.method === "POST") { const r = await sessions.end(m[1]); return r ? json({ ok: true, ...r }) : json({ error: "no such session" }, 404); }
   if (m && m[2] === "/kill" && req.method === "POST") return (await sessions.kill(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "DELETE") return (await sessions.remove(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "PATCH") {
