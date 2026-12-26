@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hookFault, hookTestFault } from "./hookfault";
-import { pairsIn, startFile, startText, WAIT, waitFor } from "./notes-start";
+import { pairsIn, PAIRS, startFile, startText, WAIT, waitFor } from "./notes-start";
 import { limit } from "./testswitch";
 
 const id = process.argv[2] ?? "", begun = Date.now();
@@ -16,7 +16,7 @@ try { // the hook's JSON is not read: nothing in it is needed
   if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
     hookTestFault();
     const s = await waitFor(startFile(dir, id), begun, limit(WAIT));
-    if (s) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: startText(s, pairsIn(s.folder)) } }));
+    if (s) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: startText(s, pairsIn(s.folder, begun + limit(WAIT) + PAIRS)) } }));
   }
 } catch (e) { hookFault(dir, id, e); } // D123 G3: recorded; Claude Code carries on as without it
 process.exit(0);

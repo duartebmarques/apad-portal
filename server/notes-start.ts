@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { plainText } from "./paths";
 
 /** ms from the session's start: how long its first prompt waits at the most. The hook's own limit in the settings is HOOK_S. */
-export const WAIT = 4500, HOOK_S = 5;
+export const WAIT = 4500, HOOK_S = 5, PAIRS = 250; // PAIRS: ms after WAIT for the search of pairs
 /** From this Claude Code on, the terminal and an earlier conversation are there while a SessionStart hook runs, and only the first
  *  prompt waits for it. Below it a session starts without the hook, as before. */
 export const START_MIN = [2, 1, 268];
@@ -32,13 +32,14 @@ export function readSaid(file: string): Said | null {
 /** The name of a second note, "next-steps (from Pocket).md" (server/notes-both.ts makes them), without its ending. */
 export const SECOND = / \(from (?:[^()]|\([^()]*\))+\)(?: \d+)?$/; // an earlier version left ( and ) in a device's name
 const FILES_MAX = 20_000, NAMED = 3;
-/** The notes changed on two devices, by the second one's path; only where the first is still there. No link is followed. */
-export function pairsIn(folder: string): string[] {
+/** The notes changed on two devices, by the second one's path; only where the first is still there. No link is followed, a repository of its own is not
+ *  searched, and at `until` (ms) the search ends with what it has. */
+export function pairsIn(folder: string, until = Infinity): string[] {
   const out: string[] = []; let n = 0;
   const walk = (rel: string) => {
-    let all; try { all = readdirSync(join(folder, rel), { withFileTypes: true }); } catch { return; } const names = new Set(all.map((e) => e.name));
+    let all; try { all = readdirSync(join(folder, rel), { withFileTypes: true }); } catch { return; } const names = new Set(all.map((e) => e.name)); if (rel && names.has(".git")) return;
     for (const e of all.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (++n > FILES_MAX) return; const at = rel ? `${rel}/${e.name}` : e.name;
+      if (++n > FILES_MAX || Date.now() > until) return; const at = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) { if (e.name !== ".git" && !/^work\/record$/i.test(at)) walk(at); continue; }
       const ext = e.name.match(/(?!^)\.[^.\s()]{1,16}$/)?.[0] ?? "", whole = e.name.slice(0, e.name.length - ext.length), first = whole.replace(SECOND, "");
       if (e.isFile() && first !== whole && names.has(first + ext)) out.push(at);
@@ -46,7 +47,7 @@ export function pairsIn(folder: string): string[] {
   };
   walk(""); return out;
 }
-const quoted = (path: string) => { const t = plainText(path).replace(/["`<>]/g, "'"); return `"${t.length > 160 ? `…${t.slice(-160)}` : t}"`; };
+const quoted = (path: string) => { const t = plainText(path.replace(/[\p{Cf}\p{Variation_Selector}]/gu, "")).replace(/["`<>]/g, "'"); /* what nobody sees goes */ return `"${t.length > 160 ? `…${t.slice(-160)}` : t}"`; };
 const two = (n: number) => String(n).padStart(2, "0");
 const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
 /** What Claude is told: one or two sentences, and one for the pairs. */
